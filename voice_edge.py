@@ -364,10 +364,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L49200
 #    VE_OPENCODE_FREE                       "1"                                          L49238
 #    VE_OPENCODE_GO                         "0"                                          L49243
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74486
-#    VE_GEMINI_API_KEYS                     ""                                           L74490
-#    VE_GEMINI_BACKEND                      "auto"                                       L74509
-#    VE_GEMINI_PROJECT_ID                   ""                                           L74516
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74504
+#    VE_GEMINI_API_KEYS                     ""                                           L74508
+#    VE_GEMINI_BACKEND                      "auto"                                       L74527
+#    VE_GEMINI_PROJECT_ID                   ""                                           L74534
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56573
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L1538
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1539
@@ -384,17 +384,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75545
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75549
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75553
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75575
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L75937
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75541
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L75939
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75531
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75519
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75527
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L75523
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75563
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75567
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75571
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75593
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L75955
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75559
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L75957
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75549
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75537
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75545
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L75541
 # 合计 226 个唯一环境变量。
 # ============================================================================
 
@@ -62568,6 +62568,7 @@ class _RobinRunState:
     tool_ledger: _RobinToolLedger = field(init=False)
     attribution: str = ""
     identity_ready_event: asyncio.Event | None = None
+    last_sse_delivered_answer_len: int = 0
 
     def __post_init__(self) -> None:
         self.thought_projector = _RobinThoughtProjector(self.state_tape)
@@ -69138,10 +69139,26 @@ def _robin_is_independent_live_tool_actor(
         for tc in (cand.pending_tool_calls or cand.decoder.pending_tool_calls or [])
         if isinstance(tc, dict) and str(tc.get("id") or "").strip()
     }
-    if not cand_pending_ids:
+    has_unflushed_cached_handoff = (
+        cand.run.execution_state == "TERMINAL"
+        and cand.run.outcome_state == "SUCCEEDED"
+        and cand.run.cancellation_state == "NONE"
+        and cand.run.attachment_state == "TOOL_HANDOFF"
+        and (
+            not cand.mux_queue.empty()
+            or bool((cand.run.answer_projector.committed_text or "").strip())
+            or bool(cand.decoder.conversation_id and cand.decoder.request_id)
+        )
+    )
+    if not cand_pending_ids and not has_unflushed_cached_handoff:
         return False
-    if exclude_pending_ids and (cand_pending_ids & exclude_pending_ids):
-        return False
+    if exclude_pending_ids:
+        if cand_pending_ids and (cand_pending_ids & exclude_pending_ids):
+            return False
+        if has_unflushed_cached_handoff and (
+            set(cand.run.tool_ledger.by_public_id.keys()) & exclude_pending_ids
+        ):
+            return False
     cand_conv = str(
         cand.conversation_id
         or cand.decoder.conversation_id
@@ -69450,10 +69467,11 @@ def _robin_resolve_parked_actor_for_turn(
         if cand is None:
             continue
         if _robin_is_dead_parked_actor(cand):
-            with _ROBIN_PARKED_STREAMS_LOCK:
-                _robin_purge_dead_actor_slots_locked(cand, k)
-            if all(cand is not d for d in dead_lookup_actors):
-                dead_lookup_actors.append(cand)
+            if pop_matched:
+                with _ROBIN_PARKED_STREAMS_LOCK:
+                    _robin_purge_dead_actor_slots_locked(cand, k)
+                if all(cand is not d for d in dead_lookup_actors):
+                    dead_lookup_actors.append(cand)
             continue
         if id(cand) not in seen_actor_ids:
             seen_actor_ids.add(id(cand))
@@ -78817,6 +78835,12 @@ class GeminiHTTPClient:
             else _gemini_parse_transcript(messages, tools=robin_tools)
         )
         base_payload = dict(base_payload)
+        prior_plan = base_payload.get("_ve_turn_plan")
+        prior_lookup_keys = (
+            list(prior_plan.lookup_actor_keys)
+            if isinstance(prior_plan, GeminiTurnPlan)
+            else []
+        )
         plan = _gemini_refresh_robin_turn_plan(
             base_payload,
             transcript,
@@ -78825,6 +78849,17 @@ class GeminiHTTPClient:
             boot_key=boot_key,
             full_key=full_key,
         )
+        if prior_lookup_keys:
+            dead_prior_actors: list[_RobinRunActor] = []
+            for pk in prior_lookup_keys:
+                cand_dead = _robin_peek_parked_stream(pk)
+                if cand_dead is not None and _robin_is_dead_parked_actor(cand_dead):
+                    with _ROBIN_PARKED_STREAMS_LOCK:
+                        _robin_purge_dead_actor_slots_locked(cand_dead, pk)
+                    if all(cand_dead is not d for d in dead_prior_actors):
+                        dead_prior_actors.append(cand_dead)
+            for dead_cand in dead_prior_actors:
+                _robin_release_parked_stream_sync(dead_cand)
         req_kind = plan.request_kind
         is_uncompact_req = req_kind == TurnRequestKind.AUX_UNCOMPACT
         is_title_req = req_kind == TurnRequestKind.AUX_TITLE
@@ -79950,19 +79985,28 @@ class GeminiHTTPClient:
                 attempt_started_monotonic = time.monotonic()
                 last_sse_yield_monotonic = attempt_started_monotonic
                 last_visible_progress_monotonic = attempt_started_monotonic
+                attempt_yielded_answer_chars = 0
+                attempt_yielded_tool_calls = 0
 
                 def _record_delivered(
                     chunk_dict: dict[str, Any],
                     _att: _RobinAttemptContext = attempt,
                 ) -> None:
                     nonlocal stream_emitted_reasoning
+                    nonlocal attempt_yielded_answer_chars
+                    nonlocal attempt_yielded_tool_calls
                     for choice in chunk_dict.get("choices") or []:
                         delta_obj = choice.get("delta") or {}
+                        content_str = delta_obj.get("content")
+                        if isinstance(content_str, str) and content_str:
+                            attempt_yielded_answer_chars += len(content_str)
+                            _att.run.last_sse_delivered_answer_len += len(content_str)
                         if delta_obj.get("reasoning_content"):
                             stream_emitted_reasoning = True
                         for tool_call in delta_obj.get("tool_calls") or []:
                             tc_id_str = str(tool_call.get("id") or "")
                             if tc_id_str:
+                                attempt_yielded_tool_calls += 1
                                 if tc_id_str not in _att.sse_tool_index_by_id:
                                     _att.sse_tool_index_by_id[tc_id_str] = len(
                                         _att.sse_tool_index_by_id
@@ -80667,7 +80711,9 @@ class GeminiHTTPClient:
                                 attempt.normal_completion_or_handoff = True
                                 break
                             if (
-                                attempt.leading_sep_chunk is None
+                                not flush_cached_actor_only
+                                and mux_q.empty()
+                                and attempt.leading_sep_chunk is None
                                 and decoder.is_completed
                                 and decoder.eod
                                 and not decoder.pending_tool_calls
@@ -80744,6 +80790,12 @@ class GeminiHTTPClient:
                                     )
                             if isinstance(
                                 actor.response, (_RobinHTTP2Response, _RobinMuxResponse)
+                            ) and not (
+                                flush_cached_actor_only
+                                and (
+                                    actor.pq_pump_task is None
+                                    or actor.pq_pump_task.done()
+                                )
                             ):
                                 coalesce_ms = (
                                     max(GEMINI_WEB_ERT_COALESCE_WINDOW_MS, 200)
@@ -81007,7 +81059,9 @@ class GeminiHTTPClient:
                                 attempt.normal_completion_or_handoff = True
                                 break
                             if (
-                                attempt.leading_sep_chunk is None
+                                not flush_cached_actor_only
+                                and mux_q.empty()
+                                and attempt.leading_sep_chunk is None
                                 and decoder.is_completed
                                 and decoder.eod
                                 and not decoder.pending_tool_calls
@@ -81250,6 +81304,87 @@ class GeminiHTTPClient:
                             ):
                                 attempt.incomplete_remote_turn = True
                                 break
+                            if (
+                                flush_cached_actor_only
+                                and decoder.is_completed
+                                and run.cancellation_state == "NONE"
+                                and not attempt.client_disconnected
+                                and not is_auxiliary_req
+                                and not decoder.pending_tool_calls
+                                and not decoder.pure_action_card_only
+                                and attempt_yielded_answer_chars == 0
+                                and attempt_yielded_tool_calls == 0
+                            ):
+                                full_committed = (
+                                    decoder.emitted_answer_text
+                                    or _robin_strip_action_card_markers(
+                                        run.answer_projector.committed_text
+                                    )[0]
+                                    or ""
+                                )
+                                delivered_off = max(
+                                    0, int(run.last_sse_delivered_answer_len or 0)
+                                )
+                                undelivered_suffix = full_committed[delivered_off:]
+                                has_chained_followup = bool(
+                                    run.pending_chained_followup_texts
+                                    or run.pending_chained_followup_attachments
+                                    or tail_human_user_texts
+                                    or tail_human_attachments
+                                )
+                                if undelivered_suffix.strip():
+                                    if attempt.leading_sep_chunk is not None:
+                                        sep_to_emit = attempt.leading_sep_chunk
+                                        attempt.leading_sep_chunk = None
+                                        yield f"data: {json.dumps(sep_to_emit, ensure_ascii=False)}\n\n".encode(
+                                            "utf-8"
+                                        )
+                                    for (
+                                        attr_chunk
+                                    ) in decoder._maybe_emit_model_attribution_chunk():
+                                        _record_delivered(attr_chunk)
+                                        yield f"data: {json.dumps(attr_chunk, ensure_ascii=False)}\n\n".encode(
+                                            "utf-8"
+                                        )
+                                    suffix_chunk = decoder._make_chunk(
+                                        {"content": undelivered_suffix}
+                                    )
+                                    _record_delivered(suffix_chunk)
+                                    last_sse_yield_monotonic = time.monotonic()
+                                    last_visible_progress_monotonic = (
+                                        last_sse_yield_monotonic
+                                    )
+                                    yield f"data: {json.dumps(suffix_chunk, ensure_ascii=False)}\n\n".encode(
+                                        "utf-8"
+                                    )
+                                elif not has_chained_followup:
+                                    fallback_txt = "远端模型在等待工具结果期间已结束本轮响应，未返回额外正文。"
+                                    if attempt.leading_sep_chunk is not None:
+                                        sep_to_emit = attempt.leading_sep_chunk
+                                        attempt.leading_sep_chunk = None
+                                        yield f"data: {json.dumps(sep_to_emit, ensure_ascii=False)}\n\n".encode(
+                                            "utf-8"
+                                        )
+                                    for (
+                                        attr_chunk
+                                    ) in decoder._maybe_emit_model_attribution_chunk():
+                                        _record_delivered(attr_chunk)
+                                        yield f"data: {json.dumps(attr_chunk, ensure_ascii=False)}\n\n".encode(
+                                            "utf-8"
+                                        )
+                                    decoder.emitted_answer_chars += len(fallback_txt)
+                                    decoder.emitted_answer_text += fallback_txt
+                                    fallback_chunk = decoder._make_chunk(
+                                        {"content": fallback_txt}
+                                    )
+                                    _record_delivered(fallback_chunk)
+                                    last_sse_yield_monotonic = time.monotonic()
+                                    last_visible_progress_monotonic = (
+                                        last_sse_yield_monotonic
+                                    )
+                                    yield f"data: {json.dumps(fallback_chunk, ensure_ascii=False)}\n\n".encode(
+                                        "utf-8"
+                                    )
                             attempt.normal_completion_or_handoff = True
                             break
 
@@ -123362,7 +123497,7 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         with _ROBIN_PARKED_STREAMS_LOCK:
             assert f"run::{a2.run.run_id}" not in _ROBIN_PARKED_STREAMS
 
-        # Dead actor cleanup must purge all slots including `run::{run_id}` without leakage.
+        # Dead actor cleanup: `pop_matched=False` is read-only; `pop_matched=True` purges all slots including `run::{run_id}` without leakage.
         dead_a = _mk_subagent_actor(
             "run_selftest_dead_slot",
             "sid_selftest_dead_slot",
@@ -123373,12 +123508,22 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         _robin_park_stream(dead_a.session_id, dead_a)
         asyncio.run(dead_a.http_session.close())
         tv_dead = _gemini_parse_transcript([{"role": "user", "content": "dead check"}])
-        got_dead, kind_dead, _ = _robin_resolve_parked_actor_for_turn(
+        got_dead_ro, kind_dead_ro, _ = _robin_resolve_parked_actor_for_turn(
             tv_dead,
             session_id=dead_a.session_id,
             session_key=dead_a.session_key,
             boot_key=dead_a.boot_key,
             pop_matched=False,
+        )
+        assert got_dead_ro is None and kind_dead_ro == ""
+        with _ROBIN_PARKED_STREAMS_LOCK:
+            assert dead_a.session_id in _ROBIN_PARKED_STREAMS
+        got_dead, kind_dead, _ = _robin_resolve_parked_actor_for_turn(
+            tv_dead,
+            session_id=dead_a.session_id,
+            session_key=dead_a.session_key,
+            boot_key=dead_a.boot_key,
+            pop_matched=True,
         )
         assert got_dead is None and kind_dead == ""
         with _ROBIN_PARKED_STREAMS_LOCK:
@@ -124123,6 +124268,635 @@ def test_robin_409_and_action_card_preservation_contract():
         _robin_evict_specific_parked_actor(innocent_actor)
 
 
+def test_robin_409_cached_flush_drains_mux_after_reconcile_repro():
+    """BUG_REPRO: cached TOOL_HANDOFF flush drains stale PQ + ert_chunks batches and guards pq_eof empty streams."""
+
+    class _DummyResp:
+        def __init__(self) -> None:
+            self.keep_open = False
+            self.released = False
+
+        def release(self) -> None:
+            self.released = True
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    def _grpc(payload: bytes) -> bytes:
+        return b"\x00" + len(payload).to_bytes(4, "big") + payload
+
+    def _empty_pq(conv_id: str, req_id: str) -> bytes:
+        inner = _pb_bytes_field(1, b"") + _pb_bytes_field(
+            2, _pb_bytes_field(1, conv_id) + _pb_bytes_field(2, req_id)
+        )
+        return _grpc(_pb_bytes_field(1003, _pb_bytes_field(1, inner)))
+
+    def _ans_pq(answer: str, conv_id: str, req_id: str, resp_id: str) -> bytes:
+        cand = (
+            _pb_bytes_field(1, resp_id)
+            + _pb_bytes_field(2, _pb_bytes_field(1, answer))
+            + _pb_varint_field(19, 2)
+        )
+        inner = _pb_bytes_field(1, cand) + _pb_bytes_field(
+            2, _pb_bytes_field(1, conv_id) + _pb_bytes_field(2, req_id)
+        )
+        return _grpc(_pb_bytes_field(1003, _pb_bytes_field(1, inner)))
+
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    assert spec is not None
+    cred = GeminiOAuthCredential(
+        credential_id="cred_selftest_flush",
+        refresh_token="rt_selftest_flush",
+        access_token="at_selftest_flush",
+        expiry=9999999999.0,
+    )
+
+    def _mk_msgs(prompt: str, tc_id: str, followup: str = "") -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = [
+            {"role": "user", "content": prompt},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_id,
+                        "type": "function",
+                        "function": {"name": "wait_agent", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": tc_id, "content": '{"timedOut": false}'},
+        ]
+        if followup:
+            out.append({"role": "user", "content": followup})
+        return out
+
+    def _mk_actor(
+        tag: str,
+        sid: str,
+        skey: str,
+        bkey: str,
+        tc_id: str,
+        init_msgs: list[Any],
+        *,
+        use_h2_resp: bool = False,
+    ) -> _RobinRunActor:
+        run = _RobinRunState(
+            run_id=f"run_selftest_{tag}",
+            session_key=skey,
+            client_session_id=sid,
+            principal_id=cred.credential_id,
+            boot_key=bkey,
+            conversation_id=f"c_selftest_{tag}",
+            request_id=f"r_selftest_{tag}",
+            response_id=f"rc_selftest_{tag}",
+            execution_state="WAITING_TOOLS",
+            attachment_state="TOOL_HANDOFF",
+            initial_messages=list(init_msgs),
+        )
+        run.relay_mode = True
+        run.tool_ledger.by_public_id[tc_id] = _RobinToolInvocation(
+            invocation_id=f"inv_{tc_id}",
+            run_id=run.run_id,
+            wire_call_id=f"wire_{tc_id}",
+            wire_call_id_present=True,
+            public_tool_call_id=tc_id,
+            orig_call_name="custom_mcp__synth:wait_agent",
+            dsh_tool_name="wait_agent",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="DISPATCHED",
+        )
+        dec = _RobinStreamDecoder(
+            f"chatcmpl-{tag}", 1700000000, spec.public_id, run=run
+        )
+        dec.conversation_id = run.conversation_id
+        dec.request_id = run.request_id
+        dec.response_id = run.response_id
+        dec.delivered_tool_call_ids.add(tc_id)
+        dec.pending_tool_calls = [
+            {
+                "id": tc_id,
+                "name": "wait_agent",
+                "_source": "relay",
+                "_delivery_state": "DELIVERED_TO_DSH",
+            }
+        ]
+        resp_obj: Any = (
+            _RobinHTTP2Response(200, {}, None, None, None, 1, [], ended=True)
+            if use_h2_resp
+            else _DummyResp()
+        )
+        return _RobinRunActor(
+            session_id=sid,
+            session_key=skey,
+            boot_key=bkey,
+            full_key="",
+            http_session=cast(Any, _DummySession()),
+            response=resp_obj,
+            iterator=cast(Any, None),
+            decoder=dec,
+            run=run,
+            credential_id=cred.credential_id,
+            conversation_id=run.conversation_id,
+            request_id=run.request_id,
+            response_id=run.response_id,
+            pending_tool_calls=list(dec.pending_tool_calls),
+            mux_queue=asyncio.Queue(),
+            has_robin_tools=True,
+        )
+
+    async def _drain(gen: Any) -> tuple[str, int, int]:
+        parts: list[str] = []
+        stops = 0
+        dones = 0
+        async for raw in gen:
+            for line in raw.decode("utf-8", errors="replace").splitlines():
+                if not line.startswith("data: "):
+                    continue
+                s = line[6:].strip()
+                if s == "[DONE]":
+                    dones += 1
+                    continue
+                obj = json.loads(s)
+                for ch in obj.get("choices") or []:
+                    if ch.get("finish_reason") == "stop":
+                        stops += 1
+                    c_txt = (ch.get("delta") or {}).get("content")
+                    if c_txt:
+                        parts.append(str(c_txt))
+        return "".join(parts), stops, dones
+
+    async def _run_all() -> None:
+        # 1A: stale empty PQ frame queued before reconciled ert_chunks
+        sid_1a = "sid_selftest_flush_1a"
+        msgs_1a = _mk_msgs("flush 1a", "call_selftest_flush_1a")
+        p_1a = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_1a,
+                "user": sid_1a,
+            },
+            msgs_1a,
+            credential_id=cred.credential_id,
+        )
+        skey_1a = str(p_1a.get("_ve_session_key") or sid_1a)
+        bkey_1a = str(p_1a.get("_ve_boot_key") or skey_1a)
+        a1 = _mk_actor(
+            "flush_1a", sid_1a, skey_1a, bkey_1a, "call_selftest_flush_1a", msgs_1a[:1]
+        )
+        ans_1a = "Cached answer after empty PQ frame."
+        a1.mux_queue.put_nowait(("pq", _empty_pq(a1.conversation_id, a1.request_id)))
+        a1.decoder.is_completed = True
+        a1.decoder.eod = True
+        a1.run.answer_projector.update_snapshot(ans_1a, final=True)
+        a1.run.answer_projector.flush()
+        a1.decoder.emitted_answer_text = ans_1a
+        a1.mux_queue.put_nowait(
+            ("ert_chunks", [a1.decoder._make_chunk({"content": ans_1a})])
+        )
+        a1._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_1a, a1)
+        try:
+            prov_1a = GeminiHTTPClient([cred], backend="robin")
+            p_1a_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_1a,
+                    "user": sid_1a,
+                },
+                msgs_1a,
+                credential_id=cred.credential_id,
+            )
+            gen_1a, err_1a = await prov_1a.chat_stream(spec, p_1a_run, msgs_1a)
+            assert err_1a is None and gen_1a is not None
+            txt_1a, stop_1a, done_1a = await _drain(gen_1a)
+            assert txt_1a == ans_1a
+            assert stop_1a == 1 and done_1a == 1
+        finally:
+            _robin_evict_specific_parked_actor(a1)
+
+        # 1B: filtered ert_chunks batch ahead of answer batch, no 200ms coalesce stall
+        sid_1b = "sid_selftest_flush_1b"
+        msgs_1b = _mk_msgs("flush 1b", "call_selftest_flush_1b")
+        p_1b = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_1b,
+                "user": sid_1b,
+            },
+            msgs_1b,
+            credential_id=cred.credential_id,
+        )
+        skey_1b = str(p_1b.get("_ve_session_key") or sid_1b)
+        bkey_1b = str(p_1b.get("_ve_boot_key") or skey_1b)
+        a1b = _mk_actor(
+            "flush_1b",
+            sid_1b,
+            skey_1b,
+            bkey_1b,
+            "call_selftest_flush_1b",
+            msgs_1b[:1],
+            use_h2_resp=False,
+        )
+        ans_1b = "Second ert_chunks batch delivered."
+        a1b.decoder.is_completed = True
+        a1b.decoder.eod = True
+        a1b.run.answer_projector.update_snapshot(ans_1b, final=True)
+        a1b.run.answer_projector.flush()
+        a1b.decoder.emitted_answer_text = ans_1b
+        a1b.mux_queue.put_nowait(
+            (
+                "ert_chunks",
+                [a1b.decoder._make_chunk({"reasoning_content": "thought batch"})],
+            )
+        )
+        a1b.mux_queue.put_nowait(
+            ("ert_chunks", [a1b.decoder._make_chunk({"content": ans_1b})])
+        )
+        a1b._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_1b, a1b)
+        try:
+            prov_1b = GeminiHTTPClient([cred], backend="robin")
+            p_1b_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_1b,
+                    "user": sid_1b,
+                },
+                msgs_1b,
+                credential_id=cred.credential_id,
+            )
+            t0 = time.monotonic()
+            gen_1b, err_1b = await prov_1b.chat_stream(spec, p_1b_run, msgs_1b)
+            assert err_1b is None and gen_1b is not None
+            txt_1b, stop_1b, done_1b = await _drain(gen_1b)
+            assert txt_1b == ans_1b
+            assert stop_1b == 1 and done_1b == 1
+            assert (time.monotonic() - t0) * 1000.0 < 180.0
+        finally:
+            _robin_evict_specific_parked_actor(a1b)
+
+        # 2A: undelivered suffix emitted without duplicating emitted_answer_text
+        sid_2a = "sid_selftest_flush_2a"
+        msgs_2a = _mk_msgs("flush 2a", "call_selftest_flush_2a")
+        p_2a = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_2a,
+                "user": sid_2a,
+            },
+            msgs_2a,
+            credential_id=cred.credential_id,
+        )
+        skey_2a = str(p_2a.get("_ve_session_key") or sid_2a)
+        bkey_2a = str(p_2a.get("_ve_boot_key") or skey_2a)
+        a2a = _mk_actor(
+            "flush_2a", sid_2a, skey_2a, bkey_2a, "call_selftest_flush_2a", msgs_2a[:1]
+        )
+        prefix_2a = "Prefix delivered. "
+        suffix_2a = "Suffix pending."
+        full_2a = prefix_2a + suffix_2a
+        a2a.decoder.is_completed = True
+        a2a.decoder.eod = True
+        a2a.run.answer_projector.update_snapshot(full_2a, final=True)
+        a2a.run.answer_projector.flush()
+        a2a.decoder.emitted_answer_text = full_2a
+        a2a.run.last_sse_delivered_answer_len = len(prefix_2a)
+        a2a._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_2a, a2a)
+        try:
+            prov_2a = GeminiHTTPClient([cred], backend="robin")
+            p_2a_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_2a,
+                    "user": sid_2a,
+                },
+                msgs_2a,
+                credential_id=cred.credential_id,
+            )
+            gen_2a, err_2a = await prov_2a.chat_stream(spec, p_2a_run, msgs_2a)
+            assert err_2a is None and gen_2a is not None
+            txt_2a, stop_2a, done_2a = await _drain(gen_2a)
+            assert txt_2a == suffix_2a
+            assert a2a.decoder.emitted_answer_text == full_2a
+            assert a2a.run.last_sse_delivered_answer_len == len(full_2a)
+            assert stop_2a == 1 and done_2a == 1
+        finally:
+            _robin_evict_specific_parked_actor(a2a)
+
+        # 2B: zero-content fallback notice + chained followup exemption
+        sid_2b = "sid_selftest_flush_2b"
+        msgs_2b = _mk_msgs("flush 2b", "call_selftest_flush_2b")
+        p_2b = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_2b,
+                "user": sid_2b,
+            },
+            msgs_2b,
+            credential_id=cred.credential_id,
+        )
+        skey_2b = str(p_2b.get("_ve_session_key") or sid_2b)
+        bkey_2b = str(p_2b.get("_ve_boot_key") or skey_2b)
+        a2b = _mk_actor(
+            "flush_2b", sid_2b, skey_2b, bkey_2b, "call_selftest_flush_2b", msgs_2b[:1]
+        )
+        a2b.decoder.is_completed = True
+        a2b.decoder.eod = True
+        a2b._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_2b, a2b)
+        try:
+            prov_2b = GeminiHTTPClient([cred], backend="robin")
+            p_2b_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_2b,
+                    "user": sid_2b,
+                },
+                msgs_2b,
+                credential_id=cred.credential_id,
+            )
+            gen_2b, err_2b = await prov_2b.chat_stream(spec, p_2b_run, msgs_2b)
+            assert err_2b is None and gen_2b is not None
+            txt_2b, stop_2b, done_2b = await _drain(gen_2b)
+            assert txt_2b.strip()
+            assert a2b.decoder.emitted_answer_text == txt_2b
+            assert stop_2b == 1 and done_2b == 1
+        finally:
+            _robin_evict_specific_parked_actor(a2b)
+
+        sid_ch = "sid_selftest_flush_2b_ch"
+        msgs_ch = _mk_msgs(
+            "flush 2b ch", "call_selftest_flush_2b_ch", followup="step 2"
+        )
+        p_ch = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_ch,
+                "user": sid_ch,
+            },
+            msgs_ch,
+            credential_id=cred.credential_id,
+        )
+        skey_ch = str(p_ch.get("_ve_session_key") or sid_ch)
+        bkey_ch = str(p_ch.get("_ve_boot_key") or skey_ch)
+        ach = _mk_actor(
+            "flush_2b_ch",
+            sid_ch,
+            skey_ch,
+            bkey_ch,
+            "call_selftest_flush_2b_ch",
+            msgs_ch[:1],
+        )
+        ach.decoder.is_completed = True
+        ach.decoder.eod = True
+        ach._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_ch, ach)
+        try:
+            prov_ch = GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_t2(
+                _s: Any, _pl: dict[str, Any]
+            ) -> tuple[_GeminiOpenedStream | None, Any]:
+                async def _it() -> AsyncGenerator[bytes, None]:
+                    yield _ans_pq(
+                        "Turn 2 answer.", ach.conversation_id, "r_t2", "rc_t2"
+                    )
+                    yield _grpc(_pb_bytes_field(1006, _pb_varint_field(1, 1)))
+
+                return (
+                    _GeminiOpenedStream(
+                        session=cast(Any, _DummySession()),
+                        response=cast(Any, _DummyResp()),
+                        backend="robin",
+                        prefetched_chunks=[],
+                        iterator=_it(),
+                        credential_id=cred.credential_id,
+                        access_token=cred.access_token,
+                        server_token="srv_selftest",
+                        device_id="dev_selftest",
+                        bard_mode_id="mode_selftest",
+                        mode_category=GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
+                    ),
+                    None,
+                )
+
+            prov_ch._open_stream = cast(Any, _open_t2)
+            p_ch_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_ch,
+                    "user": sid_ch,
+                },
+                msgs_ch,
+                credential_id=cred.credential_id,
+            )
+            gen_ch, err_ch = await prov_ch.chat_stream(spec, p_ch_run, msgs_ch)
+            assert err_ch is None and gen_ch is not None
+            txt_ch, _, _ = await _drain(gen_ch)
+            assert "未返回额外正文" not in txt_ch
+            assert "Turn 2 answer." in txt_ch
+        finally:
+            _robin_evict_specific_parked_actor(ach)
+
+    asyncio.run(_run_all())
+
+
+def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
+    """BUG_REPRO & PRESERVATION: cached TOOL_HANDOFF subagent protection + pop_matched=False read-only dead probe."""
+
+    class _DummyResp:
+        keep_open = False
+
+        def release(self) -> None:
+            pass
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    shared_bk = "bk_selftest_cached_sub_shared"
+    run_a = _RobinRunState(
+        run_id="run_selftest_cached_sub_a",
+        session_key=shared_bk,
+        client_session_id="sid_selftest_cached_sub_a",
+        principal_id="cred_selftest_sub",
+        boot_key=shared_bk,
+        conversation_id="c_selftest_cached_sub_a",
+        request_id="r_selftest_cached_sub_a",
+        response_id="rc_selftest_cached_sub_a",
+        execution_state="WAITING_TOOLS",
+        attachment_state="TOOL_HANDOFF",
+    )
+    dec_a = _RobinStreamDecoder(
+        "chatcmpl-cached-sub-a", 1700000000, "gemini:gemini-4-argon", run=run_a
+    )
+    dec_a.conversation_id = run_a.conversation_id
+    dec_a.request_id = run_a.request_id
+    dec_a.response_id = run_a.response_id
+    dec_a.is_completed = True
+    dec_a.eod = True
+    actor_a = _RobinRunActor(
+        session_id=run_a.client_session_id,
+        session_key=shared_bk,
+        boot_key=shared_bk,
+        full_key="",
+        http_session=cast(Any, _DummySession()),
+        response=cast(Any, _DummyResp()),
+        iterator=cast(Any, None),
+        decoder=dec_a,
+        run=run_a,
+        conversation_id=run_a.conversation_id,
+        request_id=run_a.request_id,
+        response_id=run_a.response_id,
+        pending_tool_calls=[],
+        mux_queue=asyncio.Queue(),
+        has_robin_tools=True,
+    )
+    actor_a.mux_queue.put_nowait(
+        ("ert_chunks", [dec_a._make_chunk({"content": "cached"})])
+    )
+    actor_a._finalize_parked_or_terminal_from_driver(
+        outcome="SUCCEEDED", reason="turn_completed"
+    )
+
+    run_b = _RobinRunState(
+        run_id="run_selftest_cached_sub_b",
+        session_key=shared_bk,
+        client_session_id="sid_selftest_cached_sub_b",
+        principal_id="cred_selftest_sub",
+        boot_key=shared_bk,
+        conversation_id="c_selftest_cached_sub_b",
+        execution_state="WAITING_TOOLS",
+        attachment_state="TOOL_HANDOFF",
+    )
+    dec_b = _RobinStreamDecoder(
+        "chatcmpl-cached-sub-b", 1700000000, "gemini:gemini-4-argon", run=run_b
+    )
+    dec_b.conversation_id = run_b.conversation_id
+    dec_b.pending_tool_calls = [
+        {"id": "call_selftest_sub_b", "name": "read", "_source": "ert"}
+    ]
+    actor_b = _RobinRunActor(
+        session_id=run_b.client_session_id,
+        session_key=shared_bk,
+        boot_key=shared_bk,
+        full_key="",
+        http_session=cast(Any, _DummySession()),
+        response=cast(Any, _DummyResp()),
+        iterator=cast(Any, None),
+        decoder=dec_b,
+        run=run_b,
+        conversation_id=run_b.conversation_id,
+        pending_tool_calls=list(dec_b.pending_tool_calls),
+        mux_queue=asyncio.Queue(),
+        has_robin_tools=True,
+    )
+
+    run_dead = _RobinRunState(
+        run_id="run_selftest_dead_ro",
+        session_key="sid_selftest_dead_ro",
+        client_session_id="sid_selftest_dead_ro",
+        principal_id="cred_selftest_sub",
+        boot_key="sid_selftest_dead_ro",
+        execution_state="TERMINAL",
+        outcome_state="FAILED",
+        attachment_state="TOOL_HANDOFF",
+    )
+    dec_dead = _RobinStreamDecoder(
+        "chatcmpl-dead-ro", 1700000000, "gemini:gemini-4-argon", run=run_dead
+    )
+    actor_dead = _RobinRunActor(
+        session_id="sid_selftest_dead_ro",
+        session_key="sid_selftest_dead_ro",
+        boot_key="sid_selftest_dead_ro",
+        full_key="",
+        http_session=cast(Any, _DummySession()),
+        response=cast(Any, _DummyResp()),
+        iterator=cast(Any, None),
+        decoder=dec_dead,
+        run=run_dead,
+        pending_tool_calls=[],
+        mux_queue=asyncio.Queue(),
+        has_robin_tools=True,
+    )
+
+    try:
+        _robin_park_stream(actor_a.session_id, actor_a)
+        assert _robin_is_independent_live_tool_actor(
+            actor_a,
+            session_id=actor_b.session_id,
+            session_key=shared_bk,
+            conv_id=actor_b.conversation_id,
+            exclude_run_id=actor_b.run.run_id,
+            exclude_pending_ids={"call_selftest_sub_b"},
+        )
+        _robin_park_stream(actor_b.session_id, actor_b)
+        assert not actor_a.http_session.closed
+        with _ROBIN_PARKED_STREAMS_LOCK:
+            assert _ROBIN_PARKED_STREAMS.get(actor_a.session_id) is actor_a
+
+        # pop_matched=False must not purge or release a dead actor
+        assert _robin_is_dead_parked_actor(actor_dead)
+        _robin_park_stream(actor_dead.session_id, actor_dead)
+        dead_tv = _gemini_parse_transcript([{"role": "user", "content": "probe"}])
+        got_d, kind_d, _ = _robin_resolve_parked_actor_for_turn(
+            dead_tv,
+            session_id=actor_dead.session_id,
+            session_key=actor_dead.session_key,
+            boot_key=actor_dead.boot_key,
+            pop_matched=False,
+        )
+        assert got_d is None and kind_d == ""
+        assert not actor_dead.http_session.closed
+        with _ROBIN_PARKED_STREAMS_LOCK:
+            assert _ROBIN_PARKED_STREAMS.get(actor_dead.session_id) is actor_dead
+    finally:
+        _robin_evict_specific_parked_actor(actor_a)
+        _robin_evict_specific_parked_actor(actor_b)
+        _robin_evict_specific_parked_actor(actor_dead)
+
+
 def run_self_tests():
     """Run built-in self-tests to verify core functionality."""
     tests = [
@@ -124287,6 +125061,8 @@ def run_self_tests():
         test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro,
         test_robin_action_card_internal_retry_and_bounded_closure_repro,
         test_robin_409_and_action_card_preservation_contract,
+        test_robin_409_cached_flush_drains_mux_after_reconcile_repro,
+        test_robin_409_cached_handoff_subagent_and_readonly_probe_repro,
     ]
 
     passed = 0
