@@ -364,10 +364,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L49200
 #    VE_OPENCODE_FREE                       "1"                                          L49238
 #    VE_OPENCODE_GO                         "0"                                          L49243
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74504
-#    VE_GEMINI_API_KEYS                     ""                                           L74508
-#    VE_GEMINI_BACKEND                      "auto"                                       L74527
-#    VE_GEMINI_PROJECT_ID                   ""                                           L74534
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74507
+#    VE_GEMINI_API_KEYS                     ""                                           L74511
+#    VE_GEMINI_BACKEND                      "auto"                                       L74530
+#    VE_GEMINI_PROJECT_ID                   ""                                           L74537
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56573
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L1538
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1539
@@ -384,17 +384,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75563
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75567
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75571
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75593
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L75955
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75559
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L75957
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75549
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75537
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75545
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L75541
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75771
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75775
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75779
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75801
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L76163
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75767
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L76165
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75757
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75745
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75753
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L75749
 # 合计 226 个唯一环境变量。
 # ============================================================================
 
@@ -61217,6 +61217,7 @@ class _RobinToolInvocation:
     mcp_server: str = ""
     mcp_tool: str = ""
     status: str = "DISPATCHED"  # DISPATCHED / BACKGROUNDED / COMPLETED / REPORTED / LOCAL_INTERCEPTED
+    retired_reason: str = ""
     result_str: str = ""
     local_intercept_error: str = ""
     dispatched_monotonic: float = field(default_factory=time.monotonic)
@@ -62533,6 +62534,7 @@ class _RobinRunState:
     mid_turn_compacted: bool = False
     last_compaction_sig: str = ""
     pending_chained_followup_texts: list[str] = field(default_factory=list)
+    chained_ask_tool_call_ids: set[str] = field(default_factory=set)
     pending_chained_followup_attachments: list[_RobinAttachmentSpec] = field(
         default_factory=list
     )
@@ -65879,6 +65881,7 @@ class _RobinRunActor:
                 wire_id = inv.wire_call_id
             if inv.status in ("DISPATCHED", "BACKGROUNDED"):
                 inv.status = terminal_status
+                inv.retired_reason = str(reason or "").strip()
         if changed or inv is not None:
             _emit_tool_call_event(
                 self.session_id,
@@ -74821,6 +74824,211 @@ _GEMINI_INTERNAL_PAYLOAD_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _robin_extract_chained_ask_user_question_followup(
+    tail_tool_outputs: list[dict[str, Any]],
+    *,
+    last_asst_msg_for_hop: dict[str, Any] | None = None,
+    tool_ledger: _RobinToolLedger | None = None,
+    active_decoder_pending_ids: set[str] | None = None,
+    already_chained_ids: set[str] | None = None,
+    retired_only: bool = False,
+) -> tuple[str, list[str]]:
+    """Extract valid human replies from retired/flushed non-fork `ask_user_question` tool outputs."""
+    if not tail_tool_outputs:
+        return "", []
+
+    tc_name_by_id: dict[str, str] = {}
+    tc_args_by_id: dict[str, Any] = {}
+    if isinstance(last_asst_msg_for_hop, dict):
+        for tc in last_asst_msg_for_hop.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            tid_asst = str(tc.get("id") or "").strip()
+            if not tid_asst:
+                continue
+            fn_raw = tc.get("function")
+            fn_obj: dict[str, Any] = fn_raw if isinstance(fn_raw, dict) else {}
+            raw_tc_name = str(fn_obj.get("name") or tc.get("name") or "").strip()
+            if raw_tc_name:
+                tc_name_by_id[tid_asst] = raw_tc_name
+            if "arguments" in fn_obj:
+                tc_args_by_id[tid_asst] = fn_obj.get("arguments")
+            elif "arguments" in tc:
+                tc_args_by_id[tid_asst] = tc.get("arguments")
+
+    def _extract_questions(raw_args: Any) -> tuple[dict[str, str], list[str]]:
+        args_obj: Any = raw_args
+        if isinstance(args_obj, str):
+            try:
+                args_obj = json.loads(args_obj)
+            except (TypeError, ValueError):
+                args_obj = None
+        if not isinstance(args_obj, dict):
+            return {}, []
+        q_raw = args_obj.get("questions")
+        if not isinstance(q_raw, list):
+            return {}, []
+        q_by_id: dict[str, str] = {}
+        q_list: list[str] = []
+        for q_item in q_raw:
+            if not isinstance(q_item, dict):
+                continue
+            q_text = str(
+                q_item.get("question")
+                or q_item.get("prompt")
+                or q_item.get("header")
+                or ""
+            ).strip()
+            q_id = str(q_item.get("id") or "").strip()
+            if q_id and q_text:
+                q_by_id[q_id] = q_text
+            q_list.append(q_text)
+        return q_by_id, q_list
+
+    collected_blocks: list[str] = []
+    matched_tc_ids: list[str] = []
+    matched_ids_set: set[str] = set()
+    json_decoder = json.JSONDecoder()
+
+    for msg in tail_tool_outputs:
+        if not isinstance(msg, dict):
+            continue
+        tc_id = str(msg.get("tool_call_id") or msg.get("id") or "").strip()
+        if tc_id.startswith(_VE_FORK_CALL_ID_PREFIX):
+            continue
+        if tc_id and already_chained_ids and tc_id in already_chained_ids:
+            continue
+        if tc_id and tc_id in matched_ids_set:
+            continue
+
+        inv = (
+            tool_ledger.by_public_id.get(tc_id)
+            if tool_ledger is not None and tc_id
+            else None
+        )
+        raw_tool_name = (
+            str(msg.get("name") or "").strip()
+            or tc_name_by_id.get(tc_id, "")
+            or (
+                str(inv.dsh_tool_name or inv.orig_call_name or "").strip()
+                if inv is not None
+                else ""
+            )
+        )
+        norm_tool_name = (
+            _robin_strip_tool_prefix(raw_tool_name).rsplit(":", 1)[-1].strip().lower()
+        )
+        if norm_tool_name != "ask_user_question":
+            continue
+
+        if retired_only:
+            if (
+                not tc_id
+                or inv is None
+                or inv.status != "REPORTED"
+                or not bool(inv.retired_reason)
+                or bool(inv.result_str)
+                or (
+                    active_decoder_pending_ids is not None
+                    and tc_id in active_decoder_pending_ids
+                )
+            ):
+                continue
+
+        raw = _dsh_stringify_tool_output(msg.get("content")).strip()
+        if not raw:
+            continue
+
+        q_by_id, q_list = _extract_questions(tc_args_by_id.get(tc_id))
+        answer_block = ""
+
+        if raw.startswith("{"):
+            parsed: Any = None
+            try:
+                parsed, _ = json_decoder.raw_decode(raw)
+            except (TypeError, ValueError):
+                parsed = None
+            if not isinstance(parsed, dict):
+                continue
+            if (
+                parsed.get("pending") is True
+                or parsed.get("cancelled") is True
+                or parsed.get("canceled") is True
+                or parsed.get("isError") is True
+            ):
+                continue
+            err_val = parsed.get("error")
+            if isinstance(err_val, dict) or (
+                err_val is not None and bool(str(err_val).strip())
+            ):
+                continue
+            answers = parsed.get("answers")
+            if not isinstance(answers, list) or not answers:
+                continue
+            formatted_lines: list[str] = []
+            for a_idx, ans_item in enumerate(answers):
+                if not isinstance(ans_item, dict):
+                    continue
+                sel_raw = ans_item.get("selected")
+                sel_items: list[str] = []
+                if isinstance(sel_raw, list):
+                    sel_items = [str(s).strip() for s in sel_raw if str(s).strip()]
+                elif isinstance(sel_raw, str) and sel_raw.strip():
+                    sel_items = [sel_raw.strip()]
+                custom_str = str(ans_item.get("custom") or "").strip()
+                if not sel_items and not custom_str:
+                    continue
+                ans_parts: list[str] = []
+                if sel_items:
+                    ans_parts.append(", ".join(sel_items))
+                if custom_str:
+                    ans_parts.append(custom_str)
+                ans_body = "\n".join(ans_parts)
+                a_qid = str(ans_item.get("id") or "").strip()
+                q_label = q_by_id.get(a_qid, "") or (
+                    q_list[a_idx] if a_idx < len(q_list) else ""
+                )
+                if q_label:
+                    formatted_lines.append(f"- {q_label}: {ans_body}")
+                else:
+                    formatted_lines.append(ans_body)
+            if not formatted_lines:
+                continue
+            answer_block = "\n".join(formatted_lines)
+        else:
+            low = raw.lower()
+            if (
+                low.startswith("error:")
+                or "ask_cancelled" in low
+                or "ask_aborted" in low
+                or "cancelled ask_user_question" in low
+                or "canceled ask_user_question" in low
+                or "cancelled this tool call" in low
+                or "canceled this tool call" in low
+                or "cancelled or skipped" in low
+                or "canceled or skipped" in low
+                or "was aborted before the user answered" in low
+                or "tool outcome unknown" in low
+                or bool(_DSH_CRASHED_TOOL_OUTPUT_RE.search(raw))
+                or _dsh_is_aborted_tool_output(raw)
+            ):
+                continue
+            if len(q_list) == 1 and q_list[0]:
+                answer_block = f"- {q_list[0]}: {raw}"
+            else:
+                answer_block = raw
+
+        if answer_block:
+            collected_blocks.append(answer_block)
+            if tc_id:
+                matched_tc_ids.append(tc_id)
+                matched_ids_set.add(tc_id)
+
+    if not collected_blocks:
+        return "", []
+    return "\n\n".join(collected_blocks).strip(), matched_tc_ids
+
+
 class TurnRequestKind:
     """Explicit state-machine classification for a Gemini gateway request."""
 
@@ -79050,6 +79258,43 @@ class GeminiHTTPClient:
         tail_spliced_user_texts = list(transcript.tail_spliced_user_texts)
 
         if actor is not None:
+            chained_ask_queued = False
+            if tail_tool_outputs and (
+                flush_cached_actor_only
+                or req_kind
+                in (
+                    TurnRequestKind.IN_FLIGHT_TOOL_CONTINUATION,
+                    TurnRequestKind.CRASH_RECOVERY_DEFERRED_CHAIN,
+                )
+            ):
+                active_dec_pending_ids = {
+                    str(tc.get("id") or "").strip()
+                    for tc in (actor.decoder.pending_tool_calls or [])
+                    if isinstance(tc, dict) and str(tc.get("id") or "").strip()
+                }
+                chained_ask_text, chained_ask_tc_ids = (
+                    _robin_extract_chained_ask_user_question_followup(
+                        tail_tool_outputs,
+                        last_asst_msg_for_hop=transcript.last_asst_msg_for_hop,
+                        tool_ledger=getattr(actor.run, "tool_ledger", None),
+                        active_decoder_pending_ids=active_dec_pending_ids,
+                        already_chained_ids=actor.run.chained_ask_tool_call_ids,
+                        retired_only=not flush_cached_actor_only,
+                    )
+                )
+                if chained_ask_text:
+                    if (
+                        not actor.run.pending_chained_followup_texts
+                        or actor.run.pending_chained_followup_texts[-1]
+                        != chained_ask_text
+                    ):
+                        actor.run.pending_chained_followup_texts.append(
+                            chained_ask_text
+                        )
+                    if chained_ask_tc_ids:
+                        actor.run.chained_ask_tool_call_ids.update(chained_ask_tc_ids)
+                    chained_ask_queued = True
+            queued_user_followup = False
             if (
                 req_kind
                 in (
@@ -79058,6 +79303,7 @@ class GeminiHTTPClient:
                 )
                 or not transcript.is_tool_continuation
             ) and (tail_human_user_texts or tail_human_attachments):
+                queued_user_followup = True
                 for t_u in tail_human_user_texts:
                     if t_u and (
                         not actor.run.pending_chained_followup_texts
@@ -79086,26 +79332,35 @@ class GeminiHTTPClient:
                     _robin_record_tool_hop_user_count(
                         last_asst_hop_key, tail_notice_user_count
                     )
-                if not flush_cached_actor_only:
-                    _gemini_debug_log_event(
-                        session_id,
-                        "deferred_chained_followup_queued",
-                        {
-                            "run_id": actor.run.run_id,
-                            "conversation_id": actor.conversation_id,
-                            "followup_count": len(
-                                actor.run.pending_chained_followup_texts
-                            ),
-                            "attachment_count": len(
-                                actor.run.pending_chained_followup_attachments
-                            ),
-                            "pending_tool_calls": len(
-                                actor.pending_tool_calls
-                                or actor.decoder.pending_tool_calls
-                                or []
-                            ),
-                        },
+            elif chained_ask_queued:
+                if not actor.run.pending_chained_pre_user_messages:
+                    actor.run.pending_chained_pre_user_messages = list(
+                        actor.run.initial_messages or messages
                     )
+                if last_asst_hop_key:
+                    _robin_record_tool_hop_user_count(
+                        last_asst_hop_key, tail_notice_user_count
+                    )
+            if (
+                queued_user_followup or chained_ask_queued
+            ) and not flush_cached_actor_only:
+                _gemini_debug_log_event(
+                    session_id,
+                    "deferred_chained_followup_queued",
+                    {
+                        "run_id": actor.run.run_id,
+                        "conversation_id": actor.conversation_id,
+                        "followup_count": len(actor.run.pending_chained_followup_texts),
+                        "attachment_count": len(
+                            actor.run.pending_chained_followup_attachments
+                        ),
+                        "pending_tool_calls": len(
+                            actor.pending_tool_calls
+                            or actor.decoder.pending_tool_calls
+                            or []
+                        ),
+                    },
+                )
             if flush_cached_actor_only:
                 actor.pending_tool_calls.clear()
                 actor.decoder.pending_tool_calls.clear()
@@ -124897,6 +125152,577 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         _robin_evict_specific_parked_actor(actor_dead)
 
 
+def test_robin_ask_user_question_chained_followup_repro_and_preservation():
+    """BUG_REPRO & PRESERVATION: retired/flushed ask_user_question chains Turn 2 while guarding cancel/active/non-interactive."""
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    assert spec is not None
+    cred = GeminiOAuthCredential(
+        credential_id="cred_selftest_ask",
+        refresh_token="rt_selftest_ask",
+        access_token="at_selftest_ask",
+        expiry=9999999999.0,
+    )
+
+    class _DummyResp:
+        keep_open = False
+
+        def release(self) -> None:
+            pass
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    def _grpc(payload: bytes) -> bytes:
+        return b"\x00" + len(payload).to_bytes(4, "big") + payload
+
+    def _ans_pq(text: str, cid: str, rid: str, rcid: str) -> bytes:
+        cand = (
+            _pb_bytes_field(1, rcid)
+            + _pb_bytes_field(2, _pb_bytes_field(1, text))
+            + _pb_varint_field(19, 2)
+        )
+        inner = _pb_bytes_field(1, cand) + _pb_bytes_field(
+            2, _pb_bytes_field(1, cid) + _pb_bytes_field(2, rid)
+        )
+        return _grpc(_pb_bytes_field(1003, _pb_bytes_field(1, inner)))
+
+    def _mk_ask_msgs(
+        prompt: str,
+        tc_id: str,
+        tool_result: str,
+        *,
+        q_text: str = "Confirm next step?",
+        trailing_ctx: bool = False,
+        followup: str = "",
+    ) -> list[Any]:
+        args_str = json.dumps(
+            {"questions": [{"id": "q1", "question": q_text}]}, ensure_ascii=False
+        )
+        out: list[Any] = [
+            {"role": "user", "content": prompt},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_id,
+                        "type": "function",
+                        "function": {
+                            "name": "ask_user_question",
+                            "arguments": args_str,
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": tc_id,
+                "name": "ask_user_question",
+                "content": tool_result,
+            },
+        ]
+        if trailing_ctx:
+            out.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "<system-reminder>\n"
+                        "Current sandbox mode: workspace-write\n"
+                        "</system-reminder>"
+                    ),
+                }
+            )
+        if followup:
+            out.append({"role": "user", "content": followup})
+        return out
+
+    def _mk_ask_actor(
+        tag: str,
+        sid: str,
+        skey: str,
+        bkey: str,
+        tc_id: str,
+        init_msgs: list[Any],
+    ) -> _RobinRunActor:
+        run = _RobinRunState(
+            run_id=f"run_selftest_{tag}",
+            session_key=skey,
+            client_session_id=sid,
+            principal_id=cred.credential_id,
+            boot_key=bkey,
+            conversation_id=f"c_selftest_{tag}",
+            request_id=f"r_selftest_{tag}",
+            response_id=f"rc_selftest_{tag}",
+            execution_state="WAITING_TOOLS",
+            attachment_state="TOOL_HANDOFF",
+            initial_messages=list(init_msgs),
+        )
+        run.relay_mode = True
+        run.tool_ledger.by_public_id[tc_id] = _RobinToolInvocation(
+            invocation_id=f"inv_{tc_id}",
+            run_id=run.run_id,
+            wire_call_id=f"wire_{tc_id}",
+            wire_call_id_present=True,
+            public_tool_call_id=tc_id,
+            orig_call_name="custom_mcp__synth:ask_user_question",
+            dsh_tool_name="ask_user_question",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="DISPATCHED",
+        )
+        dec = _RobinStreamDecoder(
+            f"chatcmpl-{tag}", 1700000000, spec.public_id, run=run
+        )
+        dec.conversation_id = run.conversation_id
+        dec.request_id = run.request_id
+        dec.response_id = run.response_id
+        dec.delivered_tool_call_ids.add(tc_id)
+        dec.pending_tool_calls = [
+            {
+                "id": tc_id,
+                "name": "ask_user_question",
+                "_source": "relay",
+                "_delivery_state": "DELIVERED_TO_DSH",
+            }
+        ]
+        return _RobinRunActor(
+            session_id=sid,
+            session_key=skey,
+            boot_key=bkey,
+            full_key="",
+            http_session=cast(Any, _DummySession()),
+            response=cast(Any, _DummyResp()),
+            iterator=cast(Any, None),
+            decoder=dec,
+            run=run,
+            credential_id=cred.credential_id,
+            conversation_id=run.conversation_id,
+            request_id=run.request_id,
+            response_id=run.response_id,
+            pending_tool_calls=list(dec.pending_tool_calls),
+            mux_queue=asyncio.Queue(),
+            has_robin_tools=True,
+        )
+
+    async def _drain(gen: Any) -> tuple[str, int, int]:
+        parts: list[str] = []
+        stops = 0
+        dones = 0
+        async for raw in gen:
+            for line in raw.decode("utf-8", errors="replace").splitlines():
+                if not line.startswith("data: "):
+                    continue
+                s = line[6:].strip()
+                if s == "[DONE]":
+                    dones += 1
+                    continue
+                obj = json.loads(s)
+                for ch in obj.get("choices") or []:
+                    if ch.get("finish_reason") == "stop":
+                        stops += 1
+                    c_txt = (ch.get("delta") or {}).get("content")
+                    if c_txt:
+                        parts.append(str(c_txt))
+        return "".join(parts), stops, dones
+
+    def _mk_opened(frames: list[bytes]) -> _GeminiOpenedStream:
+        async def _it() -> AsyncGenerator[bytes, None]:
+            for f in frames:
+                yield f
+
+        return _GeminiOpenedStream(
+            session=cast(Any, _DummySession()),
+            response=cast(Any, _DummyResp()),
+            backend="robin",
+            prefetched_chunks=[],
+            iterator=_it(),
+            credential_id=cred.credential_id,
+            access_token=cred.access_token,
+            server_token="srv_selftest",
+            device_id="dev_selftest",
+            bard_mode_id="mode_selftest",
+            mode_category=GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
+        )
+
+    async def _run_all() -> None:
+        # Pure helper checks: raw_decode trailing suffix, non-interactive, fork exclusion
+        dec_txt, dec_ids = _robin_extract_chained_ask_user_question_followup(
+            [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_selftest_ask_001",
+                    "name": "ask_user_question",
+                    "content": (
+                        '{"answers": [{"id": "q1", "selected": ["Choice A"], '
+                        '"custom": "ERROR: synthetic custom reply"}]}\n[trailing suffix]'
+                    ),
+                }
+            ],
+            retired_only=False,
+        )
+        assert "Choice A" in dec_txt and "ERROR: synthetic custom reply" in dec_txt
+        assert dec_ids == ["call_selftest_ask_001"]
+        assert _robin_extract_chained_ask_user_question_followup(
+            [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_selftest_wait_001",
+                    "name": "wait_agent",
+                    "content": '{"answers": [{"id": "q1", "selected": ["X"]}]}',
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_ve_fork_selftest_001",
+                    "name": "ask_user_question",
+                    "content": '{"answers": [{"id": "q1", "selected": ["X"]}]}',
+                },
+            ],
+            retired_only=False,
+        ) == ("", [])
+
+        # R1: flush_cached_actor_only == True with custom starting with "ERROR:" + trailing runtime context
+        sid_r1 = "sid_selftest_ask_r1"
+        tc_r1 = "call_selftest_ask_r1"
+        msgs_r1 = _mk_ask_msgs(
+            "ask r1 prompt",
+            tc_r1,
+            '{"answers": [{"id": "q1", "selected": [], "custom": "ERROR: synthetic custom reply"}]}',
+            trailing_ctx=True,
+        )
+        p_r1 = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_r1,
+                "user": sid_r1,
+            },
+            msgs_r1,
+            credential_id=cred.credential_id,
+        )
+        skey_r1 = str(p_r1.get("_ve_session_key") or sid_r1)
+        bkey_r1 = str(p_r1.get("_ve_boot_key") or skey_r1)
+        a_r1 = _mk_ask_actor("ask_r1", sid_r1, skey_r1, bkey_r1, tc_r1, msgs_r1[:1])
+        await a_r1._relay_abort_tool_call(tc_r1)
+        a_r1.decoder.is_completed = True
+        a_r1.decoder.eod = True
+        a_r1.run.answer_projector.update_snapshot("Cached T1 R1.", final=True)
+        a_r1.run.answer_projector.flush()
+        a_r1.decoder.emitted_answer_text = "Cached T1 R1."
+        a_r1.mux_queue.put_nowait(
+            ("ert_chunks", [a_r1.decoder._make_chunk({"content": "Cached T1 R1."})])
+        )
+        a_r1._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        _robin_park_stream(sid_r1, a_r1)
+        cap_r1: list[dict[str, Any]] = []
+
+        async def _noop_ensure_ert(_self: Any, _conv_id: str) -> None:
+            return None
+
+        orig_ensure_ert_r1 = _RobinRunActor.ensure_ert_and_presence
+        _RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            prov_r1 = GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_r1(
+                _s: Any, pl: dict[str, Any]
+            ) -> tuple[_GeminiOpenedStream | None, Any]:
+                cap_r1.append(dict(pl))
+                return (
+                    _mk_opened(
+                        [
+                            _ans_pq(
+                                "Turn 2 R1.",
+                                a_r1.conversation_id,
+                                "r_r1_t2",
+                                "rc_r1_t2",
+                            ),
+                            _grpc(_pb_bytes_field(1006, _pb_varint_field(1, 1))),
+                        ]
+                    ),
+                    None,
+                )
+
+            prov_r1._open_stream = cast(Any, _open_r1)
+            p_r1_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_r1,
+                    "user": sid_r1,
+                },
+                msgs_r1,
+                credential_id=cred.credential_id,
+            )
+            gen_r1, err_r1 = await prov_r1.chat_stream(spec, p_r1_run, msgs_r1)
+            assert err_r1 is None and gen_r1 is not None
+            txt_r1, s_r1, d_r1 = await _drain(gen_r1)
+            assert len(cap_r1) == 1
+            assert "ERROR: synthetic custom reply" in str(
+                cap_r1[0].get("_ve_query_text") or ""
+            )
+            assert "<crash_recovery_context>" not in str(
+                cap_r1[0].get("_ve_robin_prompt_context") or ""
+            )
+            assert (
+                "Cached T1 R1." in txt_r1
+                and _VE_CHAINED_TURN_SEP in txt_r1
+                and "Turn 2 R1." in txt_r1
+            )
+            assert s_r1 == 1 and d_r1 == 1
+            assert not a_r1.run.pending_chained_followup_texts
+        finally:
+            _RobinRunActor.ensure_ert_and_presence = orig_ensure_ert_r1
+            _robin_evict_specific_parked_actor(a_r1)
+
+        # R2: retired via _relay_abort_tool_call while Turn 1 still running -> ok + chains Turn 2 + idempotent
+        sid_r2 = "sid_selftest_ask_r2"
+        tc_r2 = "call_selftest_ask_r2"
+        msgs_r2 = _mk_ask_msgs(
+            "ask r2 prompt",
+            tc_r2,
+            '{"answers": [{"id": "q1", "selected": ["Mode B"], "custom": ""}]}',
+        )
+        p_r2 = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_r2,
+                "user": sid_r2,
+            },
+            msgs_r2,
+            credential_id=cred.credential_id,
+        )
+        skey_r2 = str(p_r2.get("_ve_session_key") or sid_r2)
+        bkey_r2 = str(p_r2.get("_ve_boot_key") or skey_r2)
+        a_r2 = _mk_ask_actor("ask_r2", sid_r2, skey_r2, bkey_r2, tc_r2, msgs_r2[:1])
+        await a_r2._relay_abort_tool_call(tc_r2)
+        inv_r2 = a_r2.run.tool_ledger.by_public_id[tc_r2]
+        assert inv_r2.status == "REPORTED" and inv_r2.retired_reason == "relay_abort"
+        a_r2.mux_queue.put_nowait(
+            (
+                "pq",
+                _ans_pq(
+                    "Turn 1 R2.",
+                    a_r2.conversation_id,
+                    a_r2.request_id,
+                    a_r2.response_id,
+                ),
+            )
+        )
+        a_r2.mux_queue.put_nowait(("pq_eof", None))
+        _robin_park_stream(sid_r2, a_r2)
+        cap_r2: list[dict[str, Any]] = []
+        orig_ensure_ert_r2 = _RobinRunActor.ensure_ert_and_presence
+        _RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            prov_r2 = GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_r2(
+                _s: Any, pl: dict[str, Any]
+            ) -> tuple[_GeminiOpenedStream | None, Any]:
+                cap_r2.append(dict(pl))
+                return (
+                    _mk_opened(
+                        [
+                            _ans_pq(
+                                "Turn 2 R2.",
+                                a_r2.conversation_id,
+                                "r_r2_t2",
+                                "rc_r2_t2",
+                            ),
+                            _grpc(_pb_bytes_field(1006, _pb_varint_field(1, 1))),
+                        ]
+                    ),
+                    None,
+                )
+
+            prov_r2._open_stream = cast(Any, _open_r2)
+            p_r2_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_r2,
+                    "user": sid_r2,
+                },
+                msgs_r2,
+                credential_id=cred.credential_id,
+            )
+            gen_r2, err_r2 = await prov_r2.chat_stream(spec, p_r2_run, msgs_r2)
+            assert err_r2 is None and gen_r2 is not None
+            txt_r2, s_r2, d_r2 = await _drain(gen_r2)
+            assert len(cap_r2) == 1 and "Mode B" in str(
+                cap_r2[0].get("_ve_query_text") or ""
+            )
+            assert "Turn 1 R2." in txt_r2 and "Turn 2 R2." in txt_r2
+            assert s_r2 == 1 and d_r2 == 1
+            assert tc_r2 in a_r2.run.chained_ask_tool_call_ids
+            assert _robin_extract_chained_ask_user_question_followup(
+                [msgs_r2[2]],
+                last_asst_msg_for_hop=msgs_r2[1],
+                tool_ledger=a_r2.run.tool_ledger,
+                active_decoder_pending_ids=set(),
+                already_chained_ids=a_r2.run.chained_ask_tool_call_ids,
+                retired_only=True,
+            ) == ("", [])
+        finally:
+            _RobinRunActor.ensure_ert_and_presence = orig_ensure_ert_r2
+            _robin_evict_specific_parked_actor(a_r2)
+
+        # P2: cancelled / empty / missing answers must flush only, never open Turn 2
+        for tag_p2, res_p2 in (
+            ("empty", '{"answers": [{"id": "q1", "selected": [], "custom": ""}]}'),
+            ("cancel_bool", '{"cancelled": true}'),
+            ("status_cancel", '{"status": "cancelled"}'),
+            ("plain_cancel", "ERROR: ASK_CANCELLED"),
+        ):
+            sid_p2 = f"sid_selftest_ask_p2_{tag_p2}"
+            tc_p2 = f"call_selftest_ask_p2_{tag_p2}"
+            msgs_p2 = _mk_ask_msgs(f"ask p2 {tag_p2}", tc_p2, res_p2)
+            p_p2 = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_p2,
+                    "user": sid_p2,
+                },
+                msgs_p2,
+                credential_id=cred.credential_id,
+            )
+            skey_p2 = str(p_p2.get("_ve_session_key") or sid_p2)
+            bkey_p2 = str(p_p2.get("_ve_boot_key") or skey_p2)
+            a_p2 = _mk_ask_actor(
+                f"ask_p2_{tag_p2}", sid_p2, skey_p2, bkey_p2, tc_p2, msgs_p2[:1]
+            )
+            await a_p2._relay_abort_tool_call(tc_p2)
+            a_p2.decoder.is_completed = True
+            a_p2.decoder.eod = True
+            a_p2.run.answer_projector.update_snapshot("Cached T1 P2.", final=True)
+            a_p2.run.answer_projector.flush()
+            a_p2.decoder.emitted_answer_text = "Cached T1 P2."
+            a_p2.mux_queue.put_nowait(
+                ("ert_chunks", [a_p2.decoder._make_chunk({"content": "Cached T1 P2."})])
+            )
+            a_p2._finalize_parked_or_terminal_from_driver(
+                outcome="SUCCEEDED", reason="turn_completed"
+            )
+            _robin_park_stream(sid_p2, a_p2)
+            opened_p2 = 0
+            try:
+                prov_p2 = GeminiHTTPClient([cred], backend="robin")
+
+                async def _no_open_p2(
+                    _s: Any, _pl: dict[str, Any]
+                ) -> tuple[_GeminiOpenedStream | None, Any]:
+                    nonlocal opened_p2
+                    opened_p2 += 1
+                    return None, None
+
+                prov_p2._open_stream = cast(Any, _no_open_p2)
+                p_p2_run = _gemini_base_payload(
+                    spec,
+                    {
+                        "model": spec.public_id,
+                        "stream": True,
+                        "messages": msgs_p2,
+                        "user": sid_p2,
+                    },
+                    msgs_p2,
+                    credential_id=cred.credential_id,
+                )
+                gen_p2, err_p2 = await prov_p2.chat_stream(spec, p_p2_run, msgs_p2)
+                assert err_p2 is None and gen_p2 is not None
+                txt_p2, s_p2, d_p2 = await _drain(gen_p2)
+                assert opened_p2 == 0
+                assert txt_p2 == "Cached T1 P2." and s_p2 == 1 and d_p2 == 1
+            finally:
+                _robin_evict_specific_parked_actor(a_p2)
+
+        # P3: normal active non-retired ask_user_question takes IN_FLIGHT_TOOL_CONTINUATION without Turn 2
+        sid_p3 = "sid_selftest_ask_p3"
+        tc_p3 = "call_selftest_ask_p3"
+        msgs_p3 = _mk_ask_msgs(
+            "ask p3 prompt",
+            tc_p3,
+            '{"answers": [{"id": "q1", "selected": ["Yes"], "custom": ""}]}',
+        )
+        p_p3 = _gemini_base_payload(
+            spec,
+            {
+                "model": spec.public_id,
+                "stream": True,
+                "messages": msgs_p3,
+                "user": sid_p3,
+            },
+            msgs_p3,
+            credential_id=cred.credential_id,
+        )
+        skey_p3 = str(p_p3.get("_ve_session_key") or sid_p3)
+        bkey_p3 = str(p_p3.get("_ve_boot_key") or skey_p3)
+        a_p3 = _mk_ask_actor("ask_p3", sid_p3, skey_p3, bkey_p3, tc_p3, msgs_p3[:1])
+        a_p3.mux_queue.put_nowait(
+            (
+                "pq",
+                _ans_pq(
+                    "Active T1 P3.",
+                    a_p3.conversation_id,
+                    a_p3.request_id,
+                    a_p3.response_id,
+                ),
+            )
+        )
+        a_p3.mux_queue.put_nowait(("pq_eof", None))
+        _robin_park_stream(sid_p3, a_p3)
+        opened_p3 = 0
+        orig_ensure_ert_p3 = _RobinRunActor.ensure_ert_and_presence
+        _RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            prov_p3 = GeminiHTTPClient([cred], backend="robin")
+
+            async def _no_open_p3(
+                _s: Any, _pl: dict[str, Any]
+            ) -> tuple[_GeminiOpenedStream | None, Any]:
+                nonlocal opened_p3
+                opened_p3 += 1
+                return None, None
+
+            prov_p3._open_stream = cast(Any, _no_open_p3)
+            p_p3_run = _gemini_base_payload(
+                spec,
+                {
+                    "model": spec.public_id,
+                    "stream": True,
+                    "messages": msgs_p3,
+                    "user": sid_p3,
+                },
+                msgs_p3,
+                credential_id=cred.credential_id,
+            )
+            gen_p3, err_p3 = await prov_p3.chat_stream(spec, p_p3_run, msgs_p3)
+            assert err_p3 is None and gen_p3 is not None
+            txt_p3, s_p3, d_p3 = await _drain(gen_p3)
+            assert opened_p3 == 0
+            assert txt_p3 == "Active T1 P3." and s_p3 == 1 and d_p3 == 1
+            assert not a_p3.run.chained_ask_tool_call_ids
+            assert "Yes" in a_p3.run.tool_ledger.by_public_id[tc_p3].result_str
+        finally:
+            _RobinRunActor.ensure_ert_and_presence = orig_ensure_ert_p3
+            _robin_evict_specific_parked_actor(a_p3)
+
+    asyncio.run(_run_all())
+
+
 def run_self_tests():
     """Run built-in self-tests to verify core functionality."""
     tests = [
@@ -125063,6 +125889,7 @@ def run_self_tests():
         test_robin_409_and_action_card_preservation_contract,
         test_robin_409_cached_flush_drains_mux_after_reconcile_repro,
         test_robin_409_cached_handoff_subagent_and_readonly_probe_repro,
+        test_robin_ask_user_question_chained_followup_repro_and_preservation,
     ]
 
     passed = 0

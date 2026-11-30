@@ -1093,6 +1093,721 @@ def _pres_3_aborted_tool_parent_restore() -> list[str]:
     return failures
 
 
+def _make_ask_actor(
+    *,
+    tag: str,
+    sid: str,
+    skey: str,
+    bkey: str,
+    tc_id: str,
+    spec: ve.GeminiModelSpec,
+    initial_messages: list[Any],
+    question_text: str = "Choose next action?",
+) -> ve._RobinRunActor:
+    run = ve._RobinRunState(
+        run_id=f"run_synth_{tag}",
+        session_key=skey,
+        client_session_id=sid,
+        principal_id="cred_synth_409",
+        boot_key=bkey,
+        conversation_id=f"c_synth_{tag}",
+        request_id=f"r_synth_{tag}",
+        response_id=f"rc_synth_{tag}",
+        execution_state="WAITING_TOOLS",
+        attachment_state="TOOL_HANDOFF",
+        initial_messages=list(initial_messages),
+    )
+    inv = ve._RobinToolInvocation(
+        invocation_id=f"inv_{tc_id}",
+        run_id=run.run_id,
+        wire_call_id=f"wire_{tc_id}",
+        wire_call_id_present=True,
+        public_tool_call_id=tc_id,
+        orig_call_name="custom_mcp__synth:ask_user_question",
+        dsh_tool_name="ask_user_question",
+        orig_args={"questions": [{"id": "q1", "question": question_text}]},
+        adapted_args={"questions": [{"id": "q1", "question": question_text}]},
+        source="relay",
+        status="DISPATCHED",
+    )
+    run.tool_ledger.by_public_id[tc_id] = inv
+    run.relay_mode = True
+    dec = ve._RobinStreamDecoder(f"chatcmpl-{tag}", 1700000000, spec.public_id, run=run)
+    dec.conversation_id = run.conversation_id
+    dec.request_id = run.request_id
+    dec.response_id = run.response_id
+    dec.delivered_tool_call_ids.add(tc_id)
+    dec.pending_tool_calls = [
+        {
+            "id": tc_id,
+            "name": "ask_user_question",
+            "_source": "relay",
+            "_delivery_state": "DELIVERED_TO_DSH",
+        }
+    ]
+    return ve._RobinRunActor(
+        session_id=sid,
+        session_key=skey,
+        boot_key=bkey,
+        full_key="",
+        http_session=cast(Any, _DummySession()),
+        response=cast(Any, _DummyResp()),
+        iterator=cast(Any, None),
+        decoder=dec,
+        run=run,
+        credential_id="cred_synth_409",
+        conversation_id=run.conversation_id,
+        request_id=run.request_id,
+        response_id=run.response_id,
+        pending_tool_calls=list(dec.pending_tool_calls),
+        mux_queue=asyncio.Queue(),
+        has_robin_tools=True,
+    )
+
+
+def _make_ask_messages(
+    *,
+    user_text: str,
+    tool_call_id: str,
+    tool_result: str,
+    question_text: str = "Choose next action?",
+    trailing_runtime_context: bool = False,
+    followup_user_text: str = "",
+) -> list[Any]:
+    args_str = json.dumps(
+        {"questions": [{"id": "q1", "question": question_text}]},
+        ensure_ascii=False,
+    )
+    msgs: list[Any] = [
+        {"role": "user", "content": user_text},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": tool_call_id,
+                    "type": "function",
+                    "function": {"name": "ask_user_question", "arguments": args_str},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": tool_call_id,
+            "name": "ask_user_question",
+            "content": tool_result,
+        },
+    ]
+    if trailing_runtime_context:
+        msgs.append(
+            {
+                "role": "user",
+                "content": (
+                    "<system-reminder>\n"
+                    "Current sandbox mode: workspace-write\n"
+                    "</system-reminder>"
+                ),
+            }
+        )
+    if followup_user_text:
+        msgs.append({"role": "user", "content": followup_user_text})
+    return msgs
+
+
+async def _noop_ensure_ert(_self: Any, _conv_id: str) -> None:
+    return None
+
+
+def _bug_repro_ask_r1() -> list[str]:
+    async def _run() -> list[str]:
+        failures: list[str] = []
+        spec = _make_spec()
+        cred = _make_cred()
+        sid = "sid_synth_ask_r1"
+        tc_id = "call_selftest_ask_r1"
+        custom_reply = "ERROR: synthetic custom reply"
+        tool_json = json.dumps(
+            {
+                "answers": [
+                    {
+                        "id": "q1",
+                        "selected": [],
+                        "custom": custom_reply,
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        msgs = _make_ask_messages(
+            user_text="synthetic task prompt r1",
+            tool_call_id=tc_id,
+            tool_result=tool_json,
+            question_text="Proceed with synthetic plan?",
+            trailing_runtime_context=True,
+        )
+        base_payload = _build_continuation_payload(spec, cred, msgs, sid)
+        skey = str(base_payload.get("_ve_session_key") or sid)
+        bkey = str(base_payload.get("_ve_boot_key") or skey)
+        actor = _make_ask_actor(
+            tag="ask_r1",
+            sid=sid,
+            skey=skey,
+            bkey=bkey,
+            tc_id=tc_id,
+            spec=spec,
+            initial_messages=msgs[:1],
+            question_text="Proceed with synthetic plan?",
+        )
+        await actor._relay_abort_tool_call(tc_id)
+        t1_answer = "Cached turn 1 answer after relay timeout."
+        actor.decoder.is_completed = True
+        actor.decoder.eod = True
+        actor.run.answer_projector.update_snapshot(t1_answer, final=True)
+        actor.run.answer_projector.flush()
+        actor.decoder.emitted_answer_text = t1_answer
+        actor.mux_queue.put_nowait(
+            ("ert_chunks", [actor.decoder._make_chunk({"content": t1_answer})])
+        )
+        actor._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        ve._robin_park_stream(sid, actor)
+        captured_payloads: list[dict[str, Any]] = []
+        orig_ensure_ert = ve._RobinRunActor.ensure_ert_and_presence
+        ve._RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            provider = ve.GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_t2(
+                _s: Any, pl: dict[str, Any]
+            ) -> tuple[ve._GeminiOpenedStream | None, Any]:
+                captured_payloads.append(dict(pl))
+                frames = [
+                    _pq_answer_frame(
+                        answer="Turn 2 answer consuming ask reply.",
+                        conversation_id=actor.conversation_id,
+                        request_id="r_synth_ask_r1_t2",
+                        response_id="rc_synth_ask_r1_t2",
+                    ),
+                    _grpc_frame(ve._pb_bytes_field(1006, ve._pb_varint_field(1, 1))),
+                ]
+                return _make_opened(frames), None
+
+            provider._open_stream = cast(Any, _open_t2)
+            payload = _build_continuation_payload(spec, cred, msgs, sid)
+            stream_gen, err_resp = await provider.chat_stream(spec, payload, msgs)
+            if err_resp is not None or stream_gen is None:
+                failures.append(f"BUG_REPRO-ASK-R1: unexpected error: {err_resp}")
+                return failures
+            content, _events, stop_count, done_count = await _collect_sse_events(
+                stream_gen
+            )
+            if len(captured_payloads) != 1:
+                failures.append(
+                    f"BUG_REPRO-ASK-R1: expected 1 Turn 2 open_stream call, got {len(captured_payloads)}"
+                )
+            else:
+                q_txt = str(captured_payloads[0].get("_ve_query_text") or "")
+                p_ctx = str(captured_payloads[0].get("_ve_robin_prompt_context") or "")
+                if custom_reply not in q_txt:
+                    failures.append(
+                        f"BUG_REPRO-ASK-R1: Turn 2 query missing custom reply: {q_txt!r}"
+                    )
+                if "<crash_recovery_context>" in p_ctx:
+                    failures.append(
+                        f"BUG_REPRO-ASK-R1: Turn 2 prompt_context must not contain crash_recovery_context: {p_ctx!r}"
+                    )
+            if (
+                t1_answer not in content
+                or "Turn 2 answer consuming ask reply." not in content
+            ):
+                failures.append(
+                    f"BUG_REPRO-ASK-R1: missing T1 or T2 content in SSE: {content!r}"
+                )
+            if ve._VE_CHAINED_TURN_SEP not in content:
+                failures.append(
+                    f"BUG_REPRO-ASK-R1: missing chained turn separator in SSE: {content!r}"
+                )
+            if stop_count != 1 or done_count != 1:
+                failures.append(
+                    f"BUG_REPRO-ASK-R1: expected (1, 1) stop/DONE, got ({stop_count}, {done_count})"
+                )
+            if actor.run.pending_chained_followup_texts:
+                failures.append(
+                    f"BUG_REPRO-ASK-R1: pending_chained_followup_texts not cleared: {actor.run.pending_chained_followup_texts!r}"
+                )
+        finally:
+            ve._RobinRunActor.ensure_ert_and_presence = orig_ensure_ert
+            ve._robin_evict_specific_parked_actor(actor)
+        return failures
+
+    return asyncio.run(_run())
+
+
+def _bug_repro_ask_r2() -> list[str]:
+    async def _run() -> list[str]:
+        failures: list[str] = []
+        spec = _make_spec()
+        cred = _make_cred()
+        sid = "sid_synth_ask_r2"
+        tc_id = "call_selftest_ask_r2"
+        tool_json = json.dumps(
+            {
+                "answers": [
+                    {
+                        "id": "q1",
+                        "selected": ["Option Alpha"],
+                        "custom": "proceed now",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        msgs = _make_ask_messages(
+            user_text="synthetic task prompt r2",
+            tool_call_id=tc_id,
+            tool_result=tool_json,
+            question_text="Select mode?",
+        )
+        base_payload = _build_continuation_payload(spec, cred, msgs, sid)
+        skey = str(base_payload.get("_ve_session_key") or sid)
+        bkey = str(base_payload.get("_ve_boot_key") or skey)
+        actor = _make_ask_actor(
+            tag="ask_r2",
+            sid=sid,
+            skey=skey,
+            bkey=bkey,
+            tc_id=tc_id,
+            spec=spec,
+            initial_messages=msgs[:1],
+            question_text="Select mode?",
+        )
+        await actor._relay_abort_tool_call(tc_id)
+        inv = actor.run.tool_ledger.by_public_id.get(tc_id)
+        if (
+            inv is None
+            or inv.status != "REPORTED"
+            or inv.retired_reason != "relay_abort"
+        ):
+            failures.append(
+                f"BUG_REPRO-ASK-R2: expected retired_reason='relay_abort', got {inv!r}"
+            )
+            return failures
+        # Turn 1 is still running (not terminal, not completed); queue Turn 1 answer + EOF
+        t1_answer = "Turn 1 still-running completion."
+        actor.mux_queue.put_nowait(
+            (
+                "pq",
+                _pq_answer_frame(
+                    answer=t1_answer,
+                    conversation_id=actor.conversation_id,
+                    request_id=actor.request_id,
+                    response_id=actor.response_id,
+                ),
+            )
+        )
+        actor.mux_queue.put_nowait(("pq_eof", None))
+        ve._robin_park_stream(sid, actor)
+        captured_payloads: list[dict[str, Any]] = []
+        orig_ensure_ert = ve._RobinRunActor.ensure_ert_and_presence
+        ve._RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            provider = ve.GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_t2(
+                _s: Any, pl: dict[str, Any]
+            ) -> tuple[ve._GeminiOpenedStream | None, Any]:
+                captured_payloads.append(dict(pl))
+                frames = [
+                    _pq_answer_frame(
+                        answer="Turn 2 chained after running Turn 1.",
+                        conversation_id=actor.conversation_id,
+                        request_id="r_synth_ask_r2_t2",
+                        response_id="rc_synth_ask_r2_t2",
+                    ),
+                    _grpc_frame(ve._pb_bytes_field(1006, ve._pb_varint_field(1, 1))),
+                ]
+                return _make_opened(frames), None
+
+            provider._open_stream = cast(Any, _open_t2)
+            payload = _build_continuation_payload(spec, cred, msgs, sid)
+            stream_gen, err_resp = await provider.chat_stream(spec, payload, msgs)
+            if err_resp is not None or stream_gen is None:
+                failures.append(
+                    f"BUG_REPRO-ASK-R2: expected ok stream (not 409), got err={err_resp!r}"
+                )
+                return failures
+            content, _events, stop_count, done_count = await _collect_sse_events(
+                stream_gen
+            )
+            if len(captured_payloads) != 1:
+                failures.append(
+                    f"BUG_REPRO-ASK-R2: expected 1 Turn 2 open_stream call, got {len(captured_payloads)}"
+                )
+            else:
+                q_txt = str(captured_payloads[0].get("_ve_query_text") or "")
+                if "Option Alpha" not in q_txt or "proceed now" not in q_txt:
+                    failures.append(
+                        f"BUG_REPRO-ASK-R2: Turn 2 query missing ask reply: {q_txt!r}"
+                    )
+            if (
+                t1_answer not in content
+                or "Turn 2 chained after running Turn 1." not in content
+            ):
+                failures.append(
+                    f"BUG_REPRO-ASK-R2: missing T1 or T2 content: {content!r}"
+                )
+            if tc_id not in actor.run.chained_ask_tool_call_ids:
+                failures.append(
+                    "BUG_REPRO-ASK-R2: tool_call_id not recorded in chained_ask_tool_call_ids"
+                )
+            # Idempotency check: replaying the same tc_id must not re-extract
+            dup_txt, dup_ids = ve._robin_extract_chained_ask_user_question_followup(
+                [msgs[2]],
+                last_asst_msg_for_hop=msgs[1],
+                tool_ledger=actor.run.tool_ledger,
+                active_decoder_pending_ids=set(),
+                already_chained_ids=actor.run.chained_ask_tool_call_ids,
+                retired_only=True,
+            )
+            if dup_txt or dup_ids:
+                failures.append(
+                    f"BUG_REPRO-ASK-R2: idempotent dedup failed: ({dup_txt!r}, {dup_ids!r})"
+                )
+            if stop_count != 1 or done_count != 1:
+                failures.append(
+                    f"BUG_REPRO-ASK-R2: expected (1, 1) stop/DONE, got ({stop_count}, {done_count})"
+                )
+        finally:
+            ve._RobinRunActor.ensure_ert_and_presence = orig_ensure_ert
+            ve._robin_evict_specific_parked_actor(actor)
+        return failures
+
+    return asyncio.run(_run())
+
+
+def _pres_ask_p2_cancel_empty() -> list[str]:
+    async def _run() -> list[str]:
+        failures: list[str] = []
+        spec = _make_spec()
+        cred = _make_cred()
+        variants = [
+            (
+                "empty_answers",
+                '{"answers": [{"id": "q1", "selected": [], "custom": ""}]}',
+            ),
+            ("cancelled_bool", '{"cancelled": true}'),
+            ("status_cancelled", '{"status": "cancelled"}'),
+            ("plain_cancel", "ERROR: ASK_CANCELLED"),
+        ]
+        for v_name, tool_res in variants:
+            sid = f"sid_synth_ask_p2_{v_name}"
+            tc_id = f"call_selftest_ask_p2_{v_name}"
+            msgs = _make_ask_messages(
+                user_text=f"synthetic prompt p2 {v_name}",
+                tool_call_id=tc_id,
+                tool_result=tool_res,
+            )
+            base_payload = _build_continuation_payload(spec, cred, msgs, sid)
+            skey = str(base_payload.get("_ve_session_key") or sid)
+            bkey = str(base_payload.get("_ve_boot_key") or skey)
+            actor = _make_ask_actor(
+                tag=f"ask_p2_{v_name}",
+                sid=sid,
+                skey=skey,
+                bkey=bkey,
+                tc_id=tc_id,
+                spec=spec,
+                initial_messages=msgs[:1],
+            )
+            await actor._relay_abort_tool_call(tc_id)
+            t1_answer = f"Cached T1 only for {v_name}."
+            actor.decoder.is_completed = True
+            actor.decoder.eod = True
+            actor.run.answer_projector.update_snapshot(t1_answer, final=True)
+            actor.run.answer_projector.flush()
+            actor.decoder.emitted_answer_text = t1_answer
+            actor.mux_queue.put_nowait(
+                ("ert_chunks", [actor.decoder._make_chunk({"content": t1_answer})])
+            )
+            actor._finalize_parked_or_terminal_from_driver(
+                outcome="SUCCEEDED", reason="turn_completed"
+            )
+            ve._robin_park_stream(sid, actor)
+            opened = 0
+            try:
+                provider = ve.GeminiHTTPClient([cred], backend="robin")
+
+                async def _unexpected_open(
+                    _s: Any, _pl: dict[str, Any]
+                ) -> tuple[ve._GeminiOpenedStream | None, Any]:
+                    nonlocal opened
+                    opened += 1
+                    return None, None
+
+                provider._open_stream = cast(Any, _unexpected_open)
+                payload = _build_continuation_payload(spec, cred, msgs, sid)
+                stream_gen, err_resp = await provider.chat_stream(spec, payload, msgs)
+                if err_resp is not None or stream_gen is None:
+                    failures.append(
+                        f"PRESERVATION-ASK-P2({v_name}): unexpected err={err_resp!r}"
+                    )
+                    continue
+                content, _events, stop_count, done_count = await _collect_sse_events(
+                    stream_gen
+                )
+                if opened != 0:
+                    failures.append(
+                        f"PRESERVATION-ASK-P2({v_name}): must not open Turn 2, got {opened} opens"
+                    )
+                if content != t1_answer or stop_count != 1 or done_count != 1:
+                    failures.append(
+                        f"PRESERVATION-ASK-P2({v_name}): expected cached T1 only, got content={content!r}, stops={stop_count}, dones={done_count}"
+                    )
+            finally:
+                ve._robin_evict_specific_parked_actor(actor)
+        return failures
+
+    return asyncio.run(_run())
+
+
+def _pres_ask_p3_active_non_retired() -> list[str]:
+    async def _run() -> list[str]:
+        failures: list[str] = []
+        spec = _make_spec()
+        cred = _make_cred()
+        sid = "sid_synth_ask_p3"
+        tc_id = "call_selftest_ask_p3"
+        tool_json = json.dumps(
+            {"answers": [{"id": "q1", "selected": ["Yes"], "custom": ""}]},
+            ensure_ascii=False,
+        )
+        msgs = _make_ask_messages(
+            user_text="synthetic prompt p3",
+            tool_call_id=tc_id,
+            tool_result=tool_json,
+        )
+        base_payload = _build_continuation_payload(spec, cred, msgs, sid)
+        skey = str(base_payload.get("_ve_session_key") or sid)
+        bkey = str(base_payload.get("_ve_boot_key") or skey)
+        actor = _make_ask_actor(
+            tag="ask_p3",
+            sid=sid,
+            skey=skey,
+            bkey=bkey,
+            tc_id=tc_id,
+            spec=spec,
+            initial_messages=msgs[:1],
+        )
+        t1_answer = "Turn 1 answer after active ask delivery."
+        actor.mux_queue.put_nowait(
+            (
+                "pq",
+                _pq_answer_frame(
+                    answer=t1_answer,
+                    conversation_id=actor.conversation_id,
+                    request_id=actor.request_id,
+                    response_id=actor.response_id,
+                ),
+            )
+        )
+        actor.mux_queue.put_nowait(("pq_eof", None))
+        ve._robin_park_stream(sid, actor)
+        opened = 0
+        orig_ensure_ert = ve._RobinRunActor.ensure_ert_and_presence
+        ve._RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            provider = ve.GeminiHTTPClient([cred], backend="robin")
+
+            async def _unexpected_open(
+                _s: Any, _pl: dict[str, Any]
+            ) -> tuple[ve._GeminiOpenedStream | None, Any]:
+                nonlocal opened
+                opened += 1
+                return None, None
+
+            provider._open_stream = cast(Any, _unexpected_open)
+            payload = _build_continuation_payload(spec, cred, msgs, sid)
+            stream_gen, err_resp = await provider.chat_stream(spec, payload, msgs)
+            if err_resp is not None or stream_gen is None:
+                failures.append(f"PRESERVATION-ASK-P3: unexpected err={err_resp!r}")
+                return failures
+            content, _events, stop_count, done_count = await _collect_sse_events(
+                stream_gen
+            )
+            if opened != 0:
+                failures.append(
+                    f"PRESERVATION-ASK-P3: active non-retired ask must not open Turn 2, got {opened}"
+                )
+            if content != t1_answer or stop_count != 1 or done_count != 1:
+                failures.append(
+                    f"PRESERVATION-ASK-P3: expected T1 answer only, got {content!r}, ({stop_count}, {done_count})"
+                )
+            if actor.run.chained_ask_tool_call_ids:
+                failures.append(
+                    f"PRESERVATION-ASK-P3: chained_ask_tool_call_ids must stay empty, got {actor.run.chained_ask_tool_call_ids!r}"
+                )
+            inv_p3 = actor.run.tool_ledger.by_public_id.get(tc_id)
+            if inv_p3 is None or "Yes" not in inv_p3.result_str:
+                failures.append(
+                    f"PRESERVATION-ASK-P3: expected delivered result_str containing 'Yes', got {inv_p3!r}"
+                )
+        finally:
+            ve._RobinRunActor.ensure_ert_and_presence = orig_ensure_ert
+            ve._robin_evict_specific_parked_actor(actor)
+        return failures
+
+    return asyncio.run(_run())
+
+
+def _pres_ask_helper_and_order() -> list[str]:
+    async def _run() -> list[str]:
+        failures: list[str] = []
+        # 1. Trailing decorative suffix parsed via raw_decode + custom with 'cancel'
+        raw_decorated = (
+            '{"answers": [{"id": "q1", "selected": ["Plan A"], "custom": "do not cancel step 2"}]}'
+            "\n[harness trailing note]"
+        )
+        asst_msg: dict[str, Any] = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_selftest_ask_dec",
+                    "type": "function",
+                    "function": {
+                        "name": "ask_user_question",
+                        "arguments": '{"questions": [{"id": "q1", "question": "Pick plan?"}]}',
+                    },
+                }
+            ],
+        }
+        txt, ids = ve._robin_extract_chained_ask_user_question_followup(
+            [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_selftest_ask_dec",
+                    "content": raw_decorated,
+                }
+            ],
+            last_asst_msg_for_hop=asst_msg,
+            retired_only=False,
+        )
+        if (
+            "Plan A" not in txt
+            or "do not cancel step 2" not in txt
+            or ids != ["call_selftest_ask_dec"]
+        ):
+            failures.append(
+                f"PRESERVATION-ASK-HELPER: raw_decode trailing suffix failed: ({txt!r}, {ids!r})"
+            )
+        # 2. Non-interactive tools and fork calls must return empty
+        non_txt, non_ids = ve._robin_extract_chained_ask_user_question_followup(
+            [
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_selftest_wait",
+                    "name": "wait_agent",
+                    "content": '{"answers": [{"id": "q1", "selected": ["X"]}]}',
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_ve_fork_001",
+                    "name": "ask_user_question",
+                    "content": '{"answers": [{"id": "q1", "selected": ["X"]}]}',
+                },
+            ],
+            retired_only=False,
+        )
+        if non_txt or non_ids:
+            failures.append(
+                f"PRESERVATION-ASK-HELPER: non-interactive or fork call leaked: ({non_txt!r}, {non_ids!r})"
+            )
+        # 3. Concurrent ask + human user text ordering in chat_stream: ask BEFORE user
+        spec = _make_spec()
+        cred = _make_cred()
+        sid = "sid_synth_ask_order"
+        tc_id = "call_selftest_ask_order"
+        msgs = _make_ask_messages(
+            user_text="synthetic prompt order",
+            tool_call_id=tc_id,
+            tool_result='{"answers": [{"id": "q1", "selected": ["First Ask Choice"], "custom": ""}]}',
+            followup_user_text="Second human user message",
+        )
+        base_payload = _build_continuation_payload(spec, cred, msgs, sid)
+        skey = str(base_payload.get("_ve_session_key") or sid)
+        bkey = str(base_payload.get("_ve_boot_key") or skey)
+        actor = _make_ask_actor(
+            tag="ask_order",
+            sid=sid,
+            skey=skey,
+            bkey=bkey,
+            tc_id=tc_id,
+            spec=spec,
+            initial_messages=msgs[:1],
+        )
+        await actor._relay_abort_tool_call(tc_id)
+        actor.decoder.is_completed = True
+        actor.decoder.eod = True
+        actor.run.answer_projector.update_snapshot("Cached T1", final=True)
+        actor.run.answer_projector.flush()
+        actor.decoder.emitted_answer_text = "Cached T1"
+        actor.mux_queue.put_nowait(
+            ("ert_chunks", [actor.decoder._make_chunk({"content": "Cached T1"})])
+        )
+        actor._finalize_parked_or_terminal_from_driver(
+            outcome="SUCCEEDED", reason="turn_completed"
+        )
+        ve._robin_park_stream(sid, actor)
+        captured_q: list[str] = []
+        orig_ensure_ert = ve._RobinRunActor.ensure_ert_and_presence
+        ve._RobinRunActor.ensure_ert_and_presence = cast(Any, _noop_ensure_ert)
+        try:
+            provider = ve.GeminiHTTPClient([cred], backend="robin")
+
+            async def _open_t2(
+                _s: Any, pl: dict[str, Any]
+            ) -> tuple[ve._GeminiOpenedStream | None, Any]:
+                captured_q.append(str(pl.get("_ve_query_text") or ""))
+                frames = [
+                    _pq_answer_frame(
+                        answer="Turn 2 ordered answer.",
+                        conversation_id=actor.conversation_id,
+                        request_id="r_synth_ask_order_t2",
+                        response_id="rc_synth_ask_order_t2",
+                    ),
+                    _grpc_frame(ve._pb_bytes_field(1006, ve._pb_varint_field(1, 1))),
+                ]
+                return _make_opened(frames), None
+
+            provider._open_stream = cast(Any, _open_t2)
+            payload = _build_continuation_payload(spec, cred, msgs, sid)
+            stream_gen, err_resp = await provider.chat_stream(spec, payload, msgs)
+            if err_resp is not None or stream_gen is None:
+                failures.append(
+                    f"PRESERVATION-ASK-HELPER: order stream err={err_resp!r}"
+                )
+                return failures
+            await _collect_sse_events(stream_gen)
+            if len(captured_q) != 1:
+                failures.append(
+                    f"PRESERVATION-ASK-HELPER: expected 1 Turn 2 query, got {len(captured_q)}"
+                )
+            else:
+                q_all = captured_q[0]
+                pos_ask = q_all.find("First Ask Choice")
+                pos_usr = q_all.find("Second human user message")
+                if pos_ask < 0 or pos_usr < 0 or pos_ask >= pos_usr:
+                    failures.append(
+                        f"PRESERVATION-ASK-HELPER: expected ask before user, got {q_all!r}"
+                    )
+        finally:
+            ve._RobinRunActor.ensure_ert_and_presence = orig_ensure_ert
+            ve._robin_evict_specific_parked_actor(actor)
+        return failures
+
+    return asyncio.run(_run())
+
+
 CASES: list[tuple[str, str, Callable[[], list[str]]]] = [
     ("BUG_REPRO-1A", "BUG_REPRO", _bug_repro_1a),
     ("BUG_REPRO-1B", "BUG_REPRO", _bug_repro_1b),
@@ -1100,9 +1815,14 @@ CASES: list[tuple[str, str, Callable[[], list[str]]]] = [
     ("BUG_REPRO-2B", "BUG_REPRO", _bug_repro_2b),
     ("BUG_REPRO-3", "BUG_REPRO", _bug_repro_3),
     ("BUG_REPRO-4", "BUG_REPRO", _bug_repro_4),
+    ("BUG_REPRO-ASK-R1", "BUG_REPRO", _bug_repro_ask_r1),
+    ("BUG_REPRO-ASK-R2", "BUG_REPRO", _bug_repro_ask_r2),
     ("PRESERVATION-1", "PRESERVATION", _pres_1_true_orphan_409),
     ("PRESERVATION-2", "PRESERVATION", _pres_2_failed_handoff_dead),
     ("PRESERVATION-3", "PRESERVATION", _pres_3_aborted_tool_parent_restore),
+    ("PRESERVATION-ASK-P2", "PRESERVATION", _pres_ask_p2_cancel_empty),
+    ("PRESERVATION-ASK-P3", "PRESERVATION", _pres_ask_p3_active_non_retired),
+    ("PRESERVATION-ASK-HELPER", "PRESERVATION", _pres_ask_helper_and_order),
 ]
 
 
