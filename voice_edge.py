@@ -364,10 +364,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L49200
 #    VE_OPENCODE_FREE                       "1"                                          L49238
 #    VE_OPENCODE_GO                         "0"                                          L49243
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74507
-#    VE_GEMINI_API_KEYS                     ""                                           L74511
-#    VE_GEMINI_BACKEND                      "auto"                                       L74530
-#    VE_GEMINI_PROJECT_ID                   ""                                           L74537
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74530
+#    VE_GEMINI_API_KEYS                     ""                                           L74534
+#    VE_GEMINI_BACKEND                      "auto"                                       L74553
+#    VE_GEMINI_PROJECT_ID                   ""                                           L74560
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56573
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L1538
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1539
@@ -384,17 +384,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75771
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75775
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75779
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75801
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L76163
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75767
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L76165
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75757
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75745
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75753
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L75749
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L75794
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L75798
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L75802
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L75824
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L76186
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L75790
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L76188
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L75780
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L75768
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L75776
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L75772
 # 合计 226 个唯一环境变量。
 # ============================================================================
 
@@ -65776,6 +65776,7 @@ class _RobinRunActor:
         *,
         reason: str,
         terminal_status: str = "REPORTED",
+        settle_relay: bool = False,
     ) -> bool:
         """Atomically retire one pending tool call from decoder pending list, delivered set, mux_queue, and ledger."""
         tid = str(tc_id or "").strip()
@@ -65882,6 +65883,28 @@ class _RobinRunActor:
             if inv.status in ("DISPATCHED", "BACKGROUNDED"):
                 inv.status = terminal_status
                 inv.retired_reason = str(reason or "").strip()
+        if settle_relay and (
+            tc_source == "relay" or (inv is not None and inv.source == "relay")
+        ):
+            relay_job_id = ""
+            if inv is not None:
+                if isinstance(inv.relay_carrier_ctx, dict):
+                    relay_job_id = str(
+                        inv.relay_carrier_ctx.get("job_id") or ""
+                    ).strip()
+                if not relay_job_id and isinstance(inv.relay_ctx, dict):
+                    relay_job_id = str(inv.relay_ctx.get("job_id") or "").strip()
+                inv.relay_carrier_ctx = {}
+            if not relay_job_id:
+                relay_job_id = tid
+            _relay_settle(
+                relay_job_id,
+                {
+                    "status": "error",
+                    "error": f"Tool call was {reason} before it produced a result.",
+                },
+                is_error=True,
+            )
         if changed or inv is not None:
             _emit_tool_call_event(
                 self.session_id,
@@ -80444,23 +80467,167 @@ class GeminiHTTPClient:
                     raw_ert_list: Sequence[Any],
                     _att: _RobinAttemptContext = attempt,
                 ) -> list[dict[str, Any]]:
+                    def _is_relay_tool_call(tc_id: str) -> bool:
+                        if not tc_id:
+                            return False
+                        inv_lookup = _att.run.tool_ledger.by_public_id.get(tc_id)
+                        if inv_lookup is not None:
+                            return inv_lookup.source == "relay"
+                        for p_tc in _att.decoder.pending_tool_calls:
+                            if (
+                                isinstance(p_tc, dict)
+                                and str(p_tc.get("id") or "").strip() == tc_id
+                            ):
+                                return str(p_tc.get("_source") or "") == "relay"
+                        return False
+
                     out_ert: list[dict[str, Any]] = []
+                    filter_all_tools = bool(_att.flush_cached_actor_only)
+                    filter_ert_only = not filter_all_tools and bool(
+                        _att.decoder.ert_session_complete
+                    )
                     for chunk_dict in raw_ert_list:
                         if not isinstance(chunk_dict, dict):
                             continue
-                        if (
-                            _att.decoder.ert_session_complete
-                            or _att.flush_cached_actor_only
-                        ):
+                        if filter_all_tools or filter_ert_only:
                             c_list = chunk_dict.get("choices")
-                            if isinstance(c_list, list) and c_list:
-                                d0 = c_list[0].get("delta")
-                                if isinstance(d0, dict) and d0.get("tool_calls"):
+                            has_tool_calls = isinstance(c_list, list) and any(
+                                isinstance(ch, dict)
+                                and isinstance(
+                                    (ch.get("delta") or {}).get("tool_calls"), list
+                                )
+                                and bool((ch.get("delta") or {}).get("tool_calls"))
+                                for ch in c_list
+                            )
+                            if has_tool_calls and isinstance(c_list, list):
+                                new_choices: list[dict[str, Any]] = []
+                                for ch in c_list:
+                                    if not isinstance(ch, dict):
+                                        continue
+                                    d0 = ch.get("delta")
+                                    raw_tcs = (
+                                        d0.get("tool_calls")
+                                        if isinstance(d0, dict)
+                                        else None
+                                    )
+                                    if not isinstance(raw_tcs, list) or not raw_tcs:
+                                        new_choices.append(ch)
+                                        continue
+                                    kept_tcs: list[dict[str, Any]] = []
+                                    dropped_ids: list[str] = []
+                                    for tc_item in raw_tcs:
+                                        tc_id = (
+                                            str(tc_item.get("id") or "").strip()
+                                            if isinstance(tc_item, dict)
+                                            else ""
+                                        )
+                                        if (
+                                            filter_ert_only
+                                            and isinstance(tc_item, dict)
+                                            and _is_relay_tool_call(tc_id)
+                                        ):
+                                            kept_tcs.append(tc_item)
+                                        elif tc_id:
+                                            dropped_ids.append(tc_id)
+                                    retire_reason = (
+                                        "flush_cached_actor_only_filtered"
+                                        if filter_all_tools
+                                        else "ert_session_complete_filtered"
+                                    )
+                                    for d_tid in dropped_ids:
+                                        if d_tid not in _att.delivered_tool_ids:
+                                            _att.actor._retire_pending_tool_call(
+                                                d_tid,
+                                                reason=retire_reason,
+                                                terminal_status="ABORTED",
+                                                settle_relay=True,
+                                            )
+                                    delta_copy = (
+                                        dict(d0) if isinstance(d0, dict) else {}
+                                    )
+                                    if kept_tcs:
+                                        pending_idx_by_id = {
+                                            str(p_tc.get("id") or "").strip(): p_idx
+                                            for p_idx, p_tc in enumerate(
+                                                _att.decoder.pending_tool_calls
+                                            )
+                                            if isinstance(p_tc, dict)
+                                            and str(p_tc.get("id") or "").strip()
+                                        }
+                                        reindexed_tcs: list[dict[str, Any]] = []
+                                        for k_idx, k_tc in enumerate(kept_tcs):
+                                            k_copy = dict(k_tc)
+                                            k_id = str(k_copy.get("id") or "").strip()
+                                            k_copy["index"] = pending_idx_by_id.get(
+                                                k_id, k_idx
+                                            )
+                                            reindexed_tcs.append(k_copy)
+                                        delta_copy["tool_calls"] = reindexed_tcs
+                                        ch_copy = dict(ch)
+                                        ch_copy["delta"] = delta_copy
+                                        new_choices.append(ch_copy)
+                                    else:
+                                        delta_copy.pop("tool_calls", None)
+                                        if any(
+                                            v is not None
+                                            and v != ""
+                                            and v != []
+                                            and v != {}
+                                            for v in delta_copy.values()
+                                        ):
+                                            ch_copy = dict(ch)
+                                            ch_copy["delta"] = delta_copy
+                                            new_choices.append(ch_copy)
+                                if not new_choices:
                                     continue
-                        chunk_dict["id"] = completion_id
-                        chunk_dict["created"] = created_ts
-                        out_ert.append(chunk_dict)
+                                chunk_out = dict(chunk_dict)
+                                chunk_out["choices"] = new_choices
+                                chunk_out["id"] = completion_id
+                                chunk_out["created"] = created_ts
+                                out_ert.append(chunk_out)
+                                continue
+                        chunk_out = dict(chunk_dict)
+                        chunk_out["id"] = completion_id
+                        chunk_out["created"] = created_ts
+                        out_ert.append(chunk_out)
                     return out_ert
+
+                def _retire_undelivered_pending_on_completed_turn(
+                    reason: str,
+                    _att: _RobinAttemptContext = attempt,
+                ) -> int:
+                    if (
+                        not _att.decoder.is_completed
+                        or _att.run.cancellation_state != "NONE"
+                        or _att.actor.unplanned_no_progress_failed
+                        or _att.upstream_failed
+                        or not _att.decoder.pending_tool_calls
+                        or _handoff_ready(_att)
+                    ):
+                        return 0
+                    # Never partially retire when any pending tool was already delivered
+                    # to DSH, otherwise _handoff_ready() would flip to True on a finished turn.
+                    if any(
+                        str(tc.get("id") or "").strip() in _att.delivered_tool_ids
+                        for tc in _att.decoder.pending_tool_calls
+                        if isinstance(tc, dict)
+                    ):
+                        return 0
+                    retired_count = 0
+                    for tc in list(_att.decoder.pending_tool_calls):
+                        if not isinstance(tc, dict):
+                            continue
+                        tid = str(tc.get("id") or "").strip()
+                        if not tid or tid in _att.delivered_tool_ids:
+                            continue
+                        if _att.actor._retire_pending_tool_call(
+                            tid,
+                            reason=reason,
+                            terminal_status="ABORTED",
+                            settle_relay=True,
+                        ):
+                            retired_count += 1
+                    return retired_count
 
                 def _make_progress_reminder_chunk(
                     notice_info: dict[str, Any] | None = None,
@@ -80971,6 +81138,18 @@ class GeminiHTTPClient:
                                 and attempt.leading_sep_chunk is None
                                 and decoder.is_completed
                                 and decoder.eod
+                                and decoder.pending_tool_calls
+                                and not _handoff_ready()
+                            ):
+                                _retire_undelivered_pending_on_completed_turn(
+                                    "turn_completed_stale_tool"
+                                )
+                            if (
+                                not flush_cached_actor_only
+                                and mux_q.empty()
+                                and attempt.leading_sep_chunk is None
+                                and decoder.is_completed
+                                and decoder.eod
                                 and not decoder.pending_tool_calls
                             ):
                                 attempt.normal_completion_or_handoff = True
@@ -81319,6 +81498,18 @@ class GeminiHTTPClient:
                                 and attempt.leading_sep_chunk is None
                                 and decoder.is_completed
                                 and decoder.eod
+                                and decoder.pending_tool_calls
+                                and not _handoff_ready()
+                            ):
+                                _retire_undelivered_pending_on_completed_turn(
+                                    "turn_completed_stale_tool"
+                                )
+                            if (
+                                not flush_cached_actor_only
+                                and mux_q.empty()
+                                and attempt.leading_sep_chunk is None
+                                and decoder.is_completed
+                                and decoder.eod
                                 and not decoder.pending_tool_calls
                             ):
                                 attempt.normal_completion_or_handoff = True
@@ -81409,11 +81600,35 @@ class GeminiHTTPClient:
                                         run.outcome_state = "SUCCEEDED"
                                         run.finalization_state = "CLOSED"
                                 if decoder.is_completed:
+                                    _retire_undelivered_pending_on_completed_turn(
+                                        "pq_err_reconciled_completed_stale_tool"
+                                    )
                                     actor._log_pq_recovery_decision(
                                         fault_err,
                                         ctx_err,
                                         plan_err,
                                         outcome="finish_from_remote",
+                                        reconcile_ms=(time.monotonic() - t_rec_err)
+                                        * 1000.0,
+                                    )
+                                    attempt.normal_completion_or_handoff = True
+                                    break
+                            if (
+                                not is_terminal_no_reconcile
+                                and not attempt.upstream_failed
+                                and run.cancellation_state == "NONE"
+                                and not actor.unplanned_no_progress_failed
+                                and decoder.is_completed
+                            ):
+                                _retire_undelivered_pending_on_completed_turn(
+                                    "pq_err_completed_stale_tool"
+                                )
+                                if not decoder.pending_tool_calls:
+                                    actor._log_pq_recovery_decision(
+                                        fault_err,
+                                        ctx_err,
+                                        plan_err,
+                                        outcome="already_completed_recovered",
                                         reconcile_ms=(time.monotonic() - t_rec_err)
                                         * 1000.0,
                                     )
@@ -81550,6 +81765,14 @@ class GeminiHTTPClient:
                             if actor.unplanned_no_progress_failed:
                                 attempt.incomplete_remote_turn = True
                                 break
+                            if (
+                                decoder.is_completed
+                                and decoder.pending_tool_calls
+                                and not _handoff_ready()
+                            ):
+                                _retire_undelivered_pending_on_completed_turn(
+                                    "pq_eof_completed_stale_tool"
+                                )
                             if decoder.pending_tool_calls and not _handoff_ready():
                                 attempt.incomplete_remote_turn = True
                                 break
