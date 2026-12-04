@@ -150,252 +150,256 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L2807
-#    VE_VLM_KV_BITS                         3.5                                          L519
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L524
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L529
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L530
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L2305
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L2310
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L2313
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L2317
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L2326
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L2334
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L2393
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L2926
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L43048
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L43697
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L43709
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L19649
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L19646
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L19612
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L19627
-#    AUTH_SYNC_ENABLED                      "1"                                          L19600
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L19601
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L2811
+#    VE_VLM_KV_BITS                         3.5                                          L523
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L528
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L533
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L534
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L2309
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L2314
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L2317
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L2321
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L2330
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L2338
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L2397
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L2930
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L43052
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L43701
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L43713
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L19653
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L19650
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L19616
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L19631
+#    AUTH_SYNC_ENABLED                      "1"                                          L19604
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L19605
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L408
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L409
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L410
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L411
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L412
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L416
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L420
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L421
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L422
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L423
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L424
-#    VE_HUD_LOG_DEBUG                           "0"                                      L425
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L426
-#    VE_KWS_LOG_DEBUG                           "0"                                      L427
-#    VE_LLM_LOG_DEBUG                           "0"                                      L428
-#    VE_M365_LOG_DEBUG                          "0"                                      L429
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L430
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L434
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L438
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L439
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L440
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L441
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L442
-#    VE_TTS_LOG_DEBUG                           "0"                                      L443
-#    VE_VLM_LOG_DEBUG                           "0"                                      L444
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L445
+#    VE_APP_LOG_DEBUG                           "0"                                      L412
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L413
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L414
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L415
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L416
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L420
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L424
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L425
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L426
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L427
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L428
+#    VE_HUD_LOG_DEBUG                           "0"                                      L429
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L430
+#    VE_KWS_LOG_DEBUG                           "0"                                      L431
+#    VE_LLM_LOG_DEBUG                           "0"                                      L432
+#    VE_M365_LOG_DEBUG                          "0"                                      L433
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L434
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L438
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L442
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L443
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L444
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L445
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L446
+#    VE_TTS_LOG_DEBUG                           "0"                                      L447
+#    VE_VLM_LOG_DEBUG                           "0"                                      L448
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L449
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L42934
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L42957
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L42984
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L43043
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L43586
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L43589
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L43597
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L43609
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L43611
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L43620
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L43626
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L43632
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L43648
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L43653
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L43660
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L43667
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L43676
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L43683
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L43731
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L45500
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L45501
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L45502
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L42938
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L42961
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L42988
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L43047
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L43590
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L43593
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L43601
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L43613
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L43615
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L43624
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L43630
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L43636
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L43652
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L43657
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L43664
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L43671
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L43680
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L43687
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L43735
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L45504
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L45505
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L45506
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L15155
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L15157
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L15158
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L15164
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L15166
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L15169
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L15177
-#    QWEN_COOKIE_HEADER                     ""                                           L15181
-#    QWEN_TOKENS                            ""                                           L15189
-#    QWEN_TOKEN                             ""                                           L15190
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L15159
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L15161
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L15162
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L15168
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L15170
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L15173
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L15181
+#    QWEN_COOKIE_HEADER                     ""                                           L15185
+#    QWEN_TOKENS                            ""                                           L15193
+#    QWEN_TOKEN                             ""                                           L15194
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L1906
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L16824
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L16825
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L16827
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L16829
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L16831
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L16834
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L16837
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L16840
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L16961
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L16964
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L1910
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L16828
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L16829
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L16831
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L16833
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L16835
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L16838
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L16841
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L16844
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L16965
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L16968
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L19510
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L19511
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L19517
-#    DOUBAO_FP                              "doubao_voice_edge"                          L19518
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L19526
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L19528
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L19531
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L19533
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L19535
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L19539
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L19566
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L19569
-#    DOUBAO_WEB_AID                         "497858"                                     L19571
-#    DOUBAO_WEB_REGION                      "CN"                                         L19572
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L19573
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L19574
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L19576
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L19625
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L19617
-#    DOUBAO_COOKIE_HEADER                   ""                                           L19927
-#    DOUBAO_SESSION_IDS                     ""                                           L19969
-#    DOUBAO_SESSION_ID                      ""                                           L19973
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L20484
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L20493
-#    DOUBAO_SESSION_ID_SS                   ""                                           L20675
-#    DOUBAO_SID_TT                          ""                                           L20678
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L19514
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L19515
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L19521
+#    DOUBAO_FP                              "doubao_voice_edge"                          L19522
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L19530
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L19532
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L19535
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L19537
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L19539
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L19543
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L19570
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L19573
+#    DOUBAO_WEB_AID                         "497858"                                     L19575
+#    DOUBAO_WEB_REGION                      "CN"                                         L19576
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L19577
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L19578
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L19580
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L19629
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L19621
+#    DOUBAO_COOKIE_HEADER                   ""                                           L19931
+#    DOUBAO_SESSION_IDS                     ""                                           L19973
+#    DOUBAO_SESSION_ID                      ""                                           L19977
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L20488
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L20497
+#    DOUBAO_SESSION_ID_SS                   ""                                           L20679
+#    DOUBAO_SID_TT                          ""                                           L20682
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L25071
-#    SHAREPOINT_HOME_URL                    ""                                           L25072
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L25073
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L25074
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L25101
-#    M365_BRIDGE_PORT                       "5003"                                       L25102
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L25103
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L25104
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L25106
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L25109
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L25112
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L25120
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L25122
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L25142
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L25149
-#    M365_CONV_MAP_MAX                      "1024"                                       L25318
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L25967
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L25985
+#    M365_ENTRY_URL                         ""                                           L25075
+#    SHAREPOINT_HOME_URL                    ""                                           L25076
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L25077
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L25078
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L25105
+#    M365_BRIDGE_PORT                       "5003"                                       L25106
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L25107
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L25108
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L25110
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L25113
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L25116
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L25124
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L25126
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L25146
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L25153
+#    M365_CONV_MAP_MAX                      "1024"                                       L25322
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L25971
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L25989
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L38274
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L38484
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L38546
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L38568
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L38575
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L38670
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L38672
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L38676
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L39869
-#    MI_USER                                ""                                           L39595
-#    MI_PASS                                ""                                           L39621
-#    XIAOAI_HARDWARE                        "LX06"                                       L39623
-#    MI_DID                                 ""                                           L39625
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L39628
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L39632
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L39635
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L39638
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L39644
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L39655
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L39660
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L39641
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L39651
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L39671
-#    XIAOAI_VOICE                           "zh"                                         L39673
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L39675
-#    XIAOAI_MAX_TOKENS                      "500"                                        L39678
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L39681
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L39684
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L39688
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L39692
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L39697
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L39702
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L39707
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L39712
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L39717
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L39725
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L39730
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L39735
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L39740
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L39745
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L39750
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L39755
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L39758
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L39762
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L39766
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L39770
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L39775
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L39780
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L39784
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L39787
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L39790
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L39793
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L39796
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L39799
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L39802
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L39805
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L39812
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L39818
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L39822
+#    XIAOAI_ENABLED                         "0"                                          L38278
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L38488
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L38550
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L38572
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L38579
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L38674
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L38676
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L38680
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L39873
+#    MI_USER                                ""                                           L39599
+#    MI_PASS                                ""                                           L39625
+#    XIAOAI_HARDWARE                        "LX06"                                       L39627
+#    MI_DID                                 ""                                           L39629
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L39632
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L39636
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L39639
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L39642
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L39648
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L39659
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L39664
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L39645
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L39655
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L39675
+#    XIAOAI_VOICE                           "zh"                                         L39677
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L39679
+#    XIAOAI_MAX_TOKENS                      "500"                                        L39682
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L39685
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L39688
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L39692
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L39696
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L39701
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L39706
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L39711
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L39716
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L39721
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L39729
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L39734
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L39739
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L39744
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L39749
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L39754
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L39759
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L39762
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L39766
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L39770
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L39774
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L39779
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L39784
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L39788
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L39791
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L39794
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L39797
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L39800
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L39803
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L39806
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L39809
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L39816
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L39822
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L39826
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L48262
-#    VE_OPENCODE_API_KEYS                   ""                                           L49200
-#    VE_OPENCODE_FREE                       "1"                                          L49238
-#    VE_OPENCODE_GO                         "0"                                          L49243
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L74903
-#    VE_GEMINI_API_KEYS                     ""                                           L74907
-#    VE_GEMINI_BACKEND                      "auto"                                       L74926
-#    VE_GEMINI_PROJECT_ID                   ""                                           L74933
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56618
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L1538
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1539
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L1540
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L1541
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L1542
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L1543
-#    VE_GEMINI_APP_BINARY                   ""                                           L1563
-#    VE_GEMINI_AGY_BINARY                   ""                                           L1578
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L1596
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L1784
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L1787
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L53085
+#    VE_OPENROUTER_API_KEYS                 ""                                           L48266
+#    VE_OPENCODE_API_KEYS                   ""                                           L49204
+#    VE_OPENCODE_FREE                       "1"                                          L49242
+#    VE_OPENCODE_GO                         "0"                                          L49247
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L75400
+#    VE_GEMINI_API_KEYS                     ""                                           L75404
+#    VE_GEMINI_BACKEND                      "auto"                                       L75423
+#    VE_GEMINI_PROJECT_ID                   ""                                           L75430
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56786
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L1542
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1543
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L1544
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L1545
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L1546
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L1547
+#    VE_GEMINI_APP_BINARY                   ""                                           L1567
+#    VE_GEMINI_AGY_BINARY                   ""                                           L1582
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L1600
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L1788
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L1791
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L53089
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L54507
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L54512
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L54518
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L54524
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L76167
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L76171
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L76175
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L76197
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L76559
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L76163
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L76561
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L76153
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L76141
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L76149
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L76145
-# 合计 226 个唯一环境变量。
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L76666
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L76670
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L76674
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L76696
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L77058
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L76662
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L77060
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L76652
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L76640
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L76648
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L76644
+# 合计 230 个唯一环境变量。
 # ============================================================================
 
 
@@ -54454,7 +54458,171 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
             struct_dict["message"] = f"--- [Harness Notice] ---\n{spliced_notice}"
             if isinstance(struct_dict.get("error"), str):
                 struct_dict["error"] = f"{struct_dict['error']}{notice_suffix}"
+    harness_notice = str(item.get("_robin_harness_notice") or "").strip()
+    if harness_notice:
+        struct_dict["harness_notice"] = harness_notice
     return struct_dict
+
+
+_ROBIN_WAIT_AGENT_TOOL_DESC_SUFFIX = (
+    "Note: wait_agent blocks local tool execution until it finishes; please wait "
+    "patiently for it to return rather than treating it as unresponsive."
+)
+
+_ROBIN_WAIT_AGENT_RUNTIME_RULE = (
+    "(4) `wait_agent` blocks local tool execution while waiting; other local tool "
+    "calls issued while it is waiting will be delayed until it finishes, so please "
+    "wait patiently for `wait_agent` to return rather than treating tools as "
+    "unresponsive."
+)
+
+
+def _robin_parse_env_int(
+    raw: str | None,
+    *,
+    default: int,
+    allow_zero_disable: bool = False,
+    min_value: int = 1,
+) -> int:
+    """Parse an integer environment override with safe fallback and clamping."""
+    if raw is None:
+        return default
+    stripped = str(raw).strip()
+    if not stripped:
+        return default
+    try:
+        val = int(stripped)
+    except ValueError:
+        return default
+    if allow_zero_disable and val <= 0:
+        return 0
+    if val < min_value:
+        return default
+    return val
+
+
+def _robin_step_config() -> tuple[int, int, int, int]:
+    """Dynamically read Robin step governance thresholds from environment variables."""
+    limit = _robin_parse_env_int(
+        os.getenv("GEMINI_ROBIN_STEP_LIMIT", "120"),
+        default=120,
+        min_value=1,
+    )
+    wait_warn = _robin_parse_env_int(
+        os.getenv("GEMINI_ROBIN_STEP_WAIT_AGENT_WARN", "95"),
+        default=95,
+        allow_zero_disable=True,
+        min_value=1,
+    )
+    high_warn = _robin_parse_env_int(
+        os.getenv("GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN", "105"),
+        default=105,
+        allow_zero_disable=True,
+        min_value=1,
+    )
+    interval = _robin_parse_env_int(
+        os.getenv("GEMINI_ROBIN_STEP_WARN_INTERVAL", "5"),
+        default=5,
+        min_value=1,
+    )
+    return limit, wait_warn, high_warn, interval
+
+
+def _robin_is_wait_agent_timed_out(raw_output: Any) -> bool:
+    """Return True if and only if a wait_agent output payload parses as a JSON object with timedOut=true."""
+    if isinstance(raw_output, dict):
+        return raw_output.get("timedOut") is True
+    text = _dsh_stringify_tool_output(raw_output).strip()
+    if not text or not text.startswith("{"):
+        return False
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        return False
+    return isinstance(parsed, dict) and parsed.get("timedOut") is True
+
+
+def _robin_build_wait_agent_blocking_dict(
+    *,
+    orig_name: str,
+    mcp_server: str = "",
+    mcp_tool: str = "",
+) -> dict[str, Any]:
+    """Build the non-error structured notice returned when another tool arrives during wait_agent."""
+    msg = (
+        "wait_agent is currently blocking local tool execution while waiting for "
+        "subagent/input events. Please wait patiently for wait_agent to finish — "
+        "tools are not unresponsive."
+    )
+    resp: dict[str, Any] = {
+        "status": "wait_agent_blocking",
+        "output": msg,
+        "harness_notice": msg,
+    }
+    if orig_name == "execute_mcp":
+        resp["server"] = mcp_server or GEMINI_ROBIN_MCP_SERVER_NAME
+        resp["tool"] = mcp_tool or orig_name
+    return resp
+
+
+def _robin_evaluate_step_notice(
+    run: "_RobinRunState",
+    candidate_step: int,
+    *,
+    had_wait_agent: bool,
+    wait_agent_timed_out: bool = False,
+    had_other_tool: bool = False,
+) -> tuple[str, bool, bool]:
+    """Evaluate tiered step budget and parallel wait_agent notices for a completed Robin step."""
+    limit, wait_warn, high_warn, interval = _robin_step_config()
+    remaining = max(0, limit - candidate_step)
+    urgent_threshold = max(1, limit - 10)
+    parts: list[str] = []
+    tier1_triggered = False
+    tier2_triggered = False
+
+    if wait_warn > 0 and candidate_step >= wait_warn and had_wait_agent:
+        wait_interval = min(interval, 5) if wait_agent_timed_out else interval
+        if (
+            run.last_wait_agent_warn_step == 0
+            or candidate_step - run.last_wait_agent_warn_step >= wait_interval
+        ):
+            tier1_triggered = True
+            parts.append(
+                f"[Step Budget Notice] Current turn step {candidate_step}/{limit} "
+                f"({remaining} remaining). For THIS turn only (because step usage is "
+                "already high), if you are only waiting on running subagents, you may "
+                "end this turn now to reset the step budget — the host runtime will "
+                "automatically wake you in a fresh turn when subagents finish or send "
+                "messages. Once woken in the new turn, step usage resets to 0 and normal "
+                "turn handling applies."
+            )
+
+    if high_warn > 0 and candidate_step >= high_warn:
+        high_interval = (
+            min(interval, 5) if candidate_step >= urgent_threshold else interval
+        )
+        if (
+            run.last_high_watermark_warn_step == 0
+            or candidate_step - run.last_high_watermark_warn_step >= high_interval
+        ):
+            tier2_triggered = True
+            parts.append(
+                f"[Step Budget Warning] Current turn step {candidate_step}/{limit} "
+                f"({remaining} remaining before the upstream hard cutoff). Plan to "
+                "checkpoint progress and wrap up cleanly at a safe boundary."
+            )
+
+    if had_wait_agent and had_other_tool:
+        parts.append(
+            "[wait_agent Notice] wait_agent blocks local tool execution while waiting; "
+            "other local tools invoked alongside it wait until wait_agent finishes. "
+            "Please wait patiently for wait_agent to return."
+        )
+
+    if not parts:
+        return "", False, False
+    return "\n".join(parts), tier1_triggered, tier2_triggered
 
 
 def _robin_build_execute_remote_tools_result_frames(
@@ -60337,6 +60505,8 @@ def _robin_normalize_dsh_tools(tools: Sequence[Any] | None) -> list[dict[str, An
         first_para = desc.split("\n\n")[0].strip()
         if len(first_para) > 240:
             first_para = first_para[:237] + "..."
+        if name == "wait_agent":
+            first_para = f"{first_para} {_ROBIN_WAIT_AGENT_TOOL_DESC_SUFFIX}".strip()
         params_obj = fn.get("parameters") or fn.get("inputSchema")
         params_str = ""
         if isinstance(params_obj, dict):
@@ -61795,6 +61965,11 @@ def _robin_build_dsh_mcp_description(
         )
     else:
         base_desc = GEMINI_ROBIN_MCP_SERVER_DESCRIPTION
+    include_wait_rule = (local_tool_names is None and preset_mode == "standard") or any(
+        str(n).strip() == "wait_agent" for n in (local_tool_names or ())
+    )
+    if include_wait_rule:
+        base_desc = f"{base_desc}\n{_ROBIN_WAIT_AGENT_RUNTIME_RULE}"
     ctx = str(prompt_context or "").strip()
     if not ctx:
         return base_desc
@@ -62266,8 +62441,46 @@ class _RobinToolLedger:
                     frames.append(running_frame)
         return frames
 
+    def has_active_delivered_wait_agent(
+        self,
+        pending_tool_calls: Sequence[dict[str, Any]],
+        delivered_tool_call_ids: set[str],
+        *,
+        run_execution_state: str,
+        run_attachment_state: str,
+    ) -> bool:
+        """Return True if and only if an in-flight delivered wait_agent is actively blocking DSH."""
+        if (
+            run_execution_state != "WAITING_TOOLS"
+            or run_attachment_state != "TOOL_HANDOFF"
+        ):
+            return False
+        for tc in pending_tool_calls:
+            if not isinstance(tc, dict):
+                continue
+            tc_id = str(tc.get("id") or "").strip()
+            if not tc_id:
+                continue
+            state_chk = str(tc.get("_delivery_state") or "")
+            is_delivered = (
+                state_chk == "DELIVERED_TO_DSH" or tc_id in delivered_tool_call_ids
+            )
+            if not is_delivered:
+                continue
+            inv = self.by_public_id.get(tc_id)
+            if (
+                inv is not None
+                and inv.dsh_tool_name == "wait_agent"
+                and inv.status == "DISPATCHED"
+            ):
+                return True
+        return False
+
     def register_ert_call(
-        self, raw_call: dict[str, Any]
+        self,
+        raw_call: dict[str, Any],
+        *,
+        active_wait_agent_blocking: bool = False,
     ) -> tuple[_RobinToolInvocation | None, bytes | None]:
         """ERT adapter: local `list_mcp`, carrier special case, wire dedupe, then frame encoding."""
         target = _robin_resolve_tool_target(raw_call.get("name"), raw_call.get("args"))
@@ -62498,6 +62711,21 @@ class _RobinToolLedger:
         replay = self._ert_replay_frame(wire_id, orig_name, dsh_name, adapted_args)
         if replay is not None:
             return replay
+
+        if active_wait_agent_blocking:
+            return (
+                None,
+                _robin_build_execute_remote_tools_result_frame(
+                    name=orig_name,
+                    call_id=wire_id,
+                    response_dict=_robin_build_wait_agent_blocking_dict(
+                        orig_name=orig_name,
+                        mcp_server=mcp_server,
+                        mcp_tool=target_name,
+                    ),
+                    call_id_present=wire_id_present,
+                ),
+            )
 
         inv = _robin_commit_dsh_tool_call(
             self,
@@ -62739,6 +62967,13 @@ class _RobinToolOutputReconcile:
     remaining_pending: list[dict[str, Any]] = field(default_factory=list)
     ert_touched: bool = False
     relay_touched: bool = False
+    pending_step_commit: int = 0
+    pending_wait_agent_warn_step: int = 0
+    pending_high_watermark_warn_step: int = 0
+    clear_step_flags: bool = False
+    pending_step_flags: tuple[bool, bool, bool, bool] | None = None
+    relay_step_flags: tuple[bool, bool, bool, bool] | None = None
+    notice_attached_channel: str = ""
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:
@@ -62861,6 +63096,14 @@ class _RobinRunState:
     # longer be attributed to ERT, so the ERT tool-deficit wakeup is disabled.
     relay_mode: bool = False
     veh_mcp_tools_hash: str = ""
+    # Single-ProcessQuery Robin step budget governance state (in-memory only).
+    robin_step_count: int = 0
+    last_wait_agent_warn_step: int = 0
+    last_high_watermark_warn_step: int = 0
+    step_had_wait_agent: bool = False
+    step_wait_agent_timed_out: bool = False
+    step_had_other_tool: bool = False
+    step_had_upstream_delivery: bool = False
 
     # Orthogonal state dimensions
     submission_state: str = "PREPARED"  # PREPARED / SENT / IDENTIFIED / UNKNOWN
@@ -66820,6 +67063,15 @@ class _RobinRunActor:
             return rec
         reconciled_ids: set[str] = set()
         has_crash_or_abort_output = False
+        regular_targets: list[
+            tuple[str, int, _RobinToolInvocation | None, dict[str, Any], bool]
+        ] = []
+        batch_had_wait_agent = False
+        batch_wait_agent_timed_out = False
+        batch_had_other_tool = False
+        relay_had_wait_agent = False
+        relay_wait_agent_timed_out = False
+        relay_had_other_tool = False
 
         def _queue_spliced_notice(notice: str) -> None:
             n_s = notice.strip()
@@ -67238,6 +67490,19 @@ class _RobinRunActor:
                         out_item["_spliced_user_notice"] = effective_notice
                     else:
                         out_item.pop("_spliced_user_notice", None)
+                item_tool_name = (
+                    inv.dsh_tool_name
+                    if inv is not None
+                    else _robin_strip_tool_prefix(
+                        out_item.get("_mcp_tool") or out_item.get("name")
+                    )
+                )
+                is_wait_item = item_tool_name == "wait_agent"
+                wait_item_timed_out = (
+                    _robin_is_wait_agent_timed_out(out_item.get("output"))
+                    if is_wait_item
+                    else False
+                )
                 if is_relay:
                     assert inv is not None
                     projected_dict = _robin_project_tool_result_dict(out_item)
@@ -67266,6 +67531,24 @@ class _RobinRunActor:
                             is_error=_dsh_is_tool_error(out_str),
                         )
                     )
+                    regular_targets.append(
+                        (
+                            "relay",
+                            len(rec.relay_deliveries) - 1,
+                            inv,
+                            out_item,
+                            is_wait_item,
+                        )
+                    )
+                    if is_wait_item:
+                        batch_had_wait_agent = True
+                        relay_had_wait_agent = True
+                        if wait_item_timed_out:
+                            batch_wait_agent_timed_out = True
+                            relay_wait_agent_timed_out = True
+                    else:
+                        batch_had_other_tool = True
+                        relay_had_other_tool = True
                     rec.relay_touched = True
                 else:
                     item_frames = _robin_build_execute_remote_tools_result_frames(
@@ -67301,6 +67584,21 @@ class _RobinRunActor:
                             rec.frame_records.append(
                                 (tc_id, inv, prev_status, prev_result_str, f_bytes)
                             )
+                        regular_targets.append(
+                            (
+                                "ert",
+                                len(rec.frames) - 1,
+                                inv,
+                                out_item,
+                                is_wait_item,
+                            )
+                        )
+                        if is_wait_item:
+                            batch_had_wait_agent = True
+                            if wait_item_timed_out:
+                                batch_wait_agent_timed_out = True
+                        else:
+                            batch_had_other_tool = True
                         rec.ert_touched = True
         if (
             not rec.frames
@@ -67519,6 +67817,86 @@ class _RobinRunActor:
         rec.remaining_pending = final_remaining
         self.decoder.pending_tool_calls = final_remaining
         self.decoder.finish_reason = "tool_calls" if final_remaining else None
+        has_batch_delivery = bool(rec.frames) or bool(rec.relay_deliveries)
+        step_had_wait = bool(self.run.step_had_wait_agent or batch_had_wait_agent)
+        step_wait_to = bool(
+            self.run.step_wait_agent_timed_out or batch_wait_agent_timed_out
+        )
+        step_had_other = bool(self.run.step_had_other_tool or batch_had_other_tool)
+        step_had_delivery = bool(
+            self.run.step_had_upstream_delivery or has_batch_delivery
+        )
+        if rec.relay_deliveries:
+            rec.relay_step_flags = (
+                bool(self.run.step_had_wait_agent or relay_had_wait_agent),
+                bool(self.run.step_wait_agent_timed_out or relay_wait_agent_timed_out),
+                bool(self.run.step_had_other_tool or relay_had_other_tool),
+                True,
+            )
+        if rec.status == "ok" and rec.remaining_pending and has_batch_delivery:
+            rec.pending_step_flags = (
+                step_had_wait,
+                step_wait_to,
+                step_had_other,
+                True,
+            )
+        elif rec.status == "ok" and not rec.remaining_pending and step_had_delivery:
+            candidate_step = self.run.robin_step_count + 1
+            rec.pending_step_commit = candidate_step
+            rec.clear_step_flags = True
+            if has_batch_delivery and regular_targets:
+                notice_text, t1_hit, t2_hit = _robin_evaluate_step_notice(
+                    self.run,
+                    candidate_step,
+                    had_wait_agent=step_had_wait,
+                    wait_agent_timed_out=step_wait_to,
+                    had_other_tool=step_had_other,
+                )
+                if notice_text:
+                    target_entry = next(
+                        (entry for entry in regular_targets if entry[4]),
+                        regular_targets[-1],
+                    )
+                    t_chan, t_idx, t_inv, t_out_item, _ = target_entry
+                    if t_chan == "relay" and 0 <= t_idx < len(rec.relay_deliveries):
+                        rec.relay_deliveries[t_idx].result_dict["harness_notice"] = (
+                            notice_text
+                        )
+                        rec.notice_attached_channel = "relay"
+                    elif t_chan == "ert" and 0 <= t_idx < len(rec.frames):
+                        patched_item = dict(t_out_item)
+                        patched_item["_robin_harness_notice"] = notice_text
+                        patched_frames = (
+                            _robin_build_execute_remote_tools_result_frames(
+                                [patched_item]
+                            )
+                        )
+                        if patched_frames:
+                            new_frame_bytes = patched_frames[0]
+                            rec.frames[t_idx] = new_frame_bytes
+                            if t_idx < len(rec.frame_records):
+                                (
+                                    old_tc_id,
+                                    old_inv,
+                                    old_prev_st,
+                                    old_prev_res,
+                                    _,
+                                ) = rec.frame_records[t_idx]
+                                rec.frame_records[t_idx] = (
+                                    old_tc_id,
+                                    old_inv,
+                                    old_prev_st,
+                                    old_prev_res,
+                                    new_frame_bytes,
+                                )
+                            if t_inv is not None:
+                                t_inv.last_response_frame = new_frame_bytes
+                            rec.notice_attached_channel = "ert"
+                    if rec.notice_attached_channel:
+                        if t1_hit:
+                            rec.pending_wait_agent_warn_step = candidate_step
+                        if t2_hit:
+                            rec.pending_high_watermark_warn_step = candidate_step
         return rec
 
     async def submit_tool_results(
@@ -67582,7 +67960,52 @@ class _RobinRunActor:
         if rec.ert_touched and not pure_ert_absorb_with_remaining:
             ert_status = await self._finalize_ert_tool_submit(rec)
             if ert_status == "send_failed":
+                if rec.relay_deliveries:
+                    if rec.relay_step_flags is not None:
+                        r_wait, r_to, r_other, r_deliv = rec.relay_step_flags
+                        self.run.step_had_wait_agent = bool(
+                            self.run.step_had_wait_agent or r_wait
+                        )
+                        self.run.step_wait_agent_timed_out = bool(
+                            self.run.step_wait_agent_timed_out or r_to
+                        )
+                        self.run.step_had_other_tool = bool(
+                            self.run.step_had_other_tool or r_other
+                        )
+                        self.run.step_had_upstream_delivery = bool(
+                            self.run.step_had_upstream_delivery or r_deliv
+                        )
+                    if rec.notice_attached_channel == "relay":
+                        if rec.pending_wait_agent_warn_step > 0:
+                            self.run.last_wait_agent_warn_step = (
+                                rec.pending_wait_agent_warn_step
+                            )
+                        if rec.pending_high_watermark_warn_step > 0:
+                            self.run.last_high_watermark_warn_step = (
+                                rec.pending_high_watermark_warn_step
+                            )
+                        self.run.step_had_wait_agent = False
+                        self.run.step_wait_agent_timed_out = False
                 return ert_status
+        if rec.pending_step_commit > 0:
+            self.run.robin_step_count = rec.pending_step_commit
+            if rec.pending_wait_agent_warn_step > 0:
+                self.run.last_wait_agent_warn_step = rec.pending_wait_agent_warn_step
+            if rec.pending_high_watermark_warn_step > 0:
+                self.run.last_high_watermark_warn_step = (
+                    rec.pending_high_watermark_warn_step
+                )
+            if rec.clear_step_flags:
+                self.run.step_had_wait_agent = False
+                self.run.step_wait_agent_timed_out = False
+                self.run.step_had_other_tool = False
+                self.run.step_had_upstream_delivery = False
+        elif rec.pending_step_flags is not None:
+            p_wait, p_to, p_other, p_deliv = rec.pending_step_flags
+            self.run.step_had_wait_agent = p_wait
+            self.run.step_wait_agent_timed_out = p_to
+            self.run.step_had_other_tool = p_other
+            self.run.step_had_upstream_delivery = p_deliv
         if rec.synth_tool_deltas:
             for idx, d_item in enumerate(rec.synth_tool_deltas):
                 d_item["index"] = idx
@@ -67712,6 +68135,44 @@ class _RobinRunActor:
         Never touches ERT counters, ERT dedupe sets or `pending_ert_outbound_frames`.
         """
         ledger = self.run.tool_ledger
+        wire_id = str(ctx.get("relay_wire_call_id") or "").strip()
+
+        def _sync_relay_wire_accounting() -> None:
+            if wire_id:
+                self.decoder.relay_announced_call_ids.add(wire_id)
+                if (
+                    wire_id in self.decoder.announced_client_tool_ids
+                    and wire_id not in self.decoder.ert_seen_wire_call_ids
+                ):
+                    self.decoder.announced_client_tool_ids.discard(wire_id)
+                    self.decoder.step_announced_count = max(
+                        0, self.decoder.step_announced_count - 1
+                    )
+                    if (
+                        self.decoder.step_announced_count
+                        <= self.decoder.step_ert_received_count
+                    ):
+                        self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+            else:
+                self.run.relay_mode = True
+
+        if ledger.has_active_delivered_wait_agent(
+            self.decoder.pending_tool_calls,
+            self.decoder.delivered_tool_call_ids,
+            run_execution_state=self.run.execution_state,
+            run_attachment_state=self.run.attachment_state,
+        ):
+            _sync_relay_wire_accounting()
+            return (
+                None,
+                _RobinLocalToolResult(
+                    name=tool_name,
+                    response_dict=_robin_build_wait_agent_blocking_dict(
+                        orig_name=tool_name
+                    ),
+                ),
+            )
+
         inv, local = _robin_register_dsh_tool_call(
             ledger,
             source="relay",
@@ -67721,25 +68182,15 @@ class _RobinRunActor:
             relay_ctx=ctx,
         )
         if local is not None or inv is None:
-            return None, local
-        wire_id = str(ctx.get("relay_wire_call_id") or "").strip()
-        if wire_id:
-            self.decoder.relay_announced_call_ids.add(wire_id)
             if (
-                wire_id in self.decoder.announced_client_tool_ids
-                and wire_id not in self.decoder.ert_seen_wire_call_ids
+                local is not None
+                and str(local.response_dict.get("status") or "")
+                != "wait_agent_blocking"
+                and not self.decoder.pending_tool_calls
             ):
-                self.decoder.announced_client_tool_ids.discard(wire_id)
-                self.decoder.step_announced_count = max(
-                    0, self.decoder.step_announced_count - 1
-                )
-                if (
-                    self.decoder.step_announced_count
-                    <= self.decoder.step_ert_received_count
-                ):
-                    self.decoder.step_unmatched_pq_tool_monotonic = 0.0
-        else:
-            self.run.relay_mode = True
+                self.run.robin_step_count += 1
+            return None, local
+        _sync_relay_wire_accounting()
         chunks = self.decoder._robin_ingest_dsh_tool_calls([inv])
         self.pending_tool_calls = list(self.decoder.pending_tool_calls)
         if chunks:
@@ -67801,6 +68252,8 @@ class _RobinRunActor:
                 if cmd_id
                 else "No active background command found."
             )
+            if not self.decoder.pending_tool_calls:
+                self.run.robin_step_count += 1
             return (
                 {"command_id": cmd_id, "status": "error", "error": not_found},
                 "error",
@@ -67825,6 +68278,8 @@ class _RobinRunActor:
                 ),
             )
             bg_inv.bg_done_delivered = True
+            if not self.decoder.pending_tool_calls:
+                self.run.robin_step_count += 1
             return done_dict, "done"
         if bg_inv.bg_job_id:
             bg_inv.status = "BACKGROUNDED"
@@ -67878,6 +68333,8 @@ class _RobinRunActor:
                 await self.mux_queue.put(("ert_chunks", chunks))
             return None, "dispatched"
         if bg_inv.relay_carrier_ctx:
+            if not self.decoder.pending_tool_calls:
+                self.run.robin_step_count += 1
             return (
                 {
                     "command_id": bg_inv.bg_command_id,
@@ -67917,6 +68374,8 @@ class _RobinRunActor:
             bg_inv.relay_carrier_ctx = {}
             bg_inv.carrier_call_name = ""
             bg_inv.carrier_mcp_tool = ""
+            if not self.decoder.pending_tool_calls:
+                self.run.robin_step_count += 1
             return running_dict, "running"
         # No background job id yet: wait up to `wait_sec` for the original call's `role:tool`.
         return None, "carrier"
@@ -67954,6 +68413,7 @@ class _RobinRunActor:
                             "tool_calls" if remaining_dec else None
                         )
                         if not remaining_dec:
+                            self._commit_step_on_pending_drained()
                             if self.run.execution_state != "TERMINAL":
                                 self.run.execution_state = "RUNNING"
                             if self.run.attachment_state not in (
@@ -68010,6 +68470,15 @@ class _RobinRunActor:
             )
         return handoff_dict
 
+    def _commit_step_on_pending_drained(self) -> None:
+        """Finalize any partial step when the last pending tool leaves via abort or carrier release."""
+        if self.run.step_had_upstream_delivery:
+            self.run.robin_step_count += 1
+        self.run.step_had_wait_agent = False
+        self.run.step_wait_agent_timed_out = False
+        self.run.step_had_other_tool = False
+        self.run.step_had_upstream_delivery = False
+
     async def _relay_abort_tool_call(self, job_id: str) -> None:
         """Remove an aborted Relay `tools/call` from pending state so it cannot deadlock the run."""
         if not job_id:
@@ -68021,6 +68490,7 @@ class _RobinRunActor:
             remaining = self.decoder.pending_tool_calls
             self.decoder.finish_reason = "tool_calls" if remaining else None
             if not remaining:
+                self._commit_step_on_pending_drained()
                 if self.run.execution_state != "TERMINAL":
                     self.run.execution_state = "RUNNING"
                 if self.run.attachment_state not in ("TOOL_HANDOFF", "CLOSED"):
@@ -71505,10 +71975,20 @@ class _RobinStreamDecoder:
         """ERT adapter: register ERT calls, move ERT counters, then project DSH deltas."""
         out: list[dict[str, Any]] = []
         new_invocations: list[_RobinToolInvocation] = []
+        active_wait_blocking = self.run.tool_ledger.has_active_delivered_wait_agent(
+            self.pending_tool_calls,
+            self.delivered_tool_call_ids,
+            run_execution_state=self.run.execution_state,
+            run_attachment_state=self.run.attachment_state,
+        )
+        had_new_local_immediate = False
         for raw_call in raw_calls:
             raw_name = _robin_strip_tool_prefix(raw_call.get("name"))
             wire_id = str(raw_call.get("id") or "").strip()
-            inv, immediate_frame = self.run.tool_ledger.register_ert_call(raw_call)
+            was_seen_wire = bool(wire_id and wire_id in self.ert_seen_wire_call_ids)
+            inv, immediate_frame = self.run.tool_ledger.register_ert_call(
+                raw_call, active_wait_agent_blocking=active_wait_blocking
+            )
             if raw_name != "list_mcp":
                 if inv is not None or immediate_frame is not None:
                     self.step_ert_received_any = True
@@ -71522,12 +72002,29 @@ class _RobinStreamDecoder:
                     if inv is not None and inv.wire_call_id:
                         self.ert_seen_wire_call_ids.add(inv.wire_call_id)
             if immediate_frame is not None:
+                if (
+                    raw_name != "list_mcp"
+                    and not was_seen_wire
+                    and not active_wait_blocking
+                    and not any(
+                        immediate_frame is existing.last_response_frame
+                        or immediate_frame is existing.background_response_frame
+                        for existing in self.run.tool_ledger.invocations.values()
+                    )
+                ):
+                    had_new_local_immediate = True
                 self.pending_ert_outbound_frames.append(immediate_frame)
                 continue
             if inv is None:
                 continue
             new_invocations.append(inv)
         out.extend(self._robin_ingest_dsh_tool_calls(new_invocations))
+        if (
+            had_new_local_immediate
+            and not new_invocations
+            and not self.pending_tool_calls
+        ):
+            self.run.robin_step_count += 1
         return out
 
     def _robin_ingest_dsh_tool_calls(
@@ -76108,7 +76605,9 @@ VE_RELAY_MCP_INSTRUCTIONS = (
     "directly by the names returned from tools/list; there is no list_mcp or execute_mcp "
     "step. A long command may be handed off as a background job: poll it with "
     "command_status on this same server, never on another channel, and keep using the "
-    "command_id from the hand-off."
+    "command_id from the hand-off. `wait_agent` blocks local tool execution while "
+    "waiting; please wait patiently for it to return rather than treating tools as "
+    "unresponsive."
 )
 
 
@@ -77882,15 +78381,21 @@ async def _relay_mcp_tools_call(
                 wait_owner="DSH_TOOL_EXECUTION",
                 error_class="relay_tool_wait_timeout",
             )
+            timeout_err = (
+                f"Tool call {tool_name!r} timed out after "
+                f"{max_tool_wait:.1f}s waiting for client result."
+            )
+            if _robin_strip_tool_prefix(tool_name) == "wait_agent":
+                timeout_err += (
+                    " The local wait_agent call is blocking and may still be "
+                    "waiting for subagents; please wait patiently for it to finish."
+                )
             return _relay_jsonrpc_result(
                 rpc_id,
                 _relay_mcp_tool_result(
                     {
                         "status": "timeout",
-                        "error": (
-                            f"Tool call {tool_name!r} timed out after "
-                            f"{max_tool_wait:.1f}s waiting for client result."
-                        ),
+                        "error": timeout_err,
                     },
                     is_error=True,
                 ),
