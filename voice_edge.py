@@ -26,6 +26,7 @@ import atexit
 import base64
 import binascii
 import concurrent.futures
+import errno
 import fcntl
 import hashlib
 import hmac
@@ -150,255 +151,255 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L2811
-#    VE_VLM_KV_BITS                         3.5                                          L523
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L528
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L533
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L534
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L2309
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L2314
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L2317
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L2321
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L2330
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L2338
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L2397
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L2930
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L43052
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L43701
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L43713
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L19653
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L19650
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L19616
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L19631
-#    AUTH_SYNC_ENABLED                      "1"                                          L19604
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L19605
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L2812
+#    VE_VLM_KV_BITS                         3.5                                          L524
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L529
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L534
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L535
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L2310
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L2315
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L2318
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L2322
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L2331
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L2339
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L2398
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L2931
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L43407
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L44056
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L44068
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L19786
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L19783
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L19749
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L19764
+#    AUTH_SYNC_ENABLED                      "1"                                          L19737
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L19738
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L412
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L413
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L414
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L415
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L416
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L420
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L424
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L425
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L426
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L427
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L428
-#    VE_HUD_LOG_DEBUG                           "0"                                      L429
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L430
-#    VE_KWS_LOG_DEBUG                           "0"                                      L431
-#    VE_LLM_LOG_DEBUG                           "0"                                      L432
-#    VE_M365_LOG_DEBUG                          "0"                                      L433
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L434
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L438
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L442
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L443
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L444
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L445
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L446
-#    VE_TTS_LOG_DEBUG                           "0"                                      L447
-#    VE_VLM_LOG_DEBUG                           "0"                                      L448
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L449
+#    VE_APP_LOG_DEBUG                           "0"                                      L413
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L414
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L415
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L416
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L417
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L421
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L425
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L426
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L427
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L428
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L429
+#    VE_HUD_LOG_DEBUG                           "0"                                      L430
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L431
+#    VE_KWS_LOG_DEBUG                           "0"                                      L432
+#    VE_LLM_LOG_DEBUG                           "0"                                      L433
+#    VE_M365_LOG_DEBUG                          "0"                                      L434
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L435
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L439
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L443
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L444
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L445
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L446
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L447
+#    VE_TTS_LOG_DEBUG                           "0"                                      L448
+#    VE_VLM_LOG_DEBUG                           "0"                                      L449
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L450
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L42938
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L42961
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L42988
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L43047
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L43590
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L43593
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L43601
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L43613
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L43615
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L43624
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L43630
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L43636
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L43652
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L43657
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L43664
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L43671
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L43680
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L43687
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L43735
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L45504
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L45505
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L45506
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L43293
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L43316
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L43343
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L43402
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L43945
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L43948
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L43956
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L43968
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L43970
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L43979
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L43985
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L43991
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L44007
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L44012
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L44019
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L44026
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L44035
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L44042
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L44090
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L45859
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L45860
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L45861
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L15159
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L15161
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L15162
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L15168
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L15170
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L15173
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L15181
-#    QWEN_COOKIE_HEADER                     ""                                           L15185
-#    QWEN_TOKENS                            ""                                           L15193
-#    QWEN_TOKEN                             ""                                           L15194
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L15200
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L15202
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L15203
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L15209
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L15211
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L15214
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L15222
+#    QWEN_COOKIE_HEADER                     ""                                           L15226
+#    QWEN_TOKENS                            ""                                           L15234
+#    QWEN_TOKEN                             ""                                           L15235
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L1910
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L16828
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L16829
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L16831
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L16833
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L16835
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L16838
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L16841
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L16844
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L16965
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L16968
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L1911
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L16931
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L16932
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L16934
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L16936
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L16938
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L16941
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L16944
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L16947
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L17068
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L17071
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L19514
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L19515
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L19521
-#    DOUBAO_FP                              "doubao_voice_edge"                          L19522
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L19530
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L19532
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L19535
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L19537
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L19539
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L19543
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L19570
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L19573
-#    DOUBAO_WEB_AID                         "497858"                                     L19575
-#    DOUBAO_WEB_REGION                      "CN"                                         L19576
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L19577
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L19578
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L19580
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L19629
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L19621
-#    DOUBAO_COOKIE_HEADER                   ""                                           L19931
-#    DOUBAO_SESSION_IDS                     ""                                           L19973
-#    DOUBAO_SESSION_ID                      ""                                           L19977
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L20488
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L20497
-#    DOUBAO_SESSION_ID_SS                   ""                                           L20679
-#    DOUBAO_SID_TT                          ""                                           L20682
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L19647
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L19648
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L19654
+#    DOUBAO_FP                              "doubao_voice_edge"                          L19655
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L19663
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L19665
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L19668
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L19670
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L19672
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L19676
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L19703
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L19706
+#    DOUBAO_WEB_AID                         "497858"                                     L19708
+#    DOUBAO_WEB_REGION                      "CN"                                         L19709
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L19710
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L19711
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L19713
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L19762
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L19754
+#    DOUBAO_COOKIE_HEADER                   ""                                           L20064
+#    DOUBAO_SESSION_IDS                     ""                                           L20106
+#    DOUBAO_SESSION_ID                      ""                                           L20110
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L20621
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L20630
+#    DOUBAO_SESSION_ID_SS                   ""                                           L20812
+#    DOUBAO_SID_TT                          ""                                           L20815
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L25075
-#    SHAREPOINT_HOME_URL                    ""                                           L25076
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L25077
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L25078
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L25105
-#    M365_BRIDGE_PORT                       "5003"                                       L25106
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L25107
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L25108
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L25110
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L25113
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L25116
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L25124
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L25126
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L25146
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L25153
-#    M365_CONV_MAP_MAX                      "1024"                                       L25322
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L25971
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L25989
+#    M365_ENTRY_URL                         ""                                           L25293
+#    SHAREPOINT_HOME_URL                    ""                                           L25294
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L25295
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L25296
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L25323
+#    M365_BRIDGE_PORT                       "5003"                                       L25324
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L25325
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L25326
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L25328
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L25331
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L25334
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L25342
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L25344
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L25364
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L25371
+#    M365_CONV_MAP_MAX                      "1024"                                       L25540
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L26189
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L26207
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L38278
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L38488
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L38550
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L38572
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L38579
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L38674
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L38676
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L38680
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L39873
-#    MI_USER                                ""                                           L39599
-#    MI_PASS                                ""                                           L39625
-#    XIAOAI_HARDWARE                        "LX06"                                       L39627
-#    MI_DID                                 ""                                           L39629
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L39632
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L39636
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L39639
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L39642
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L39648
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L39659
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L39664
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L39645
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L39655
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L39675
-#    XIAOAI_VOICE                           "zh"                                         L39677
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L39679
-#    XIAOAI_MAX_TOKENS                      "500"                                        L39682
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L39685
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L39688
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L39692
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L39696
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L39701
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L39706
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L39711
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L39716
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L39721
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L39729
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L39734
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L39739
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L39744
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L39749
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L39754
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L39759
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L39762
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L39766
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L39770
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L39774
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L39779
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L39784
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L39788
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L39791
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L39794
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L39797
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L39800
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L39803
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L39806
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L39809
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L39816
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L39822
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L39826
+#    XIAOAI_ENABLED                         "0"                                          L38496
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L38706
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L38768
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L38790
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L38797
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L38892
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L38894
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L38898
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L40091
+#    MI_USER                                ""                                           L39817
+#    MI_PASS                                ""                                           L39843
+#    XIAOAI_HARDWARE                        "LX06"                                       L39845
+#    MI_DID                                 ""                                           L39847
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L39850
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L39854
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L39857
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L39860
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L39866
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L39877
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L39882
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L39863
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L39873
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L39893
+#    XIAOAI_VOICE                           "zh"                                         L39895
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L39897
+#    XIAOAI_MAX_TOKENS                      "500"                                        L39900
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L39903
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L39906
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L39910
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L39914
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L39919
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L39924
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L39929
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L39934
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L39939
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L39947
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L39952
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L39957
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L39962
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L39967
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L39972
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L39977
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L39980
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L39984
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L39988
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L39992
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L39997
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L40002
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L40006
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L40009
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L40012
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L40015
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L40018
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L40021
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L40024
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L40027
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L40034
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L40040
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L40044
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L48266
-#    VE_OPENCODE_API_KEYS                   ""                                           L49204
-#    VE_OPENCODE_FREE                       "1"                                          L49242
-#    VE_OPENCODE_GO                         "0"                                          L49247
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L75400
-#    VE_GEMINI_API_KEYS                     ""                                           L75404
-#    VE_GEMINI_BACKEND                      "auto"                                       L75423
-#    VE_GEMINI_PROJECT_ID                   ""                                           L75430
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L56786
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L1542
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1543
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L1544
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L1545
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L1546
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L1547
-#    VE_GEMINI_APP_BINARY                   ""                                           L1567
-#    VE_GEMINI_AGY_BINARY                   ""                                           L1582
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L1600
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L1788
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L1791
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L53089
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L54507
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L54512
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L54518
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L54524
+#    VE_OPENROUTER_API_KEYS                 ""                                           L48664
+#    VE_OPENCODE_API_KEYS                   ""                                           L49602
+#    VE_OPENCODE_FREE                       "1"                                          L49640
+#    VE_OPENCODE_GO                         "0"                                          L49645
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L75859
+#    VE_GEMINI_API_KEYS                     ""                                           L75863
+#    VE_GEMINI_BACKEND                      "auto"                                       L75882
+#    VE_GEMINI_PROJECT_ID                   ""                                           L75889
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L57237
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L1543
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1544
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L1545
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L1546
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L1547
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L1548
+#    VE_GEMINI_APP_BINARY                   ""                                           L1568
+#    VE_GEMINI_AGY_BINARY                   ""                                           L1583
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L1601
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L1789
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L1792
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L53540
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L54958
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L54963
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L54969
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L54975
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L76666
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L76670
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L76674
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L76696
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L77058
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L76662
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L77060
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L76652
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L76640
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L76648
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L76644
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L77125
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L77129
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L77133
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L77155
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L77517
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L77121
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L77519
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L77111
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L77099
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L77107
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L77103
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -8951,7 +8952,10 @@ def _ensure_audio_route_monitor_binary(
         return False
 
 
-def _audio_route_monitor_reader():
+def _audio_route_monitor_reader(
+    retry_backoff_base: float = 1.0,
+    retry_backoff_max: float = 30.0,
+):
     global AUDIO_ROUTE_MONITOR_PROCESS
     global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
     global AUDIO_ROUTE_LAST_OUTPUT_ID
@@ -8979,221 +8983,258 @@ def _audio_route_monitor_reader():
         AUDIO_ROUTE_MONITOR_READY.set()
         return
 
-    process = None
-    started_received = False
+    consecutive_failures = 0
+    base = max(0.01, float(retry_backoff_base))
+    max_delay = max(base, float(retry_backoff_max))
 
     try:
-        process = subprocess.Popen(
-            [
-                helper_bin,
-            ],
-            stdout=subprocess.PIPE,
-            # helper 正常情况下只向 stdout 写 JSON。
-            # 合并 stderr 可以避免 stderr pipe 未被持续消费时堵塞。
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
-
-        with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
-            AUDIO_ROUTE_MONITOR_PROCESS = process
-
-        _audio_log.debug(
-            "CoreAudio route monitor started: pid=%s",
-            process.pid,
-        )
-
-        if process.stdout is None:
-            raise RuntimeError("CoreAudio route monitor has no stdout pipe")
-
-        for line in process.stdout:
-            if AUDIO_ROUTE_MONITOR_STOP.is_set():
-                break
-
-            line = line.strip()
-
-            if not line:
-                continue
+        while not AUDIO_ROUTE_MONITOR_STOP.is_set():
+            process = None
+            started_received = False
+            fatal_error_received = False
 
             try:
-                event = json.loads(line)
-
-            except json.JSONDecodeError:
-                _audio_log.warning(
-                    "CoreAudio route monitor non-JSON output: %r",
-                    line,
+                process = subprocess.Popen(
+                    [
+                        helper_bin,
+                    ],
+                    stdout=subprocess.PIPE,
+                    # helper 正常情况下只向 stdout 写 JSON。
+                    # 合并 stderr 可以避免 stderr pipe 未被持续消费时堵塞。
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1,
                 )
 
-                continue
-
-            if not isinstance(
-                event,
-                dict,
-            ):
-                _audio_log.warning(
-                    "CoreAudio route monitor returned non-object JSON: %r",
-                    event,
-                )
-
-                continue
-
-            event_type = event.get("type")
-
-            if event_type == "started":
-                AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT = dict(event)
-
-                AUDIO_ROUTE_LAST_OUTPUT_ID = event.get("default_output_id")
-
-                AUDIO_ROUTE_LAST_OUTPUT_NAME = event.get("default_output_name")
-
-                AUDIO_ROUTE_LAST_INPUT_ID = event.get("default_input_id")
-
-                AUDIO_ROUTE_LAST_INPUT_NAME = event.get("default_input_name")
-
-                # 忠实镜像当前默认输入 id(缺失即 None), 供无麦闸门判据 (b)。started 快照
-                # 无默认输入时字段缺失 -> None, 与 helper code=10 条件一致。
-                _AUDIO_DEFAULT_INPUT_ID = event.get("default_input_id")
-
-                # 用 started 快照初始化已知输入设备集合(旧二进制无此字段则
-                # 不动作, 见 helper)。
-                _ve_update_input_device_ids(event)
-
-                started_received = True
+                with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
+                    AUDIO_ROUTE_MONITOR_PROCESS = process
+                if AUDIO_ROUTE_MONITOR_STOP.is_set():
+                    break
 
                 _audio_log.debug(
-                    "CoreAudio route monitor ready: "
-                    "output_id=%r "
-                    "output_name=%r "
-                    "input_id=%r "
-                    "input_name=%r",
-                    AUDIO_ROUTE_LAST_OUTPUT_ID,
-                    AUDIO_ROUTE_LAST_OUTPUT_NAME,
-                    AUDIO_ROUTE_LAST_INPUT_ID,
-                    AUDIO_ROUTE_LAST_INPUT_NAME,
+                    "CoreAudio route monitor started: pid=%s",
+                    process.pid,
                 )
 
-                AUDIO_ROUTE_MONITOR_READY.set()
-                continue
+                if process.stdout is None:
+                    raise RuntimeError("CoreAudio route monitor has no stdout pipe")
 
-            if event_type == "audio_route_changed":
-                selector = event.get("selector")
+                for line in process.stdout:
+                    if AUDIO_ROUTE_MONITOR_STOP.is_set():
+                        break
 
-                # 忠实镜像当前默认输入 id(供无麦闸门判据 (b)), 在 selector 分派【之前】统一刷新:
-                # emitEvent 每个事件都并入 outputSnapshot(), 无默认输入时 default_input_id 字段
-                # 缺失 -> None。关键: 这样"关耳机"的 default_input 移除事件(input_id 缺失)会把镜像
-                # 归零, 而不像 AUDIO_ROUTE_LAST_INPUT_ID 那样被"保留旧值"守卫钉在 165 上。
-                _AUDIO_DEFAULT_INPUT_ID = event.get("default_input_id")
+                    line = line.strip()
 
-                if selector in (
-                    "devices",
-                    "default_output",
-                    # numberAddresses==0 时 Swift 回退到 *_changed 变体; 一并纳入,
-                    # 堵住既有匹配对该退化路径的盲区(不只本子系统, route-change 也受益)。
-                    "devices_changed",
-                    "default_output_changed",
-                ):
-                    # 设备表变化时刷新已知输入设备集合; 若上次刷新过的输入
-                    # 设备已不在表中, helper 内部会失效去重标记(精确, 不误伤纯输出设备增删)。
-                    # 时序: PENDING 由下面 _schedule 的 debounce 定时器异步置位, 必在本轮事件
-                    # burst 处理完之后, 故 consumer 读到的标记必然已是更新后的 -> 无竞态。
-                    _ve_update_input_device_ids(event)
-                    # 设备列表变化(含麦克风增删)通知等待输入设备的消费者即时唤醒。
-                    AUDIO_INPUT_DEVICE_CHANGED.set()
-                    _schedule_coreaudio_route_change(event)
+                    if not line:
+                        continue
 
-                elif selector in ("default_input", "default_input_changed"):
-                    input_id = event.get("default_input_id")
+                    try:
+                        event = json.loads(line)
 
-                    input_name = event.get("default_input_name")
+                    except json.JSONDecodeError:
+                        _audio_log.warning(
+                            "CoreAudio route monitor non-JSON output: %r",
+                            line,
+                        )
 
-                    if input_id is not None:
-                        AUDIO_ROUTE_LAST_INPUT_ID = input_id
-                    else:
-                        # 输入设备移除: 失效语音助手的刷新去重标记, 保证重连必刷新一次
-                        # (否则残留旧 input_id 会让重连被误判为"同设备抖动"而不恢复 KWS)。
-                        _ve_note_input_device_removed()
+                        continue
 
-                    if input_name:
-                        AUDIO_ROUTE_LAST_INPUT_NAME = str(input_name)
+                    if not isinstance(
+                        event,
+                        dict,
+                    ):
+                        _audio_log.warning(
+                            "CoreAudio route monitor returned non-object JSON: %r",
+                            event,
+                        )
 
-                    # 默认输入切换(如插入/移除麦克风)通知等待输入设备的消费者即时唤醒。
-                    AUDIO_INPUT_DEVICE_CHANGED.set()
+                        continue
 
-                    _tts_log.debug(
-                        "[AUDIO ROUTE CHANGE] "
-                        "input-only change observed; "
-                        "input_id=%r input_name=%r; "
-                        "TTS output recovery not requested",
-                        input_id,
-                        input_name,
-                    )
+                    event_type = event.get("type")
 
-                else:
+                    if event_type == "started":
+                        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT = dict(event)
+
+                        AUDIO_ROUTE_LAST_OUTPUT_ID = event.get("default_output_id")
+
+                        AUDIO_ROUTE_LAST_OUTPUT_NAME = event.get("default_output_name")
+
+                        AUDIO_ROUTE_LAST_INPUT_ID = event.get("default_input_id")
+
+                        AUDIO_ROUTE_LAST_INPUT_NAME = event.get("default_input_name")
+
+                        # 忠实镜像当前默认输入 id(缺失即 None), 供无麦闸门判据 (b)。started 快照
+                        # 无默认输入时字段缺失 -> None, 与 helper code=10 条件一致。
+                        _AUDIO_DEFAULT_INPUT_ID = event.get("default_input_id")
+
+                        # 用 started 快照初始化已知输入设备集合(旧二进制无此字段则
+                        # 不动作, 见 helper)。
+                        _ve_update_input_device_ids(event)
+
+                        started_received = True
+                        consecutive_failures = 0
+
+                        _audio_log.debug(
+                            "CoreAudio route monitor ready: "
+                            "output_id=%r "
+                            "output_name=%r "
+                            "input_id=%r "
+                            "input_name=%r",
+                            AUDIO_ROUTE_LAST_OUTPUT_ID,
+                            AUDIO_ROUTE_LAST_OUTPUT_NAME,
+                            AUDIO_ROUTE_LAST_INPUT_ID,
+                            AUDIO_ROUTE_LAST_INPUT_NAME,
+                        )
+
+                        AUDIO_ROUTE_MONITOR_READY.set()
+                        continue
+
+                    if event_type == "audio_route_changed":
+                        selector = event.get("selector")
+
+                        # 忠实镜像当前默认输入 id(供无麦闸门判据 (b)), 在 selector 分派【之前】统一刷新:
+                        # emitEvent 每个事件都并入 outputSnapshot(), 无默认输入时 default_input_id 字段
+                        # 缺失 -> None。关键: 这样"关耳机"的 default_input 移除事件(input_id 缺失)会把镜像
+                        # 归零, 而不像 AUDIO_ROUTE_LAST_INPUT_ID 那样被"保留旧值"守卫钉在 165 上。
+                        _AUDIO_DEFAULT_INPUT_ID = event.get("default_input_id")
+
+                        if selector in (
+                            "devices",
+                            "default_output",
+                            # numberAddresses==0 时 Swift 回退到 *_changed 变体; 一并纳入,
+                            # 堵住既有匹配对该退化路径的盲区(不只本子系统, route-change 也受益)。
+                            "devices_changed",
+                            "default_output_changed",
+                        ):
+                            # 设备表变化时刷新已知输入设备集合; 若上次刷新过的输入
+                            # 设备已不在表中, helper 内部会失效去重标记(精确, 不误伤纯输出设备增删)。
+                            # 时序: PENDING 由下面 _schedule 的 debounce 定时器异步置位, 必在本轮事件
+                            # burst 处理完之后, 故 consumer 读到的标记必然已是更新后的 -> 无竞态。
+                            _ve_update_input_device_ids(event)
+                            # 设备列表变化(含麦克风增删)通知等待输入设备的消费者即时唤醒。
+                            AUDIO_INPUT_DEVICE_CHANGED.set()
+                            _schedule_coreaudio_route_change(event)
+
+                        elif selector in ("default_input", "default_input_changed"):
+                            input_id = event.get("default_input_id")
+
+                            input_name = event.get("default_input_name")
+
+                            if input_id is not None:
+                                AUDIO_ROUTE_LAST_INPUT_ID = input_id
+                            else:
+                                # 输入设备移除: 失效语音助手的刷新去重标记, 保证重连必刷新一次
+                                # (否则残留旧 input_id 会让重连被误判为"同设备抖动"而不恢复 KWS)。
+                                _ve_note_input_device_removed()
+
+                            if input_name:
+                                AUDIO_ROUTE_LAST_INPUT_NAME = str(input_name)
+
+                            # 默认输入切换(如插入/移除麦克风)通知等待输入设备的消费者即时唤醒。
+                            AUDIO_INPUT_DEVICE_CHANGED.set()
+
+                            _tts_log.debug(
+                                "[AUDIO ROUTE CHANGE] "
+                                "input-only change observed; "
+                                "input_id=%r input_name=%r; "
+                                "TTS output recovery not requested",
+                                input_id,
+                                input_name,
+                            )
+
+                        else:
+                            _audio_log.debug(
+                                "Ignoring unknown CoreAudio route selector: %r",
+                                selector,
+                            )
+
+                        continue
+
+                    if event_type == "error":
+                        _audio_log.error(
+                            "CoreAudio route monitor reported an error: %r",
+                            event,
+                        )
+
+                        continue
+
+                    if event_type == "fatal_error":
+                        _audio_log.error(
+                            "CoreAudio route monitor reported a fatal error: %r",
+                            event,
+                        )
+
+                        fatal_error_received = True
+                        AUDIO_ROUTE_MONITOR_READY.set()
+                        break
+
+                    if event_type == "stopped":
+                        _audio_log.warning("CoreAudio route monitor reported stopped")
+
+                        continue
+
                     _audio_log.debug(
-                        "Ignoring unknown CoreAudio route selector: %r",
-                        selector,
+                        "Ignoring unknown CoreAudio monitor event: %r",
+                        event,
                     )
 
-                continue
+                returncode = process.wait()
 
-            if event_type == "error":
-                _audio_log.error(
-                    "CoreAudio route monitor reported an error: %r",
-                    event,
-                )
+                if not started_received:
+                    AUDIO_ROUTE_MONITOR_READY.set()
 
-                continue
+                if (
+                    not AUDIO_ROUTE_MONITOR_STOP.is_set()
+                    and not fatal_error_received
+                    and returncode != 0
+                ):
+                    _audio_log.error(
+                        "CoreAudio route monitor exited unexpectedly: returncode=%s",
+                        returncode,
+                    )
 
-            if event_type == "fatal_error":
-                _audio_log.error(
-                    "CoreAudio route monitor reported a fatal error: %r",
-                    event,
-                )
+                elif not AUDIO_ROUTE_MONITOR_STOP.is_set() and not fatal_error_received:
+                    _audio_log.warning(
+                        "CoreAudio route monitor exited without a stop request: returncode=%s",
+                        returncode,
+                    )
+
+            except Exception:
+                _audio_log.exception("CoreAudio route monitor reader failed")
 
                 AUDIO_ROUTE_MONITOR_READY.set()
+
+            finally:
+                with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
+                    if AUDIO_ROUTE_MONITOR_PROCESS is process:
+                        AUDIO_ROUTE_MONITOR_PROCESS = None
+
+                if process is not None:
+                    _terminate_and_reap_process(process)
+
+            if AUDIO_ROUTE_MONITOR_STOP.is_set() or fatal_error_received:
                 break
 
-            if event_type == "stopped":
-                _audio_log.warning("CoreAudio route monitor reported stopped")
-
-                continue
-
-            _audio_log.debug(
-                "Ignoring unknown CoreAudio monitor event: %r",
-                event,
-            )
-
-        returncode = process.wait()
-
-        if not started_received:
+            # 首次启动失败进入退避前立即置位，避免 start_audio_route_monitor() 卡满超时。
             AUDIO_ROUTE_MONITOR_READY.set()
-
-        if not AUDIO_ROUTE_MONITOR_STOP.is_set() and returncode != 0:
-            _audio_log.error(
-                "CoreAudio route monitor exited unexpectedly: returncode=%s",
-                returncode,
-            )
-
-        elif not AUDIO_ROUTE_MONITOR_STOP.is_set():
-            _audio_log.warning(
-                "CoreAudio route monitor exited without a stop request: returncode=%s",
-                returncode,
-            )
-
-    except Exception:
-        _audio_log.exception("CoreAudio route monitor reader failed")
-
-        AUDIO_ROUTE_MONITOR_READY.set()
-
+            consecutive_failures += 1
+            delay = min(max_delay, base * (2 ** min(consecutive_failures - 1, 5)))
+            if consecutive_failures == 1 or consecutive_failures % 10 == 0:
+                _audio_log.warning(
+                    "CoreAudio route monitor restarting in %.2fs (attempt=%d)",
+                    delay,
+                    consecutive_failures,
+                )
+            else:
+                _audio_log.debug(
+                    "CoreAudio route monitor restarting in %.2fs (attempt=%d)",
+                    delay,
+                    consecutive_failures,
+                )
+            if AUDIO_ROUTE_MONITOR_STOP.wait(timeout=delay):
+                break
     finally:
-        with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
-            if AUDIO_ROUTE_MONITOR_PROCESS is process:
-                AUDIO_ROUTE_MONITOR_PROCESS = None
-
-        if process is not None:
-            _terminate_and_reap_process(process)
-
         # 确保 start_audio_route_monitor() 不会一直等到超时。
         AUDIO_ROUTE_MONITOR_READY.set()
 
@@ -15422,6 +15463,66 @@ class QwenConversationState:
     response_index: int = 0
 
 
+def _is_playwright_target_closed_error(exc: BaseException | None) -> bool:
+    if exc is None:
+        return False
+    exc_type = type(exc)
+    return exc_type.__name__ == "TargetClosedError" and exc_type.__module__.startswith(
+        "playwright."
+    )
+
+
+class _PlaywrightLoopExceptionHandler:
+    """Chained asyncio loop exception handler suppressing abandoned Playwright TargetClosedError Futures."""
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        label: str,
+        previous_handler: Any,
+    ) -> None:
+        self._logger = logger
+        self._label = label
+        self._previous_handler = previous_handler
+
+    def __call__(
+        self,
+        active_loop: asyncio.AbstractEventLoop,
+        context: dict[str, Any],
+    ) -> None:
+        if context.get("message") == "Future exception was never retrieved":
+            fut = context.get("future")
+            exc = context.get("exception")
+            if (
+                isinstance(fut, asyncio.Future)
+                and not isinstance(fut, asyncio.Task)
+                and _is_playwright_target_closed_error(exc)
+            ):
+                self._logger.debug(
+                    "Suppressed expected %s Playwright TargetClosedError on abandoned Future: %s",
+                    self._label,
+                    exc,
+                )
+                return
+        if self._previous_handler is not None and self._previous_handler is not self:
+            self._previous_handler(active_loop, context)
+        else:
+            active_loop.default_exception_handler(context)
+
+
+def _install_playwright_loop_exception_handler(
+    loop: asyncio.AbstractEventLoop,
+    logger: logging.Logger,
+    label: str,
+) -> None:
+    previous_handler = loop.get_exception_handler()
+    if isinstance(previous_handler, _PlaywrightLoopExceptionHandler):
+        return
+    loop.set_exception_handler(
+        _PlaywrightLoopExceptionHandler(logger, label, previous_handler)
+    )
+
+
 class QwenBrowserRuntime:
     """Browser-only Qwen web transport with a dedicated asyncio thread."""
 
@@ -15715,6 +15816,7 @@ class QwenBrowserRuntime:
     def _loop_worker(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        _install_playwright_loop_exception_handler(loop, _qwen_log, "Qwen")
         self._loop = loop
         self._ready.set()
         try:
@@ -16352,6 +16454,7 @@ class QwenBrowserRuntime:
         return self._track(future), output_queue
 
     async def _close(self):
+        await asyncio.sleep(0)
         if self._pages is not None:
             while not self._pages.empty():
                 try:
@@ -17153,6 +17256,7 @@ class DeepSeekBrowserRuntime:
     def _loop_worker(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        _install_playwright_loop_exception_handler(loop, _deepseek_log, "DeepSeek")
         self._loop = loop
         self._ready.set()
         try:
@@ -17617,9 +17721,7 @@ class DeepSeekBrowserRuntime:
                                     )
                                 )
                                 self._network_observer_tasks.add(task)
-                                task.add_done_callback(
-                                    self._network_observer_tasks.discard
-                                )
+                                task.add_done_callback(self._on_network_observer_done)
                     except Exception:
                         _deepseek_log.debug(
                             "completion.response logging failed", exc_info=True
@@ -19009,6 +19111,23 @@ class DeepSeekBrowserRuntime:
         future.add_done_callback(forget_future)
         return future, output_queue
 
+    def _on_network_observer_done(self, task: asyncio.Task[Any]) -> None:
+        self._network_observer_tasks.discard(task)
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except BaseException:
+            return
+        if exc is None:
+            return
+        if _is_playwright_target_closed_error(exc):
+            _deepseek_log.debug(
+                "DeepSeek network observer stopped on closed target: %s", exc
+            )
+        else:
+            _deepseek_log.warning("DeepSeek network observer task failed: %s", exc)
+
     async def _close(self):
         context = self._context
         cm = self._browser_cm
@@ -19026,6 +19145,20 @@ class DeepSeekBrowserRuntime:
             self._request_meta_emitted.clear()
         self._request_started_events.clear()
         self._request_finished_events.clear()
+        await asyncio.sleep(0)
+        observer_tasks = list(self._network_observer_tasks)
+        for observer_task in observer_tasks:
+            if not observer_task.done():
+                observer_task.cancel()
+        if observer_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*observer_tasks, return_exceptions=True),
+                    timeout=2.0,
+                )
+            except BaseException:
+                pass
+        self._network_observer_tasks.clear()
         if context is not None:
             try:
                 current_state = await context.storage_state()
@@ -21272,6 +21405,7 @@ class DoubaoBrowserEngine:
             return
 
         refresh = False
+        completed = False
         task = None
         request_handler = None
         observed_shape = None
@@ -21423,6 +21557,7 @@ class DoubaoBrowserEngine:
                     if body:
                         yield {"type": "chunk", "data": body}
                     yield {"type": "done"}
+                completed = True
                 return
 
             task = asyncio.create_task(
@@ -21481,6 +21616,7 @@ class DoubaoBrowserEngine:
             if not shape_logged:
                 self._log_completion_request_shape(trace_id, observed_shape)
             await asyncio.wait_for(task, timeout=5)
+            completed = True
 
             _doubao_log.debug(
                 "[Debug] Doubao live fetch finished trace=%s events=%d bytes=%d",
@@ -21515,6 +21651,56 @@ class DoubaoBrowserEngine:
             )
             yield {"type": "error", "status": 0, "data": str(exc)}
         finally:
+            if not completed:
+                refresh = True
+            if task is not None:
+                try:
+                    if not task.done():
+                        task.cancel()
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.gather(task, return_exceptions=True),
+                                timeout=2.0,
+                            )
+                        except BaseException:
+
+                            def _drain_doubao_task(
+                                done_task: asyncio.Task[Any],
+                            ) -> None:
+                                if done_task.cancelled():
+                                    return
+                                try:
+                                    done_exc = done_task.exception()
+                                except BaseException:
+                                    return
+                                if done_exc is not None:
+                                    if _is_playwright_target_closed_error(done_exc):
+                                        _doubao_log.debug(
+                                            "Doubao evaluate task ended on closed target: %s",
+                                            done_exc,
+                                        )
+                                    else:
+                                        _doubao_log.debug(
+                                            "Doubao evaluate task ended with error: %s",
+                                            done_exc,
+                                        )
+
+                            task.add_done_callback(_drain_doubao_task)
+                    elif not task.cancelled():
+                        task_exc = task.exception()
+                        if task_exc is not None:
+                            if _is_playwright_target_closed_error(task_exc):
+                                _doubao_log.debug(
+                                    "Doubao evaluate task ended on closed target: %s",
+                                    task_exc,
+                                )
+                            else:
+                                _doubao_log.debug(
+                                    "Doubao evaluate task ended with error: %s",
+                                    task_exc,
+                                )
+                except BaseException:
+                    pass
             if request_handler is not None:
                 try:
                     page.remove_listener("request", request_handler)
@@ -21708,6 +21894,15 @@ class DoubaoBrowserEngine:
         """Release a completed task reference and retrieve its exception."""
         self._background_tasks.discard(task)
         if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is None:
+            return
+        if _is_playwright_target_closed_error(exc):
+            _doubao_log.debug(
+                "[Browser] background page recovery stopped on closed target: %s",
+                exc,
+            )
             return
         try:
             task.result()
@@ -23344,6 +23539,7 @@ class DoubaoRuntime:
     def _loop_worker(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        _install_playwright_loop_exception_handler(loop, _doubao_log, "Doubao")
         self._loop = loop
         self._ready.set()
         try:
@@ -24138,13 +24334,35 @@ class AuthSyncServer:
         if sock is None:
             _auth_log.error("Auth sync socket is not initialized")
             return
+        consecutive_accept_errors = 0
         while not self._stop.is_set():
             try:
                 client, _ = sock.accept()
             except socket.timeout:
                 continue
-            except OSError:
-                break
+            except OSError as exc:
+                if self._stop.is_set() or exc.errno == errno.EBADF:
+                    break
+                consecutive_accept_errors += 1
+                if (
+                    consecutive_accept_errors == 1
+                    or consecutive_accept_errors % 10 == 0
+                ):
+                    _auth_log.warning(
+                        "Auth sync accept transient error (attempt=%d): %s",
+                        consecutive_accept_errors,
+                        exc,
+                    )
+                else:
+                    _auth_log.debug(
+                        "Auth sync accept transient error (attempt=%d): %s",
+                        consecutive_accept_errors,
+                        exc,
+                    )
+                if self._stop.wait(timeout=0.2):
+                    break
+                continue
+            consecutive_accept_errors = 0
             client.settimeout(1.0)
             with self._clients_lock:
                 self._clients.add(client)
@@ -40429,6 +40647,10 @@ class XiaoAITurn:
     speaker_started_at: float = 0.0
 
 
+class XiaoAIConfigError(RuntimeError):
+    """Non-recoverable XiaoAI bridge configuration error."""
+
+
 class XiaoGPTBridge:
     def __init__(self, config: XiaoAIConfig):
         self.config = config
@@ -40492,6 +40714,7 @@ class XiaoGPTBridge:
         self.pending_doubao_replay_count = 0
 
     async def run(self):
+        stop_wait_task: asyncio.Task[bool] | None = None
         try:
             await self._startup()
             if self.local_miio is not None:
@@ -40500,8 +40723,23 @@ class XiaoGPTBridge:
                     name="xiaoai-local-player-status",
                 )
             self.watcher_task = asyncio.create_task(self._watch_conversations())
-            await self.stop_event.wait()
+            stop_wait_task = asyncio.create_task(self.stop_event.wait())
+            done, _pending = await asyncio.wait(
+                {stop_wait_task, self.watcher_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if self.watcher_task in done:
+                if not stop_wait_task.done():
+                    stop_wait_task.cancel()
+                await asyncio.gather(stop_wait_task, return_exceptions=True)
+                if not self.watcher_task.cancelled():
+                    watcher_exc = self.watcher_task.exception()
+                    if watcher_exc is not None:
+                        raise watcher_exc
         finally:
+            if stop_wait_task is not None and not stop_wait_task.done():
+                stop_wait_task.cancel()
+                await asyncio.gather(stop_wait_task, return_exceptions=True)
             await self._shutdown()
 
     def request_stop(self):
@@ -40561,7 +40799,7 @@ class XiaoGPTBridge:
 
     async def _startup(self):
         if not self.config.account or not self.config.password:
-            raise RuntimeError("XIAOAI_ENABLED=1 requires MI_USER and MI_PASS")
+            raise XiaoAIConfigError("XIAOAI_ENABLED=1 requires MI_USER and MI_PASS")
         await self.audio_server.start()
         timeout = aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess, reportArgumentType]
         self.mi_session = aiohttp.ClientSession(timeout=timeout)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess, reportArgumentType]
@@ -42779,16 +43017,28 @@ class XiaoGPTBridge:
 
 
 class XiaoAIBridgeThread:
-    def __init__(self, config):
+    def __init__(
+        self,
+        config,
+        retry_backoff_base: float = 2.0,
+        retry_backoff_max: float = 60.0,
+    ):
         self.config = config
-        self.thread = None
-        self.loop = None
-        self.bridge = None
+        self.retry_backoff_base = max(0.01, float(retry_backoff_base))
+        self.retry_backoff_max = max(self.retry_backoff_base, float(retry_backoff_max))
+        self.thread: threading.Thread | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.bridge: XiaoGPTBridge | None = None
+        self._run_task: asyncio.Task[Any] | None = None
         self.ready = threading.Event()
+        self._stop_requested = threading.Event()
+        self._state_lock = threading.Lock()
 
     def start(self):
         if not self.config.enabled or (self.thread and self.thread.is_alive()):
             return
+        self.ready.clear()
+        self._stop_requested.clear()
         self.thread = threading.Thread(
             target=self._run,
             name=f"xiaoai-bridge-{self.config.name}",
@@ -42800,44 +43050,134 @@ class XiaoAIBridgeThread:
     def _run(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        self.loop = loop
-        self.bridge = XiaoGPTBridge(self.config)
+        with self._state_lock:
+            self.loop = loop
         self.ready.set()
+        consecutive_failures = 0
         try:
-            loop.run_until_complete(self.bridge.run())
-        except Exception:
-            _xiaoai_log.exception("XiaoAI bridge exited")
+            while not self._stop_requested.is_set():
+                bridge = XiaoGPTBridge(self.config)
+                with self._state_lock:
+                    if self._stop_requested.is_set():
+                        break
+                    self.bridge = bridge
+                retry_delay: float | None = None
+                try:
+                    task = loop.create_task(bridge.run())
+                    with self._state_lock:
+                        self._run_task = task
+                        if self._stop_requested.is_set():
+                            bridge.request_stop()
+                            task.cancel()
+                    loop.run_until_complete(task)
+                    if self._stop_requested.is_set():
+                        break
+                    break
+                except asyncio.CancelledError:
+                    if self._stop_requested.is_set():
+                        break
+                    if bool(getattr(bridge, "device_id", "")):
+                        consecutive_failures = 0
+                    consecutive_failures += 1
+                    retry_delay = min(
+                        self.retry_backoff_max,
+                        self.retry_backoff_base
+                        * (2 ** min(consecutive_failures - 1, 5)),
+                    )
+                except XiaoAIConfigError:
+                    _xiaoai_log.error(
+                        "XiaoAI bridge configuration error; stopping without retry",
+                        exc_info=True,
+                    )
+                    break
+                except Exception as exc:
+                    if self._stop_requested.is_set():
+                        break
+                    if bool(getattr(bridge, "device_id", "")):
+                        consecutive_failures = 0
+                    consecutive_failures += 1
+                    retry_delay = min(
+                        self.retry_backoff_max,
+                        self.retry_backoff_base
+                        * (2 ** min(consecutive_failures - 1, 5)),
+                    )
+                    if consecutive_failures == 1 or consecutive_failures % 10 == 0:
+                        _xiaoai_log.warning(
+                            "XiaoAI bridge failed (attempt=%d); retrying in %.2fs: %s",
+                            consecutive_failures,
+                            retry_delay,
+                            exc,
+                        )
+                    else:
+                        _xiaoai_log.debug(
+                            "XiaoAI bridge failed (attempt=%d); retrying in %.2fs: %s",
+                            consecutive_failures,
+                            retry_delay,
+                            exc,
+                        )
+                finally:
+                    with self._state_lock:
+                        self._run_task = None
+                        self.bridge = None
+                    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                    for pending_task in pending:
+                        pending_task.cancel()
+                    if pending:
+                        loop.run_until_complete(
+                            asyncio.gather(*pending, return_exceptions=True)
+                        )
+                if self._stop_requested.is_set():
+                    break
+                if retry_delay is not None:
+                    if self._stop_requested.wait(timeout=retry_delay):
+                        break
         finally:
-            pending = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
+            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for pending_task in pending:
+                pending_task.cancel()
             if pending:
                 loop.run_until_complete(
                     asyncio.gather(*pending, return_exceptions=True)
                 )
             loop.close()
-            self.loop = self.bridge = None
+            with self._state_lock:
+                self.loop = None
+                self.bridge = None
+                self._run_task = None
 
     def notify_doubao_auth_refreshed(
         self,
         conversation_id: str,
         timeout: float = 10.0,
     ) -> dict:
+        with self._state_lock:
+            loop = self.loop
+            bridge = self.bridge
+            stopping = self._stop_requested.is_set()
         if not (
-            self.loop
-            and self.bridge
-            and self.loop.is_running()
-            and not self.bridge.stop_event.is_set()
+            loop is not None
+            and bridge is not None
+            and not stopping
+            and loop.is_running()
+            and not bridge.stop_event.is_set()
+            and bool(getattr(bridge, "device_id", ""))
         ):
             return {
                 "notified": False,
                 "replayed": False,
                 "query_chars": 0,
             }
-        future = asyncio.run_coroutine_threadsafe(
-            self.bridge.on_doubao_auth_refreshed(conversation_id),
-            self.loop,
-        )
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                bridge.on_doubao_auth_refreshed(conversation_id),
+                loop,
+            )
+        except RuntimeError:
+            return {
+                "notified": False,
+                "replayed": False,
+                "query_chars": 0,
+            }
         try:
             result = future.result(timeout=max(2.0, float(timeout)))
         except concurrent.futures.TimeoutError:
@@ -42865,8 +43205,23 @@ class XiaoAIBridgeThread:
         return result
 
     def stop(self, timeout=10.0):
-        if self.loop and self.bridge and self.loop.is_running():
-            self.loop.call_soon_threadsafe(self.bridge.request_stop)
+        self._stop_requested.set()
+        with self._state_lock:
+            loop = self.loop
+            bridge = self.bridge
+            run_task = self._run_task
+        if loop is not None and not loop.is_closed():
+
+            def _signal_stop() -> None:
+                if bridge is not None:
+                    bridge.request_stop()
+                if run_task is not None and not run_task.done():
+                    run_task.cancel()
+
+            try:
+                loop.call_soon_threadsafe(_signal_stop)
+            except RuntimeError:
+                pass
         if self.thread:
             self.thread.join(timeout)
             if self.thread.is_alive():
@@ -46258,9 +46613,16 @@ def _ble_remote_publish(event: dict[str, Any]) -> None:
                 pass
 
 
-def _ble_remote_scanner_thread() -> None:
-    async def run_scanner() -> None:
+def _ble_remote_scanner_thread(
+    retry_backoff_base: float = 1.0,
+    retry_backoff_max: float = 30.0,
+) -> None:
+    consecutive_failures = 0
+    base = max(0.01, float(retry_backoff_base))
+    max_delay = max(base, float(retry_backoff_max))
 
+    async def run_scanner() -> None:
+        nonlocal consecutive_failures
         seen: deque[tuple[int, bytes]] = deque(maxlen=64)
 
         def on_advertisement(_device: Any, advertisement: Any) -> None:
@@ -46286,10 +46648,16 @@ def _ble_remote_scanner_thread() -> None:
         scanner = BleakScanner(detection_callback=on_advertisement)
         stop_event = asyncio.Event()
         event_loop = asyncio.get_running_loop()
+        attempt_done = threading.Event()
 
         def forward_stop_request() -> None:
-            _BLE_REMOTE_STOP.wait()
-            event_loop.call_soon_threadsafe(stop_event.set)
+            while not attempt_done.is_set():
+                if _BLE_REMOTE_STOP.wait(timeout=0.2):
+                    try:
+                        event_loop.call_soon_threadsafe(stop_event.set)
+                    except RuntimeError:
+                        pass
+                    return
 
         stop_forwarder = threading.Thread(
             target=forward_stop_request,
@@ -46297,19 +46665,49 @@ def _ble_remote_scanner_thread() -> None:
             daemon=True,
         )
         stop_forwarder.start()
-
-        await scanner.start()
-        _app_log.info("BLE remote scanner started for MAC %s", VE_BLE_REMOTE_MAC)
+        started = False
         try:
+            await scanner.start()
+            started = True
+            consecutive_failures = 0
+            _app_log.info("BLE remote scanner started for MAC %s", VE_BLE_REMOTE_MAC)
             await stop_event.wait()
         finally:
-            await scanner.stop()
+            attempt_done.set()
+            stop_forwarder.join(timeout=1.0)
+            if started:
+                try:
+                    await scanner.stop()
+                except Exception as stop_exc:
+                    _app_log.debug("BLE remote scanner stop failed: %s", stop_exc)
 
-    try:
-        asyncio.run(run_scanner())
-    except Exception as exc:
-        _app_log.exception("BLE remote scanner stopped: %s", exc)
-        _ble_remote_publish({"type": "BLE_REMOTE_ERROR", "message": str(exc)})
+    while not _BLE_REMOTE_STOP.is_set():
+        try:
+            asyncio.run(run_scanner())
+            if _BLE_REMOTE_STOP.is_set():
+                break
+        except Exception as exc:
+            if _BLE_REMOTE_STOP.is_set():
+                break
+            consecutive_failures += 1
+            delay = min(max_delay, base * (2 ** min(consecutive_failures - 1, 5)))
+            if consecutive_failures == 1 or consecutive_failures % 10 == 0:
+                _app_log.warning(
+                    "BLE remote scanner error (attempt=%d); retrying in %.2fs: %s",
+                    consecutive_failures,
+                    delay,
+                    exc,
+                )
+            else:
+                _app_log.debug(
+                    "BLE remote scanner error (attempt=%d); retrying in %.2fs: %s",
+                    consecutive_failures,
+                    delay,
+                    exc,
+                )
+            _ble_remote_publish({"type": "BLE_REMOTE_ERROR", "message": str(exc)})
+            if _BLE_REMOTE_STOP.wait(timeout=delay):
+                break
 
 
 def _ensure_ble_remote_scanner() -> None:
@@ -52364,11 +52762,29 @@ class _RobinDesktopIdentity:
 
 _ROBIN_IDENTITY_LOCK = threading.Lock()
 _ROBIN_DESKTOP_IDENTITY: _RobinDesktopIdentity | None = None
+_ROBIN_DESKTOP_IDENTITY_SIG: tuple[tuple[str, int, int, int], ...] | None = None
 _ROBIN_BARD_MODE_BY_ACCOUNT: dict[str, str] = {}
 _ROBIN_BARD_MODES_BY_ACCOUNT: dict[str, dict[int, str]] = {}
 _ROBIN_BARD_MODES_FROM_FALLBACK: set[str] = set()
 _ROBIN_MODE_POLICY_BY_ACCOUNT: dict[str, list[dict[str, Any]]] = {}
 _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT: dict[str, dict[str, int | float]] = {}
+
+
+def _robin_app_bundle_plist_signature() -> tuple[tuple[str, int, int, int], ...]:
+    """Return lightweight stat signature across candidate desktop app bundle plists."""
+    entries: list[tuple[str, int, int, int]] = []
+    for raw_path in GEMINI_ROBIN_APP_BUNDLE_CANDIDATES:
+        bundle = Path(raw_path).expanduser()
+        for plist_path in (
+            bundle / "Contents" / "Info.plist",
+            bundle / "Info.plist",
+        ):
+            try:
+                st = os.stat(plist_path)
+                entries.append((str(plist_path), st.st_ino, st.st_mtime_ns, st.st_size))
+            except OSError:
+                entries.append((str(plist_path), -1, -1, -1))
+    return tuple(entries)
 
 
 def _robin_read_app_bundle_identity(bundle: Path) -> tuple[str, str]:
@@ -52435,11 +52851,12 @@ def _robin_local_time_zone() -> str:
 
 
 def _robin_desktop_identity() -> _RobinDesktopIdentity:
-    """Resolve (once) the identity claimed on every request to the service."""
-    global _ROBIN_DESKTOP_IDENTITY
+    """Resolve and hot-refresh the desktop identity when the app bundle plist changes."""
+    global _ROBIN_DESKTOP_IDENTITY, _ROBIN_DESKTOP_IDENTITY_SIG
     with _ROBIN_IDENTITY_LOCK:
+        cur_sig = _robin_app_bundle_plist_signature()
         cached = _ROBIN_DESKTOP_IDENTITY
-        if cached is not None:
+        if cached is not None and cur_sig == _ROBIN_DESKTOP_IDENTITY_SIG:
             return cached
         version = ""
         variant = ""
@@ -52462,34 +52879,68 @@ def _robin_desktop_identity() -> _RobinDesktopIdentity:
                 bundle_used = str(bundle)
                 break
             version, variant = "", ""
-        identity = _RobinDesktopIdentity(
+        new_identity = _RobinDesktopIdentity(
             app_version=version,
             app_build_variant=variant,
             macos_version=_robin_local_macos_version(),
             time_zone=_robin_local_time_zone(),
-            bard_mode_id="",
+            bard_mode_id=(cached.bard_mode_id if cached is not None else ""),
             app_bundle=bundle_used,
         )
-        _ROBIN_DESKTOP_IDENTITY = identity
-        missing = identity.missing_fields()
+        if (
+            cached is not None
+            and not cached.missing_fields()
+            and new_identity.missing_fields()
+        ):
+            _llm_log.warning(
+                "Gemini desktop identity transient refresh failure (%s); "
+                "retaining previous app_version=%s variant=%s",
+                ", ".join(new_identity.missing_fields()),
+                cached.app_version,
+                cached.app_build_variant,
+            )
+            return cached
+        _ROBIN_DESKTOP_IDENTITY = new_identity
+        _ROBIN_DESKTOP_IDENTITY_SIG = cur_sig
+        missing = new_identity.missing_fields()
         if missing:
             # No pretending: a missing field stays missing, and every request that needs
             # a complete identity is refused until the cause is fixed.
             _llm_log.error(
                 "Gemini desktop identity incomplete (%s); bundle=%s",
                 ", ".join(missing),
-                identity.app_bundle or "<not found>",
+                new_identity.app_bundle or "<not found>",
+            )
+        elif (
+            cached is not None
+            and not cached.missing_fields()
+            and (
+                cached.app_version != new_identity.app_version
+                or cached.app_build_variant != new_identity.app_build_variant
+                or cached.app_bundle != new_identity.app_bundle
+            )
+        ):
+            _llm_log.info(
+                "Gemini desktop identity refreshed: app_version=%s->%s variant=%s->%s "
+                "macos=%s tz=%s bundle=%s",
+                cached.app_version,
+                new_identity.app_version,
+                cached.app_build_variant,
+                new_identity.app_build_variant,
+                new_identity.macos_version,
+                new_identity.time_zone,
+                new_identity.app_bundle,
             )
         else:
             _llm_log.info(
                 "Gemini desktop identity: app_version=%s variant=%s macos=%s tz=%s bundle=%s",
-                identity.app_version,
-                identity.app_build_variant,
-                identity.macos_version,
-                identity.time_zone,
-                identity.app_bundle,
+                new_identity.app_version,
+                new_identity.app_build_variant,
+                new_identity.macos_version,
+                new_identity.time_zone,
+                new_identity.app_bundle,
             )
-        return identity
+        return new_identity
 
 
 def _robin_apply_bard_mode_id(mode_id: str, *, allow_empty: bool = False) -> None:
@@ -73870,7 +74321,15 @@ async def _robin_ensure_device_registered(
         for t in (tools or [])
         if isinstance(t, dict)
     )
-    cache_val = (*folders_tuple, *tools_names, dsh_sandbox_mode)
+    cache_val = (
+        *folders_tuple,
+        *tools_names,
+        dsh_sandbox_mode,
+        identity.app_version,
+        identity.app_build_variant,
+        identity.macos_version,
+        identity.time_zone,
+    )
     cache_key = f"{access_token[:24]}:{device_id}"
     if _ROBIN_REGISTERED_DEVICES.get(cache_key) == cache_val:
         return True
@@ -78650,6 +79109,8 @@ class _VoiceEdgeRelayClient:
         self._lock = threading.Lock()
         self._ready = threading.Event()
         self._stop = threading.Event()
+        self._async_stop: asyncio.Event | None = None
+        self._session_task: asyncio.Task[None] | None = None
         self._auth_failed = False
         self._ws: Any = None
         self._last_seen = 0.0
@@ -78687,9 +79148,30 @@ class _VoiceEdgeRelayClient:
     def stop(self) -> None:
         self._stop.set()
         loop = self._loop
-        if loop is not None:
+        if loop is not None and not loop.is_closed():
+
+            def _signal_stop() -> None:
+                if self._async_stop is not None:
+                    self._async_stop.set()
+                ws = self._ws
+                if ws is not None and not getattr(ws, "closed", True):
+                    close_task = asyncio.create_task(ws.close())
+
+                    def _drain_ws_close(done_task: asyncio.Task[Any]) -> None:
+                        if done_task.cancelled():
+                            return
+                        try:
+                            done_task.exception()
+                        except BaseException:
+                            pass
+
+                    close_task.add_done_callback(_drain_ws_close)
+                session_task = self._session_task
+                if session_task is not None and not session_task.done():
+                    session_task.cancel()
+
             try:
-                loop.call_soon_threadsafe(lambda: None)
+                loop.call_soon_threadsafe(_signal_stop)
             except RuntimeError:
                 pass
 
@@ -78714,41 +79196,75 @@ class _VoiceEdgeRelayClient:
                 "VE_USER_TOOL_RELAY_TOKEN is missing; relay disabled"
             )
             return
-        while not self._stop.is_set():
-            if self._auth_failed:
-                break
-            try:
-                await self._session_once(url)
-                backoff = 1.0
-                conn_failed_logged = False
-            except _RelayAuthFailed:
-                self._auth_failed = True
-                _llm_log.error(
-                    "VEH relay rejected the transport token (401/403); "
-                    "stopping reconnect until the next process start"
-                )
-                break
-            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
-                if self._ready.is_set():
+        async_stop = asyncio.Event()
+        self._async_stop = async_stop
+        if self._stop.is_set():
+            async_stop.set()
+        try:
+            while not self._stop.is_set():
+                if self._auth_failed:
+                    break
+                session_task = asyncio.create_task(self._session_once(url))
+                self._session_task = session_task
+                if self._stop.is_set():
+                    session_task.cancel()
+                try:
+                    await session_task
+                    backoff = 1.0
                     conn_failed_logged = False
-                if not conn_failed_logged:
-                    _llm_log.warning(
-                        "VEH relay connection failed: %s "
-                        "(suppressing repeated failures until reconnected)",
-                        exc,
+                except asyncio.CancelledError:
+                    if self._stop.is_set():
+                        break
+                    raise
+                except _RelayAuthFailed:
+                    self._auth_failed = True
+                    _llm_log.error(
+                        "VEH relay rejected the transport token (401/403); "
+                        "stopping reconnect until the next process start"
                     )
-                    conn_failed_logged = True
-                else:
-                    _llm_log.debug("VEH relay connection failed: %s", exc)
-            finally:
-                self._ready.clear()
-                self._ws = None
-                for evt in list(self._aborts.values()):
-                    evt.set()
-            if self._stop.is_set():
-                break
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2.0, VE_RELAY_RECONNECT_MAX_SECONDS)
+                    break
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                    if self._ready.is_set():
+                        conn_failed_logged = False
+                    if not conn_failed_logged:
+                        _llm_log.warning(
+                            "VEH relay connection failed: %s "
+                            "(suppressing repeated failures until reconnected)",
+                            exc,
+                        )
+                        conn_failed_logged = True
+                    else:
+                        _llm_log.debug("VEH relay connection failed: %s", exc)
+                except Exception as exc:
+                    if self._ready.is_set():
+                        conn_failed_logged = False
+                    if not conn_failed_logged:
+                        _llm_log.warning(
+                            "VEH relay unexpected error: %s "
+                            "(suppressing repeated failures until reconnected)",
+                            exc,
+                        )
+                        conn_failed_logged = True
+                    else:
+                        _llm_log.debug("VEH relay unexpected error: %s", exc)
+                finally:
+                    self._session_task = None
+                    self._ready.clear()
+                    self._ws = None
+                    for evt in list(self._aborts.values()):
+                        evt.set()
+                if self._stop.is_set():
+                    async_stop.set()
+                    break
+                try:
+                    await asyncio.wait_for(async_stop.wait(), timeout=backoff)
+                    break
+                except asyncio.TimeoutError:
+                    pass
+                backoff = min(backoff * 2.0, VE_RELAY_RECONNECT_MAX_SECONDS)
+        finally:
+            self._async_stop = None
+            self._session_task = None
 
     async def _keepalive_loop(self, ws: Any) -> None:
         """Ping every 20s and close the socket only after 60s of total silence."""
@@ -78789,6 +79305,9 @@ class _VoiceEdgeRelayClient:
                     raise _RelayAuthFailed(str(exc.status)) from exc
                 raise
             self._ws = ws
+            if self._stop.is_set():
+                await ws.close()
+                return
             self._last_seen = time.monotonic()
             try:
                 await ws.send_json(
@@ -81517,76 +82036,19 @@ class GeminiHTTPClient:
                     _att: _RobinAttemptContext = attempt,
                     _vis_ts: float = last_visible_progress_monotonic,
                 ) -> dict[str, Any]:
-                    raw_idle_s = (
-                        notice_info.get("idle_seconds")
-                        if isinstance(notice_info, dict)
-                        and notice_info.get("idle_seconds") is not None
-                        else (
-                            notice_info.get("elapsed_s")
-                            if isinstance(notice_info, dict)
-                            else None
-                        )
+                    del _att
+                    return _robin_make_progress_reminder_chunk(
+                        notice_info,
+                        completion_id=completion_id,
+                        created_ts=created_ts,
+                        model=spec.public_id,
+                        fallback_elapsed_s=time.monotonic() - _vis_ts,
                     )
-                    idle_val_f = (
-                        float(raw_idle_s)
-                        if isinstance(raw_idle_s, (int, float))
-                        else (time.monotonic() - _vis_ts)
-                    )
-                    elapsed_s = max(1, int(round(idle_val_f)))
-                    n_reason = str((notice_info or {}).get("reason") or "")
-                    if n_reason == "waiting_tools_timeout":
-                        wait_cnt = int(
-                            (notice_info or {}).get("tool_wait_timeouts")
-                            or (notice_info or {}).get("count")
-                            or 1
-                        )
-                        reminder_txt = (
-                            f"\n\n> ⏳ 远端正在处理工具结果并规划下一步（第 {wait_cnt} 次长等待，"
-                            f"已等待约 {elapsed_s}s；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
-                        )
-                    elif n_reason in (
-                        "unplanned_eof_no_progress",
-                        "no_progress_rollover",
-                    ):
-                        roll_cnt = int(
-                            (notice_info or {}).get("no_progress_reconnects") or 1
-                        )
-                        mins, secs = divmod(elapsed_s, 60)
-                        run_dur_str = f"{mins}分{secs}秒" if mins > 0 else f"{secs}秒"
-                        reminder_txt = (
-                            f"\n\n> ⏳ 远端深度思考或重放状态中（已完成 {roll_cnt} 次流续接，"
-                            f"本轮已运行 {run_dur_str}；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
-                        )
-                    else:
-                        reminder_txt = (
-                            f"\n\n> ⏳ 远端模型仍在处理中（已等待 {elapsed_s}s，期间暂无新增状态输出；"
-                            "如需中止可随时点击停止按钮）…\n\n"
-                        )
-                    return {
-                        "id": completion_id,
-                        "object": "chat.completion.chunk",
-                        "created": created_ts,
-                        "model": spec.public_id,
-                        "choices": [
-                            {
-                                "index": 0,
-                                "delta": {
-                                    "reasoning_content": reminder_txt,
-                                },
-                                "finish_reason": None,
-                            }
-                        ],
-                    }
 
                 def _is_progress_reminder_chunk(
                     chunk_obj: dict[str, Any],
                 ) -> bool:
-                    choices = chunk_obj.get("choices") or []
-                    if not choices or not isinstance(choices[0], dict):
-                        return False
-                    delta = choices[0].get("delta") or {}
-                    r_txt = str(delta.get("reasoning_content") or "")
-                    return "> ⏳ " in r_txt
+                    return _robin_is_progress_reminder_chunk(chunk_obj)
 
                 def _is_attribution_banner_chunk(
                     chunk_obj: dict[str, Any],
@@ -84568,6 +85030,98 @@ _GEMINI_ANY_ATTRIBUTION_BANNER_RE = re.compile(
 _GEMINI_PROGRESS_REMINDER_RE = re.compile(
     r"(?:^|\n+)\s*>\s*⏳[^\n]*(?:\n+|$)", re.UNICODE
 )
+
+
+def _robin_format_duration_cn(seconds: float | int) -> str:
+    """Format a duration in seconds as Chinese '几分几秒' / '几秒' without spaces."""
+    total_s = max(1, int(round(float(seconds))))
+    mins, secs = divmod(total_s, 60)
+    return f"{mins}分{secs}秒" if mins > 0 else f"{secs}秒"
+
+
+def _robin_render_progress_reminder_text(
+    notice_info: dict[str, Any] | None,
+    *,
+    fallback_elapsed_s: float | int = 1,
+) -> str:
+    """Render a unified single-line blockquote progress reminder for Robin long waits."""
+    raw_idle_s = (
+        notice_info.get("idle_seconds")
+        if isinstance(notice_info, dict) and notice_info.get("idle_seconds") is not None
+        else (notice_info.get("elapsed_s") if isinstance(notice_info, dict) else None)
+    )
+    elapsed_val = (
+        float(raw_idle_s)
+        if isinstance(raw_idle_s, (int, float))
+        else float(fallback_elapsed_s)
+    )
+    dur_str = _robin_format_duration_cn(elapsed_val)
+    n_reason = str((notice_info or {}).get("reason") or "")
+    if n_reason == "waiting_tools_timeout":
+        wait_cnt = int(
+            (notice_info or {}).get("tool_wait_timeouts")
+            or (notice_info or {}).get("count")
+            or 1
+        )
+        return (
+            f"\n\n> ⏳ 远端正在处理工具结果并规划下一步（第 {wait_cnt} 次长等待，"
+            f"本轮已运行 {dur_str}；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
+        )
+    if n_reason in (
+        "unplanned_eof_no_progress",
+        "no_progress_rollover",
+    ):
+        roll_cnt = int((notice_info or {}).get("no_progress_reconnects") or 1)
+        return (
+            f"\n\n> ⏳ 远端深度思考或重放状态中（已完成 {roll_cnt} 次流续接，"
+            f"本轮已运行 {dur_str}；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
+        )
+    return (
+        f"\n\n> ⏳ 远端模型仍在处理中（已等待 {dur_str}，期间暂无新增状态输出；"
+        "脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
+    )
+
+
+def _robin_make_progress_reminder_chunk(
+    notice_info: dict[str, Any] | None = None,
+    *,
+    completion_id: str,
+    created_ts: int,
+    model: str,
+    fallback_elapsed_s: float | int = 1,
+) -> dict[str, Any]:
+    """Build a standard chat.completion.chunk carrying a unified progress reminder."""
+    reminder_txt = _robin_render_progress_reminder_text(
+        notice_info,
+        fallback_elapsed_s=fallback_elapsed_s,
+    )
+    return {
+        "id": completion_id,
+        "object": "chat.completion.chunk",
+        "created": created_ts,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "reasoning_content": reminder_txt,
+                },
+                "finish_reason": None,
+            }
+        ],
+    }
+
+
+def _robin_is_progress_reminder_chunk(chunk_obj: dict[str, Any]) -> bool:
+    """Return True if a chat completion chunk is a Robin progress reminder."""
+    choices = chunk_obj.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return False
+    delta = choices[0].get("delta") or {}
+    r_txt = str(delta.get("reasoning_content") or "")
+    return "> ⏳ " in r_txt
+
+
 # Structural separator emitted between a flushed cached turn and a chained follow-up turn.
 # Includes U+2063 (INVISIBLE SEPARATOR) immediately before the Markdown horizontal rule so
 # CommonMark still renders `<hr>` natively while normal model prose `---` never collides with it.
@@ -126863,6 +127417,1072 @@ def test_robin_ask_user_question_chained_followup_repro_and_preservation():
     asyncio.run(_run_all())
 
 
+def _self_test_xiaoai_bridge_auto_recovery() -> None:
+    """Verify XiaoAIBridgeThread auto-recovers from transient network failures and stops cleanly."""
+    global XiaoGPTBridge
+    orig_bridge_cls = XiaoGPTBridge
+
+    dns_err_cls = getattr(
+        aiohttp, "ClientConnectorDNSError", aiohttp.ClientConnectorError
+    )
+    timeout_err_cls = getattr(aiohttp, "ConnectionTimeoutError", TimeoutError)
+
+    def _make_dns_error() -> Exception:
+        try:
+            conn_key_cls = getattr(
+                getattr(aiohttp, "client_reqrep", None), "ConnectionKey", None
+            )
+            if conn_key_cls is not None:
+                conn_key = conn_key_cls(
+                    "example.invalid", 443, True, None, None, None, None
+                )
+                return dns_err_cls(conn_key, OSError("dns failure"))
+        except Exception:
+            pass
+        return OSError("dns failure")
+
+    # 1. BUG_REPRO: fail twice with DNS / timeout errors, recover on 3rd attempt
+    attempts = 0
+    recovered_evt = threading.Event()
+    in_startup_evt = threading.Event()
+    mode = {"kind": "recover"}
+
+    class _StubCfg:
+        enabled = True
+        name = "selftest"
+
+    class _StubXiaoGPTBridge:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+            self.stop_event = asyncio.Event()
+            self.device_id = ""
+            self.shutdown_called = False
+
+        def request_stop(self) -> None:
+            self.stop_event.set()
+
+        async def on_doubao_auth_refreshed(
+            self, _conversation_id: str
+        ) -> dict[str, Any]:
+            return {"replayed": False, "query_chars": 0}
+
+        async def run(self) -> None:
+            nonlocal attempts
+            attempts += 1
+            try:
+                if mode["kind"] == "recover":
+                    if attempts == 1:
+                        raise _make_dns_error()
+                    if attempts == 2:
+                        raise timeout_err_cls("connect timeout")
+                    self.device_id = "dev-recovered"
+                    recovered_evt.set()
+                    await self.stop_event.wait()
+                elif mode["kind"] == "config_error":
+                    raise XiaoAIConfigError("missing credentials")
+                elif mode["kind"] == "slow_backoff":
+                    raise _make_dns_error()
+                elif mode["kind"] == "blocking_startup":
+                    in_startup_evt.set()
+                    await asyncio.sleep(30.0)
+                    self.device_id = "dev-late"
+                    await self.stop_event.wait()
+            finally:
+                self.shutdown_called = True
+
+    cfg = _StubCfg()
+    try:
+        XiaoGPTBridge = cast(Any, _StubXiaoGPTBridge)
+
+        # Case A: DNS + Timeout -> auto-recover on attempt 3
+        bt = XiaoAIBridgeThread(cfg, retry_backoff_base=0.02, retry_backoff_max=0.05)
+        bt.start()
+        try:
+            assert recovered_evt.wait(timeout=3.0), (
+                f"bridge did not recover (attempts={attempts})"
+            )
+            assert attempts == 3, f"expected 3 attempts, got {attempts}"
+        finally:
+            t0 = time.monotonic()
+            bt.stop(timeout=2.0)
+            assert time.monotonic() - t0 < 1.0
+
+        # Case B: XiaoAIConfigError -> immediate exit without retry
+        attempts = 0
+        mode["kind"] = "config_error"
+        bt_cfg = XiaoAIBridgeThread(
+            cfg, retry_backoff_base=0.02, retry_backoff_max=0.05
+        )
+        bt_cfg.start()
+        assert bt_cfg.thread is not None
+        bt_cfg.thread.join(timeout=2.0)
+        assert not bt_cfg.thread.is_alive(), (
+            "XiaoAIConfigError should exit without retry"
+        )
+        assert attempts == 1, f"expected 1 attempt on config error, got {attempts}"
+        bt_cfg.stop(timeout=1.0)
+
+        # Case C: stop() during long backoff + notify_doubao_auth_refreshed() safe during backoff
+        attempts = 0
+        mode["kind"] = "slow_backoff"
+        bt_bo = XiaoAIBridgeThread(cfg, retry_backoff_base=5.0, retry_backoff_max=10.0)
+        bt_bo.start()
+        try:
+            deadline = time.monotonic() + 2.0
+            while attempts < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            res = bt_bo.notify_doubao_auth_refreshed("conv-1", timeout=1.0)
+            assert res.get("notified") is False
+            t0 = time.monotonic()
+            bt_bo.stop(timeout=2.0)
+            elapsed = time.monotonic() - t0
+            assert elapsed < 1.0, f"stop() during backoff took too long: {elapsed:.2f}s"
+        finally:
+            bt_bo.stop(timeout=1.0)
+
+        # Case D: stop() during blocking _startup() + notify_doubao_auth_refreshed() safe before device_id
+        attempts = 0
+        in_startup_evt.clear()
+        mode["kind"] = "blocking_startup"
+        bt_st = XiaoAIBridgeThread(cfg, retry_backoff_base=0.02, retry_backoff_max=0.05)
+        bt_st.start()
+        try:
+            assert in_startup_evt.wait(timeout=2.0)
+            res2 = bt_st.notify_doubao_auth_refreshed("conv-2", timeout=1.0)
+            assert res2.get("notified") is False
+            t0 = time.monotonic()
+            bt_st.stop(timeout=2.0)
+            elapsed = time.monotonic() - t0
+            assert elapsed < 1.0, f"stop() during startup took too long: {elapsed:.2f}s"
+        finally:
+            bt_st.stop(timeout=1.0)
+    finally:
+        XiaoGPTBridge = orig_bridge_cls
+
+    # Case E: Real XiaoGPTBridge.run() monitors watcher_task unexpected exception vs clean return / stop
+    async def _test_real_bridge_run_watcher_monitoring() -> None:
+        def _make_real_bridge(watch_fn: Any) -> tuple[XiaoGPTBridge, list[int]]:
+            bridge = XiaoGPTBridge.__new__(XiaoGPTBridge)
+            bridge.stop_event = asyncio.Event()
+            bridge.local_miio = None
+            bridge.local_status_task = None
+            bridge.watcher_task = None
+            shutdown_calls: list[int] = []
+
+            async def _fake_startup() -> None:
+                return None
+
+            async def _fake_shutdown() -> None:
+                shutdown_calls.append(1)
+
+            bridge._startup = cast(Any, _fake_startup)
+            bridge._watch_conversations = cast(Any, watch_fn)
+            bridge._shutdown = cast(Any, _fake_shutdown)
+            return bridge, shutdown_calls
+
+        # E1: watcher_task raises unexpected exception -> propagates out of run()
+        async def _watch_boom() -> None:
+            raise RuntimeError("watcher crashed unexpectedly")
+
+        b_err, sh_err = _make_real_bridge(_watch_boom)
+        raised = False
+        try:
+            await b_err.run()
+        except RuntimeError as exc:
+            assert "watcher crashed unexpectedly" in str(exc)
+            raised = True
+        assert raised, (
+            "XiaoGPTBridge.run() must re-raise unexpected watcher_task exception"
+        )
+        assert len(sh_err) == 1
+
+        # E2: watcher_task returns cleanly (e.g. non-recoverable auth exit) -> clean exit without raising
+        async def _watch_clean_return() -> None:
+            return None
+
+        b_clean, sh_clean = _make_real_bridge(_watch_clean_return)
+        await b_clean.run()
+        assert len(sh_clean) == 1
+
+        # E3: stop_event.set() fires while watcher_task is running -> clean exit without raising
+        async def _watch_forever() -> None:
+            await asyncio.sleep(30.0)
+
+        b_stop, sh_stop = _make_real_bridge(_watch_forever)
+        run_task = asyncio.create_task(b_stop.run())
+        await asyncio.sleep(0.02)
+        b_stop.request_stop()
+        await asyncio.wait_for(run_task, timeout=2.0)
+        assert len(sh_stop) == 1
+
+    asyncio.run(_test_real_bridge_run_watcher_monitoring())
+
+
+def _self_test_background_services_auto_recovery() -> None:
+    """Verify BLE scanner, Relay client, AudioRouteMonitor reader, and AuthSyncServer auto-recover."""
+    global BleakScanner
+    global AUDIO_ROUTE_MONITOR_SWIFT
+    global AUDIO_ROUTE_MONITOR_PROCESS
+    global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
+    global AUDIO_ROUTE_LAST_OUTPUT_ID
+    global AUDIO_ROUTE_LAST_OUTPUT_NAME
+    global AUDIO_ROUTE_LAST_INPUT_ID
+    global AUDIO_ROUTE_LAST_INPUT_NAME
+    global _AUDIO_DEFAULT_INPUT_ID
+    global _AUDIO_INPUT_DEVICE_IDS
+    global _ensure_audio_route_monitor_binary
+    global _terminate_and_reap_process
+    global _relay_url
+    global _relay_transport_token
+
+    # 1. BLE remote scanner thread auto-recovery + zero stop_forwarder thread leak
+    orig_bleak = BleakScanner
+    ble_attempts = 0
+    ble_started = threading.Event()
+    ble_sub: queue.Queue[dict[str, Any]] = queue.Queue()
+
+    class _StubBleakScanner:
+        def __init__(self, detection_callback: Any = None) -> None:
+            self.detection_callback = detection_callback
+
+        async def start(self) -> None:
+            nonlocal ble_attempts
+            ble_attempts += 1
+            if ble_attempts == 1:
+                raise RuntimeError("transient ble adapter error")
+            ble_started.set()
+
+        async def stop(self) -> None:
+            return None
+
+    _BLE_REMOTE_STOP.clear()
+    with _BLE_REMOTE_SUBSCRIBERS_LOCK:
+        _BLE_REMOTE_SUBSCRIBERS.add(ble_sub)
+    try:
+        BleakScanner = cast(Any, _StubBleakScanner)
+        ble_thread = threading.Thread(
+            target=_ble_remote_scanner_thread,
+            kwargs={"retry_backoff_base": 0.02, "retry_backoff_max": 0.05},
+            daemon=True,
+        )
+        ble_thread.start()
+        assert ble_started.wait(timeout=3.0), (
+            "BLE scanner did not recover on 2nd attempt"
+        )
+        assert ble_attempts == 2
+        err_ev = ble_sub.get(timeout=1.0)
+        assert err_ev.get("type") == "BLE_REMOTE_ERROR"
+        _BLE_REMOTE_STOP.set()
+        ble_thread.join(timeout=2.0)
+        assert not ble_thread.is_alive()
+        leaked = [
+            t
+            for t in threading.enumerate()
+            if t.name == "BleMiBeaconRemoteStop" and t.is_alive()
+        ]
+        assert not leaked, f"Leaked BleMiBeaconRemoteStop threads: {leaked}"
+    finally:
+        _BLE_REMOTE_STOP.clear()
+        with _BLE_REMOTE_SUBSCRIBERS_LOCK:
+            _BLE_REMOTE_SUBSCRIBERS.discard(ble_sub)
+        BleakScanner = orig_bleak
+
+    # 2. _VoiceEdgeRelayClient unexpected exception recovery + interruptible stop + auth_failed preservation
+    orig_relay_url = _relay_url
+    orig_relay_token = _relay_transport_token
+    try:
+        _relay_url = cast(Any, lambda: "wss://relay.invalid/ws")
+        _relay_transport_token = cast(Any, lambda: "tok-selftest")
+
+        # 2a: unexpected RuntimeError -> recover on attempt 2, stop() interrupts quickly
+        relay_attempts = 0
+        relay_recovered = threading.Event()
+        client = _VoiceEdgeRelayClient()
+
+        async def _stub_session_recover(_url: str) -> None:
+            nonlocal relay_attempts
+            relay_attempts += 1
+            if relay_attempts == 1:
+                raise RuntimeError("unexpected relay error")
+            relay_recovered.set()
+            await asyncio.sleep(30.0)
+
+        client._session_once = cast(Any, _stub_session_recover)
+        relay_thread = threading.Thread(target=client._thread_main, daemon=True)
+        client._thread = relay_thread
+        relay_thread.start()
+        try:
+            assert relay_recovered.wait(timeout=3.0), "Relay client did not recover"
+            assert relay_attempts == 2
+            t0 = time.monotonic()
+            client.stop()
+            relay_thread.join(timeout=2.0)
+            assert not relay_thread.is_alive()
+            assert time.monotonic() - t0 < 0.5
+        finally:
+            client.stop()
+            relay_thread.join(timeout=1.0)
+
+        # 2b: stop() during backoff exits in < 0.5s
+        backoff_entered = threading.Event()
+        client_bo = _VoiceEdgeRelayClient()
+
+        async def _stub_session_fail(_url: str) -> None:
+            backoff_entered.set()
+            raise RuntimeError("fail once for backoff")
+
+        client_bo._session_once = cast(Any, _stub_session_fail)
+        bo_thread = threading.Thread(target=client_bo._thread_main, daemon=True)
+        client_bo._thread = bo_thread
+        bo_thread.start()
+        try:
+            assert backoff_entered.wait(timeout=2.0)
+            time.sleep(0.05)
+            t0 = time.monotonic()
+            client_bo.stop()
+            bo_thread.join(timeout=2.0)
+            assert not bo_thread.is_alive()
+            assert time.monotonic() - t0 < 0.5
+        finally:
+            client_bo.stop()
+            bo_thread.join(timeout=1.0)
+
+        # 2c: _RelayAuthFailed stops immediately without retry
+        auth_attempts = 0
+        client_auth = _VoiceEdgeRelayClient()
+
+        async def _stub_session_auth_fail(_url: str) -> None:
+            nonlocal auth_attempts
+            auth_attempts += 1
+            raise _RelayAuthFailed("401")
+
+        client_auth._session_once = cast(Any, _stub_session_auth_fail)
+        auth_thread = threading.Thread(target=client_auth._thread_main, daemon=True)
+        client_auth._thread = auth_thread
+        auth_thread.start()
+        auth_thread.join(timeout=2.0)
+        assert not auth_thread.is_alive()
+        assert client_auth.auth_failed is True
+        assert auth_attempts == 1
+    finally:
+        _relay_url = orig_relay_url
+        _relay_transport_token = orig_relay_token
+
+    # 3. _audio_route_monitor_reader auto-restart + no orphan process on stop
+    orig_swift = AUDIO_ROUTE_MONITOR_SWIFT
+    orig_ensure_bin = _ensure_audio_route_monitor_binary
+    orig_popen = subprocess.Popen
+    orig_reap = _terminate_and_reap_process
+    orig_proc = AUDIO_ROUTE_MONITOR_PROCESS
+    orig_snap = AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
+    orig_ready = AUDIO_ROUTE_MONITOR_READY.is_set()
+    orig_out_id = AUDIO_ROUTE_LAST_OUTPUT_ID
+    orig_out_name = AUDIO_ROUTE_LAST_OUTPUT_NAME
+    orig_in_id = AUDIO_ROUTE_LAST_INPUT_ID
+    orig_in_name = AUDIO_ROUTE_LAST_INPUT_NAME
+    orig_default_in_id = _AUDIO_DEFAULT_INPUT_ID
+    orig_input_ids = _AUDIO_INPUT_DEVICE_IDS
+    popen_calls = 0
+    reaped_pids: list[int] = []
+    second_proc_release = threading.Event()
+    second_proc_started = threading.Event()
+
+    class _FakeMonitorProc:
+        def __init__(self, pid: int, lines: list[str], rc: int, block: bool) -> None:
+            self.pid = pid
+            self._rc = rc
+            self._block = block
+            self.stdout = self._iter_lines(lines)
+
+        def _iter_lines(self, lines: list[str]) -> Any:
+            for item in lines:
+                yield item
+            if self._block:
+                second_proc_started.set()
+                second_proc_release.wait(timeout=3.0)
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            return self._rc
+
+        def poll(self) -> int | None:
+            return (
+                None if (self._block and not second_proc_release.is_set()) else self._rc
+            )
+
+    def _fake_popen(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal popen_calls
+        popen_calls += 1
+        if popen_calls == 1:
+            return _FakeMonitorProc(1001, [], 1, False)
+        return _FakeMonitorProc(
+            1002,
+            [
+                json.dumps(
+                    {
+                        "type": "started",
+                        "default_output_id": 77,
+                        "default_output_name": "TestSpeaker",
+                    }
+                )
+                + "\n"
+            ],
+            0,
+            True,
+        )
+
+    def _fake_reap(proc: Any) -> None:
+        reaped_pids.append(int(getattr(proc, "pid", 0)))
+        second_proc_release.set()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dummy_swift = os.path.join(tmpdir, "monitor.swift")
+        with open(dummy_swift, "w", encoding="utf-8") as fh:
+            fh.write("// synthetic\n")
+        AUDIO_ROUTE_MONITOR_STOP.clear()
+        AUDIO_ROUTE_MONITOR_READY.clear()
+        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT = None
+        try:
+            AUDIO_ROUTE_MONITOR_SWIFT = dummy_swift
+            _ensure_audio_route_monitor_binary = cast(Any, lambda _b, _s: True)
+            subprocess.Popen = cast(Any, _fake_popen)
+            _terminate_and_reap_process = cast(Any, _fake_reap)
+
+            mon_thread = threading.Thread(
+                target=_audio_route_monitor_reader,
+                kwargs={"retry_backoff_base": 0.02, "retry_backoff_max": 0.05},
+                daemon=True,
+            )
+            mon_thread.start()
+            assert second_proc_started.wait(timeout=3.0), (
+                "Audio monitor did not restart"
+            )
+            assert popen_calls == 2
+            assert AUDIO_ROUTE_MONITOR_READY.is_set()
+            assert (
+                isinstance(AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT, dict)
+                and AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT.get("default_output_id") == 77
+            )
+            AUDIO_ROUTE_MONITOR_STOP.set()
+            second_proc_release.set()
+            mon_thread.join(timeout=2.0)
+            assert not mon_thread.is_alive()
+            with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
+                assert AUDIO_ROUTE_MONITOR_PROCESS is None
+            assert 1001 in reaped_pids and 1002 in reaped_pids
+        finally:
+            AUDIO_ROUTE_MONITOR_STOP.clear()
+            if orig_ready:
+                AUDIO_ROUTE_MONITOR_READY.set()
+            else:
+                AUDIO_ROUTE_MONITOR_READY.clear()
+            AUDIO_ROUTE_MONITOR_SWIFT = orig_swift
+            _ensure_audio_route_monitor_binary = orig_ensure_bin
+            subprocess.Popen = orig_popen
+            _terminate_and_reap_process = orig_reap
+            with AUDIO_ROUTE_MONITOR_PROCESS_LOCK:
+                AUDIO_ROUTE_MONITOR_PROCESS = orig_proc
+            AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT = orig_snap
+            AUDIO_ROUTE_LAST_OUTPUT_ID = orig_out_id
+            AUDIO_ROUTE_LAST_OUTPUT_NAME = orig_out_name
+            AUDIO_ROUTE_LAST_INPUT_ID = orig_in_id
+            AUDIO_ROUTE_LAST_INPUT_NAME = orig_in_name
+            _AUDIO_DEFAULT_INPUT_ID = orig_default_in_id
+            _AUDIO_INPUT_DEVICE_IDS = orig_input_ids
+
+    # 4. AuthSyncServer._serve transient OSError retry + EBADF clean exit
+    with tempfile.TemporaryDirectory() as tmpdir:
+        srv = AuthSyncServer(os.path.join(tmpdir, "auth.sock"))
+        accept_calls = 0
+        s_client, s_peer = socket.socketpair()
+        s_peer.close()
+
+        class _FakeListenSock:
+            def accept(self) -> tuple[socket.socket, str]:
+                nonlocal accept_calls
+                accept_calls += 1
+                if accept_calls == 1:
+                    raise OSError(errno.EMFILE, "too many open files")
+                if accept_calls == 2:
+                    return s_client, ""
+                raise OSError(errno.EBADF, "bad file descriptor")
+
+        srv._sock = cast(Any, _FakeListenSock())
+        try:
+            srv._serve()
+            assert accept_calls == 3, f"expected 3 accept calls, got {accept_calls}"
+        finally:
+            srv._stop.set()
+            with srv._clients_lock:
+                threads = list(srv._client_threads)
+            for t in threads:
+                t.join(timeout=1.0)
+            try:
+                s_client.close()
+            except OSError:
+                pass
+
+
+def _self_test_playwright_future_exception_guard() -> None:
+    """Verify Playwright TargetClosedError Futures are suppressed without swallowing real errors."""
+    import gc
+
+    TargetClosedError = type(
+        "TargetClosedError",
+        (Exception,),
+        {"__module__": "playwright._impl._errors"},
+    )
+
+    captured_errors: list[logging.LogRecord] = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.ERROR:
+                captured_errors.append(record)
+
+    asyncio_logger = logging.getLogger("asyncio")
+    cap_handler = _CaptureHandler()
+    asyncio_logger.addHandler(cap_handler)
+
+    qwen_rt = QwenBrowserRuntime()
+    ds_rt = DeepSeekBrowserRuntime()
+    db_rt = DoubaoRuntime()
+    runtimes = (qwen_rt, ds_rt, db_rt)
+
+    def _stop_runtime(rt: Any) -> None:
+        loop = getattr(rt, "_loop", None)
+        thread = getattr(rt, "_thread", None)
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                pass
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+
+    try:
+        # 1. All 3 real runtime loops install custom exception handler & suppress pure Future TargetClosedError
+        for rt in runtimes:
+            rt._ensure_loop()
+            loop = rt._loop
+            assert loop is not None
+            assert loop.get_exception_handler() is not None
+
+            async def _abandon_playwright_future() -> None:
+                fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+                fut.set_exception(
+                    TargetClosedError("Target page, context or browser has been closed")
+                )
+                del fut
+                gc.collect()
+                await asyncio.sleep(0)
+
+            asyncio.run_coroutine_threadsafe(_abandon_playwright_future(), loop).result(
+                timeout=3.0
+            )
+
+        assert not captured_errors, (
+            f"Unexpected asyncio ERROR logs for abandoned Playwright Future: {captured_errors}"
+        )
+
+        # 2. PRESERVATION: ordinary RuntimeError Future and Task TargetClosedError still hit default handler
+        test_loop = qwen_rt._loop
+        assert test_loop is not None
+
+        async def _abandon_runtime_error_future() -> None:
+            fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+            fut.set_exception(RuntimeError("real unretrieved error"))
+            del fut
+            gc.collect()
+            await asyncio.sleep(0)
+
+        asyncio.run_coroutine_threadsafe(
+            _abandon_runtime_error_future(), test_loop
+        ).result(timeout=3.0)
+        assert len(captured_errors) >= 1, (
+            "Ordinary RuntimeError Future must not be suppressed"
+        )
+
+        before_task_errs = len(captured_errors)
+
+        async def _abandon_target_closed_task() -> None:
+            async def _fail_coro() -> None:
+                raise TargetClosedError("task business error")
+
+            t = asyncio.create_task(_fail_coro())
+            await asyncio.sleep(0.02)
+            del t
+            gc.collect()
+            await asyncio.sleep(0)
+
+        asyncio.run_coroutine_threadsafe(
+            _abandon_target_closed_task(), test_loop
+        ).result(timeout=3.0)
+        assert len(captured_errors) > before_task_errs, (
+            "asyncio.Task carrying TargetClosedError must not be suppressed"
+        )
+
+        # 3. Source cleanup: DoubaoBrowserEngine.fetch_chat_stream + DeepSeek/Qwen _close
+        async def _test_source_cleanups() -> None:
+            global DOUBAO_LIVE_STREAM_ENABLED
+            orig_live = DOUBAO_LIVE_STREAM_ENABLED
+            refresh_calls = 0
+
+            class _FakePage:
+                url = "https://example.invalid/chat"
+
+                def on(self, _ev: str, _cb: Any) -> None:
+                    return None
+
+                def remove_listener(self, _ev: str, _cb: Any) -> None:
+                    return None
+
+                async def evaluate(self, _script: str, _arg: Any = None) -> Any:
+                    if not DOUBAO_LIVE_STREAM_ENABLED:
+                        return {
+                            "status": 200,
+                            "body": "ok",
+                            "response_meta": {},
+                            "page_path": "/chat",
+                        }
+                    await asyncio.sleep(10.0)
+                    return None
+
+            engine = DoubaoBrowserEngine.__new__(DoubaoBrowserEngine)
+            engine._ready = asyncio.Event()
+            engine._ready.set()
+            engine._started = True
+            page = _FakePage()
+            ctx = object()
+            pages_q: asyncio.Queue[tuple[Any, Any]] = asyncio.Queue()
+            await pages_q.put((page, ctx))
+            engine._pages = pages_q
+            engine._stream_queues = {id(page): asyncio.Queue()}
+            engine._stream_binding_names = {id(page): "__emit"}
+
+            async def _noop_prepare(*_a: Any, **_kw: Any) -> None:
+                return None
+
+            async def _noop_hook(_p: Any) -> tuple[bool, str]:
+                return True, ""
+
+            async def _noop_req(
+                _p: Any, _c: Any, body: str
+            ) -> tuple[str, dict[str, Any]]:
+                return body, {}
+
+            async def _noop_ttwid(_c: Any) -> None:
+                return None
+
+            async def _noop_endpoint(_p: Any, _fp: Any) -> tuple[str, dict[str, Any]]:
+                return "https://example.invalid/api", {}
+
+            async def _fake_refresh(p: Any, c: Any) -> None:
+                nonlocal refresh_calls
+                refresh_calls += 1
+                await pages_q.put((p, c))
+
+            def _run_bg(coro: Any) -> asyncio.Task[Any]:
+                return asyncio.create_task(coro)
+
+            engine._prepare_chat_page = cast(Any, _noop_prepare)
+            engine._wait_for_fetch_interceptor = cast(Any, _noop_hook)
+            engine._prepare_browser_request = cast(Any, _noop_req)
+            engine._force_override_ttwid = cast(Any, _noop_ttwid)
+            engine._build_completion_endpoint = cast(Any, _noop_endpoint)
+            engine._completion_request_shape = cast(Any, lambda _u, _h: None)
+            engine._log_completion_request_shape = cast(Any, lambda _t, _s: None)
+            engine._refresh_page_and_return = cast(Any, _fake_refresh)
+            engine._create_background_task = cast(Any, _run_bg)
+
+            try:
+                # 3a: Live path cancelled -> task reaped & page refreshed
+                DOUBAO_LIVE_STREAM_ENABLED = True
+                gen = engine.fetch_chat_stream("sid", "{}")
+                consumer = asyncio.create_task(gen.__anext__())
+                await asyncio.sleep(0.05)
+                consumer.cancel()
+                await asyncio.gather(consumer, return_exceptions=True)
+                await gen.aclose()
+                await asyncio.sleep(0.05)
+                assert refresh_calls == 1, (
+                    f"Cancelled live stream must refresh page (got {refresh_calls})"
+                )
+
+                # 3b: Buffered normal path -> completed=True, page returned without refresh
+                DOUBAO_LIVE_STREAM_ENABLED = False
+                items = [item async for item in engine.fetch_chat_stream("sid", "{}")]
+                assert any(i.get("type") == "done" for i in items)
+                await asyncio.sleep(0.02)
+                assert refresh_calls == 1, (
+                    "Buffered normal path must not trigger refresh"
+                )
+                assert not pages_q.empty()
+            finally:
+                DOUBAO_LIVE_STREAM_ENABLED = orig_live
+
+            # 3c: DeepSeekBrowserRuntime._close cancels & drains observer tasks
+            ds_close_rt = DeepSeekBrowserRuntime()
+            closed_ctx = {"ds": False, "qwen": False}
+
+            class _FakeCtx:
+                def __init__(self, key: str) -> None:
+                    self._key = key
+
+                async def storage_state(self) -> dict[str, Any]:
+                    return {}
+
+                async def close(self) -> None:
+                    closed_ctx[self._key] = True
+
+            ds_close_rt._context = _FakeCtx("ds")
+
+            async def _hanging_observer() -> None:
+                await asyncio.sleep(30.0)
+
+            obs_task = asyncio.create_task(_hanging_observer())
+            ds_close_rt._network_observer_tasks.add(obs_task)
+            obs_task.add_done_callback(ds_close_rt._on_network_observer_done)
+            await ds_close_rt._close()
+            assert obs_task.done()
+            assert not ds_close_rt._network_observer_tasks
+            assert closed_ctx["ds"] is True
+
+            # 3d: QwenBrowserRuntime._close cleanly closes pooled context
+            qwen_close_rt = QwenBrowserRuntime()
+            q_pages: asyncio.Queue[tuple[Any, Any]] = asyncio.Queue()
+            await q_pages.put((object(), _FakeCtx("qwen")))
+            qwen_close_rt._pages = q_pages
+            await qwen_close_rt._close()
+            assert closed_ctx["qwen"] is True
+
+            # 3e: DoubaoBrowserEngine._background_task_done downgrades TargetClosedError to debug
+            # while still logging ordinary RuntimeError at ERROR level
+            doubao_errors: list[logging.LogRecord] = []
+
+            class _DoubaoErrCapture(logging.Handler):
+                def emit(self, record: logging.LogRecord) -> None:
+                    if record.levelno >= logging.ERROR:
+                        doubao_errors.append(record)
+
+            db_cap = _DoubaoErrCapture()
+            _doubao_log.addHandler(db_cap)
+            try:
+                engine._background_tasks = set()
+
+                async def _fail_target_closed() -> None:
+                    raise TargetClosedError(
+                        "Target page, context or browser has been closed"
+                    )
+
+                async def _fail_runtime_err() -> None:
+                    raise RuntimeError("real background recovery failure")
+
+                t_closed = asyncio.create_task(_fail_target_closed())
+                engine._background_tasks.add(t_closed)
+                await asyncio.gather(t_closed, return_exceptions=True)
+                engine._background_task_done(t_closed)
+                assert not doubao_errors, (
+                    f"TargetClosedError in _background_task_done must not log ERROR: {doubao_errors}"
+                )
+
+                t_runtime = asyncio.create_task(_fail_runtime_err())
+                engine._background_tasks.add(t_runtime)
+                await asyncio.gather(t_runtime, return_exceptions=True)
+                engine._background_task_done(t_runtime)
+                assert len(doubao_errors) == 1, (
+                    f"Ordinary RuntimeError in _background_task_done must log ERROR (got {len(doubao_errors)})"
+                )
+            finally:
+                _doubao_log.removeHandler(db_cap)
+
+        asyncio.run(_test_source_cleanups())
+
+        # 4. _install_playwright_loop_exception_handler chains previous_handler and avoids double wrapping
+        chain_loop = asyncio.new_event_loop()
+        prev_calls: list[dict[str, Any]] = []
+
+        def _prev_handler(
+            _active_loop: asyncio.AbstractEventLoop,
+            context: dict[str, Any],
+        ) -> None:
+            prev_calls.append(dict(context))
+
+        try:
+            chain_loop.set_exception_handler(_prev_handler)
+            _install_playwright_loop_exception_handler(
+                chain_loop, _qwen_log, "ChainTest"
+            )
+            installed_first = chain_loop.get_exception_handler()
+            _install_playwright_loop_exception_handler(
+                chain_loop, _qwen_log, "ChainTest"
+            )
+            assert chain_loop.get_exception_handler() is installed_first
+
+            async def _exercise_chain() -> None:
+                fut_tc: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+                fut_tc.set_exception(
+                    TargetClosedError("Target page, context or browser has been closed")
+                )
+                del fut_tc
+                gc.collect()
+                await asyncio.sleep(0)
+                assert len(prev_calls) == 0
+
+                fut_err: asyncio.Future[Any] = (
+                    asyncio.get_running_loop().create_future()
+                )
+                fut_err.set_exception(RuntimeError("chained runtime error"))
+                del fut_err
+                gc.collect()
+                await asyncio.sleep(0)
+                assert len(prev_calls) == 1
+
+                async def _task_tc() -> None:
+                    raise TargetClosedError("task error must chain")
+
+                t_tc = asyncio.create_task(_task_tc())
+                await asyncio.sleep(0.02)
+                del t_tc
+                gc.collect()
+                await asyncio.sleep(0)
+                assert len(prev_calls) == 2
+
+            chain_loop.run_until_complete(_exercise_chain())
+        finally:
+            chain_loop.close()
+    finally:
+        for rt in runtimes:
+            _stop_runtime(rt)
+        asyncio_logger.removeHandler(cap_handler)
+
+
+def _self_test_robin_progress_reminder_unified() -> None:
+    """Verify unified Chinese duration formatting and consistent progress reminder wording."""
+    # Boundary formatting checks
+    assert _robin_format_duration_cn(0.2) == "1秒"
+    assert _robin_format_duration_cn(45) == "45秒"
+    assert _robin_format_duration_cn(60) == "1分0秒"
+    assert _robin_format_duration_cn(675) == "11分15秒"
+    assert _robin_format_duration_cn(848) == "14分8秒"
+
+    # 1. waiting_tools_timeout
+    chunk_wt = _robin_make_progress_reminder_chunk(
+        {"reason": "waiting_tools_timeout", "tool_wait_timeouts": 1, "elapsed_s": 675},
+        completion_id="cid-wt",
+        created_ts=1,
+        model="m",
+    )
+    txt_wt = chunk_wt["choices"][0]["delta"]["reasoning_content"]
+    assert "本轮已运行 11分15秒" in txt_wt
+    assert "675s" not in txt_wt
+    assert "已等待约" not in txt_wt
+    assert "脚本保持连接不主动中断，如需停止可随时点击停止按钮" in txt_wt
+    assert _robin_is_progress_reminder_chunk(chunk_wt) is True
+    assert _GEMINI_PROGRESS_REMINDER_RE.sub("", txt_wt).strip() == ""
+
+    # 2. sse_idle_keepalive (< 1 min and >= 1 min)
+    chunk_idle_short = _robin_make_progress_reminder_chunk(
+        {"reason": "sse_idle_keepalive", "idle_seconds": 45},
+        completion_id="cid-is",
+        created_ts=1,
+        model="m",
+    )
+    txt_is = chunk_idle_short["choices"][0]["delta"]["reasoning_content"]
+    assert "已等待 45秒" in txt_is
+    assert "45s" not in txt_is
+    assert "中止" not in txt_is
+    assert "脚本保持连接不主动中断，如需停止可随时点击停止按钮" in txt_is
+    assert _robin_is_progress_reminder_chunk(chunk_idle_short) is True
+    assert _GEMINI_PROGRESS_REMINDER_RE.sub("", txt_is).strip() == ""
+
+    chunk_idle_long = _robin_make_progress_reminder_chunk(
+        {"reason": "sse_idle_keepalive", "idle_seconds": 125},
+        completion_id="cid-il",
+        created_ts=1,
+        model="m",
+    )
+    txt_il = chunk_idle_long["choices"][0]["delta"]["reasoning_content"]
+    assert "已等待 2分5秒" in txt_il
+    assert "125s" not in txt_il
+    assert _robin_is_progress_reminder_chunk(chunk_idle_long) is True
+    assert _GEMINI_PROGRESS_REMINDER_RE.sub("", txt_il).strip() == ""
+
+    # 3. PRESERVATION: unplanned_eof_no_progress
+    chunk_eof = _robin_make_progress_reminder_chunk(
+        {
+            "reason": "unplanned_eof_no_progress",
+            "no_progress_reconnects": 2,
+            "elapsed_s": 848,
+        },
+        completion_id="cid-eof",
+        created_ts=1,
+        model="m",
+    )
+    txt_eof = chunk_eof["choices"][0]["delta"]["reasoning_content"]
+    assert "已完成 2 次流续接，本轮已运行 14分8秒" in txt_eof
+    assert "脚本保持连接不主动中断，如需停止可随时点击停止按钮" in txt_eof
+    assert _robin_is_progress_reminder_chunk(chunk_eof) is True
+    assert _GEMINI_PROGRESS_REMINDER_RE.sub("", txt_eof).strip() == ""
+
+
+def _self_test_robin_desktop_identity_hot_sync() -> None:
+    """Verify runtime hot-refresh of Gemini desktop identity, transient fault tolerance, and RegisterDevice sync."""
+    global GEMINI_ROBIN_APP_BUNDLE_CANDIDATES
+    global _ROBIN_DESKTOP_IDENTITY
+    global _ROBIN_DESKTOP_IDENTITY_SIG
+    global _robin_read_app_bundle_identity
+
+    orig_candidates = GEMINI_ROBIN_APP_BUNDLE_CANDIDATES
+    orig_identity = _ROBIN_DESKTOP_IDENTITY
+    orig_sig = _ROBIN_DESKTOP_IDENTITY_SIG
+    orig_registered = dict(_ROBIN_REGISTERED_DEVICES)
+    orig_reader = _robin_read_app_bundle_identity
+
+    def _write_plist(
+        plist_path: Path, version: str, channel: str, mtime_ns: int
+    ) -> None:
+        plist_path.parent.mkdir(parents=True, exist_ok=True)
+        plist_path.write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleShortVersionString": version,
+                    "KSChannelID": channel,
+                }
+            )
+        )
+        os.utime(plist_path, ns=(mtime_ns, mtime_ns))
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bundle_dir = Path(tmpdir) / "Gemini.app"
+            plist_path = bundle_dir / "Contents" / "Info.plist"
+            GEMINI_ROBIN_APP_BUNDLE_CANDIDATES = (str(bundle_dir),)
+
+            # 1. Cold start on empty directory: returns empty fields and caches without repeated disk reads
+            _ROBIN_DESKTOP_IDENTITY = None
+            _ROBIN_DESKTOP_IDENTITY_SIG = None
+            read_calls = 0
+
+            def _counting_reader(bundle: Path) -> tuple[str, str]:
+                nonlocal read_calls
+                read_calls += 1
+                return orig_reader(bundle)
+
+            _robin_read_app_bundle_identity = _counting_reader
+            empty_id1 = _robin_desktop_identity()
+            empty_id2 = _robin_desktop_identity()
+            assert empty_id1.app_version == "" and empty_id1.missing_fields()
+            assert empty_id2.app_version == "" and read_calls == 0
+
+            # 2. Populate plist 1.0.0.1 -> auto-recovers from cold empty state
+            base_ns = time.time_ns()
+            _write_plist(plist_path, "1.0.0.1", "arm64-prod", base_ns)
+            id_v1 = _robin_desktop_identity()
+            assert id_v1.app_version == "1.0.0.1"
+            assert id_v1.app_build_variant == "prod"
+            assert read_calls == 1
+
+            # Set bard_mode_id before upgrade
+            _robin_apply_bard_mode_id("bbbbbbbbbbbbbbbb")
+            assert _robin_desktop_identity().bard_mode_id == "bbbbbbbbbbbbbbbb"
+            assert read_calls == 1
+
+            # RegisterDevice on 1.0.0.1
+            _ROBIN_REGISTERED_DEVICES.clear()
+            reg_posts = 0
+
+            class _FakeResp:
+                status = 200
+
+                def release(self) -> None:
+                    return None
+
+            class _FakeSession:
+                async def post(self, *_a: Any, **_kw: Any) -> _FakeResp:
+                    nonlocal reg_posts
+                    reg_posts += 1
+                    return _FakeResp()
+
+            fake_sess = cast(aiohttp.ClientSession, _FakeSession())
+            ok1 = asyncio.run(
+                _robin_ensure_device_registered(
+                    fake_sess, "tok-selftest-identity-sync", "dev-sync-1"
+                )
+            )
+            ok2 = asyncio.run(
+                _robin_ensure_device_registered(
+                    fake_sess, "tok-selftest-identity-sync", "dev-sync-1"
+                )
+            )
+            assert ok1 is True and ok2 is True and reg_posts == 1
+
+            # 3. In-place upgrade to 1.0.0.2 -> hot syncs without clearing cache & preserves bard_mode_id
+            _write_plist(plist_path, "1.0.0.2", "arm64-prod", base_ns + 1_000_000_000)
+            id_v2 = _robin_desktop_identity()
+            assert id_v2.app_version == "1.0.0.2"
+            assert id_v2.bard_mode_id == "bbbbbbbbbbbbbbbb"
+            meta_v2 = _robin_build_request_metadata()
+            assert b"1.0.0.2" in meta_v2
+            assert "1.0.0.2" in _robin_upload_user_agent()
+
+            # RegisterDevice must re-fire after version upgrade
+            ok3 = asyncio.run(
+                _robin_ensure_device_registered(
+                    fake_sess, "tok-selftest-identity-sync", "dev-sync-1"
+                )
+            )
+            assert ok3 is True and reg_posts == 2
+
+            # 4. Transient corruption / deletion during upgrade retains 1.0.0.2 safely
+            plist_path.write_bytes(b"not-a-valid-plist")
+            os.utime(plist_path, ns=(base_ns + 2_000_000_000, base_ns + 2_000_000_000))
+            id_corrupt = _robin_desktop_identity()
+            assert id_corrupt.app_version == "1.0.0.2"
+
+            plist_path.unlink()
+            id_missing = _robin_desktop_identity()
+            assert id_missing.app_version == "1.0.0.2"
+
+            # Restoring 1.0.0.3 immediately syncs
+            _write_plist(plist_path, "1.0.0.3", "arm64-prod", base_ns + 3_000_000_000)
+            id_v3 = _robin_desktop_identity()
+            assert id_v3.app_version == "1.0.0.3"
+            assert id_v3.bard_mode_id == "bbbbbbbbbbbbbbbb"
+
+            # 5. Concurrent multi-threaded reads without deadlock or exception
+            errors: list[Exception] = []
+            workers: list[threading.Thread] = []
+
+            def _reader_worker() -> None:
+                try:
+                    for _ in range(25):
+                        res = _robin_desktop_identity()
+                        assert res.app_version == "1.0.0.3"
+                except Exception as exc:
+                    errors.append(exc)
+
+            try:
+                workers = [threading.Thread(target=_reader_worker) for _ in range(6)]
+                for w in workers:
+                    w.start()
+            finally:
+                for w in workers:
+                    if w.is_alive():
+                        w.join(timeout=3.0)
+            assert not any(w.is_alive() for w in workers)
+            assert not errors, f"Concurrent identity reads failed: {errors}"
+    finally:
+        _robin_read_app_bundle_identity = orig_reader
+        GEMINI_ROBIN_APP_BUNDLE_CANDIDATES = orig_candidates
+        with _ROBIN_IDENTITY_LOCK:
+            _ROBIN_DESKTOP_IDENTITY = orig_identity
+            _ROBIN_DESKTOP_IDENTITY_SIG = orig_sig
+        _ROBIN_REGISTERED_DEVICES.clear()
+        _ROBIN_REGISTERED_DEVICES.update(orig_registered)
+
+
 def run_self_tests():
     """Run built-in self-tests to verify core functionality."""
     tests = [
@@ -127030,6 +128650,11 @@ def run_self_tests():
         test_robin_409_cached_flush_drains_mux_after_reconcile_repro,
         test_robin_409_cached_handoff_subagent_and_readonly_probe_repro,
         test_robin_ask_user_question_chained_followup_repro_and_preservation,
+        _self_test_xiaoai_bridge_auto_recovery,
+        _self_test_background_services_auto_recovery,
+        _self_test_playwright_future_exception_guard,
+        _self_test_robin_progress_reminder_unified,
+        _self_test_robin_desktop_identity_hot_sync,
     ]
 
     passed = 0
