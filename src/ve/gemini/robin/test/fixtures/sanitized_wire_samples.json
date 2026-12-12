@@ -1,0 +1,70 @@
+{
+  "invalid_url_cases": [
+    {
+      "name": "local_markdown_link_preserved_without_invalid_url_leak",
+      "snapshot": "Check [sample_doc.py](/w/workspace/sample_doc.py#L10-L20) and keep literal [invalid URL] discussion intact.",
+      "expected_contains": [
+        "sample_doc.py",
+        "[invalid URL]"
+      ],
+      "forbidden_substrings": [
+        "googleusercontent.com/action_card_content"
+      ]
+    },
+    {
+      "name": "pseudo_tld_code_identifiers_preserved_across_cuts",
+      "snapshot": "Inspect state.is_closed, worker.py, config.md, and runner.sh before calling client.io.",
+      "expected_contains": [
+        "state.is_closed",
+        "worker.py",
+        "config.md",
+        "runner.sh",
+        "client.io"
+      ],
+      "forbidden_substrings": [
+        "[invalid URL]"
+      ]
+    },
+    {
+      "name": "action_card_marker_stripped_while_preserving_surrounding_answer",
+      "snapshot": "Before card.\nhttp://googleusercontent.com/action_card_content/0\nAfter card.",
+      "expected_contains": [
+        "Before card.",
+        "After card."
+      ],
+      "forbidden_substrings": [
+        "googleusercontent.com/action_card_content"
+      ]
+    }
+  ],
+  "thought_separator_cases": [
+    {
+      "prev_text": "先检查配置",
+      "expected_sep": "。"
+    },
+    {
+      "prev_text": "先检查配置。",
+      "expected_sep": ""
+    },
+    {
+      "prev_text": "Check config",
+      "expected_sep": ". "
+    },
+    {
+      "prev_text": "Check config.",
+      "expected_sep": " "
+    },
+    {
+      "prev_text": "Check config. ",
+      "expected_sep": ""
+    },
+    {
+      "prev_text": "Done (ok)",
+      "expected_sep": ". "
+    },
+    {
+      "prev_text": "已完成（见上文。）",
+      "expected_sep": ""
+    }
+  ]
+}

@@ -45,11 +45,14 @@ build-backend = "hatchling.build"
 [project.scripts]
 ve = "voice_edge:main"
 main = "voice_edge:main"
+test = "ve.testing.cli:main"
+build = "ve.build.bundle:main"
 
 [tool.hatch.build.targets.wheel]
 include = [
     "voice_edge.py",
 ]
+dev-mode-dirs = [".", "src"]
 
 [tool.uv.sources]
 mlx-vlm = { git = "https://github.com/Blaizzy/mlx-vlm.git" }
@@ -91,15 +94,16 @@ dev = [
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
-include = ["voice_edge.py"]
+include = ["voice_edge.py", "src"]
+extraPaths = ["src"]
 typeCheckingMode = "basic"
 reportReturnType = "error"
 reportCallIssue = "error"
 reportOptionalSubscript = "error"
-reportTypedDictNotRequiredAccess = "warning"
-reportArgumentType = "warning"
-reportOptionalMemberAccess = "warning"
-reportAttributeAccessIssue = "warning"
+reportTypedDictNotRequiredAccess = "error"
+reportArgumentType = "error"
+reportOptionalMemberAccess = "error"
+reportAttributeAccessIssue = "error"
 reportMissingImports = "none"
 reportUnusedVariable = "none"
 reportUnusedFunction = "none"

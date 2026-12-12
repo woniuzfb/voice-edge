@@ -1,0 +1,567 @@
+from __future__ import annotations
+from ve.gemini.common.contracts import RobinRunStateProtocol
+
+from typing import (
+    Any,
+)
+import aiohttp
+import asyncio
+import json
+import time
+import urllib.parse
+
+import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
+import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
+import ve.gemini.common.store as _m_ve_gemini_common_store
+import ve.gemini.robin.auth as _m_ve_gemini_robin_auth
+import ve.gemini.robin.h2_mux as _m_ve_gemini_robin_h2_mux
+import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
+from ve.core.config import (
+    _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+    _llm_log,
+)
+
+
+async def _robin_reconcile_via_list_turns(
+    session: aiohttp.ClientSession | None,
+    access_token: str,
+    conversation_id: str,
+    request_id: str,
+    decoder: _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder,
+    *,
+    device_id: str = "",
+    server_token: str = "",
+    timeout_s: float = _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+) -> list[dict[str, Any]]:
+    """Reconcile an abnormally interrupted PQ stream against bounded `ListConversationTurns`."""
+    if not (access_token and conversation_id and request_id):
+        return []
+    eff_timeout = max(0.02, float(timeout_s))
+    deadline = time.monotonic() + eff_timeout
+    account_mode_id = _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+    req_pb = _m_ve_gemini_robin_payload._robin_build_list_turns_frame(
+        conversation_id=conversation_id,
+        device_id=device_id,
+        bard_mode_id=account_mode_id,
+    )
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames(
+        [req_pb], compress=True
+    )
+    headers = _m_ve_gemini_common_protobuf._robin_apply_standard_grpc_headers(
+        {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/grpc",
+            "TE": "trailers",
+            "grpc-accept-encoding": "identity,deflate,gzip",
+            "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+            "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+            "accept-language": "en",
+        },
+        compressed=True,
+    )
+    if server_token:
+        headers["X-Server-Token"] = server_token
+    try:
+        raw = b""
+        if session is not None:
+            if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
+                rem = max(0.02, deadline - time.monotonic())
+                resp = await asyncio.wait_for(
+                    session.post(
+                        _m_ve_gemini_common_models.GEMINI_ROBIN_LIST_TURNS_URL,
+                        data=payload,
+                        headers=headers,
+                    ),
+                    timeout=rem,
+                )
+                try:
+                    rem = max(0.02, deadline - time.monotonic())
+                    raw = (
+                        await asyncio.wait_for(resp.read(), timeout=rem)
+                        if hasattr(resp, "read")
+                        else b""
+                    )
+                finally:
+                    if hasattr(resp, "release"):
+                        resp.release()
+            else:
+                rem = max(0.02, deadline - time.monotonic())
+                resp = await asyncio.wait_for(
+                    _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                        _m_ve_gemini_common_models.GEMINI_ROBIN_LIST_TURNS_URL,
+                        headers,
+                        payload,
+                        end_stream=True,
+                        timeout_s=rem,
+                    ),
+                    timeout=rem,
+                )
+                try:
+                    rem = max(0.02, deadline - time.monotonic())
+                    raw = await asyncio.wait_for(resp.read(), timeout=rem)
+                finally:
+                    resp.release()
+        if not raw:
+            return []
+        turns = _m_ve_gemini_robin_projectors._robin_parse_conversation_turns(raw)
+        matched = next(
+            (t for t in turns if str(t.get("request_id") or "") == request_id),
+            None,
+        )
+        if matched is None:
+            return []
+        out_chunks: list[dict[str, Any]] = []
+        if matched.get("response_id"):
+            decoder.response_id = str(matched["response_id"])
+            decoder.run.response_id = str(matched["response_id"])
+        if matched.get("history_states_raw"):
+            decoder.run.state_tape.reconcile_terminal_history(
+                matched["history_states_raw"],
+                response_id=decoder.response_id,
+            )
+            had_block_rows = (
+                decoder.run.thought_projector.current_block_has_delivered_rows()
+            )
+            thought_delta = decoder.run.thought_projector.consume_delta()
+            if thought_delta:
+                out_chunks.extend(
+                    decoder._emit_thought_with_attribution(
+                        thought_delta, had_block_rows=had_block_rows
+                    )
+                )
+        is_final = bool(matched.get("is_completed"))
+        if matched.get("answer_text"):
+            raw_answer = str(matched["answer_text"])
+            ans_delta = decoder.run.answer_projector.update_snapshot(
+                raw_answer, final=is_final
+            )
+            if is_final:
+                proj_tail = decoder.run.answer_projector.flush()
+                raw_stream = ans_delta + proj_tail
+                visible_delta = (
+                    decoder.action_card_filter.feed(raw_stream) if raw_stream else ""
+                ) + decoder.action_card_filter.flush()
+            else:
+                visible_delta = (
+                    decoder.action_card_filter.feed(ans_delta) if ans_delta else ""
+                )
+            if visible_delta:
+                if (
+                    is_final
+                    and not decoder.emitted_answer_text.strip()
+                    and not visible_delta.strip()
+                    and (
+                        decoder.action_card_filter.seen
+                        or matched.get("has_action_card")
+                        or matched.get("action_card_text")
+                    )
+                ):
+                    visible_delta = ""
+            if visible_delta:
+                if decoder._pending_leading_ws:
+                    visible_delta = decoder._pending_leading_ws + visible_delta
+                    decoder._pending_leading_ws = ""
+                out_chunks.extend(decoder._maybe_emit_model_attribution_chunk())
+                decoder.emitted_answer_chars += len(visible_delta)
+                decoder.emitted_answer_text += visible_delta
+                out_chunks.append(decoder._make_chunk({"content": visible_delta}))
+        if is_final:
+            card_seen = bool(
+                decoder.action_card_filter.seen
+                or matched.get("has_action_card")
+                or matched.get("action_card_text")
+            )
+            if card_seen:
+                decoder.action_card_seen = True
+                cleaned_card = (
+                    _m_ve_gemini_robin_projectors._robin_clean_action_card_text(
+                        str(matched.get("action_card_text") or "")
+                    )
+                )
+                if cleaned_card:
+                    decoder.action_card_clean_text = cleaned_card
+            if (
+                not decoder.emitted_answer_text.strip()
+                and not decoder.pending_tool_calls
+                and card_seen
+            ):
+                decoder._pending_leading_ws = ""
+                decoder.pure_action_card_only = True
+            elif not decoder.emitted_answer_text.strip():
+                decoder._pending_leading_ws = ""
+            decoder.is_completed = True
+            decoder.eod = True
+            decoder.run.execution_state = "TERMINAL"
+            decoder.run.outcome_state = "SUCCEEDED"
+            decoder.run.finalization_state = "CLOSED"
+        return out_chunks
+    except asyncio.TimeoutError:
+        _llm_log.debug(
+            "ListConversationTurns reconciliation timed out after %.1fs", eff_timeout
+        )
+        return []
+    except Exception as exc:
+        _llm_log.debug("ListConversationTurns reconciliation failed: %s", exc)
+        return []
+
+
+async def _robin_resolve_response_id_via_list_turns(
+    session: aiohttp.ClientSession | None,
+    access_token: str,
+    conversation_id: str,
+    request_id: str,
+    *,
+    device_id: str = "",
+    server_token: str = "",
+    timeout_s: float = _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+) -> str:
+    """Resolve `response_id` (`rc_...`) via bounded `ListConversationTurns` when aborted before `rc_` arrived."""
+    if not (access_token and conversation_id and request_id):
+        return ""
+    eff_timeout = max(0.02, float(timeout_s))
+    deadline = time.monotonic() + eff_timeout
+    account_mode_id = _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+    req_pb = _m_ve_gemini_robin_payload._robin_build_list_turns_frame(
+        conversation_id=conversation_id,
+        device_id=device_id,
+        bard_mode_id=account_mode_id,
+    )
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames(
+        [req_pb], compress=True
+    )
+    headers = _m_ve_gemini_common_protobuf._robin_apply_standard_grpc_headers(
+        {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/grpc",
+            "TE": "trailers",
+            "grpc-accept-encoding": "identity,deflate,gzip",
+            "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+            "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+            "accept-language": "en",
+        },
+        compressed=True,
+    )
+    if server_token:
+        headers["X-Server-Token"] = server_token
+    try:
+        raw = b""
+        if session is not None:
+            if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
+                rem = max(0.02, deadline - time.monotonic())
+                resp = await asyncio.wait_for(
+                    session.post(
+                        _m_ve_gemini_common_models.GEMINI_ROBIN_LIST_TURNS_URL,
+                        data=payload,
+                        headers=headers,
+                    ),
+                    timeout=rem,
+                )
+                try:
+                    rem = max(0.02, deadline - time.monotonic())
+                    raw = (
+                        await asyncio.wait_for(resp.read(), timeout=rem)
+                        if hasattr(resp, "read")
+                        else b""
+                    )
+                finally:
+                    if hasattr(resp, "release"):
+                        resp.release()
+            else:
+                rem = max(0.02, deadline - time.monotonic())
+                resp = await asyncio.wait_for(
+                    _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                        _m_ve_gemini_common_models.GEMINI_ROBIN_LIST_TURNS_URL,
+                        headers,
+                        payload,
+                        end_stream=True,
+                        timeout_s=rem,
+                    ),
+                    timeout=rem,
+                )
+                try:
+                    rem = max(0.02, deadline - time.monotonic())
+                    raw = await asyncio.wait_for(resp.read(), timeout=rem)
+                finally:
+                    resp.release()
+        if not raw:
+            return ""
+        turns = _m_ve_gemini_robin_projectors._robin_parse_conversation_turns(raw)
+        matched = next(
+            (t for t in turns if str(t.get("request_id") or "") == request_id),
+            None,
+        )
+        if matched is not None and matched.get("response_id"):
+            return str(matched["response_id"]).strip()
+    except asyncio.TimeoutError:
+        _llm_log.debug(
+            "ListConversationTurns response_id lookup timed out after %.1fs",
+            eff_timeout,
+        )
+    except Exception as exc:
+        _llm_log.debug("ListConversationTurns response_id lookup failed: %s", exc)
+    return ""
+
+
+async def _robin_open_execute_remote_tools_stream(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    conversation_id: str,
+    *,
+    server_token: str = "",
+    mux: _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux | None = None,
+    timeout_s: float | None = None,
+    avoid_mux: object | None = None,
+    err_out: dict[str, object] | None = None,
+) -> tuple[Any, Any]:
+    """Open the bidirectional `ExecuteRemoteTools` stream on the same HTTP/2 connection."""
+    connect_pb = (
+        _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_connect_frame(
+            conversation_id
+        )
+    )
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([connect_pb])
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/grpc",
+        "TE": "trailers",
+        "grpc-accept-encoding": "identity,deflate,gzip",
+        "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+        "accept-language": "en",
+    }
+    if server_token:
+        headers["X-Server-Token"] = server_token
+    if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
+        resp: Any = await session.post(
+            _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+            data=payload,
+            headers=headers,
+        )
+        resp.keep_open = True
+        return resp, resp.content.iter_any()
+    post_err_out: dict[str, object] = {}
+    if timeout_s is not None:
+        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+            _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+            headers,
+            payload,
+            end_stream=False,
+            mux=mux,
+            timeout_s=timeout_s,
+            avoid_mux=avoid_mux,
+            err_out=post_err_out,
+        )
+    else:
+        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+            _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+            headers,
+            payload,
+            end_stream=False,
+            mux=mux,
+            avoid_mux=avoid_mux,
+            err_out=post_err_out,
+        )
+    if err_out is not None and "attempted_mux" in post_err_out:
+        err_out["attempted_mux"] = post_err_out["attempted_mux"]
+    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+        conversation_id,
+        "ert_connect",
+        {
+            "conversation_id": conversation_id,
+            "status": resp.status,
+            "same_mux": bool(mux is not None and getattr(resp, "_mux", None) is mux),
+        },
+    )
+    if resp.status >= 400:
+        if err_out is not None:
+            detail = urllib.parse.unquote(str(resp.headers.get("grpc-message") or ""))
+            if not detail and getattr(resp, "_pending", None):
+                try:
+                    raw_body = (
+                        b"".join(resp._pending).decode("utf-8", "replace").strip()
+                    )
+                    try:
+                        parsed_body = json.loads(raw_body)
+                        detail = str(
+                            (parsed_body.get("error") or {}).get("message") or raw_body
+                        )
+                    except Exception:
+                        detail = raw_body
+                except Exception:
+                    detail = ""
+            if not detail:
+                detail = f"RobinService ExecuteRemoteTools returned HTTP {resp.status}"
+            synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
+            if resp.status == 401:
+                err_kind = "auth_401"
+            elif synth_kind:
+                err_kind = synth_kind
+            elif resp.status == 504:
+                err_kind = "open_timeout"
+            else:
+                err_kind = "http_error"
+            failed_mux = getattr(resp, "_mux", None)
+            if failed_mux is None and err_kind != "get_mux_timeout":
+                failed_mux = post_err_out.get("attempted_mux")
+            err_out.update(
+                {
+                    "status": resp.status,
+                    "error_kind": err_kind,
+                    "detail": detail,
+                    "mux": failed_mux,
+                    "attempted_mux": post_err_out.get("attempted_mux"),
+                }
+            )
+        resp.release()
+        return None, None
+    resp.keep_open = True
+    return resp, resp.content.iter_any()
+
+
+async def _robin_send_report_presence(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    conversation_id: str,
+    *,
+    device_id: str = "",
+    server_token: str = "",
+    mux: _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux | None = None,
+    is_active: bool = True,
+    bard_mode_id: str | None = None,
+) -> bool:
+    """Send unary `ReportClientPresence` heartbeat for an active task conversation."""
+    if not conversation_id or not access_token:
+        return False
+    resolved_mode_id = (
+        bard_mode_id
+        if bard_mode_id is not None
+        else _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+    )
+    if not resolved_mode_id and device_id:
+        resolved_mode_id = await _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
+            session,
+            access_token,
+            device_id,
+            server_token=server_token,
+            session_id=conversation_id,
+        )
+    frame_pb = _m_ve_gemini_robin_payload._robin_build_report_presence_frame(
+        conversation_id=conversation_id,
+        device_id=device_id,
+        is_active=is_active,
+        bard_mode_id=resolved_mode_id,
+    )
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([frame_pb])
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/grpc",
+        "TE": "trailers",
+        "grpc-accept-encoding": "identity,deflate,gzip",
+        "grpc-timeout": "59999998u",
+        "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+        "accept-language": "en",
+    }
+    if server_token:
+        headers["X-Server-Token"] = server_token
+    try:
+        if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
+            resp = await session.post(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                data=payload,
+                headers=headers,
+            )
+            if hasattr(resp, "release"):
+                resp.release()
+            return getattr(resp, "status", 200) < 400
+        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+            _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
+            headers,
+            payload,
+            end_stream=True,
+            mux=mux,
+        )
+        try:
+            await resp.read()
+        finally:
+            resp.release()
+        return resp.status < 400
+    except Exception:
+        return False
+
+
+async def _robin_send_abort_generation(
+    session: aiohttp.ClientSession | None,
+    access_token: str,
+    conversation_id: str,
+    request_id: str,
+    *,
+    device_id: str = "",
+    server_token: str = "",
+    run: RobinRunStateProtocol | None = None,
+) -> bool:
+    """Send unary `RobinService/AbortGeneration` for an exact `(conversation_id, request_id)` target.
+
+    Never substitutes `parent_request_id` if `request_id` is empty.
+    """
+    if not (conversation_id and request_id and access_token):
+        return False
+    if run is not None:
+        run.cancellation_state = "SENT"
+        _m_ve_gemini_common_store.get_dsh_store().record_outbound_action(
+            run_id=run.run_id,
+            action_type="AbortGeneration",
+            target_conv_id=conversation_id,
+            target_req_id=request_id,
+            status="SENT",
+        )
+    account_mode_id = _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+    frame_pb = _m_ve_gemini_robin_payload._robin_build_abort_generation_frame(
+        conversation_id=conversation_id,
+        request_id=request_id,
+        device_id=device_id,
+        bard_mode_id=account_mode_id,
+    )
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([frame_pb])
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/grpc",
+        "TE": "trailers",
+        "grpc-accept-encoding": "identity,deflate,gzip",
+        "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+        "accept-language": "en",
+    }
+    if server_token:
+        headers["X-Server-Token"] = server_token
+    try:
+        if session is not None:
+            if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
+                resp = await session.post(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+                    data=payload,
+                    headers=headers,
+                )
+                if hasattr(resp, "release"):
+                    resp.release()
+                if run is not None:
+                    run.cancellation_state = "CONFIRMED"
+                return getattr(resp, "status", 200) < 400
+        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+            _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+            headers,
+            payload,
+            end_stream=True,
+        )
+        try:
+            await resp.read()
+        finally:
+            resp.release()
+        if run is not None and resp.status < 400:
+            run.cancellation_state = "CONFIRMED"
+        return resp.status < 400
+    except Exception:
+        return False

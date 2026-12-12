@@ -1,0 +1,1224 @@
+from __future__ import annotations
+
+from typing import (
+    Any,
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    ClassVar,
+)
+from h2.exceptions import H2Error
+import aiohttp
+import asyncio
+import concurrent.futures
+from dataclasses import dataclass
+import h2.connection
+import h2.events
+import json
+import threading
+import time
+import urllib.parse
+import weakref
+
+import ve.core.config as _m_ve_core_config
+import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
+import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+from ve.core.config import (
+    GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
+    GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
+)
+
+
+class _RobinBufferedContent:
+    """In-memory byte iterator used for pre-read or synthetic error bodies."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = list(chunks)
+
+    async def iter_any(self) -> AsyncGenerator[bytes, None]:
+        for chunk in self._chunks:
+            if chunk:
+                yield chunk
+
+    async def read_all(self) -> bytes:
+        return b"".join(chunk for chunk in self._chunks if chunk)
+
+
+class _RobinHTTP2Response:
+    """HTTP/2 gRPC response built on `h2`, with trailer and bidirectional frame support."""
+
+    _synthetic_error_kind: str = ""
+    _mux: object | None = None
+    _write_guard: Callable[[], bool] | None = None
+
+    def __init__(
+        self,
+        status: int,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader | None,
+        writer: asyncio.StreamWriter | None,
+        conn: Any,
+        stream_id: int,
+        pending: list[bytes] | None = None,
+        ended: bool = False,
+        pump_body: Any = None,
+        *,
+        client_ended: bool = True,
+        enqueue_body: Any = None,
+    ) -> None:
+        self.status = status
+        self.headers = headers
+        self._read = reader
+        self._write = writer
+        self._conn = conn
+        self._sid = stream_id
+        self._pending = list(pending or [])
+        self._raw = bytearray()
+        self._done = False
+        self._ended_flag: bool = bool(ended)
+        self._client_ended = client_ended
+        self._pump_body = pump_body
+        self._enqueue_body = enqueue_body
+        self.keep_open = False
+        self.content: Any = (
+            _RobinHTTP2StreamContent(self)
+            if reader is not None and writer is not None
+            else _RobinBufferedContent(self._pending)
+        )
+
+    @property
+    def _ended(self) -> bool:
+        return self._ended_flag
+
+    @_ended.setter
+    def _ended(self, value: bool) -> None:
+        self._ended_flag = bool(value)
+
+    def __await__(self):
+        async def _coro():
+            return self
+
+        return _coro().__await__()
+
+    async def send_grpc_frames(
+        self, frames: list[bytes], *, end_stream: bool = False
+    ) -> None:
+        if (
+            self._done
+            or self._client_ended
+            or self._conn is None
+            or self._write is None
+        ):
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                "RobinService HTTP/2 stream is no longer writable for follow-up frames"
+            )
+        packed = (
+            _m_ve_gemini_common_protobuf._robin_pack_grpc_frames(frames)
+            if frames
+            else b""
+        )
+        if self._enqueue_body is not None:
+            self._enqueue_body(packed, end_stream=end_stream)
+        elif packed or end_stream:
+            self._conn.send_data(self._sid, packed, end_stream=end_stream)
+            if end_stream:
+                self._client_ended = True
+        if self._pump_body is not None:
+            self._pump_body()
+        outbound = self._conn.data_to_send()
+        if outbound:
+            self._write.write(outbound)
+            await self._write.drain()
+
+    async def finish_cleanly(self, timeout_seconds: float = 2.0) -> None:
+        if self._done:
+            return
+        if self._read is None or self._write is None or self._conn is None:
+            self._close(reset=False)
+            return
+        try:
+            if not self._client_ended:
+                await self.send_grpc_frames(
+                    [_m_ve_gemini_robin_payload._robin_build_half_close_frame()],
+                    end_stream=True,
+                )
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + max(0.1, timeout_seconds)
+            while not self._ended:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                try:
+                    data = await asyncio.wait_for(
+                        self._read.read(65536), timeout=remaining
+                    )
+                except asyncio.TimeoutError:
+                    break
+                if not data:
+                    self._ended = True
+                    break
+                for event in self._conn.receive_data(data):
+                    if isinstance(event, h2.events.DataReceived):
+                        self._conn.acknowledge_received_data(
+                            event.flow_controlled_length, self._sid
+                        )
+                    elif isinstance(event, h2.events.TrailersReceived):
+                        _robin_absorb_headers(self.headers, event.headers)
+                    elif isinstance(
+                        event,
+                        (h2.events.StreamEnded, h2.events.ConnectionTerminated),
+                    ):
+                        self._ended = True
+                if self._pump_body is not None:
+                    self._pump_body()
+                outbound = self._conn.data_to_send()
+                if outbound:
+                    self._write.write(outbound)
+                    await self._write.drain()
+        except (H2Error, OSError, _m_ve_gemini_common_models.GeminiStreamError):
+            pass
+        finally:
+            self._close(reset=False)
+
+    async def read(self) -> bytes:
+        if isinstance(self.content, _RobinBufferedContent):
+            return await self.content.read_all()
+        async for _chunk in self.content.iter_any():
+            pass
+        return bytes(self._raw)
+
+    def release(self) -> None:
+        self._close(reset=not self._ended)
+
+    def _close(self, *, reset: bool) -> None:
+        if self._done:
+            return
+        self._done = True
+        if reset and not self._ended and self._conn is not None:
+            try:
+                self._conn.reset_stream(self._sid)
+            except (H2Error, OSError):
+                pass
+        writer = self._write
+        self._write = None
+        if writer is not None:
+            try:
+                writer.close()
+            except (OSError, RuntimeError):
+                pass
+
+
+class _RobinHTTP2StreamContent:
+    """Yield DATA frames as they arrive, then validate the gRPC trailers."""
+
+    def __init__(self, response: _RobinHTTP2Response) -> None:
+        self._response = response
+
+    async def iter_any(self) -> AsyncGenerator[bytes, None]:
+        response = self._response
+        reader = response._read
+        writer = response._write
+        conn = response._conn
+        stream_id = response._sid
+        if reader is None or writer is None or response._done:
+            return
+        if response._pending:
+            for chunk in response._pending:
+                response._raw.extend(chunk)
+                yield chunk
+            response._pending = []
+        deadline = (
+            asyncio.get_running_loop().time()
+            + _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS
+        )
+        try:
+            while not response._ended:
+                remaining = deadline - asyncio.get_running_loop().time()
+                timeout = min(GEMINI_STREAM_IDLE_TIMEOUT_SECONDS, max(remaining, 0.0))
+                if timeout <= 0:
+                    raise _m_ve_gemini_common_models.GeminiStreamError(
+                        "RobinService stream timed out"
+                    )
+                try:
+                    data = await asyncio.wait_for(reader.read(65536), timeout)
+                except asyncio.TimeoutError as exc:
+                    raise _m_ve_gemini_common_models.GeminiStreamError(
+                        "RobinService stream timed out"
+                    ) from exc
+                if not data:
+                    break
+                chunks_to_yield: list[bytes] = []
+                for event in conn.receive_data(data):
+                    if isinstance(event, h2.events.DataReceived):
+                        chunk = bytes(event.data)
+                        conn.acknowledge_received_data(
+                            event.flow_controlled_length, stream_id
+                        )
+                        if chunk:
+                            response._raw.extend(chunk)
+                            chunks_to_yield.append(chunk)
+                    elif isinstance(event, h2.events.TrailersReceived):
+                        _robin_absorb_headers(response.headers, event.headers)
+                    elif isinstance(
+                        event,
+                        (h2.events.StreamEnded, h2.events.ConnectionTerminated),
+                    ):
+                        response._ended = True
+                    elif isinstance(event, h2.events.StreamReset):
+                        response._ended = True
+                        raise _m_ve_gemini_common_models.GeminiStreamError(
+                            f"RobinService HTTP/2 stream reset ({event.error_code})"
+                        )
+                if response._pump_body is not None:
+                    response._pump_body()
+                outbound = conn.data_to_send()
+                if outbound:
+                    writer.write(outbound)
+                    await writer.drain()
+                for chunk in chunks_to_yield:
+                    yield chunk
+        finally:
+            if not response.keep_open:
+                response._close(reset=not response._ended)
+
+
+def _robin_absorb_headers(target: dict[str, str], raw_headers: Any) -> int:
+    status = 0
+    for name, value in raw_headers:
+        key = (
+            name.decode("ascii", "replace").lower()
+            if isinstance(name, (bytes, bytearray))
+            else str(name).lower()
+        )
+        text = (
+            value.decode("utf-8", "replace")
+            if isinstance(value, (bytes, bytearray))
+            else str(value)
+        )
+        if key == ":status":
+            try:
+                status = int(text)
+            except ValueError:
+                status = 0
+            continue
+        if key.startswith(":"):
+            continue
+        target[key] = text
+        if key == "content-type":
+            target["Content-Type"] = text
+    return status
+
+
+_AIOHTTP_CLIENT_SESSION_POST = aiohttp.ClientSession.post
+
+_AIOHTTP_CLIENT_SESSION_PUT = aiohttp.ClientSession.put
+
+
+def _robin_session_post_is_custom(session: Any) -> bool:
+    """Return True only when `session.post` is a test double instead of aiohttp's own method.
+
+    The previous guard compared a *bound* method against the class function
+    (`post_fn is not aiohttp.ClientSession.post`), which is always True: every
+    RobinService RPC therefore left the shared HTTP/2 mux and opened its own aiohttp
+    connection. An aiohttp response cannot push frames after the request body is
+    sent, so `ExecuteRemoteTools` results (`list_mcp`, `execute_mcp`, native tool
+    responses) were silently dropped.
+
+    The reference method is captured at import time so tests that replace
+    `aiohttp.ClientSession.post` are still recognised as doubles.
+    """
+    post_fn = getattr(session, "post", None)
+    if post_fn is None:
+        return False
+    underlying = getattr(post_fn, "__func__", None)
+    if underlying is not None:
+        return underlying is not _AIOHTTP_CLIENT_SESSION_POST
+    return True
+
+
+def _robin_session_put_is_custom(session: Any) -> bool:
+    """Return True when `session.put` is a test double instead of aiohttp's own method."""
+    put_fn = getattr(session, "put", None)
+    if put_fn is None:
+        return False
+    underlying = getattr(put_fn, "__func__", None)
+    if underlying is not None:
+        return underlying is not _AIOHTTP_CLIENT_SESSION_PUT
+    return True
+
+
+def _robin_synthetic_response(
+    status: int,
+    message: str,
+    headers: dict[str, str] | None = None,
+    *,
+    error_kind: str = "",
+    mux: object | None = None,
+) -> _RobinHTTP2Response:
+    body = json.dumps({"error": {"message": message}}).encode("utf-8")
+    base_headers = {"Content-Type": "application/grpc"}
+    if headers:
+        base_headers.update(headers)
+    resp = _RobinHTTP2Response(status, base_headers, None, None, None, 0, [body])
+    resp._synthetic_error_kind = str(error_kind or "")
+    resp._mux = mux
+    return resp
+
+
+@dataclass
+class _RobinHTTP2StreamState:
+    """One HTTP/2 stream on a shared Robin connection."""
+
+    stream_id: int
+    queue: asyncio.Queue[Any]
+    headers: dict[str, str]
+    status: int = 0
+    ended: bool = False
+    closed: bool = False
+    client_ended: bool = False
+    headers_ready: asyncio.Future[bool] | None = None
+    ended_event: asyncio.Event | None = None
+    reset_error_code: int | None = None
+    last_data_monotonic: float = 0.0
+
+
+class _RobinMuxContent:
+    """Yield DATA frames for one stream of a shared HTTP/2 connection."""
+
+    def __init__(self, response: "_RobinMuxResponse") -> None:
+        self._response = response
+
+    async def iter_any(self) -> AsyncGenerator[bytes, None]:
+        state = self._response._state
+        while True:
+            item = await state.queue.get()
+            if item is None:
+                break
+            if isinstance(item, BaseException):
+                raise item
+            yield bytes(item)
+        grpc_status = state.headers.get("grpc-status")
+        if grpc_status not in (None, "", "0"):
+            detail = urllib.parse.unquote(state.headers.get("grpc-message") or "")
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                detail or f"RobinService gRPC error (grpc-status={grpc_status})"
+            )
+
+    async def read_all(self) -> bytes:
+        out = bytearray()
+        async for chunk in self.iter_any():
+            out.extend(chunk)
+        return bytes(out)
+
+
+class _RobinMuxResponse(_RobinHTTP2Response):
+    """Response bound to one stream of a shared `_RobinHTTP2Mux`."""
+
+    def __init__(self, mux: "_RobinHTTP2Mux", state: _RobinHTTP2StreamState) -> None:
+        self._mux = mux
+        self._state = state
+        self._release_tasks: set[asyncio.Task[None]] = set()
+        self._release_lock = threading.Lock()
+        self._release_started: bool = False
+        self._release_cfut: concurrent.futures.Future[None] = (
+            concurrent.futures.Future()
+        )
+        self._release_task: asyncio.Task[None] | None = None
+        super().__init__(
+            state.status,
+            state.headers,
+            None,
+            None,
+            mux.conn,
+            state.stream_id,
+            [],
+            ended=state.ended,
+        )
+        self.content = _RobinMuxContent(self)
+
+    @property
+    def _ended(self) -> bool:
+        return self._state.ended
+
+    @_ended.setter
+    def _ended(self, value: bool) -> None:
+        self._state.ended = bool(value)
+
+    @property
+    def reset_error_code(self) -> int | None:
+        return self._state.reset_error_code
+
+    @property
+    def last_data_monotonic(self) -> float:
+        return self._state.last_data_monotonic
+
+    async def send_grpc_frames(
+        self, frames: list[bytes], *, end_stream: bool = False
+    ) -> None:
+        if self._write_guard is not None and not self._write_guard():
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                "RobinService HTTP/2 stream write blocked by closing guard"
+            )
+        if self._done or self._state.client_ended or self._state.closed:
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                "RobinService HTTP/2 stream is no longer writable for follow-up frames"
+            )
+        packed = (
+            _m_ve_gemini_common_protobuf._robin_pack_grpc_frames(frames)
+            if frames
+            else b""
+        )
+        if packed or end_stream:
+            if isinstance(self._mux, _RobinHTTP2Mux):
+                await self._mux.send_data(
+                    self._state.stream_id,
+                    packed,
+                    end_stream=end_stream,
+                    write_guard=self._write_guard,
+                )
+            else:
+                send_fn = getattr(self._mux, "send_data", None)
+                if callable(send_fn):
+                    res = send_fn(self._state.stream_id, packed, end_stream=end_stream)
+                    if isinstance(res, Awaitable):
+                        await res
+            if end_stream:
+                self._state.client_ended = True
+
+    async def finish_cleanly(self, timeout_seconds: float = 2.0) -> None:
+        if self._done:
+            return
+        try:
+            if not self._state.client_ended and not self._state.ended:
+                await self.send_grpc_frames(
+                    [_m_ve_gemini_robin_payload._robin_build_half_close_frame()],
+                    end_stream=True,
+                )
+            if self._state.ended_event is not None:
+                await asyncio.wait_for(
+                    self._state.ended_event.wait(), max(0.1, timeout_seconds)
+                )
+        except (_m_ve_gemini_common_models.GeminiStreamError, H2Error, OSError):
+            pass
+        finally:
+            self._finish()
+
+    async def read(self) -> bytes:
+        if isinstance(self.content, _RobinMuxContent):
+            return await self.content.read_all()
+        return await super().read()
+
+    def _sync_drop_fallback(self) -> None:
+        try:
+            drop_fn = getattr(self._mux, "_drop_state_and_maybe_close_sync", None)
+            if callable(drop_fn):
+                drop_fn(self._state.stream_id)
+            else:
+                self._state.closed = True
+                self._state.ended = True
+                if (
+                    self._state.headers_ready is not None
+                    and not self._state.headers_ready.done()
+                ):
+                    self._state.headers_ready.set_result(False)
+                if self._state.ended_event is not None:
+                    self._state.ended_event.set()
+                try:
+                    self._state.queue.put_nowait(None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        finally:
+            if not self._release_cfut.done():
+                self._release_cfut.set_result(None)
+
+    async def _run_release(self, *, reset: bool) -> None:
+        try:
+            rel_fn = getattr(self._mux, "release_stream", None)
+            if callable(rel_fn):
+                res = rel_fn(self._state.stream_id, reset=reset)
+                if isinstance(res, Awaitable):
+                    await res
+        except Exception:
+            pass
+        finally:
+            if not self._release_cfut.done():
+                self._release_cfut.set_result(None)
+
+    def _ensure_release_started(
+        self, *, reset: bool
+    ) -> concurrent.futures.Future[None]:
+        with self._release_lock:
+            self._done = True
+            if self._release_started:
+                return self._release_cfut
+            self._release_started = True
+
+        mux_loop = getattr(self._mux, "_loop", None)
+        try:
+            cur_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+
+        def _spawn_on_loop(target_loop: asyncio.AbstractEventLoop) -> None:
+            if target_loop.is_closed():
+                self._sync_drop_fallback()
+                return
+            try:
+                task = target_loop.create_task(self._run_release(reset=reset))
+            except RuntimeError:
+                self._sync_drop_fallback()
+                return
+            self._release_task = task
+            self._release_tasks.add(task)
+            task.add_done_callback(self._release_tasks.discard)
+            _RobinHTTP2Mux._LIVE_RELEASE_TASKS.add(task)
+            task.add_done_callback(_RobinHTTP2Mux._LIVE_RELEASE_TASKS.discard)
+
+        if mux_loop is not None and not mux_loop.is_closed():
+            if cur_loop is mux_loop:
+                _spawn_on_loop(mux_loop)
+            else:
+                try:
+                    mux_loop.call_soon_threadsafe(_spawn_on_loop, mux_loop)
+                except RuntimeError:
+                    self._sync_drop_fallback()
+        elif mux_loop is None and cur_loop is not None and not cur_loop.is_closed():
+            _spawn_on_loop(cur_loop)
+        else:
+            self._sync_drop_fallback()
+        return self._release_cfut
+
+    async def arelease(self, *, reset: bool | None = None) -> None:
+        eff_reset = (
+            (not self._state.ended and not self.keep_open)
+            if reset is None
+            else (bool(reset) and not self._state.ended)
+        )
+        cfut = self._ensure_release_started(reset=eff_reset)
+        cur_loop = asyncio.get_running_loop()
+        task = self._release_task
+        if task is not None and task.get_loop() is cur_loop:
+            await asyncio.shield(task)
+            return
+        timeout_s = float(
+            getattr(
+                self._mux,
+                "DEFAULT_WRITE_TIMEOUT_SECONDS",
+                _RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS,
+            )
+        )
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(asyncio.wrap_future(cfut)),
+                timeout=max(0.05, timeout_s),
+            )
+        except asyncio.TimeoutError:
+            mux_loop = getattr(self._mux, "_loop", None)
+            if (mux_loop is not None and mux_loop.is_closed()) or bool(
+                getattr(self._mux, "closed", False)
+            ):
+                self._sync_drop_fallback()
+
+    def _schedule_release(self, *, reset: bool) -> None:
+        self._ensure_release_started(reset=reset)
+
+    def release(self) -> None:
+        self._ensure_release_started(reset=not self._state.ended and not self.keep_open)
+
+    def _finish(self) -> None:
+        self._ensure_release_started(reset=not self._state.ended and not self.keep_open)
+
+    def _close(self, *, reset: bool) -> None:
+        self._ensure_release_started(reset=reset and not self._state.ended)
+
+
+_ROBIN_HTTP2_READER_TASKS: set[asyncio.Task[Any]] = set()
+
+_ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Lock
+] = weakref.WeakKeyDictionary()
+
+
+class _RobinHTTP2Mux:
+    """Shared TLS/HTTP-2 connection multiplexing ProcessQuery and ExecuteRemoteTools."""
+
+    STATE_ACTIVE: ClassVar[str] = "ACTIVE"
+    STATE_DRAINING: ClassVar[str] = "DRAINING"
+    STATE_CLOSED: ClassVar[str] = "CLOSED"
+    _LIVE_MUXES: ClassVar[set[_RobinHTTP2Mux]] = set()
+    _LIVE_RELEASE_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
+    DEFAULT_WRITE_TIMEOUT_SECONDS: float = 5.0
+
+    def __init__(
+        self,
+        host: str,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        conn: h2.connection.H2Connection,
+        pool_key: tuple[str, str] | None = None,
+    ) -> None:
+        self.host = host
+        self.reader = reader
+        self.writer = writer
+        self.conn = conn
+        self.pool_key = pool_key
+        self.streams: dict[int, _RobinHTTP2StreamState] = {}
+        self.closed = False
+        self._mux_state: str = self.STATE_ACTIVE
+        self._write_failed: bool = False
+        self._loop = asyncio.get_running_loop()
+        self._lock = asyncio.Lock()
+        self._window_event = asyncio.Event()
+        self._release_tasks: set[asyncio.Task[None]] = set()
+        self._LIVE_MUXES.add(self)
+        self._reader_task = asyncio.create_task(self._read_loop())
+        _ROBIN_HTTP2_READER_TASKS.add(self._reader_task)
+        self._reader_task.add_done_callback(_ROBIN_HTTP2_READER_TASKS.discard)
+
+    @property
+    def draining(self) -> bool:
+        return self._mux_state == self.STATE_DRAINING
+
+    def enter_draining(self) -> None:
+        """Transition an ACTIVE mux to DRAINING, displace it from the pool, and close if empty."""
+        if self.closed or self._mux_state == self.STATE_CLOSED:
+            return
+        self._mux_state = self.STATE_DRAINING
+        if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
+            _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
+        if not self.streams:
+            self.close_nowait()
+
+    @classmethod
+    def close_all_live_nowait(cls) -> int:
+        """Close all live (ACTIVE and DRAINING) muxes and clear tracking containers."""
+        unique: dict[int, _RobinHTTP2Mux] = {}
+        for mux in list(cls._LIVE_MUXES):
+            unique[id(mux)] = mux
+        for mux in list(_ROBIN_HTTP2_MUXES.values()):
+            unique[id(mux)] = mux
+        closed_cnt = 0
+        for mux in unique.values():
+            try:
+                mux.close_nowait()
+                closed_cnt += 1
+            except Exception:
+                pass
+        cls._LIVE_MUXES.clear()
+        _ROBIN_HTTP2_MUXES.clear()
+        return closed_cnt
+
+    def _drop_state_and_maybe_close_sync(self, stream_id: int) -> None:
+        self._drop_state(stream_id)
+        if (
+            not self.closed
+            and not self.streams
+            and (
+                self.draining
+                or (
+                    self.pool_key is not None
+                    and _ROBIN_HTTP2_MUXES.get(self.pool_key) is not self
+                )
+            )
+        ):
+            self.close_nowait()
+
+    def _schedule_release_stream(self, stream_id: int, *, reset: bool = True) -> None:
+        if stream_id <= 0:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._drop_state_and_maybe_close_sync(stream_id)
+            return
+        task = asyncio.create_task(self.release_stream(stream_id, reset=reset))
+        self._release_tasks.add(task)
+        task.add_done_callback(self._release_tasks.discard)
+        self._LIVE_RELEASE_TASKS.add(task)
+        task.add_done_callback(self._LIVE_RELEASE_TASKS.discard)
+
+    def close_nowait(self) -> None:
+        """Mark the mux closed, close the underlying transport, and cancel `_reader_task` cleanly."""
+        self.closed = True
+        self._mux_state = self.STATE_CLOSED
+        self._LIVE_MUXES.discard(self)
+        if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
+            _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
+        try:
+            self.writer.close()
+        except OSError:
+            pass
+        if not self._reader_task.done():
+            try:
+                cur_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                cur_loop = None
+            if cur_loop is self._loop:
+                cur_task = asyncio.current_task()
+                if self._reader_task is not cur_task:
+                    self._reader_task.cancel()
+            elif not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._reader_task.cancel)
+
+    async def _read_loop(self) -> None:
+        try:
+            while not self.closed:
+                data = await self.reader.read(65536)
+                if not data:
+                    break
+                should_break = False
+                try:
+                    async with self._lock:
+                        try:
+                            events = self.conn.receive_data(data)
+                        except H2Error:
+                            should_break = True
+                            events = []
+                        if not should_break:
+                            for event in events:
+                                self._dispatch(event)
+                            try:
+                                await self._flush_locked()
+                            except (OSError, asyncio.TimeoutError):
+                                should_break = True
+                finally:
+                    if self._write_failed and not self.closed:
+                        self.close_nowait()
+                if should_break or self.closed:
+                    break
+        except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+        finally:
+            self.closed = True
+            self._mux_state = self.STATE_CLOSED
+            self._LIVE_MUXES.discard(self)
+            for state in list(self.streams.values()):
+                state.closed = True
+                state.ended = True
+                if state.headers_ready is not None and not state.headers_ready.done():
+                    state.headers_ready.set_exception(
+                        _m_ve_gemini_common_models.GeminiStreamError(
+                            "RobinService HTTP/2 connection closed"
+                        )
+                    )
+                state.queue.put_nowait(None)
+                if state.ended_event is not None:
+                    state.ended_event.set()
+            self.streams.clear()
+            if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
+                _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
+            try:
+                self.writer.close()
+            except OSError:
+                pass
+
+    def _dispatch(self, event: Any) -> None:
+        sid = getattr(event, "stream_id", None)
+        state = self.streams.get(sid) if sid is not None else None
+        if isinstance(event, h2.events.DataReceived):
+            self.conn.acknowledge_received_data(
+                event.flow_controlled_length, event.stream_id
+            )
+            if state is not None:
+                state.last_data_monotonic = time.monotonic()
+                state.queue.put_nowait(bytes(event.data))
+        elif isinstance(event, h2.events.ResponseReceived):
+            if state is not None:
+                status = _robin_absorb_headers(state.headers, event.headers)
+                if status:
+                    state.status = status
+                if state.headers_ready is not None and not state.headers_ready.done():
+                    state.headers_ready.set_result(True)
+        elif isinstance(event, h2.events.TrailersReceived):
+            if state is not None:
+                _robin_absorb_headers(state.headers, event.headers)
+        elif isinstance(event, h2.events.StreamEnded):
+            if state is not None:
+                state.ended = True
+                state.closed = True
+                if state.headers_ready is not None and not state.headers_ready.done():
+                    state.headers_ready.set_result(True)
+                state.queue.put_nowait(None)
+                if state.ended_event is not None:
+                    state.ended_event.set()
+        elif isinstance(event, h2.events.StreamReset):
+            if state is not None:
+                state.reset_error_code = getattr(event, "error_code", None)
+                state.ended = True
+                state.closed = True
+                if state.headers_ready is not None and not state.headers_ready.done():
+                    state.headers_ready.set_result(False)
+                state.queue.put_nowait(None)
+                if state.ended_event is not None:
+                    state.ended_event.set()
+        elif isinstance(event, h2.events.WindowUpdated):
+            self._window_event.set()
+        elif isinstance(event, h2.events.ConnectionTerminated):
+            self.closed = True
+
+    async def _flush_locked(self) -> None:
+        outbound = self.conn.data_to_send()
+        if outbound:
+            self.writer.write(outbound)
+            try:
+                await asyncio.wait_for(
+                    self.writer.drain(),
+                    timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                )
+            except (asyncio.TimeoutError, OSError):
+                self._write_failed = True
+                raise
+
+    def _drop_state(self, stream_id: int) -> None:
+        state = self.streams.pop(stream_id, None)
+        if state is not None:
+            state.closed = True
+            state.ended = True
+            if state.headers_ready is not None and not state.headers_ready.done():
+                state.headers_ready.set_result(False)
+            if state.ended_event is not None:
+                state.ended_event.set()
+            state.queue.put_nowait(None)
+
+    async def open_stream(
+        self,
+        path: str,
+        headers: dict[str, str],
+        payload: bytes,
+        *,
+        end_stream: bool = True,
+    ) -> _RobinHTTP2Response:
+        if self.closed or self.draining:
+            return _robin_synthetic_response(
+                502,
+                (
+                    "RobinService HTTP/2 connection is draining"
+                    if self.draining and not self.closed
+                    else "RobinService HTTP/2 connection is closed"
+                ),
+                error_kind="transport_error",
+                mux=self,
+            )
+        state = _RobinHTTP2StreamState(
+            stream_id=0,
+            queue=asyncio.Queue(),
+            headers={"Content-Type": "application/grpc"},
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        authority = f"{self.host}:443" if ":" not in self.host else self.host
+        grpc_timeout = headers.get("grpc-timeout") or (
+            "300000m"
+            if (not end_stream or path.endswith("/ProcessQuery"))
+            else "59999998u"
+        )
+        request_headers = [
+            (":method", "POST"),
+            (":authority", authority),
+            (":scheme", "https"),
+            (":path", path),
+            ("content-type", headers.get("Content-Type") or "application/grpc"),
+            ("te", "trailers"),
+            ("authorization", headers.get("Authorization") or ""),
+            (
+                "user-agent",
+                headers.get("User-Agent")
+                or _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+            ),
+            (
+                "grpc-accept-encoding",
+                headers.get("grpc-accept-encoding") or "identity,gzip",
+            ),
+            ("grpc-timeout", grpc_timeout),
+        ]
+        server_token = headers.get("X-Server-Token") or headers.get("x-server-token")
+        if server_token:
+            request_headers.append(("x-server-token", server_token))
+        accept_encoding = headers.get("accept-encoding") or headers.get(
+            "Accept-Encoding"
+        )
+        if accept_encoding:
+            request_headers.append(("accept-encoding", accept_encoding))
+        lower_headers = {str(k).lower(): v for k, v in headers.items()}
+        for extra_name in (
+            "x-ios-bundle-identifier",
+            "accept-language",
+            "grpc-encoding",
+            "x-goog-ext-202964622-bin",
+        ):
+            extra_value = lower_headers.get(extra_name)
+            if extra_value:
+                request_headers.append((extra_name, str(extra_value)))
+        try:
+            try:
+                try:
+                    async with self._lock:
+                        if self.closed or self.draining:
+                            return _robin_synthetic_response(
+                                502,
+                                (
+                                    "RobinService HTTP/2 connection is draining"
+                                    if self.draining and not self.closed
+                                    else "RobinService HTTP/2 connection is closed"
+                                ),
+                                error_kind="transport_error",
+                                mux=self,
+                            )
+                        stream_id = self.conn.get_next_available_stream_id()
+                        state.stream_id = stream_id
+                        self.streams[stream_id] = state
+                        header_only_end = bool(end_stream and not payload)
+                        self.conn.send_headers(
+                            stream_id, request_headers, end_stream=header_only_end
+                        )
+                        state.client_ended = header_only_end
+                        await self._flush_locked()
+                finally:
+                    if self._write_failed and not self.closed:
+                        self.close_nowait()
+            except asyncio.TimeoutError:
+                self._drop_state_and_maybe_close_sync(state.stream_id)
+                return _robin_synthetic_response(
+                    504,
+                    "RobinService HTTP/2 headers flush timed out",
+                    error_kind="open_timeout",
+                    mux=self,
+                )
+            except (H2Error, OSError) as exc:
+                self._drop_state_and_maybe_close_sync(state.stream_id)
+                return _robin_synthetic_response(
+                    502,
+                    f"RobinService HTTP/2 send failed: {exc}",
+                    error_kind="transport_error",
+                    mux=self,
+                )
+            if payload:
+                try:
+                    await self.send_data(
+                        state.stream_id, payload, end_stream=end_stream
+                    )
+                except asyncio.TimeoutError:
+                    self._drop_state_and_maybe_close_sync(state.stream_id)
+                    return _robin_synthetic_response(
+                        504,
+                        "RobinService HTTP/2 payload flush timed out",
+                        error_kind="open_timeout",
+                        mux=self,
+                    )
+                except (
+                    H2Error,
+                    OSError,
+                    _m_ve_gemini_common_models.GeminiStreamError,
+                ) as exc:
+                    self._drop_state_and_maybe_close_sync(state.stream_id)
+                    return _robin_synthetic_response(
+                        502,
+                        f"RobinService HTTP/2 send failed: {exc}",
+                        error_kind="transport_error",
+                        mux=self,
+                    )
+            try:
+                assert state.headers_ready is not None
+                await asyncio.wait_for(
+                    state.headers_ready, GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+                )
+            except asyncio.TimeoutError:
+                await self.release_stream(state.stream_id, reset=True)
+                return _robin_synthetic_response(
+                    504,
+                    "RobinService HTTP/2 response headers timed out",
+                    error_kind="open_timeout",
+                    mux=self,
+                )
+            if not state.status:
+                await self.release_stream(state.stream_id, reset=True)
+                return _robin_synthetic_response(
+                    502,
+                    "RobinService closed the stream before sending response headers",
+                    error_kind="transport_error",
+                    mux=self,
+                )
+            grpc_status = str(state.headers.get("grpc-status") or "")
+            if state.status >= 400 or grpc_status not in ("", "0"):
+                body = await self.collect_body(state, timeout_seconds=2.0)
+                mapped = state.status
+                if grpc_status == "8":
+                    mapped = 429
+                elif grpc_status == "16":
+                    mapped = 401
+                elif grpc_status == "7":
+                    mapped = 403
+                elif grpc_status not in ("", "0") and state.status < 400:
+                    mapped = 502
+                detail = urllib.parse.unquote(state.headers.get("grpc-message") or "")
+                if not detail:
+                    detail = body.decode("utf-8", "replace").strip() or (
+                        f"RobinService returned HTTP {state.status}"
+                    )
+                await self.release_stream(state.stream_id, reset=not state.ended)
+                err_kind = (
+                    "auth_401"
+                    if mapped == 401
+                    else ("open_timeout" if mapped == 504 else "http_error")
+                )
+                return _robin_synthetic_response(
+                    mapped,
+                    detail,
+                    headers=dict(state.headers),
+                    error_kind=err_kind,
+                    mux=self,
+                )
+            return _RobinMuxResponse(self, state)
+        except asyncio.CancelledError:
+            if state.stream_id > 0:
+                self._schedule_release_stream(state.stream_id, reset=True)
+            raise
+
+    async def send_data(
+        self,
+        stream_id: int,
+        data: bytes,
+        *,
+        end_stream: bool = False,
+        write_guard: Callable[[], bool] | None = None,
+    ) -> None:
+        if self.closed:
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                "RobinService HTTP/2 connection is closed"
+            )
+        offset = 0
+        while offset < len(data):
+            wait_for_window = False
+            try:
+                async with self._lock:
+                    state = self.streams.get(stream_id)
+                    if (
+                        self.closed
+                        or state is None
+                        or state.closed
+                        or (write_guard is not None and not write_guard())
+                    ):
+                        raise _m_ve_gemini_common_models.GeminiStreamError(
+                            "RobinService HTTP/2 stream is closed"
+                        )
+                    window = self.conn.local_flow_control_window(stream_id)
+                    if window <= 0:
+                        self._window_event.clear()
+                        wait_for_window = True
+                    else:
+                        chunk = data[
+                            offset : offset
+                            + min(window, self.conn.max_outbound_frame_size)
+                        ]
+                        self.conn.send_data(stream_id, chunk, end_stream=False)
+                        offset += len(chunk)
+                        await self._flush_locked()
+            finally:
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
+            if wait_for_window:
+                try:
+                    await asyncio.wait_for(
+                        self._window_event.wait(),
+                        GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise _m_ve_gemini_common_models.GeminiStreamError(
+                        "RobinService HTTP/2 flow-control window timed out"
+                    ) from exc
+        if end_stream:
+            try:
+                async with self._lock:
+                    state = self.streams.get(stream_id)
+                    if (
+                        self.closed
+                        or state is None
+                        or state.closed
+                        or (write_guard is not None and not write_guard())
+                    ):
+                        raise _m_ve_gemini_common_models.GeminiStreamError(
+                            "RobinService HTTP/2 stream is closed"
+                        )
+                    self.conn.send_data(stream_id, b"", end_stream=True)
+                    state.client_ended = True
+                    await self._flush_locked()
+            finally:
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
+
+    async def collect_body(
+        self, state: _RobinHTTP2StreamState, timeout_seconds: float = 2.0
+    ) -> bytes:
+        out = bytearray()
+        deadline = asyncio.get_running_loop().time() + max(0.1, timeout_seconds)
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            try:
+                item = await asyncio.wait_for(state.queue.get(), remaining)
+            except asyncio.TimeoutError:
+                break
+            if item is None or isinstance(item, BaseException):
+                break
+            out.extend(item)
+        return bytes(out)
+
+    async def release_stream(self, stream_id: int, *, reset: bool) -> None:
+        # Stage 1: lock-free local removal & waiter wakeup (idempotent)
+        state = self.streams.pop(stream_id, None)
+        if state is not None:
+            state.closed = True
+            state.ended = True
+            if state.headers_ready is not None and not state.headers_ready.done():
+                state.headers_ready.set_result(False)
+            if state.ended_event is not None:
+                state.ended_event.set()
+            state.queue.put_nowait(None)
+        try:
+            # Stage 2: bounded best-effort RST_STREAM + flush
+            if state is not None and reset and not self.closed:
+                acquired = False
+                try:
+                    await asyncio.wait_for(
+                        self._lock.acquire(),
+                        timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                    )
+                    acquired = True
+                except asyncio.TimeoutError:
+                    acquired = False
+                if acquired:
+                    try:
+                        if not self.closed:
+                            try:
+                                self.conn.reset_stream(stream_id)
+                            except H2Error:
+                                pass
+                            else:
+                                try:
+                                    await self._flush_locked()
+                                except (OSError, asyncio.TimeoutError):
+                                    pass
+                    finally:
+                        self._lock.release()
+                        if self._write_failed and not self.closed:
+                            self.close_nowait()
+        finally:
+            if (
+                not self.closed
+                and not self.streams
+                and (
+                    self.draining
+                    or (
+                        self.pool_key is not None
+                        and _ROBIN_HTTP2_MUXES.get(self.pool_key) is not self
+                    )
+                )
+            ):
+                self.close_nowait()
+
+
+_ROBIN_HTTP2_MUXES: dict[tuple[str, str], _RobinHTTP2Mux] = {}

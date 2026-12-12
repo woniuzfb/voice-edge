@@ -651,6 +651,28 @@ export VE_GEMINI_LOG_DEBUG=1
 
 Do not share logs until secrets such as cookies, access tokens, refresh tokens, authorization headers, and temporary download credentials have been removed.
 
+## Development
+
+Source modules live under `src/ve/` and are deterministically bundled into the single-file distribution artifact `voice_edge.py`.
+
+```bash
+# Static checks on modular source
+uv run ruff format --check src/
+uv run ruff check src/
+uv run pyright src/
+
+# Run modular self-tests (automatically builds test/voice_edge.py and runs all offline tests)
+uv run test --list
+uv run test --domain audio
+uv run test
+
+# Deterministically bundle and atomically update repo-root voice_edge.py
+uv run build
+
+# Run the bundled single-file self-test suite
+uv run main --self-test
+```
+
 ## License
 
 MIT License.

@@ -643,6 +643,28 @@ export VE_GEMINI_LOG_DEBUG=1
 
 分享日志前，必须移除 Cookie、访问令牌、刷新令牌、Authorization Header 和临时下载凭据等敏感信息。
 
+## 开发与构建
+
+项目源码按领域拆分在 `src/ve/` 目录下，通过纯标准库打包器确定性构建为根目录单文件分发产物 `voice_edge.py`。
+
+```bash
+# 模块化源码静态检查
+uv run ruff format --check src/
+uv run ruff check src/
+uv run pyright src/
+
+# 运行模块化自测（自动构建 test/voice_edge.py 并一次跑完全部离线测试）
+uv run test --list
+uv run test --domain audio
+uv run test
+
+# 确定性打包并原子更新根目录 voice_edge.py
+uv run build
+
+# 验证根目录单文件产物全量自测
+uv run main --self-test
+```
+
 ## 许可证
 
 MIT License。

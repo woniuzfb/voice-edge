@@ -6,12 +6,14 @@
 
 ## 1. 项目架构概述
 
-- **单文件核心**：核心业务逻辑集中于单个高内聚文件 `voice_edge.py`。
-- **构建系统**：采用标准 `hatchling` 构建后端，Wheel 打包目标为 `voice_edge.py`。
+- **模块化源码与单文件发布产物**：研发期源码按领域组织于 `src/ve/`（无 `src/__init__.py`，通过 `pyproject.toml` 的 `dev-mode-dirs = [".", "src"]` 同步至 `.venv`，无需手动设置 `PYTHONPATH=src`）；通过 `uv run build` 确定性打包为根目录高内聚单文件 `voice_edge.py` 作为对外分发与默认运行入口。
+- **构建系统**：采用标准 `hatchling` 构建后端，Wheel 打包目标为 `voice_edge.py`（无需包含 `src/`），开发态 editable 安装同时暴露 `.` 与 `src`。
 - **命令行入口**：
   - MCP 模式：`uv run main`
   - HTTP 服务模式：`uv run main --http`
   - 简写别名：`ve`（`uv run ve`）
+  - 模块化测试入口：`uv run test`（支持 `--list`、`--domain <name>`、`--tag <tag>` 等过滤；全量运行或命中 `artifact` 用例时自动构建 `test/voice_edge.py` 并一次跑完全部离线测试）
+  - 单文件构建入口：`uv run build`（确定性打包并原子输出至根目录 `voice_edge.py`）
 - **主要能力**：本地 MLX 模型推理、流式 Edge-TTS、faster-whisper / Apple Speech 转录、macOS 状态栏 HUD 与全局热键、小爱音箱桥接、OpenCode / OpenRouter / Browser 模型中继。
 
 ---
@@ -22,10 +24,11 @@
 - **要求**：任何对 Python 文件的修改，必须在最终交付前运行并通过 Ruff 格式化、Ruff 静态检查与 Pyright 静态类型检查，确保风格统一且 **0 Error / 0 Warning**。
 - **执行命令**：
   ```bash
-  uv run ruff format voice_edge.py
-  uv run ruff check voice_edge.py
+  uv run ruff format src/ voice_edge.py
+  uv run ruff check src/ voice_edge.py
   # 或者全局检查
   uv run ruff check .
+  uv run pyright src/
   uv run pyright voice_edge.py
   ```
 - **配置规则**：遵循 `pyproject.toml` 中的 `[tool.ruff.lint]` 与 Pyright 配置（包含 `E`, `F`, `B`, `ASYNC`, `RUF` 等规则）。不要随意修改该规则集或使用 `# noqa` 逃避校验；调用 `pyright` 时必须严格遵守铁律 9（直接运行 `uv run pyright voice_edge.py`，严禁 Python `subprocess.run(..., timeout=...)` 套壳或分段调用）。
@@ -33,8 +36,8 @@
 ---
 
 ### 铁律 2：修改代码后必须同步环境变量登记表（ENV REGISTRY）
-- **机制**：`voice_edge.py` 顶部维护了一份 `环境变量登记表 (ENV REGISTRY)`，汇总了全局 197+ 个环境变量的默认值与定义代码行号。
-- **要求**：只要在代码中增删行、重构函数或新增环境变量，必须运行自动修复命令以重新通过 AST 对齐登记表行号：
+- **机制**：`voice_edge.py` 顶部维护了一份 `环境变量登记表 (ENV REGISTRY)`，汇总了全局 230+ 个环境变量的默认值与定义代码行号。
+- **要求**：只要在代码中增删行、重构函数或新增环境变量，必须先完成 `ruff format`，再运行自动修复命令以重新通过 AST 对齐登记表行号：
   ```bash
   uv run main --fix-env-registry
   ```
@@ -119,11 +122,13 @@
 
 ```mermaid
 flowchart TD
-    A[阅读需求与相关代码] --> B[实施修改]
-    B --> C[语法编译: uv run python -m py_compile voice_edge.py]
-    C --> D[行号同步: uv run main --fix-env-registry]
-    D --> E[代码格式化: uv run ruff format voice_edge.py]
-    E --> F[代码检查: uv run ruff check voice_edge.py]
+    A[阅读需求与相关代码] --> B[在 src/ve/ 实施修改]
+    B --> S[源码检查与全量测试: ruff / pyright src/ & uv run test]
+    S --> U[确定性打包至根目录: uv run build]
+    U --> C[语法编译: uv run python -m py_compile voice_edge.py]
+    C --> E[代码格式化: uv run ruff format voice_edge.py]
+    E --> D[行号同步: uv run main --fix-env-registry]
+    D --> F[代码检查: uv run ruff check voice_edge.py]
     F --> P[类型检查: uv run pyright voice_edge.py]
     P --> G[全量自测: uv run main --self-test]
     G --> H{全部检查通过?}
@@ -131,10 +136,16 @@ flowchart TD
     H -- 是 --> I[更新本地 .memory/ 记录并向用户汇报]
 ```
 
-1. **语法检查**：`uv run python -m py_compile voice_edge.py`
-2. **对齐行号**：`uv run main --fix-env-registry`
-3. **代码格式化**：`uv run ruff format voice_edge.py`
-4. **代码检查**：`uv run ruff check voice_edge.py`（必须 0 errors / 0 warnings）
-5. **类型检查**：`uv run pyright voice_edge.py`（必须 0 errors / 0 warnings）
-6. **自测验证**：`uv run main --self-test`（必须 138/138 通过）
-7. **记忆更新与汇报**：在本地 `.memory/YYYY-MM-DD.md` 记录重大架构变更与决策背景；保持所有修改严格处于**未暂存状态（unstaged）**，向用户清晰汇报改动细节，**严禁擅自执行 git add 或 git commit，等待用户指示与审查授权**。
+1. **模块化源码校验与全量测试**：
+   - `uv run ruff format --check src/` 与 `uv run ruff check src/`
+   - `uv run pyright src/`（必须 0 errors / 0 warnings）
+   - `uv run test`（自动构建 `test/voice_edge.py` 并一次跑完全部离线源码与产物/双态测试）
+2. **确定性打包至根目录**：
+   - `uv run build`（经同目录临时文件 `fsync` + `os.replace` 原子更新根目录 `voice_edge.py`）
+3. **语法检查**：`uv run python -m py_compile voice_edge.py`
+4. **代码格式化**（必须在行号同步前执行）：`uv run ruff format voice_edge.py`
+5. **对齐行号**：`uv run main --fix-env-registry`（确认 `ENV REGISTRY already current: ...`）
+6. **代码检查**：`uv run ruff check voice_edge.py`（必须 0 errors / 0 warnings）
+7. **类型检查**：`uv run pyright voice_edge.py`（必须 0 errors / 0 warnings）
+8. **自测验证**：`uv run main --self-test`（必须全量 100% 通过，不得出现任何失败）
+9. **记忆更新与汇报**：在本地 `.memory/YYYY-MM-DD.md` 记录重大架构变更与决策背景；保持所有修改严格处于**未暂存状态（unstaged）**，向用户清晰汇报改动细节，**严禁擅自执行 git add 或 git commit，等待用户指示与审查授权**。

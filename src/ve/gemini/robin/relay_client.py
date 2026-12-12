@@ -1,0 +1,2631 @@
+from __future__ import annotations
+from ve.gemini.common.contracts import (
+    RobinRunActorProtocol,
+    RobinRunStateProtocol,
+    RobinToolLedgerProtocol,
+)
+import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+
+from typing import (
+    Any,
+)
+from pathlib import Path
+import aiohttp
+import asyncio
+import base64
+from dataclasses import dataclass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import threading
+import time
+import urllib.parse
+import uuid
+
+import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
+import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
+from ve.core.config import _llm_log
+
+# -----------------------------------------------------------------------------
+# Relay HTTP response waiters
+#
+# In-memory only: one entry per public MCP `tools/call` that is still waiting for its
+# DSH result. Keys are Relay `job_id`s (public tool call ids), never ERT wire ids, and
+# nothing here is written to the tool ledger, SQLite or any ERT frame queue.
+# -----------------------------------------------------------------------------
+_RELAY_HTTP_WAITERS: dict[str, asyncio.Future[dict[str, Any]]] = {}
+
+
+def _relay_open_waiter(key: str) -> asyncio.Future[dict[str, Any]] | None:
+    """Register one in-flight Relay HTTP answer slot; `None` when the key is empty."""
+    norm = str(key or "").strip()
+    if not norm:
+        return None
+    fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+    _RELAY_HTTP_WAITERS[norm] = fut
+    return fut
+
+
+def _relay_drop_waiter(key: str) -> None:
+    """Forget a waiter without answering it (abort, disconnect, cancelled turn)."""
+    norm = str(key or "").strip()
+    if norm:
+        _RELAY_HTTP_WAITERS.pop(norm, None)
+
+
+def _relay_settle(
+    key: str, result_dict: dict[str, Any], *, is_error: bool = False
+) -> bool:
+    """Answer one Relay HTTP request. Returns False when it was already answered.
+
+    Dropping the entry on delivery is the `answered` flag: a retried or duplicated DSH
+    submission can never produce a second MCP response for the same `job_id`.
+    """
+    norm = str(key or "").strip()
+    if not norm:
+        return False
+    fut = _RELAY_HTTP_WAITERS.pop(norm, None)
+    if fut is None or fut.done():
+        return False
+    payload = {"result": dict(result_dict or {}), "is_error": bool(is_error)}
+
+    def _deliver() -> None:
+        if not fut.done():
+            fut.set_result(payload)
+
+    try:
+        running: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    loop = fut.get_loop()
+    if running is not loop:
+        loop.call_soon_threadsafe(_deliver)
+    else:
+        _deliver()
+    return True
+
+
+# =============================================================================
+# Layer 5c: User Tool Relay
+#
+# One outbound WebSocket to the public relay carries whole HTTP requests (`http_request`)
+# and whole responses (`http_response`). OAuth, MCP routing, `job_id`s, the tool catalog
+# and every tool timeout live here on the Mac; the relay is a transport tunnel only.
+# =============================================================================
+VE_RELAY_PROTOCOL_VERSION = 1
+
+VE_RELAY_MCP_SERVER_VERSION = "1.0.0"
+
+VE_RELAY_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = (
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+)
+
+# Unknown-but-well-formed revisions are accepted with a warning instead of a 400: the
+# tool subset implemented here is stable across these revisions, and refusing a handshake
+# over a date string only turns every upstream revision bump into an outage.
+VE_RELAY_MCP_PROTOCOL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+VE_RELAY_READY_TIMEOUT_SECONDS = 10.0
+
+VE_RELAY_RECONNECT_MAX_SECONDS = 30.0
+
+VE_RELAY_PING_INTERVAL_SECONDS = 20.0
+
+VE_RELAY_DEAD_AFTER_SECONDS = 60.0
+
+# DSH needs the tool catalog before `ProcessQuery` starts, and the catalog is served from
+# the tool ledger, so long polling windows must never be confused with a dead edge.
+VE_RELAY_WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+VE_RELAY_HOP_BY_HOP_HEADERS: frozenset[str] = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "content-length",
+    }
+)
+
+VE_RELAY_MCP_INSTRUCTIONS = (
+    "These tools are the DSH tools of the machine that is talking to you. Call them "
+    "directly by the names returned from tools/list; there is no list_mcp or execute_mcp "
+    "step. A long command may be handed off as a background job: poll it with "
+    "command_status on this same server, never on another channel, and keep using the "
+    "command_id from the hand-off. `wait_agent` blocks local tool execution while "
+    "waiting; please wait patiently for it to return rather than treating tools as "
+    "unresponsive."
+)
+
+
+def _relay_strip_hop_headers(headers: dict[str, Any] | None) -> dict[str, str]:
+    """Drop hop-by-hop headers and any header named in `Connection`."""
+    if not isinstance(headers, dict):
+        return {}
+    conn_val = ""
+    for k, v in headers.items():
+        if str(k).strip().lower() == "connection":
+            conn_val = str(v or "")
+            break
+    named = {tok.strip().lower() for tok in conn_val.split(",") if tok.strip()}
+    out: dict[str, str] = {}
+    for k, v in headers.items():
+        low = str(k).strip().lower()
+        if not low or low in VE_RELAY_HOP_BY_HOP_HEADERS or low in named:
+            continue
+        out[low] = str(v)
+    return out
+
+
+def _relay_env_truthy(name: str, default: str = "0") -> bool:
+    raw = str(os.getenv(name, default) or default).strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _relay_enabled() -> bool:
+    """Relay is opt-in: without a URL and token there is nothing to connect to."""
+    return _relay_env_truthy("VE_USER_TOOL_RELAY_ENABLED") and bool(_relay_url())
+
+
+def _relay_url() -> str:
+    return str(os.getenv("VE_USER_TOOL_RELAY_URL", "") or "").strip()
+
+
+def _relay_transport_token() -> str:
+    return str(os.getenv("VE_USER_TOOL_RELAY_TOKEN", "") or "").strip()
+
+
+def _relay_edge_id() -> str:
+    raw = str(os.getenv("VE_USER_TOOL_RELAY_EDGE_ID", "") or "").strip()
+    if raw:
+        return raw
+    try:
+        return socket.gethostname() or "edge"
+    except OSError:
+        return "edge"
+
+
+def _relay_public_base_url() -> str:
+    return str(os.getenv("VE_RELAY_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+
+
+def _relay_oauth_client_id() -> str:
+    return str(os.getenv("VE_RELAY_OAUTH_CLIENT_ID", "") or "").strip()
+
+
+def _relay_oauth_client_secret() -> str:
+    return str(os.getenv("VE_RELAY_OAUTH_CLIENT_SECRET", "") or "").strip()
+
+
+def _relay_oauth_redirect_uri() -> str:
+    return str(os.getenv("VE_RELAY_OAUTH_REDIRECT_URI", "") or "").strip()
+
+
+VE_RELAY_DEFAULT_GOOGLE_REDIRECT_RE = re.compile(
+    r"^https://oauth-redirect\.googleusercontent\.com/r/user_bound_custom-mcp-[0-9a-f]+$"
+)
+
+
+def _relay_redirect_uri_allowed(redirect_uri: str) -> bool:
+    """Verify `redirect_uri` against pre-registered `VE_RELAY_OAUTH_REDIRECT_URI` (or Gemini's official callback)."""
+    cand = str(redirect_uri or "").strip()
+    if not cand:
+        return False
+    configured = _relay_oauth_redirect_uri()
+    if configured:
+        allowed = {u.strip() for u in configured.split(",") if u.strip()}
+        return cand in allowed
+    return bool(VE_RELAY_DEFAULT_GOOGLE_REDIRECT_RE.match(cand))
+
+
+def _relay_oauth_db_path() -> Path:
+    raw = str(
+        os.getenv("VE_RELAY_OAUTH_DB", "~/.voice-edge/relay_oauth.sqlite3") or ""
+    ).strip()
+    return Path(raw or "~/.voice-edge/relay_oauth.sqlite3").expanduser()
+
+
+def _relay_sha256(value: str) -> str:
+    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+
+
+def _relay_pkce_s256(verifier: str) -> str:
+    digest = hashlib.sha256(str(verifier or "").encode("ascii", "ignore")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+class _RelayOAuthStore:
+    """Single-client OAuth state: SHA-256 digests only, 0600 SQLite file on this Mac."""
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = db_path or _relay_oauth_db_path()
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+
+    def _ensure_conn(self) -> sqlite3.Connection:
+        if self._conn is not None:
+            return self._conn
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS oauth_codes (
+                code_sha256 TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL,
+                redirect_uri TEXT NOT NULL,
+                code_challenge TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS oauth_tokens (
+                token_sha256 TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        conn.commit()
+        self._conn = conn
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+        return conn
+
+    def issue_code(self, client_id: str, redirect_uri: str, code_challenge: str) -> str:
+        code = "vec_" + secrets.token_urlsafe(32)
+        with self._lock:
+            conn = self._ensure_conn()
+            conn.execute(
+                "INSERT INTO oauth_codes (code_sha256, client_id, redirect_uri, "
+                "code_challenge, created_at, used) VALUES (?, ?, ?, ?, ?, 0)",
+                (
+                    _relay_sha256(code),
+                    client_id,
+                    redirect_uri,
+                    code_challenge,
+                    time.time(),
+                ),
+            )
+            conn.commit()
+        return code
+
+    def redeem_code(
+        self, code: str, client_id: str, redirect_uri: str, code_verifier: str
+    ) -> bool:
+        """Redeem an authorization code exactly once, verifying PKCE `S256`."""
+        if not code:
+            return False
+        with self._lock:
+            conn = self._ensure_conn()
+            row = conn.execute(
+                "SELECT code_sha256, client_id, redirect_uri, code_challenge, used "
+                "FROM oauth_codes WHERE code_sha256 = ?",
+                (_relay_sha256(code),),
+            ).fetchone()
+            if row is None or int(row["used"] or 0) != 0:
+                return False
+            if str(row["client_id"]) != str(client_id or ""):
+                return False
+            if str(row["redirect_uri"]) != str(redirect_uri or ""):
+                return False
+            expected = str(row["code_challenge"] or "")
+            if expected and _relay_pkce_s256(code_verifier) != expected:
+                return False
+            conn.execute(
+                "UPDATE oauth_codes SET used = 1 WHERE code_sha256 = ?",
+                (row["code_sha256"],),
+            )
+            conn.commit()
+        return True
+
+    def issue_token(self, client_id: str) -> str:
+        token = "vet_" + secrets.token_urlsafe(32)
+        with self._lock:
+            conn = self._ensure_conn()
+            conn.execute(
+                "INSERT INTO oauth_tokens (token_sha256, client_id, created_at, revoked) "
+                "VALUES (?, ?, ?, 0)",
+                (_relay_sha256(token), client_id, time.time()),
+            )
+            conn.commit()
+        return token
+
+    def is_token_valid(self, token: str) -> bool:
+        if not token:
+            return False
+        with self._lock:
+            conn = self._ensure_conn()
+            row = conn.execute(
+                "SELECT revoked FROM oauth_tokens WHERE token_sha256 = ?",
+                (_relay_sha256(token),),
+            ).fetchone()
+        return bool(row is not None and int(row["revoked"] or 0) == 0)
+
+    def revoke_all(self) -> None:
+        with self._lock:
+            conn = self._ensure_conn()
+            conn.execute("UPDATE oauth_tokens SET revoked = 1")
+            conn.commit()
+
+
+_RELAY_OAUTH_STORE: _RelayOAuthStore | None = None
+
+
+def _relay_oauth_store() -> _RelayOAuthStore:
+    """Lazily build the store so `VE_RELAY_OAUTH_DB` is honoured at first use."""
+    global _RELAY_OAUTH_STORE
+    if _RELAY_OAUTH_STORE is None:
+        _RELAY_OAUTH_STORE = _RelayOAuthStore()
+    return _RELAY_OAUTH_STORE
+
+
+def _relay_http_response(
+    status: int,
+    payload: dict[str, Any] | bytes | str,
+    *,
+    content_type: str = "application/json",
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Build one complete public HTTP response; the relay copies it verbatim."""
+    if isinstance(payload, bytes):
+        body = payload
+    elif isinstance(payload, str):
+        body = payload.encode("utf-8")
+    else:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "content-type": content_type,
+        "cache-control": "no-store",
+        **(extra_headers or {}),
+    }
+    return status, headers, body
+
+
+def _relay_jsonrpc_error(
+    rpc_id: Any, code: int, message: str, *, status: int = 200
+) -> tuple[int, dict[str, str], bytes]:
+    body = {
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "error": {"code": int(code), "message": str(message)},
+    }
+    return _relay_http_response(status, body)
+
+
+def _relay_jsonrpc_result(
+    rpc_id: Any, result: dict[str, Any]
+) -> tuple[int, dict[str, str], bytes]:
+    return _relay_http_response(200, {"jsonrpc": "2.0", "id": rpc_id, "result": result})
+
+
+def _relay_parse_media_types(raw: str) -> list[str]:
+    """Split an HTTP media type list, dropping parameters and weights."""
+    out: list[str] = []
+    for part in str(raw or "").split(","):
+        main = part.split(";")[0].strip().lower()
+        if main:
+            out.append(main)
+    return out
+
+
+def _relay_header(headers: dict[str, str], name: str) -> str:
+    low = name.lower()
+    for key, value in (headers or {}).items():
+        if str(key).lower() == low:
+            return str(value)
+    return ""
+
+
+def _relay_bearer_token(headers: dict[str, str]) -> str:
+    raw = _relay_header(headers, "authorization").strip()
+    if raw.lower().startswith("bearer "):
+        return raw[7:].strip()
+    return ""
+
+
+def _relay_unauthorized() -> tuple[int, dict[str, str], bytes]:
+    base = _relay_public_base_url()
+    challenge = (
+        f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource"'
+        if base
+        else "Bearer"
+    )
+    return _relay_http_response(
+        401,
+        {"error": "invalid_token", "error_description": "access token required"},
+        extra_headers={"www-authenticate": challenge},
+    )
+
+
+def _relay_oauth_metadata_headers() -> dict[str, str]:
+    return {"access-control-allow-origin": "*"}
+
+
+def _relay_protected_resource_document() -> dict[str, Any]:
+    base = _relay_public_base_url()
+    return {
+        "resource": f"{base}/mcp" if base else "/mcp",
+        "authorization_servers": [base] if base else [],
+        "bearer_methods_supported": ["header"],
+        "resource_name": "VEH MCP Server",
+    }
+
+
+def _relay_authorization_server_document() -> dict[str, Any]:
+    base = _relay_public_base_url()
+    return {
+        "issuer": base,
+        "authorization_endpoint": f"{base}/oauth/authorize",
+        "token_endpoint": f"{base}/oauth/token",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": [
+            "client_secret_post",
+            "client_secret_basic",
+        ],
+    }
+
+
+def _relay_authorize(raw_query: str) -> tuple[int, dict[str, str], bytes]:
+    """Single-client authorization-code endpoint with mandatory PKCE `S256`."""
+    params = urllib.parse.parse_qs(str(raw_query or ""), keep_blank_values=True)
+
+    def _one(name: str) -> str:
+        values = params.get(name) or []
+        return str(values[0]).strip() if values else ""
+
+    client_id = _one("client_id")
+    redirect_uri = _one("redirect_uri")
+    state = _one("state")
+    code_challenge = _one("code_challenge")
+    method = _one("code_challenge_method") or "S256"
+    response_type = _one("response_type")
+    expected_client = _relay_oauth_client_id()
+    if not expected_client or client_id != expected_client:
+        return _relay_jsonrpc_error(None, -32600, "unknown client_id", status=400)
+    if response_type != "code":
+        return _relay_jsonrpc_error(
+            None, -32600, "unsupported response_type", status=400
+        )
+    if not redirect_uri:
+        return _relay_jsonrpc_error(None, -32600, "redirect_uri required", status=400)
+    if not _relay_redirect_uri_allowed(redirect_uri):
+        return _relay_jsonrpc_error(None, -32600, "invalid redirect_uri", status=400)
+    if not code_challenge:
+        return _relay_jsonrpc_error(None, -32600, "code_challenge required", status=400)
+    if method.upper() != "S256":
+        return _relay_jsonrpc_error(
+            None, -32600, "code_challenge_method must be S256", status=400
+        )
+    code = _relay_oauth_store().issue_code(client_id, redirect_uri, code_challenge)
+    query = {"code": code}
+    if state:
+        query["state"] = state
+    separator = "&" if urllib.parse.urlsplit(redirect_uri).query else "?"
+    location = f"{redirect_uri}{separator}{urllib.parse.urlencode(query)}"
+    return (
+        302,
+        {
+            "location": location,
+            "cache-control": "no-store",
+        },
+        b"",
+    )
+
+
+def _relay_token_request(
+    headers: dict[str, str], body: bytes
+) -> tuple[int, dict[str, str], bytes]:
+    """Exchange one authorization code for a long-lived access token."""
+    form = urllib.parse.parse_qs(
+        body.decode("utf-8", "replace") if body else "", keep_blank_values=True
+    )
+
+    def _one(name: str) -> str:
+        values = form.get(name) or []
+        return str(values[0]).strip() if values else ""
+
+    client_id = _one("client_id")
+    client_secret = _one("client_secret")
+    basic = _relay_header(headers, "authorization").strip()
+    if basic.lower().startswith("basic ") and not (client_id and client_secret):
+        try:
+            decoded = base64.b64decode(basic[6:].strip()).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            decoded = ""
+        if ":" in decoded:
+            parts = decoded.split(":", 1)
+            client_id = client_id or parts[0]
+            client_secret = client_secret or parts[1]
+    expected_client = _relay_oauth_client_id()
+    expected_secret = _relay_oauth_client_secret()
+    if not expected_client or not expected_secret:
+        return _relay_jsonrpc_error(
+            None, -32600, "OAuth client is not configured on the edge", status=500
+        )
+    if client_id != expected_client or not hmac.compare_digest(
+        client_secret, expected_secret
+    ):
+        return _relay_http_response(401, {"error": "invalid_client"}, extra_headers={})
+    grant_type = _one("grant_type")
+    if grant_type != "authorization_code":
+        return _relay_http_response(400, {"error": "unsupported_grant_type"})
+    code = _one("code")
+    redirect_uri = _one("redirect_uri")
+    verifier = _one("code_verifier")
+    if not _relay_oauth_store().redeem_code(code, client_id, redirect_uri, verifier):
+        return _relay_http_response(400, {"error": "invalid_grant"})
+    token = _relay_oauth_store().issue_token(client_id)
+    return _relay_http_response(200, {"access_token": token, "token_type": "Bearer"})
+
+
+@dataclass
+class _RelayPqAnnouncement:
+    run_id: str
+    tool_name: str
+    call_id: str
+    created_monotonic: float
+    expires_monotonic: float = 0.0
+    claimed: bool = False
+    conflict_barrier: bool = False
+
+    def __post_init__(self) -> None:
+        if self.expires_monotonic <= 0.0:
+            self.expires_monotonic = (
+                self.created_monotonic + _RELAY_PQ_ANNOUNCE_TTL_SECONDS
+            )
+
+
+_RELAY_PQ_ANNOUNCE_TTL_SECONDS = 15.0
+
+_RELAY_PQ_CONFLICT_BARRIER_SECONDS = 2.5
+
+_RELAY_PQ_WAIT_SECONDS = max(0.05, float(os.getenv("VE_RELAY_PQ_WAIT_SECONDS", "1.5")))
+
+VE_RELAY_TOOL_WAIT_MAX_SECONDS = max(
+    1.0, float(os.getenv("VE_RELAY_TOOL_WAIT_MAX_SECONDS", "180.0"))
+)
+
+_RELAY_ACTOR_CALL_TIMEOUT_SECONDS = 15.0
+
+_RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS = 5.0
+
+
+def _relay_is_run_live(
+    run: RobinRunStateProtocol | None,
+    actor: RobinRunActorProtocol | None = None,
+) -> bool:
+    if run is None:
+        return False
+    if _m_ve_gemini_common_models._ROBIN_ACTIVE_RUNS.get(run.run_id) is not run:
+        return False
+    if run.execution_state == "TERMINAL":
+        return False
+    if run.cancellation_state != "NONE":
+        return False
+    if run.finalization_state == "CLOSED":
+        return False
+    if not run.dsh_tools:
+        return False
+    if actor is not None:
+        dec = getattr(actor, "decoder", None)
+        if dec is not None and bool(getattr(dec, "is_completed", False)):
+            return False
+        actor_loop = getattr(actor, "loop", None)
+        if (
+            actor_loop is not None
+            and hasattr(actor_loop, "is_closed")
+            and actor_loop.is_closed()
+        ):
+            return False
+    return True
+
+
+def _relay_active_run() -> RobinRunStateProtocol | None:
+    with _RELAY_REGISTRY_LOCK:
+        run_id = _RELAY_ACTIVE_RUN_ID
+        if run_id:
+            run = _m_ve_gemini_common_models._ROBIN_ACTIVE_RUNS.get(run_id)
+            actor = _RELAY_ACTIVE_ACTORS.get(run_id)
+            if _relay_is_run_live(run, actor):
+                return run
+        for rid in reversed(list(_RELAY_ACTIVE_RUNS.keys())):
+            cand = _RELAY_ACTIVE_RUNS.get(rid)
+            cand_actor = _RELAY_ACTIVE_ACTORS.get(rid)
+            if _relay_is_run_live(cand, cand_actor):
+                return cand
+            _RELAY_ACTIVE_RUNS.pop(rid, None)
+            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+    return None
+
+
+def _relay_active_actor() -> RobinRunActorProtocol | None:
+    with _RELAY_REGISTRY_LOCK:
+        run_id = _RELAY_ACTIVE_RUN_ID
+        if run_id:
+            run = _m_ve_gemini_common_models._ROBIN_ACTIVE_RUNS.get(run_id)
+            actor = _RELAY_ACTIVE_ACTOR
+            if _relay_is_run_live(run, actor):
+                if actor is not None and actor.run is run:
+                    return actor
+                return None
+        for rid in reversed(list(_RELAY_ACTIVE_RUNS.keys())):
+            cand = _RELAY_ACTIVE_RUNS.get(rid)
+            cand_actor = _RELAY_ACTIVE_ACTORS.get(rid)
+            if _relay_is_run_live(cand, cand_actor):
+                if cand_actor is not None and cand_actor.run is cand:
+                    return cand_actor
+            else:
+                _RELAY_ACTIVE_RUNS.pop(rid, None)
+                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+    return None
+
+
+def _relay_live_actors() -> list[
+    tuple[
+        _m_ve_gemini_robin_projectors._RobinRunState,
+        RobinRunActorProtocol,
+    ]
+]:
+    """Return all live `(run, actor)` pairs registered for Relay MCP, oldest-to-newest."""
+    out: list[
+        tuple[
+            _m_ve_gemini_robin_projectors._RobinRunState,
+            RobinRunActorProtocol,
+        ]
+    ] = []
+    with _RELAY_REGISTRY_LOCK:
+        for rid in list(_RELAY_ACTIVE_RUNS.keys()):
+            run = _RELAY_ACTIVE_RUNS.get(rid)
+            actor = _RELAY_ACTIVE_ACTORS.get(rid)
+            if not _relay_is_run_live(run, actor):
+                _RELAY_ACTIVE_RUNS.pop(rid, None)
+                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                continue
+            if actor is not None and run is not None and actor.run is run:
+                out.append((run, actor))
+    return out
+
+
+def _relay_bind_active_run(
+    run: _m_ve_gemini_robin_projectors._RobinRunState,
+    actor: RobinRunActorProtocol | None = None,
+) -> None:
+    """Register a live turn in the Relay MCP routing table and mark it most-recent."""
+    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    with _RELAY_REGISTRY_LOCK:
+        _RELAY_ACTIVE_RUNS.pop(run.run_id, None)
+        _RELAY_ACTIVE_RUNS[run.run_id] = run
+        if actor is not None:
+            _RELAY_ACTIVE_ACTORS[run.run_id] = actor
+        elif run.run_id not in _RELAY_ACTIVE_ACTORS:
+            _RELAY_ACTIVE_ACTORS.pop(run.run_id, None)
+        _RELAY_ACTIVE_RUN_ID = run.run_id
+        if (
+            actor is not None
+            or _RELAY_ACTIVE_ACTOR is None
+            or _RELAY_ACTIVE_ACTOR.run is not run
+        ):
+            _RELAY_ACTIVE_ACTOR = actor
+
+
+def _relay_clear_active_run(
+    run: RobinRunStateProtocol | None = None,
+) -> None:
+    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]
+    with _RELAY_REGISTRY_LOCK:
+        if run is None:
+            _RELAY_ACTIVE_RUNS.clear()
+            _RELAY_ACTIVE_ACTORS.clear()
+            _RELAY_PQ_ANNOUNCEMENTS.clear()
+            _RELAY_ACTIVE_RUN_ID = ""
+            _RELAY_ACTIVE_ACTOR = None
+        else:
+            rid = run.run_id
+            _RELAY_ACTIVE_RUNS.pop(rid, None)
+            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+            _RELAY_PQ_ANNOUNCEMENTS[:] = [
+                ann for ann in _RELAY_PQ_ANNOUNCEMENTS if ann.run_id != rid
+            ]
+            if rid == _RELAY_ACTIVE_RUN_ID:
+                _RELAY_ACTIVE_RUN_ID = ""
+                _RELAY_ACTIVE_ACTOR = None
+                for rem_id in reversed(list(_RELAY_ACTIVE_RUNS.keys())):
+                    rem_run = _RELAY_ACTIVE_RUNS.get(rem_id)
+                    rem_actor = _RELAY_ACTIVE_ACTORS.get(rem_id)
+                    if _relay_is_run_live(rem_run, rem_actor):
+                        _RELAY_ACTIVE_RUN_ID = rem_id
+                        _RELAY_ACTIVE_ACTOR = (
+                            rem_actor
+                            if rem_actor is not None and rem_actor.run is rem_run
+                            else None
+                        )
+                        break
+                    _RELAY_ACTIVE_RUNS.pop(rem_id, None)
+                    _RELAY_ACTIVE_ACTORS.pop(rem_id, None)
+        waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+
+
+def _relay_record_pq_announcement(
+    run_id: str, *, tool_name: str = "", call_id: str = ""
+) -> None:
+    """Record a ProcessQuery custom-MCP tool announcement and wake pending routers."""
+    if not run_id:
+        return
+    now = time.monotonic()
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]
+    with _RELAY_REGISTRY_LOCK:
+        _RELAY_PQ_ANNOUNCEMENTS[:] = [
+            ann
+            for ann in _RELAY_PQ_ANNOUNCEMENTS
+            if not ann.claimed and ann.expires_monotonic > now
+        ]
+        _RELAY_PQ_ANNOUNCEMENTS.append(
+            _RelayPqAnnouncement(
+                run_id=run_id,
+                tool_name=str(tool_name or "").strip(),
+                call_id=str(call_id or "").strip(),
+                created_monotonic=now,
+                expires_monotonic=now + _RELAY_PQ_ANNOUNCE_TTL_SECONDS,
+            )
+        )
+        waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+
+
+def _relay_retire_pq_announcements(run_id: str, *, call_id: str = "") -> int:
+    """Precisely retire PQ announcements for `run_id` (optionally scoped to `call_id`)."""
+    rid = str(run_id or "").strip()
+    cid = str(call_id or "").strip()
+    if not rid:
+        return 0
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    removed = 0
+    with _RELAY_REGISTRY_LOCK:
+        kept: list[_RelayPqAnnouncement] = []
+        for ann in _RELAY_PQ_ANNOUNCEMENTS:
+            if ann.run_id == rid and (not cid or ann.call_id == cid):
+                removed += 1
+                continue
+            kept.append(ann)
+        if removed:
+            _RELAY_PQ_ANNOUNCEMENTS[:] = kept
+            waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+    return removed
+
+
+def _relay_claim_pq_announcement(
+    tool_name: str, wire_call_id: str, candidate_run_ids: set[str]
+) -> tuple[str, str] | None:
+    """Claim the best matching unclaimed PQ announcement among `candidate_run_ids`."""
+    now = time.monotonic()
+    tname = str(tool_name or "").strip()
+    wid = str(wire_call_id or "").strip()
+    with _RELAY_REGISTRY_LOCK:
+        _RELAY_PQ_ANNOUNCEMENTS[:] = [
+            ann
+            for ann in _RELAY_PQ_ANNOUNCEMENTS
+            if not ann.claimed and ann.expires_monotonic > now
+        ]
+        if wid:
+            for ann in _RELAY_PQ_ANNOUNCEMENTS:
+                if ann.call_id == wid and ann.run_id in candidate_run_ids:
+                    ann.claimed = True
+                    _RELAY_PQ_ANNOUNCEMENTS.remove(ann)
+                    return ann.run_id, "pq_wire_id"
+            # When the caller carries an explicit `wire_call_id`, never downgrade to
+            # tool-name or generic display matching on another session's announcement.
+            return None
+        matching_named = (
+            [
+                ann
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if ann.tool_name == tname and ann.run_id in candidate_run_ids
+            ]
+            if tname
+            else []
+        )
+        matching_generic = [
+            ann
+            for ann in _RELAY_PQ_ANNOUNCEMENTS
+            if not ann.tool_name and ann.run_id in candidate_run_ids
+        ]
+        distinct_runs = {ann.run_id for ann in matching_named} | {
+            ann.run_id for ann in matching_generic
+        }
+        if len(distinct_runs) > 1:
+            barrier_cap = now + _RELAY_PQ_CONFLICT_BARRIER_SECONDS
+            for ann in (*matching_named, *matching_generic):
+                ann.conflict_barrier = True
+                ann.expires_monotonic = min(ann.expires_monotonic, barrier_cap)
+            return "", "ambiguous"
+        if len(distinct_runs) == 1:
+            claimable_named = [
+                ann for ann in matching_named if not ann.conflict_barrier
+            ]
+            if claimable_named:
+                chosen = claimable_named[0]
+                chosen.claimed = True
+                _RELAY_PQ_ANNOUNCEMENTS.remove(chosen)
+                return chosen.run_id, "pq_tool_name"
+            claimable_generic = [
+                ann for ann in matching_generic if not ann.conflict_barrier
+            ]
+            if claimable_generic:
+                chosen = claimable_generic[0]
+                chosen.claimed = True
+                _RELAY_PQ_ANNOUNCEMENTS.remove(chosen)
+                return chosen.run_id, "pq_mcp_display"
+            return "", "ambiguous"
+    return None
+
+
+def _relay_clear_session_runs(
+    *,
+    session_key: str = "",
+    boot_key: str = "",
+    full_key: str = "",
+    conv_id: str = "",
+) -> int:
+    """Clear all registered Relay runs belonging to the given session identifiers."""
+    with _RELAY_REGISTRY_LOCK:
+        matching = [
+            r
+            for r in list(_RELAY_ACTIVE_RUNS.values())
+            if (session_key and r.session_key == session_key)
+            or (boot_key and r.boot_key == boot_key)
+            or (full_key and r.full_key == full_key)
+            or (
+                conv_id
+                and (r.conversation_id == conv_id or r.parent_conv_id == conv_id)
+            )
+        ]
+    for r in matching:
+        _relay_clear_active_run(r)
+    return len(matching)
+
+
+def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
+    """Return the deduplicated union of MCP tool catalogs across all live Relay runs."""
+    live_runs: list[_m_ve_gemini_robin_projectors._RobinRunState] = []
+    with _RELAY_REGISTRY_LOCK:
+        for rid in reversed(list(_RELAY_ACTIVE_RUNS.keys())):
+            r = _RELAY_ACTIVE_RUNS.get(rid)
+            a = _RELAY_ACTIVE_ACTORS.get(rid)
+            if _relay_is_run_live(r, a) and r is not None:
+                live_runs.append(r)
+            else:
+                _RELAY_ACTIVE_RUNS.pop(rid, None)
+                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+    if not live_runs:
+        active = _relay_active_run()
+        return _relay_mcp_tool_catalog(active.tool_ledger) if active is not None else []
+    merged: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for r in live_runs:
+        for item in _relay_mcp_tool_catalog(r.tool_ledger):
+            name = str(item.get("name") or "").strip()
+            if name and name not in seen_names:
+                seen_names.add(name)
+                merged.append(item)
+    return merged
+
+
+async def _relay_resolve_target(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    wire_call_id: str,
+    abort_evt: asyncio.Event | None,
+) -> tuple[
+    _m_ve_gemini_robin_projectors._RobinRunState | None,
+    RobinRunActorProtocol | None,
+    str,
+]:
+    """Resolve which live `(run, actor)` owns an incoming Relay MCP `tools/call`."""
+    route_t0 = time.monotonic()
+
+    def _emit_route_done(
+        r_obj: _m_ve_gemini_robin_projectors._RobinRunState | None,
+        a_obj: RobinRunActorProtocol | None,
+        reason: str,
+        *,
+        cand_ids_snap: list[str] | None = None,
+    ) -> tuple[
+        _m_ve_gemini_robin_projectors._RobinRunState | None,
+        RobinRunActorProtocol | None,
+        str,
+    ]:
+        elapsed = (time.monotonic() - route_t0) * 1000.0
+        if r_obj is not None and a_obj is not None:
+            _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+                str(r_obj.client_session_id or r_obj.session_key or r_obj.run_id),
+                phase="relay_route_resolved",
+                run=r_obj,
+                decoder=getattr(a_obj, "decoder", None),
+                wire_call_id=wire_call_id,
+                tool_name=tool_name,
+                source="relay",
+                wait_owner="LOCAL_RELAY_ROUTING",
+                elapsed_ms=elapsed,
+                timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+                outcome=reason,
+            )
+        else:
+            with _RELAY_REGISTRY_LOCK:
+                ann_snap = [
+                    {
+                        "run_id": ann.run_id,
+                        "tool_name": ann.tool_name,
+                        "conflict_barrier": ann.conflict_barrier,
+                    }
+                    for ann in _RELAY_PQ_ANNOUNCEMENTS
+                    if not ann.claimed
+                ]
+            _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+                "relay",
+                phase="relay_route_failed",
+                wire_call_id=wire_call_id,
+                tool_name=tool_name,
+                source="relay",
+                wait_owner=(
+                    "CLIENT_ABORT_OR_DISCONNECT"
+                    if reason == "aborted"
+                    else "LOCAL_RELAY_ROUTING"
+                ),
+                elapsed_ms=elapsed,
+                timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+                outcome=reason,
+                error_class=reason,
+                extra={
+                    "candidate_run_ids": list(cand_ids_snap or []),
+                    "pq_announcements": ann_snap,
+                },
+            )
+        return r_obj, a_obj, reason
+
+    _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+        "relay",
+        phase="relay_route_start",
+        wire_call_id=wire_call_id,
+        tool_name=tool_name,
+        source="relay",
+        wait_owner="LOCAL_RELAY_ROUTING",
+        timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+    )
+    if abort_evt is not None and abort_evt.is_set():
+        return _emit_route_done(None, None, "aborted")
+    live = _relay_live_actors()
+    if not live:
+        return _emit_route_done(None, None, "none")
+    if len(live) == 1:
+        return _emit_route_done(live[0][0], live[0][1], "single_active")
+
+    candidates = [
+        (r, a)
+        for r, a in live
+        if tool_name in ("command_status", "list_mcp")
+        or tool_name in r.tool_ledger.local_tool_names
+    ]
+    if len(candidates) == 1:
+        return _emit_route_done(candidates[0][0], candidates[0][1], "unique_tool_owner")
+    had_named_owner = bool(candidates)
+    if not candidates:
+        candidates = live
+    by_id = {r.run_id: (r, a) for r, a in candidates}
+    cand_ids = set(by_id.keys())
+
+    if tool_name == "command_status":
+        cmd_id = str(
+            tool_args.get("CommandId") or tool_args.get("command_id") or ""
+        ).strip()
+        if cmd_id:
+            exact_matches = [
+                (r, a)
+                for r, a in candidates
+                if r.tool_ledger.has_exact_background_command_id(cmd_id, source="relay")
+            ]
+            if len(exact_matches) == 1:
+                return _emit_route_done(
+                    exact_matches[0][0], exact_matches[0][1], "command_id"
+                )
+            if len(exact_matches) > 1:
+                return _emit_route_done(
+                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                )
+            return _emit_route_done(
+                None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
+            )
+        bg_owners = [
+            (r, a)
+            for r, a in candidates
+            if any(
+                inv.bg_parent_inv is None
+                and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
+                for inv in r.tool_ledger._source_candidates("relay")
+            )
+        ]
+        if len(bg_owners) == 1:
+            return _emit_route_done(bg_owners[0][0], bg_owners[0][1], "command_id")
+        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
+
+    if wire_call_id:
+        for r, a in reversed(candidates):
+            if wire_call_id in a.decoder.announced_client_tool_ids:
+                return _emit_route_done(r, a, "wire_call_id")
+
+    claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
+    if claimed is not None:
+        matched_rid, reason = claimed
+        if reason == "ambiguous":
+            return _emit_route_done(
+                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+            )
+        pair = by_id.get(matched_rid)
+        if pair is not None:
+            return _emit_route_done(pair[0], pair[1], reason)
+
+    # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
+    # wait briefly with instant wakeup when any PQ announcement arrives.
+    loop = asyncio.get_running_loop()
+    notify_evt = asyncio.Event()
+    entry = (loop, notify_evt)
+    with _RELAY_REGISTRY_LOCK:
+        _RELAY_PQ_NOTIFY_WAITERS.append(entry)
+    try:
+        deadline = time.monotonic() + _RELAY_PQ_WAIT_SECONDS
+        while True:
+            notify_evt.clear()
+            if abort_evt is not None and abort_evt.is_set():
+                return _emit_route_done(None, None, "aborted")
+            live_now = _relay_live_actors()
+            if not live_now:
+                return _emit_route_done(None, None, "none")
+            cands_now = [
+                (r, a)
+                for r, a in live_now
+                if tool_name in ("command_status", "list_mcp")
+                or tool_name in r.tool_ledger.local_tool_names
+            ]
+            if not cands_now:
+                if had_named_owner:
+                    return _emit_route_done(None, None, "none")
+                cands_now = live_now
+            by_id = {r.run_id: (r, a) for r, a in cands_now}
+            if not wire_call_id:
+                if len(live_now) == 1 and live_now[0][0].run_id in by_id:
+                    return _emit_route_done(
+                        live_now[0][0], live_now[0][1], "single_active"
+                    )
+                if len(cands_now) == 1:
+                    return _emit_route_done(
+                        cands_now[0][0], cands_now[0][1], "unique_tool_owner"
+                    )
+            else:
+                for r, a in reversed(cands_now):
+                    if wire_call_id in a.decoder.announced_client_tool_ids:
+                        return _emit_route_done(r, a, "wire_call_id")
+            cand_ids = set(by_id.keys())
+            claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
+            if claimed is not None:
+                matched_rid, reason = claimed
+                if reason == "ambiguous":
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+                pair = by_id.get(matched_rid)
+                if pair is not None:
+                    return _emit_route_done(pair[0], pair[1], reason)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
+            wait_tasks: list[asyncio.Task[Any]] = [
+                asyncio.create_task(notify_evt.wait())
+            ]
+            abort_task: asyncio.Task[Any] | None = None
+            if abort_evt is not None:
+                abort_task = asyncio.create_task(abort_evt.wait())
+                wait_tasks.append(abort_task)
+            try:
+                await asyncio.wait(
+                    wait_tasks,
+                    timeout=remaining,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                for t in wait_tasks:
+                    if not t.done():
+                        t.cancel()
+    finally:
+        with _RELAY_REGISTRY_LOCK:
+            try:
+                _RELAY_PQ_NOTIFY_WAITERS.remove(entry)
+            except ValueError:
+                pass
+
+    if abort_evt is not None and abort_evt.is_set():
+        return _emit_route_done(None, None, "aborted")
+    return _emit_route_done(
+        None, None, "ambiguous_no_announcement", cand_ids_snap=sorted(cand_ids)
+    )
+
+
+def _relay_mcp_tool_catalog(
+    ledger: RobinToolLedgerProtocol,
+) -> list[dict[str, Any]]:
+    """Project the current DSH tool table into a standard MCP tool list."""
+    raw_schemas: dict[str, dict[str, Any]] = {}
+    for item in ledger.dsh_tools:
+        if not isinstance(item, dict):
+            continue
+        fn = item.get("function") if item.get("type") == "function" else item
+        if not isinstance(fn, dict):
+            continue
+        name = str(fn.get("name") or "").strip()
+        if not name or name in raw_schemas:
+            continue
+        schema = fn.get("parameters") or fn.get("inputSchema")
+        raw_schemas[name] = schema if isinstance(schema, dict) else {}
+    tools: list[dict[str, Any]] = []
+    for item in ledger.normalized_mcp_tools:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        schema = raw_schemas.get(name) or {}
+        if not schema:
+            schema = {"type": "object", "properties": {}}
+        entry: dict[str, Any] = {
+            "name": name,
+            "description": str(item.get("description") or ""),
+            "inputSchema": schema,
+        }
+        annotations = item.get("toolAnnotations")
+        if isinstance(annotations, dict) and annotations:
+            entry["annotations"] = dict(annotations)
+        tools.append(entry)
+    if any(
+        tool["name"] in ("bash", "pwsh", "run_command", "run_code") for tool in tools
+    ):
+        tools.append(
+            {
+                "name": "command_status",
+                "description": (
+                    "Poll a backgrounded command started by this MCP server and return "
+                    "its incremental output. Use the command_id from the hand-off."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "CommandId": {"type": "string"},
+                        "WaitDurationSeconds": {"type": "number"},
+                        "OutputCharacterCount": {"type": "integer"},
+                    },
+                    "required": ["CommandId"],
+                },
+                "annotations": {
+                    "readOnlyHint": True,
+                    "destructiveHint": False,
+                    "idempotentHint": True,
+                    "openWorldHint": False,
+                },
+            }
+        )
+    return tools
+
+
+def _relay_schema_type_ok(value: Any, expected: str) -> bool:
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, (list, tuple))
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "null":
+        return value is None
+    return True
+
+
+def _relay_validate_schema_value(
+    schema: dict[str, Any], value: Any, path: str = "arguments"
+) -> str:
+    """Recursive JSON Schema validation for MCP tool arguments."""
+    if not isinstance(schema, dict):
+        return ""
+    for comb_key in ("allOf", "anyOf", "oneOf"):
+        subschemas = schema.get(comb_key)
+        if isinstance(subschemas, (list, tuple)) and subschemas:
+            valid_subs = [s for s in subschemas if isinstance(s, dict)]
+            if valid_subs:
+                results = [
+                    _relay_validate_schema_value(s, value, path) for s in valid_subs
+                ]
+                if comb_key == "allOf":
+                    for err in results:
+                        if err:
+                            return err
+                elif comb_key == "anyOf":
+                    if all(bool(err) for err in results):
+                        return results[0]
+                elif comb_key == "oneOf":
+                    matched_count = sum(1 for err in results if not err)
+                    if matched_count != 1:
+                        return (
+                            results[0]
+                            if matched_count == 0
+                            else f"{path} matched multiple oneOf schemas"
+                        )
+    if "const" in schema and value != schema["const"]:
+        return f"{path} must equal {schema['const']!r}"
+    enum_vals = schema.get("enum")
+    if isinstance(enum_vals, (list, tuple)):
+        if not any(
+            value == item and type(value) is type(item)
+            if isinstance(value, bool) or isinstance(item, bool)
+            else value == item
+            for item in enum_vals
+        ):
+            return f"{path} must be one of {list(enum_vals)!r}"
+    expected = schema.get("type")
+    if isinstance(expected, str):
+        if not _relay_schema_type_ok(value, expected):
+            return f"argument {path} must be of type {expected}"
+    elif isinstance(expected, (list, tuple)) and expected:
+        type_names = [str(t) for t in expected if isinstance(t, str)]
+        if type_names and not any(_relay_schema_type_ok(value, t) for t in type_names):
+            return f"argument {path} must be of type {'|'.join(type_names)}"
+    if isinstance(value, str):
+        min_len = schema.get("minLength")
+        if (
+            isinstance(min_len, int)
+            and not isinstance(min_len, bool)
+            and len(value) < min_len
+        ):
+            return f"argument {path} length must be >= {min_len}"
+        max_len = schema.get("maxLength")
+        if (
+            isinstance(max_len, int)
+            and not isinstance(max_len, bool)
+            and len(value) > max_len
+        ):
+            return f"argument {path} length must be <= {max_len}"
+        pattern = schema.get("pattern")
+        if isinstance(pattern, str):
+            try:
+                if re.search(pattern, value) is None:
+                    return f"argument {path} does not match pattern {pattern!r}"
+            except re.error:
+                pass
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        minimum = schema.get("minimum")
+        if (
+            isinstance(minimum, (int, float))
+            and not isinstance(minimum, bool)
+            and value < minimum
+        ):
+            return f"argument {path} must be >= {minimum}"
+        maximum = schema.get("maximum")
+        if (
+            isinstance(maximum, (int, float))
+            and not isinstance(maximum, bool)
+            and value > maximum
+        ):
+            return f"argument {path} must be <= {maximum}"
+        excl_min = schema.get("exclusiveMinimum")
+        if (
+            isinstance(excl_min, (int, float))
+            and not isinstance(excl_min, bool)
+            and value <= excl_min
+        ):
+            return f"argument {path} must be > {excl_min}"
+        excl_max = schema.get("exclusiveMaximum")
+        if (
+            isinstance(excl_max, (int, float))
+            and not isinstance(excl_max, bool)
+            and value >= excl_max
+        ):
+            return f"argument {path} must be < {excl_max}"
+    elif isinstance(value, (list, tuple)):
+        min_items = schema.get("minItems")
+        if (
+            isinstance(min_items, int)
+            and not isinstance(min_items, bool)
+            and len(value) < min_items
+        ):
+            return f"argument {path} must have at least {min_items} items"
+        max_items = schema.get("maxItems")
+        if (
+            isinstance(max_items, int)
+            and not isinstance(max_items, bool)
+            and len(value) > max_items
+        ):
+            return f"argument {path} must have at most {max_items} items"
+        items_schema = schema.get("items")
+        if isinstance(items_schema, dict):
+            for idx, elem in enumerate(value):
+                err = _relay_validate_schema_value(items_schema, elem, f"{path}[{idx}]")
+                if err:
+                    return err
+    elif isinstance(value, dict):
+        required = schema.get("required")
+        if isinstance(required, (list, tuple)):
+            for req_key in required:
+                req_name = str(req_key)
+                if req_name not in value:
+                    return (
+                        f"missing required argument: {req_name}"
+                        if path == "arguments"
+                        else f"missing required argument: {path}.{req_name}"
+                    )
+        min_props = schema.get("minProperties")
+        if (
+            isinstance(min_props, int)
+            and not isinstance(min_props, bool)
+            and len(value) < min_props
+        ):
+            return f"argument {path} must have at least {min_props} properties"
+        max_props = schema.get("maxProperties")
+        if (
+            isinstance(max_props, int)
+            and not isinstance(max_props, bool)
+            and len(value) > max_props
+        ):
+            return f"argument {path} must have at most {max_props} properties"
+        props = schema.get("properties")
+        props_dict = props if isinstance(props, dict) else {}
+        addl = schema.get("additionalProperties", True)
+        for key, prop_val in value.items():
+            key_str = str(key)
+            child_path = key_str if path == "arguments" else f"{path}.{key_str}"
+            if key_str in props_dict:
+                spec = props_dict[key_str]
+                if isinstance(spec, dict):
+                    err = _relay_validate_schema_value(spec, prop_val, child_path)
+                    if err:
+                        return err
+            elif addl is False:
+                return f"unexpected argument: {child_path}"
+            elif isinstance(addl, dict):
+                err = _relay_validate_schema_value(addl, prop_val, child_path)
+                if err:
+                    return err
+    return ""
+
+
+def _relay_validate_tool_args(schema: dict[str, Any], args: Any) -> str:
+    """Validate MCP tool `arguments` against the tool's JSON Schema."""
+    if not isinstance(args, dict):
+        return "arguments must be an object"
+    if not isinstance(schema, dict):
+        return ""
+    return _relay_validate_schema_value(schema, args, "arguments")
+
+
+def _relay_mcp_tool_result(
+    result_dict: dict[str, Any], *, is_error: bool = False
+) -> dict[str, Any]:
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(result_dict, ensure_ascii=False),
+            }
+        ],
+        "isError": bool(is_error),
+    }
+
+
+async def _relay_wait_with_abort(
+    fut: asyncio.Future[dict[str, Any]],
+    abort_evt: asyncio.Event | None,
+    max_wait: float | None,
+) -> tuple[str, dict[str, Any] | None]:
+    """Wait for a Relay answer, an `http_abort`, or the hand-off deadline."""
+    abort_task: asyncio.Task[bool] | None = None
+    waiters: set[Any] = {fut}
+    if abort_evt is not None:
+        abort_task = asyncio.create_task(abort_evt.wait())
+        waiters.add(abort_task)
+    try:
+        done, _ = await asyncio.wait(
+            waiters, timeout=max_wait, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        if abort_task is not None and not abort_task.done():
+            abort_task.cancel()
+    if fut in done and fut.done():
+        return "result", fut.result()
+    if abort_task is not None and abort_task in done:
+        return "abort", None
+    return "timeout", None
+
+
+async def _relay_call_on_actor(
+    actor: RobinRunActorProtocol,
+    coro: Any,
+    *,
+    timeout_s: float | None = _RELAY_ACTOR_CALL_TIMEOUT_SECONDS,
+) -> Any:
+    """Run one coroutine on the actor's loop with a bounded timeout, canceling on expiry."""
+    eff_timeout = (
+        max(0.01, float(timeout_s))
+        if timeout_s is not None
+        else _RELAY_ACTOR_CALL_TIMEOUT_SECONDS
+    )
+    loop = getattr(actor, "loop", None)
+    try:
+        current = asyncio.get_running_loop()
+    except RuntimeError:
+        current = None
+    if loop is None or loop is current:
+        return await asyncio.wait_for(coro, timeout=eff_timeout)
+    if loop.is_closed():
+        if hasattr(coro, "close"):
+            coro.close()
+        raise asyncio.TimeoutError("actor loop closed")
+    try:
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+    except RuntimeError as exc:
+        if hasattr(coro, "close"):
+            coro.close()
+        raise asyncio.TimeoutError("actor loop closed") from exc
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=eff_timeout)
+    except asyncio.TimeoutError:
+        future.cancel()
+        raise
+
+
+async def _relay_mcp_tools_call(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    rpc_id: Any,
+    *,
+    http_id: str,
+    connection_id: str,
+    abort_evt: asyncio.Event | None,
+    route_meta: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Serve one MCP `tools/call`: register the DSH call, then answer its HTTP request."""
+    if abort_evt is not None and abort_evt.is_set():
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {"status": "cancelled", "error": "http request aborted"}, is_error=True
+            ),
+        )
+    peek_wire_id = (
+        str(tool_args.get("_ve_wire_call_id") or "")
+        if isinstance(tool_args, dict)
+        else ""
+    )
+    args_len = 0
+    if isinstance(tool_args, dict):
+        try:
+            args_len = len(json.dumps(tool_args, ensure_ascii=False, default=str))
+        except Exception:
+            args_len = 0
+    _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+        "relay",
+        phase="relay_mcp_received",
+        wire_call_id=peek_wire_id,
+        tool_name=tool_name,
+        source="relay",
+        wait_owner="LOCAL_RELAY_ROUTING",
+        args_digest=_m_ve_gemini_common_flight_recorder._tool_call_args_digest(
+            tool_args if isinstance(tool_args, dict) else {}
+        ),
+        payload_len=args_len,
+    )
+    run, actor, routed_by = await _relay_resolve_target(
+        tool_name,
+        tool_args if isinstance(tool_args, dict) else {},
+        peek_wire_id,
+        abort_evt,
+    )
+    if route_meta is not None:
+        route_meta["routed_by"] = str(routed_by or "")
+        route_meta["tool"] = str(tool_name or "")
+        if run is None or actor is None:
+            route_meta["active_run_count"] = str(len(_relay_live_actors()))
+    if routed_by == "aborted" or (abort_evt is not None and abort_evt.is_set()):
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {"status": "cancelled", "error": "http request aborted"}, is_error=True
+            ),
+        )
+    if routed_by == "command_id_not_found":
+        cmd_id = (
+            str(tool_args.get("CommandId") or tool_args.get("command_id") or "").strip()
+            if isinstance(tool_args, dict)
+            else ""
+        )
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "command_id": cmd_id,
+                    "status": "error",
+                    "error": f"No background command found for CommandId={cmd_id!r}.",
+                },
+                is_error=True,
+            ),
+        )
+    if routed_by in ("ambiguous", "ambiguous_no_announcement"):
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "status": "error",
+                    "error": (
+                        f"ambiguous relay routing ({routed_by}): multiple active sessions "
+                        f"could own tool {tool_name!r}; retry after a short staggered delay "
+                        "or use native client:* tools."
+                    ),
+                },
+                is_error=True,
+            ),
+        )
+    if run is None or actor is None:
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "status": "error",
+                    "error": "no active turn: no client tools are attached to the current turn; "
+                    "answer directly without calling client tools.",
+                },
+                is_error=True,
+            ),
+        )
+    if route_meta is not None:
+        route_meta["session_id"] = str(run.client_session_id or run.session_key or "")
+    ledger = run.tool_ledger
+    if tool_name == "list_mcp" or (
+        tool_name not in ledger.local_tool_names and tool_name != "command_status"
+    ):
+        avail_names = sorted(ledger.local_tool_names)
+        if avail_names and tool_name != "list_mcp":
+            avail_preview = ", ".join(avail_names[:20])
+            err_msg = (
+                f"unknown tool: {tool_name} (not enabled in current turn; "
+                f"available tools: {avail_preview})"
+            )
+        else:
+            err_msg = f"unknown tool: {tool_name}"
+        return _relay_jsonrpc_error(rpc_id, -32602, err_msg)
+    if not isinstance(tool_args, dict):
+        return _relay_jsonrpc_error(rpc_id, -32602, "arguments must be an object")
+    wire_call_id = str(tool_args.pop("_ve_wire_call_id", "") or "")
+    schema = {}
+    for item in _relay_mcp_tool_catalog(ledger):
+        if item.get("name") == tool_name:
+            candidate = item.get("inputSchema")
+            schema = candidate if isinstance(candidate, dict) else {}
+            break
+    schema_error = _relay_validate_tool_args(schema, tool_args)
+    if schema_error:
+        return _relay_jsonrpc_error(rpc_id, -32602, schema_error)
+    if abort_evt is not None and abort_evt.is_set():
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {"status": "cancelled", "error": "http request aborted"}, is_error=True
+            ),
+        )
+    job_id = f"call_{uuid.uuid4().hex[:12]}"
+    ctx = {
+        "relay_job_id": job_id,
+        "relay_http_id": str(http_id or ""),
+        "relay_connection_id": str(connection_id or ""),
+        "relay_rpc_id": str(rpc_id) if rpc_id is not None else "",
+        "relay_wire_call_id": wire_call_id,
+        "relay_routed_by": routed_by,
+    }
+    fut = _relay_open_waiter(job_id)
+    if fut is None:
+        return _relay_jsonrpc_error(rpc_id, -32603, "relay waiter registration failed")
+
+    actor_dispatch_timeout = float(
+        getattr(actor, "_relay_actor_call_timeout_seconds", None)
+        or _RELAY_ACTOR_CALL_TIMEOUT_SECONDS
+    )
+    actor_cleanup_timeout = float(
+        getattr(actor, "_relay_actor_cleanup_timeout_seconds", None)
+        or _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS
+    )
+    max_tool_wait = float(
+        getattr(actor, "_relay_tool_wait_max_seconds", None)
+        or VE_RELAY_TOOL_WAIT_MAX_SECONDS
+    )
+
+    if tool_name == "command_status":
+        try:
+            immediate, state = await _relay_call_on_actor(
+                actor,
+                actor._relay_dispatch_command_status(tool_args, job_id, ctx),
+                timeout_s=actor_dispatch_timeout,
+            )
+        except asyncio.TimeoutError:
+            _relay_drop_waiter(job_id)
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {
+                        "status": "timeout",
+                        "error": f"command_status dispatch timed out after {actor_dispatch_timeout:.1f}s.",
+                    },
+                    is_error=True,
+                ),
+            )
+        if state in ("done", "running", "error"):
+            _relay_drop_waiter(job_id)
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(immediate or {}, is_error=(state == "error")),
+            )
+        raw_wait = (
+            tool_args.get("WaitDurationSeconds")
+            if "WaitDurationSeconds" in tool_args
+            else tool_args.get("wait_duration_seconds")
+        )
+        try:
+            parsed_wait = max(0.0, float(raw_wait) if raw_wait is not None else 10.0)
+        except (TypeError, ValueError):
+            parsed_wait = 10.0
+        if state == "carrier":
+            carrier_wait = min(parsed_wait, max_tool_wait)
+        else:
+            # Dispatched `job_output` poll: bounded above by `max_tool_wait` using WaitDurationSeconds.
+            carrier_wait = min(max(parsed_wait + 15.0, 45.0), max_tool_wait)
+        payload_state, payload = await _relay_wait_with_abort(
+            fut, abort_evt, carrier_wait
+        )
+        if payload_state == "timeout":
+            release_timed_out = False
+            try:
+                timeout_dict = await _relay_call_on_actor(
+                    actor,
+                    actor._relay_release_carrier(job_id, build_snapshot=True),
+                    timeout_s=actor_cleanup_timeout,
+                )
+            except asyncio.TimeoutError:
+                release_timed_out = True
+                timeout_dict = {
+                    "status": "timeout",
+                    "error": f"command_status release timed out after {actor_cleanup_timeout:.1f}s.",
+                }
+            if fut.done():
+                payload = fut.result()
+                return _relay_jsonrpc_result(
+                    rpc_id,
+                    _relay_mcp_tool_result(
+                        payload.get("result") or {},
+                        is_error=bool(payload.get("is_error")),
+                    ),
+                )
+            _relay_drop_waiter(job_id)
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(timeout_dict or {}, is_error=release_timed_out),
+            )
+        if payload_state != "result" or payload is None:
+            try:
+                await _relay_call_on_actor(
+                    actor,
+                    actor._relay_release_carrier(job_id, build_snapshot=False),
+                    timeout_s=actor_cleanup_timeout,
+                )
+            except asyncio.TimeoutError:
+                pass
+            _relay_drop_waiter(job_id)
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {"status": "cancelled", "error": "command_status request aborted"},
+                    is_error=True,
+                ),
+            )
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                payload.get("result") or {}, is_error=bool(payload.get("is_error"))
+            ),
+        )
+
+    try:
+        inv, local = await _relay_call_on_actor(
+            actor,
+            actor._relay_dispatch_tool_call(tool_name, tool_args, job_id, ctx),
+            timeout_s=actor_dispatch_timeout,
+        )
+    except asyncio.TimeoutError:
+        _relay_drop_waiter(job_id)
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "status": "timeout",
+                    "error": f"tool dispatch timed out after {actor_dispatch_timeout:.1f}s.",
+                },
+                is_error=True,
+            ),
+        )
+    if local is not None:
+        _relay_drop_waiter(job_id)
+        is_error = bool(
+            local.response_dict.get("error")
+            or local.response_dict.get("status") == "error"
+            or local.response_dict.get("success") == "false"
+        )
+        return _relay_jsonrpc_result(
+            rpc_id, _relay_mcp_tool_result(local.response_dict, is_error=is_error)
+        )
+    if inv is None:
+        _relay_drop_waiter(job_id)
+        return _relay_jsonrpc_error(rpc_id, -32603, "tool dispatch failed")
+
+    wait_started = time.monotonic()
+    overall_deadline = wait_started + max(0.01, max_tool_wait)
+    relay_sid = str(run.client_session_id or run.session_key or run.run_id)
+    _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+        relay_sid,
+        phase="relay_http_start",
+        run=run,
+        decoder=getattr(actor, "decoder", None),
+        public_tool_call_id=job_id,
+        wire_call_id=wire_call_id,
+        tool_name=tool_name,
+        source="relay",
+        wait_owner="DSH_TOOL_EXECUTION",
+        timeout_budget_ms=max_tool_wait * 1000.0,
+        args_digest=_m_ve_gemini_common_flight_recorder._tool_call_args_digest(
+            tool_args
+        ),
+    )
+
+    def _emit_relay_done(
+        *, outcome: str, wait_owner: str, error_class: str = "", res_obj: Any = None
+    ) -> None:
+        res_len = 0
+        if res_obj is not None:
+            try:
+                res_len = len(json.dumps(res_obj, ensure_ascii=False, default=str))
+            except Exception:
+                res_len = 0
+        _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+            relay_sid,
+            phase="relay_http_done",
+            run=run,
+            decoder=getattr(actor, "decoder", None),
+            public_tool_call_id=job_id,
+            wire_call_id=wire_call_id,
+            tool_name=tool_name,
+            source="relay",
+            wait_owner=wait_owner,
+            elapsed_ms=(time.monotonic() - wait_started) * 1000.0,
+            timeout_budget_ms=max_tool_wait * 1000.0,
+            outcome=outcome,
+            error_class=error_class,
+            payload_len=res_len,
+        )
+
+    ledger_r = getattr(actor.run, "tool_ledger", None)
+    client_native_bg = bool(
+        ledger_r is not None and ledger_r._client_supports_native_bg_jobs()
+    )
+    if (
+        _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS > 0
+        and not client_native_bg
+    ):
+        elapsed = time.monotonic() - inv.dispatched_monotonic
+        handoff_rem = max(
+            0.0,
+            _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
+            - elapsed,
+        )
+        first_wait = min(handoff_rem, max(0.0, overall_deadline - time.monotonic()))
+        state, payload = await _relay_wait_with_abort(fut, abort_evt, first_wait)
+        if state == "result" and payload is not None:
+            res_dict = payload.get("result") or {}
+            _emit_relay_done(
+                outcome="error" if payload.get("is_error") else "ok",
+                wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
+                res_obj=res_dict,
+            )
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    res_dict, is_error=bool(payload.get("is_error"))
+                ),
+            )
+        if state == "abort":
+            try:
+                await _relay_call_on_actor(
+                    actor,
+                    actor._relay_abort_tool_call(job_id),
+                    timeout_s=actor_cleanup_timeout,
+                )
+            except asyncio.TimeoutError:
+                pass
+            _relay_drop_waiter(job_id)
+            _emit_relay_done(
+                outcome="aborted",
+                wait_owner="CLIENT_ABORT_OR_DISCONNECT",
+                error_class="http_abort",
+            )
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {"status": "cancelled", "error": "http request aborted"},
+                    is_error=True,
+                ),
+            )
+        if time.monotonic() < overall_deadline:
+            try:
+                handoff = await _relay_call_on_actor(
+                    actor,
+                    actor._relay_try_background(inv),
+                    timeout_s=actor_cleanup_timeout,
+                )
+            except asyncio.TimeoutError:
+                handoff = None
+            if fut.done():
+                payload = fut.result()
+                res_dict = payload.get("result") or {}
+                _emit_relay_done(
+                    outcome="error" if payload.get("is_error") else "ok",
+                    wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
+                    res_obj=res_dict,
+                )
+                return _relay_jsonrpc_result(
+                    rpc_id,
+                    _relay_mcp_tool_result(
+                        res_dict,
+                        is_error=bool(payload.get("is_error")),
+                    ),
+                )
+            if handoff is not None:
+                _relay_drop_waiter(job_id)
+                _emit_relay_done(
+                    outcome="background_handoff",
+                    wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
+                    res_obj=handoff,
+                )
+                return _relay_jsonrpc_result(
+                    rpc_id, _relay_mcp_tool_result(handoff, is_error=False)
+                )
+        # Not backgroundable: wait only until the absolute `overall_deadline`.
+        rem_overall = max(0.0, overall_deadline - time.monotonic())
+        state, payload = await _relay_wait_with_abort(fut, abort_evt, rem_overall)
+    else:
+        # Native background client or auto-handoff disabled: single bounded wait up to `overall_deadline`.
+        rem_overall = max(0.0, overall_deadline - time.monotonic())
+        state, payload = await _relay_wait_with_abort(fut, abort_evt, rem_overall)
+
+    if state != "result" or payload is None:
+        try:
+            await _relay_call_on_actor(
+                actor,
+                actor._relay_abort_tool_call(job_id),
+                timeout_s=actor_cleanup_timeout,
+            )
+        except asyncio.TimeoutError:
+            pass
+        _relay_drop_waiter(job_id)
+        if state == "timeout":
+            _emit_relay_done(
+                outcome="timeout",
+                wait_owner="DSH_TOOL_EXECUTION",
+                error_class="relay_tool_wait_timeout",
+            )
+            timeout_err = (
+                f"Tool call {tool_name!r} timed out after "
+                f"{max_tool_wait:.1f}s waiting for client result."
+            )
+            if (
+                _m_ve_gemini_robin_tool_ledger._robin_strip_tool_prefix(tool_name)
+                == "wait_agent"
+            ):
+                timeout_err += (
+                    " The local wait_agent call is blocking and may still be "
+                    "waiting for subagents; please wait patiently for it to finish."
+                )
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {
+                        "status": "timeout",
+                        "error": timeout_err,
+                    },
+                    is_error=True,
+                ),
+            )
+        _emit_relay_done(
+            outcome="aborted",
+            wait_owner="CLIENT_ABORT_OR_DISCONNECT",
+            error_class="http_abort",
+        )
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {"status": "cancelled", "error": "http request aborted"}, is_error=True
+            ),
+        )
+    res_dict = payload.get("result") or {}
+    _emit_relay_done(
+        outcome="error" if payload.get("is_error") else "ok",
+        wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
+        res_obj=res_dict,
+    )
+    return _relay_jsonrpc_result(
+        rpc_id,
+        _relay_mcp_tool_result(res_dict, is_error=bool(payload.get("is_error"))),
+    )
+
+
+def _relay_mcp_reject_log(reason: str, **detail: Any) -> None:
+    """Log why an MCP request was refused: the relay is blind, so the edge must speak."""
+    _llm_log.warning("VEH relay /mcp rejected: %s | %s", reason, detail)
+
+
+async def _relay_mcp_post(
+    headers: dict[str, str],
+    body: bytes,
+    *,
+    http_id: str,
+    connection_id: str,
+    abort_evt: asyncio.Event | None,
+    route_meta: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Handle one Streamable HTTP MCP POST (JSON in, JSON out, POST only)."""
+    requested_version = _relay_header(headers, "mcp-protocol-version")
+    content_types = _relay_parse_media_types(_relay_header(headers, "content-type"))
+    if not content_types or content_types[0] not in (
+        "application/json",
+        "application/json-rpc",
+    ):
+        _relay_mcp_reject_log(
+            "unsupported content-type",
+            content_type=_relay_header(headers, "content-type"),
+            body_len=len(body),
+        )
+        return _relay_jsonrpc_error(
+            None, -32700, "Content-Type must be application/json", status=415
+        )
+    accepts = _relay_parse_media_types(_relay_header(headers, "accept"))
+    if "application/json" not in accepts or "text/event-stream" not in accepts:
+        _relay_mcp_reject_log(
+            "unsupported accept",
+            accept=_relay_header(headers, "accept"),
+            body_len=len(body),
+        )
+        return _relay_jsonrpc_error(
+            None,
+            -32600,
+            "Accept must allow application/json and text/event-stream",
+            status=406,
+        )
+    if not _relay_oauth_store().is_token_valid(_relay_bearer_token(headers)):
+        _llm_log.info(
+            "VEH relay /mcp needs a valid access token (body_len=%d)", len(body)
+        )
+        return _relay_unauthorized()
+    try:
+        payload = json.loads(body.decode("utf-8")) if body else None
+    except (UnicodeDecodeError, ValueError):
+        _relay_mcp_reject_log(
+            "body is not valid JSON",
+            body_len=len(body),
+            protocol_version=requested_version,
+        )
+        return _relay_jsonrpc_error(None, -32700, "Parse error", status=400)
+    if not isinstance(payload, dict):
+        return _relay_jsonrpc_error(
+            None, -32600, "Invalid Request: a single JSON-RPC object is required"
+        )
+    rpc_id = payload.get("id")
+    method = str(payload.get("method") or "")
+    is_notification = "id" not in payload or rpc_id is None
+    if (
+        method != "initialize"
+        and rpc_id is not None
+        and requested_version
+        and requested_version not in VE_RELAY_MCP_PROTOCOL_VERSIONS
+    ):
+        if not VE_RELAY_MCP_PROTOCOL_DATE_RE.match(requested_version):
+            _relay_mcp_reject_log(
+                "malformed protocol version header",
+                protocol_version=requested_version,
+                method=method,
+                supported=list(VE_RELAY_MCP_PROTOCOL_VERSIONS),
+            )
+            return _relay_jsonrpc_error(
+                rpc_id,
+                -32600,
+                f"malformed MCP protocol version: {requested_version}",
+                status=400,
+            )
+        _relay_mcp_reject_log(
+            "unknown protocol version header accepted",
+            protocol_version=requested_version,
+            method=method,
+            supported=list(VE_RELAY_MCP_PROTOCOL_VERSIONS),
+        )
+    if method == "initialize":
+        params = payload.get("params")
+        client_version = ""
+        if isinstance(params, dict):
+            client_version = str(params.get("protocolVersion") or "")
+        negotiated = (
+            client_version
+            if client_version in VE_RELAY_MCP_PROTOCOL_VERSIONS
+            else VE_RELAY_MCP_PROTOCOL_VERSIONS[0]
+        )
+        if is_notification:
+            return 202, {}, b""
+        return _relay_jsonrpc_result(
+            rpc_id,
+            {
+                "protocolVersion": negotiated,
+                "capabilities": {"tools": {}},
+                "serverInfo": {
+                    "name": "VEH MCP Server",
+                    "version": VE_RELAY_MCP_SERVER_VERSION,
+                },
+                "instructions": VE_RELAY_MCP_INSTRUCTIONS,
+            },
+        )
+    if method in (
+        "notifications/initialized",
+        "notifications/cancelled",
+        "notifications/roots/list_changed",
+    ) or (is_notification and method):
+        return 202, {}, b""
+    if method == "ping":
+        return _relay_jsonrpc_result(rpc_id, {})
+    if method == "tools/list":
+        tools = _relay_merged_tool_catalog()
+        return _relay_jsonrpc_result(rpc_id, {"tools": tools})
+    if method == "tools/call":
+        params = payload.get("params")
+        if not isinstance(params, dict):
+            return _relay_jsonrpc_error(rpc_id, -32602, "params must be an object")
+        tool_name = str(params.get("name") or "").strip()
+        if not tool_name:
+            return _relay_jsonrpc_error(rpc_id, -32602, "tool name is required")
+        raw_args = params.get("arguments")
+        if raw_args is None:
+            tool_args: dict[str, Any] = {}
+        elif isinstance(raw_args, dict):
+            tool_args = dict(raw_args)
+        else:
+            return _relay_jsonrpc_error(rpc_id, -32602, "arguments must be an object")
+        return await _relay_mcp_tools_call(
+            tool_name,
+            tool_args,
+            rpc_id,
+            http_id=http_id,
+            connection_id=connection_id,
+            abort_evt=abort_evt,
+            route_meta=route_meta,
+        )
+    return _relay_jsonrpc_error(rpc_id, -32601, f"method not found: {method}")
+
+
+async def _relay_http_handle(
+    request: dict[str, Any],
+    abort_evt: asyncio.Event | None = None,
+    route_meta: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Route one tunnelled public HTTP request and return its complete response."""
+    path = str(request.get("path") or "/")
+    method = str(request.get("method") or "GET").upper()
+    query = str(request.get("query") or "")
+    raw_headers = request.get("headers")
+    headers: dict[str, str] = _relay_strip_hop_headers(
+        raw_headers if isinstance(raw_headers, dict) else None
+    )
+    body = b""
+    raw_body = request.get("body_b64")
+    if isinstance(raw_body, str) and raw_body:
+        try:
+            body = base64.b64decode(raw_body)
+        except (ValueError, TypeError):
+            body = b""
+    if path == "/.well-known/oauth-protected-resource":
+        status, resp_headers, resp_body = _relay_http_response(
+            200,
+            _relay_protected_resource_document(),
+            extra_headers=_relay_oauth_metadata_headers(),
+        )
+    elif path == "/.well-known/oauth-authorization-server":
+        status, resp_headers, resp_body = _relay_http_response(
+            200,
+            _relay_authorization_server_document(),
+            extra_headers=_relay_oauth_metadata_headers(),
+        )
+    elif path == "/oauth/authorize":
+        if method != "GET":
+            status, resp_headers, resp_body = _relay_http_response(
+                405, {"error": "method_not_allowed"}, extra_headers={"allow": "GET"}
+            )
+        else:
+            status, resp_headers, resp_body = _relay_authorize(query)
+    elif path == "/oauth/token":
+        if method != "POST":
+            status, resp_headers, resp_body = _relay_http_response(
+                405, {"error": "method_not_allowed"}, extra_headers={"allow": "POST"}
+            )
+        else:
+            status, resp_headers, resp_body = _relay_token_request(headers, body)
+    elif path == "/mcp":
+        if method != "POST":
+            status, resp_headers, resp_body = _relay_http_response(
+                405,
+                {"error": "method_not_allowed", "error_description": "POST only"},
+                extra_headers={"allow": "POST"},
+            )
+        else:
+            status, resp_headers, resp_body = await _relay_mcp_post(
+                headers,
+                body,
+                http_id=str(request.get("http_id") or ""),
+                connection_id=str(request.get("connection_id") or ""),
+                abort_evt=abort_evt,
+                route_meta=route_meta,
+            )
+    else:
+        status, resp_headers, resp_body = _relay_http_response(
+            404, {"error": "not_found", "path": path}
+        )
+    return status, _relay_strip_hop_headers(resp_headers), resp_body
+
+
+class _VoiceEdgeRelayClient:
+    """Outbound WSS tunnel to the relay, running on its own daemon loop thread."""
+
+    def __init__(self) -> None:
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        self._stop = threading.Event()
+        self._async_stop: asyncio.Event | None = None
+        self._session_task: asyncio.Task[None] | None = None
+        self._auth_failed = False
+        self._ws: Any = None
+        self._last_seen = 0.0
+        self._aborts: dict[str, asyncio.Event] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            if not _relay_enabled():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._thread_main, daemon=True, name="veh-relay-client"
+            )
+            self._thread.start()
+
+    def _thread_main(self) -> None:
+        loop = asyncio.new_event_loop()
+        self._loop = loop
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(self._run_forever())
+        finally:
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            loop.close()
+            self._loop = None
+            self._ready.clear()
+
+    def stop(self) -> None:
+        self._stop.set()
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+
+            def _signal_stop() -> None:
+                if self._async_stop is not None:
+                    self._async_stop.set()
+                ws = self._ws
+                if ws is not None and not getattr(ws, "closed", True):
+                    close_task = asyncio.create_task(ws.close())
+
+                    def _drain_ws_close(done_task: asyncio.Task[Any]) -> None:
+                        if done_task.cancelled():
+                            return
+                        try:
+                            done_task.exception()
+                        except BaseException:
+                            pass
+
+                    close_task.add_done_callback(_drain_ws_close)
+                session_task = self._session_task
+                if session_task is not None and not session_task.done():
+                    session_task.cancel()
+
+            try:
+                loop.call_soon_threadsafe(_signal_stop)
+            except RuntimeError:
+                pass
+
+    def is_ready(self) -> bool:
+        return self._ready.is_set()
+
+    def wait_ready(self, timeout: float = VE_RELAY_READY_TIMEOUT_SECONDS) -> bool:
+        return self._ready.wait(timeout=max(0.0, float(timeout)))
+
+    @property
+    def auth_failed(self) -> bool:
+        return self._auth_failed
+
+    # -- connection --------------------------------------------------------
+    async def _run_forever(self) -> None:
+        backoff = 1.0
+        conn_failed_logged = False
+        url = _relay_url()
+        if not url or not _relay_transport_token():
+            _llm_log.error(
+                "VEH relay is enabled but VE_USER_TOOL_RELAY_URL / "
+                "VE_USER_TOOL_RELAY_TOKEN is missing; relay disabled"
+            )
+            return
+        async_stop = asyncio.Event()
+        self._async_stop = async_stop
+        if self._stop.is_set():
+            async_stop.set()
+        try:
+            while not self._stop.is_set():
+                if self._auth_failed:
+                    break
+                session_task = asyncio.create_task(self._session_once(url))
+                self._session_task = session_task
+                if self._stop.is_set():
+                    session_task.cancel()
+                try:
+                    await session_task
+                    backoff = 1.0
+                    conn_failed_logged = False
+                except asyncio.CancelledError:
+                    if self._stop.is_set():
+                        break
+                    raise
+                except _RelayAuthFailed:
+                    self._auth_failed = True
+                    _llm_log.error(
+                        "VEH relay rejected the transport token (401/403); "
+                        "stopping reconnect until the next process start"
+                    )
+                    break
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                    if self._ready.is_set():
+                        conn_failed_logged = False
+                    if not conn_failed_logged:
+                        _llm_log.warning(
+                            "VEH relay connection failed: %s "
+                            "(suppressing repeated failures until reconnected)",
+                            exc,
+                        )
+                        conn_failed_logged = True
+                    else:
+                        _llm_log.debug("VEH relay connection failed: %s", exc)
+                except Exception as exc:
+                    if self._ready.is_set():
+                        conn_failed_logged = False
+                    if not conn_failed_logged:
+                        _llm_log.warning(
+                            "VEH relay unexpected error: %s "
+                            "(suppressing repeated failures until reconnected)",
+                            exc,
+                        )
+                        conn_failed_logged = True
+                    else:
+                        _llm_log.debug("VEH relay unexpected error: %s", exc)
+                finally:
+                    self._session_task = None
+                    self._ready.clear()
+                    self._ws = None
+                    for evt in list(self._aborts.values()):
+                        evt.set()
+                if self._stop.is_set():
+                    async_stop.set()
+                    break
+                try:
+                    await asyncio.wait_for(async_stop.wait(), timeout=backoff)
+                    break
+                except asyncio.TimeoutError:
+                    pass
+                backoff = min(backoff * 2.0, VE_RELAY_RECONNECT_MAX_SECONDS)
+        finally:
+            self._async_stop = None
+            self._session_task = None
+
+    async def _keepalive_loop(self, ws: Any) -> None:
+        """Ping every 20s and close the socket only after 60s of total silence."""
+        try:
+            while not self._stop.is_set() and self._ws is ws and not ws.closed:
+                await asyncio.sleep(VE_RELAY_PING_INTERVAL_SECONDS)
+                if self._ws is not ws or ws.closed:
+                    break
+                if time.monotonic() - self._last_seen > VE_RELAY_DEAD_AFTER_SECONDS:
+                    _llm_log.warning(
+                        "VEH relay tunnel silent for %.0fs; closing connection",
+                        VE_RELAY_DEAD_AFTER_SECONDS,
+                    )
+                    await ws.close()
+                    break
+                try:
+                    await ws.ping(b"ve")
+                except (ConnectionError, OSError):
+                    await ws.close()
+                    break
+        except asyncio.CancelledError:
+            pass
+
+    async def _session_once(self, url: str) -> None:
+        token = _relay_transport_token()
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=15)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            try:
+                ws = await session.ws_connect(
+                    url,
+                    headers={"Authorization": f"Bearer {token}"},
+                    max_msg_size=VE_RELAY_WS_MAX_MESSAGE_BYTES,
+                    heartbeat=None,
+                    autoping=False,
+                )
+            except aiohttp.WSServerHandshakeError as exc:
+                if exc.status in (401, 403):
+                    raise _RelayAuthFailed(str(exc.status)) from exc
+                raise
+            self._ws = ws
+            if self._stop.is_set():
+                await ws.close()
+                return
+            self._last_seen = time.monotonic()
+            try:
+                await ws.send_json(
+                    {
+                        "type": "hello",
+                        "edge_id": _relay_edge_id(),
+                        "protocol": VE_RELAY_PROTOCOL_VERSION,
+                    }
+                )
+            except (ConnectionError, OSError) as exc:
+                raise aiohttp.ClientError(str(exc)) from exc
+            self._ready.set()
+            _llm_log.info("VEH relay tunnel established (edge_id=%s)", _relay_edge_id())
+            self._ensure_catalog_ready()
+            ping_task = asyncio.create_task(self._keepalive_loop(ws))
+            try:
+                async for msg in ws:
+                    self._last_seen = time.monotonic()
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        self._dispatch_frame(str(msg.data), ws)
+                    elif msg.type == aiohttp.WSMsgType.PING:
+                        try:
+                            await ws.pong(msg.data)
+                        except (ConnectionError, OSError):
+                            break
+                    elif msg.type == aiohttp.WSMsgType.PONG:
+                        continue
+                    elif msg.type in (
+                        aiohttp.WSMsgType.CLOSED,
+                        aiohttp.WSMsgType.CLOSING,
+                        aiohttp.WSMsgType.ERROR,
+                    ):
+                        break
+            finally:
+                ping_task.cancel()
+                try:
+                    await ping_task
+                except asyncio.CancelledError:
+                    pass
+            _llm_log.warning("VEH relay tunnel closed")
+
+    def _ensure_catalog_ready(self) -> None:
+        """The catalog lives in the run's ledger; nothing to push, only to keep warm."""
+
+    def _dispatch_frame(self, raw: str, origin_ws: Any = None) -> None:
+        try:
+            frame = json.loads(raw)
+        except ValueError:
+            _llm_log.warning("VEH relay sent a non-JSON frame")
+            return
+        if not isinstance(frame, dict):
+            return
+        kind = str(frame.get("type") or "")
+        if kind == "http_request":
+            task = asyncio.create_task(
+                self._serve_http_request(frame, origin_ws=origin_ws or self._ws)
+            )
+            # Keep a strong reference: a bare `create_task` result can be collected
+            # while the request is still waiting for its DSH result.
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        elif kind == "http_abort":
+            http_id = str(frame.get("http_id") or "")
+            evt = self._aborts.get(http_id)
+            if evt is not None:
+                evt.set()
+        else:
+            _llm_log.debug("ignoring relay frame type %r", kind)
+
+    async def _serve_http_request(
+        self, request: dict[str, Any], *, origin_ws: Any = None
+    ) -> None:
+        http_id = str(request.get("http_id") or "")
+        abort_evt = asyncio.Event()
+        if http_id:
+            self._aborts[http_id] = abort_evt
+        started = time.monotonic()
+        route_meta: dict[str, str] = {}
+        try:
+            status, headers, body = await _relay_http_handle(
+                request, abort_evt, route_meta=route_meta
+            )
+        except Exception as exc:
+            _llm_log.error("VEH relay HTTP handler crashed: %s", exc, exc_info=True)
+            status, headers, body = _relay_http_response(
+                500, {"error": "edge_internal_error"}
+            )
+        finally:
+            if http_id:
+                self._aborts.pop(http_id, None)
+        routed_sid = str(route_meta.get("session_id") or "").strip()
+        log_sid = routed_sid or "relay"
+        ws = self._ws
+        if (
+            abort_evt.is_set()
+            or ws is None
+            or (origin_ws is not None and ws is not origin_ws)
+            or getattr(ws, "closed", False)
+        ):
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                log_sid,
+                "relay_http_aborted",
+                {
+                    "http_id": http_id,
+                    "path": str(request.get("path") or ""),
+                    "ms": round((time.monotonic() - started) * 1000.0, 1),
+                },
+            )
+            return
+        try:
+            await ws.send_json(
+                {
+                    "type": "http_response",
+                    "connection_id": str(request.get("connection_id") or ""),
+                    "http_id": http_id,
+                    "status": int(status),
+                    "headers": headers,
+                    "body_b64": base64.b64encode(body).decode("ascii") if body else "",
+                }
+            )
+        except (ConnectionError, OSError) as exc:
+            _llm_log.info("VEH relay response write failed: %s", exc)
+        relay_http_payload: dict[str, Any] = {
+            "http_id": http_id,
+            "path": str(request.get("path") or ""),
+            "method": str(request.get("method") or ""),
+            "status": int(status),
+            "ms": round((time.monotonic() - started) * 1000.0, 1),
+        }
+        for meta_k in ("routed_by", "tool", "active_run_count"):
+            if meta_k in route_meta and route_meta[meta_k] != "":
+                relay_http_payload[meta_k] = route_meta[meta_k]
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            log_sid,
+            "relay_http",
+            relay_http_payload,
+        )
+
+
+class _RelayAuthFailed(RuntimeError):
+    """The relay refused the transport token; reconnect would only loop."""
+
+
+_RELAY_CLIENT = _VoiceEdgeRelayClient()
+
+_RELAY_REGISTRY_LOCK = threading.Lock()
+
+_RELAY_ACTIVE_RUNS: dict[str, _m_ve_gemini_robin_projectors._RobinRunState] = {}
+
+_RELAY_ACTIVE_ACTORS: dict[str, RobinRunActorProtocol] = {}
+
+_RELAY_PQ_ANNOUNCEMENTS: list[_RelayPqAnnouncement] = []
+
+_RELAY_PQ_NOTIFY_WAITERS: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+
+_RELAY_ACTIVE_RUN_ID = ""
+
+_RELAY_ACTIVE_ACTOR: RobinRunActorProtocol | None = None
+
+
+def _relay_client() -> _VoiceEdgeRelayClient:
+    return _RELAY_CLIENT
+
+
+_RELAY_VEH_INJECTED_KEYS: set[str] = set()
+
+_RELAY_VEH_INJECT_LOCK = threading.Lock()
+
+
+def _relay_should_inject_veh(boot_key: str) -> bool:
+    """Return True exactly once per session owner, so the pointer is injected one time."""
+    key = str(boot_key or "").strip()
+    if not key:
+        return False
+    with _RELAY_VEH_INJECT_LOCK:
+        if key in _RELAY_VEH_INJECTED_KEYS:
+            return False
+        _RELAY_VEH_INJECTED_KEYS.add(key)
+    return True
+
+
+def _relay_reset_veh_injection_for_tests() -> None:
+    with _RELAY_VEH_INJECT_LOCK:
+        _RELAY_VEH_INJECTED_KEYS.clear()
+
+
+def _relay_start_client() -> None:
+    if _relay_enabled():
+        _RELAY_CLIENT.start()
+
+
+def _relay_wait_ready(timeout: float = VE_RELAY_READY_TIMEOUT_SECONDS) -> bool:
+    """Block until the tunnel is ready; `False` means the turn must not start."""
+    if not _relay_enabled():
+        return False
+    if _RELAY_CLIENT.auth_failed:
+        return False
+    _RELAY_CLIENT.start()
+    return _RELAY_CLIENT.wait_ready(timeout)

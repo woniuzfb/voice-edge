@@ -16,6 +16,10 @@ Usage:
     uv run main [--http] [--self-test] [--fix-env-registry] [--mi-login] [--ble-scan] [--ble-listen]
     uv run main --mi-list [name_keyword|full] [false|true] [0|1]
     uv run main --modelscope <org/model>
+    uv run test
+    uv run build
+
+Assembled from modular sources under src/ve/ via ve.build.bundle.
 """
 
 from __future__ import annotations
@@ -45,7 +49,6 @@ import re
 import secrets
 import shutil
 import signal
-
 import socket
 import sqlite3
 import ssl
@@ -62,6 +65,7 @@ import weakref
 import zlib
 from builtins import BaseExceptionGroup
 from collections import OrderedDict, deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
@@ -74,18 +78,22 @@ from typing import (
     Any,
     AsyncGenerator,
     Awaitable,
+    Callable,
     ClassVar,
     Dict,
+    Generic,
     Iterable,
     List,
     Literal,
     Optional,
+    Protocol,
     Sequence,
     TypedDict,
+    TypeVar,
     Union,
     cast,
+    runtime_checkable,
 )
-
 import aiohttp
 import edge_tts
 import h2.connection
@@ -110,29 +118,35 @@ from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route
 from tavily import TavilyClient
 
+if TYPE_CHECKING:
+    import sounddevice as _sd_typing
+
 try:
-    from scipy.signal import resample_poly
+    from scipy.signal import resample_poly as resample_poly
 
     HAS_SCIPY = True
 except ImportError:
+    resample_poly: Any = None
     HAS_SCIPY = False
 
 try:
-    import Quartz
+    import Quartz as Quartz
 
     HAS_QUARTZ = True
 except Exception:
+    Quartz: Any = None
     HAS_QUARTZ = False
 
 try:
-    import AppKit
+    import AppKit as AppKit
 
-    NSEvent = AppKit.NSEvent  # pyright: ignore[reportAttributeAccessIssue]
-    NSPasteboard = AppKit.NSPasteboard  # pyright: ignore[reportAttributeAccessIssue]
-    NSPasteboardTypeString = AppKit.NSPasteboardTypeString  # pyright: ignore[reportAttributeAccessIssue]
-    NSSystemDefined = AppKit.NSSystemDefined  # pyright: ignore[reportAttributeAccessIssue]
+    NSEvent: Any = AppKit.NSEvent  # pyright: ignore[reportAttributeAccessIssue]
+    NSPasteboard: Any = AppKit.NSPasteboard  # pyright: ignore[reportAttributeAccessIssue]
+    NSPasteboardTypeString: Any = AppKit.NSPasteboardTypeString  # pyright: ignore[reportAttributeAccessIssue]
+    NSSystemDefined: Any = AppKit.NSSystemDefined  # pyright: ignore[reportAttributeAccessIssue]
     HAS_APPKIT = True
 except (ImportError, AttributeError):
+    AppKit: Any = None
     NSEvent = None
     NSSystemDefined = None
     NSPasteboard = None
@@ -151,257 +165,1223 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L2812
-#    VE_VLM_KV_BITS                         3.5                                          L524
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L529
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L534
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L535
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L2310
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L2315
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L2318
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L2322
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L2331
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L2339
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L2398
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L2931
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L43407
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L44056
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L44068
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L19786
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L19783
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L19749
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L19764
-#    AUTH_SYNC_ENABLED                      "1"                                          L19737
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L19738
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4061
+#    VE_VLM_KV_BITS                         3.5                                          L1550
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L1556
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1562
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1564
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3497
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3502
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3506
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3511
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3520
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3531
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3600
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4181
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45052
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45713
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45728
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21135
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21131
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21094
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21112
+#    AUTH_SYNC_ENABLED                      "1"                                          L21079
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21081
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L413
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L414
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L415
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L416
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L417
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L421
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L425
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L426
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L427
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L428
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L429
-#    VE_HUD_LOG_DEBUG                           "0"                                      L430
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L431
-#    VE_KWS_LOG_DEBUG                           "0"                                      L432
-#    VE_LLM_LOG_DEBUG                           "0"                                      L433
-#    VE_M365_LOG_DEBUG                          "0"                                      L434
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L435
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L439
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L443
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L444
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L445
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L446
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L447
-#    VE_TTS_LOG_DEBUG                           "0"                                      L448
-#    VE_VLM_LOG_DEBUG                           "0"                                      L449
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L450
+#    VE_APP_LOG_DEBUG                           "0"                                      L1393
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L1395
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1397
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1399
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1401
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1406
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1411
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1413
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1415
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1417
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L1419
+#    VE_HUD_LOG_DEBUG                           "0"                                      L1421
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1423
+#    VE_KWS_LOG_DEBUG                           "0"                                      L1425
+#    VE_LLM_LOG_DEBUG                           "0"                                      L1427
+#    VE_M365_LOG_DEBUG                          "0"                                      L1429
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1431
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1436
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1441
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L1443
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L1445
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1447
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1449
+#    VE_TTS_LOG_DEBUG                           "0"                                      L1451
+#    VE_VLM_LOG_DEBUG                           "0"                                      L1453
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1455
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L43293
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L43316
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L43343
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L43402
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L43945
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L43948
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L43956
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L43968
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L43970
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L43979
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L43985
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L43991
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L44007
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L44012
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L44019
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L44026
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L44035
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L44042
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L44090
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L45859
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L45860
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L45861
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L44932
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L44958
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L44985
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45044
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45595
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45598
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45606
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45618
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45620
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45630
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45636
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45642
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45658
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45663
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45670
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45677
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45686
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45696
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45753
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47526
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47527
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47528
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L15200
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L15202
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L15203
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L15209
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L15211
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L15214
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L15222
-#    QWEN_COOKIE_HEADER                     ""                                           L15226
-#    QWEN_TOKENS                            ""                                           L15234
-#    QWEN_TOKEN                             ""                                           L15235
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16487
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16490
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16492
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16499
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16502
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16506
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16515
+#    QWEN_COOKIE_HEADER                     ""                                           L16520
+#    QWEN_TOKENS                            ""                                           L16529
+#    QWEN_TOKEN                             ""                                           L16530
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L1911
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L16931
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L16932
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L16934
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L16936
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L16938
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L16941
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L16944
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L16947
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L17068
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L17071
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3057
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18232
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18234
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18237
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18240
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18243
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18247
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18251
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18255
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18378
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18382
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L19647
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L19648
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L19654
-#    DOUBAO_FP                              "doubao_voice_edge"                          L19655
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L19663
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L19665
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L19668
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L19670
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L19672
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L19676
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L19703
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L19706
-#    DOUBAO_WEB_AID                         "497858"                                     L19708
-#    DOUBAO_WEB_REGION                      "CN"                                         L19709
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L19710
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L19711
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L19713
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L19762
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L19754
-#    DOUBAO_COOKIE_HEADER                   ""                                           L20064
-#    DOUBAO_SESSION_IDS                     ""                                           L20106
-#    DOUBAO_SESSION_ID                      ""                                           L20110
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L20621
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L20630
-#    DOUBAO_SESSION_ID_SS                   ""                                           L20812
-#    DOUBAO_SID_TT                          ""                                           L20815
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20963
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20965
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20972
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20974
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20990
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20993
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20997
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L21000
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L21003
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L21008
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21039
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21043
+#    DOUBAO_WEB_AID                         "497858"                                     L21046
+#    DOUBAO_WEB_REGION                      "CN"                                         L21048
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21050
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21052
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21055
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21109
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21100
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21416
+#    DOUBAO_SESSION_IDS                     ""                                           L21458
+#    DOUBAO_SESSION_ID                      ""                                           L21462
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21973
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21982
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22164
+#    DOUBAO_SID_TT                          ""                                           L22167
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L25293
-#    SHAREPOINT_HOME_URL                    ""                                           L25294
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L25295
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L25296
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L25323
-#    M365_BRIDGE_PORT                       "5003"                                       L25324
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L25325
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L25326
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L25328
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L25331
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L25334
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L25342
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L25344
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L25364
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L25371
-#    M365_CONV_MAP_MAX                      "1024"                                       L25540
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L26189
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L26207
+#    M365_ENTRY_URL                         ""                                           L26654
+#    SHAREPOINT_HOME_URL                    ""                                           L26656
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26658
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26660
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26687
+#    M365_BRIDGE_PORT                       "5003"                                       L26689
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26691
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26693
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26696
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26700
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26704
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26713
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26716
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26736
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26744
+#    M365_CONV_MAP_MAX                      "1024"                                       L26914
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27574
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27591
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L38496
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L38706
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L38768
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L38790
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L38797
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L38892
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L38894
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L38898
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L40091
-#    MI_USER                                ""                                           L39817
-#    MI_PASS                                ""                                           L39843
-#    XIAOAI_HARDWARE                        "LX06"                                       L39845
-#    MI_DID                                 ""                                           L39847
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L39850
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L39854
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L39857
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L39860
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L39866
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L39877
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L39882
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L39863
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L39873
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L39893
-#    XIAOAI_VOICE                           "zh"                                         L39895
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L39897
-#    XIAOAI_MAX_TOKENS                      "500"                                        L39900
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L39903
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L39906
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L39910
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L39914
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L39919
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L39924
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L39929
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L39934
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L39939
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L39947
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L39952
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L39957
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L39962
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L39967
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L39972
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L39977
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L39980
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L39984
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L39988
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L39992
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L39997
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L40002
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L40006
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L40009
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L40012
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L40015
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L40018
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L40021
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L40024
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L40027
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L40034
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L40040
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L40044
+#    XIAOAI_ENABLED                         "0"                                          L40047
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40261
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40328
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40350
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40357
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40454
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40457
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40462
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41656
+#    MI_USER                                ""                                           L41382
+#    MI_PASS                                ""                                           L41408
+#    XIAOAI_HARDWARE                        "LX06"                                       L41410
+#    MI_DID                                 ""                                           L41412
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41415
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41419
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41422
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41425
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41431
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41442
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41447
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41428
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41438
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41458
+#    XIAOAI_VOICE                           "zh"                                         L41460
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41462
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41465
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41468
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41471
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41475
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41479
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41484
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41489
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41494
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41499
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41504
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41512
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41517
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41522
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41527
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41532
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41537
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41542
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41545
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41549
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41553
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41557
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41562
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41567
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41571
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41574
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41577
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41580
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41583
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41586
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41589
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41592
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41599
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41605
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41609
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L48664
-#    VE_OPENCODE_API_KEYS                   ""                                           L49602
-#    VE_OPENCODE_FREE                       "1"                                          L49640
-#    VE_OPENCODE_GO                         "0"                                          L49645
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L75859
-#    VE_GEMINI_API_KEYS                     ""                                           L75863
-#    VE_GEMINI_BACKEND                      "auto"                                       L75882
-#    VE_GEMINI_PROJECT_ID                   ""                                           L75889
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L57237
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L1543
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L1544
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L1545
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L1546
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L1547
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L1548
-#    VE_GEMINI_APP_BINARY                   ""                                           L1568
-#    VE_GEMINI_AGY_BINARY                   ""                                           L1583
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L1601
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L1789
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L1792
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L53540
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L54958
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L54963
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L54969
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L54975
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50353
+#    VE_OPENCODE_API_KEYS                   ""                                           L51287
+#    VE_OPENCODE_FREE                       "1"                                          L51325
+#    VE_OPENCODE_GO                         "0"                                          L51330
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L78709
+#    VE_GEMINI_API_KEYS                     ""                                           L78713
+#    VE_GEMINI_BACKEND                      "auto"                                       L78732
+#    VE_GEMINI_PROJECT_ID                   ""                                           L78739
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59029
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2655
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2656
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2657
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2658
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2659
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2660
+#    VE_GEMINI_APP_BINARY                   ""                                           L2680
+#    VE_GEMINI_AGY_BINARY                   ""                                           L2695
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2713
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2924
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2928
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55259
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56685
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56690
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56696
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56702
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L77125
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L77129
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L77133
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L77155
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L77517
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L77121
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L77519
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L77111
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L77099
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L77107
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L77103
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L79996
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L80000
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L80004
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L80026
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L80390
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L79992
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L80393
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L79982
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L79970
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L79978
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L79974
 # 合计 230 个唯一环境变量。
 # ============================================================================
+
+
+def is_singlefile_mode() -> bool:
+    """Return True when running as the bundled single-file voice_edge module."""
+    return not __package__
+
+
+def resolve_repo_root() -> Path:
+    """Resolve the repository root directory across split, bundled, and wheel modes."""
+    env_override = os.environ.get("VE_REPO_ROOT", "").strip()
+    if env_override:
+        return Path(env_override).expanduser().resolve()
+    here = Path(__file__).resolve().parent
+    for candidate in (here, *here.parents):
+        if (candidate / "pyproject.toml").is_file() or (candidate / "tools").is_dir():
+            return candidate
+    return here
+
+
+def resolve_self_script_path() -> Path:
+    """Resolve the self-referential voice_edge.py path without escaping candidates."""
+    if is_singlefile_mode():
+        return Path(__file__).resolve()
+    return resolve_repo_root() / "voice_edge.py"
+
+
+def resolve_tools_dir() -> Path:
+    """Resolve the read-only tools helper directory."""
+    return resolve_repo_root() / "tools"
+
+
+def resolve_repo_models_dir() -> Path:
+    """Resolve the repository-local read-only models directory."""
+    return resolve_repo_root() / "models"
+
+
+def resolve_external_models_dir() -> Path:
+    """Resolve the external MLX models directory honoring VE_MODELS_DIR."""
+    override = os.getenv("VE_MODELS_DIR")
+    if override:
+        return Path(override)
+    return resolve_repo_root() / ".." / ".." / "models"
+
+
+def resolve_optional_tests_dir() -> Path:
+    """Resolve the optional legacy markdown fixture directory."""
+    if is_singlefile_mode():
+        return Path(__file__).resolve().with_name("tests")
+    return resolve_repo_root() / "tests"
+
+
+def project_root() -> Path:
+    """Alias for resolve_repo_root()."""
+    return resolve_repo_root()
+
+
+def entry_script_path() -> Path:
+    """Alias for resolve_self_script_path()."""
+    return resolve_self_script_path()
+
+
+def tools_dir() -> Path:
+    """Alias for resolve_tools_dir()."""
+    return resolve_tools_dir()
+
+
+def models_dir() -> Path:
+    """Alias for resolve_repo_models_dir()."""
+    return resolve_repo_models_dir()
+
+
+def _ve_get_global(name: str) -> Any:
+    """Read a module-level symbol consistently across single-file and modular modes."""
+    if is_singlefile_mode():
+        return globals()[name]
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is not None and mod_name.startswith("ve.") and ".test." not in mod_name:
+            mod_dict = getattr(mod, "__dict__", None)
+            if isinstance(mod_dict, dict) and name in mod_dict:
+                return mod_dict[name]
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is not None and mod_name.startswith("ve."):
+            mod_dict = getattr(mod, "__dict__", None)
+            if isinstance(mod_dict, dict) and name in mod_dict:
+                return mod_dict[name]
+    raise KeyError(name)
+
+
+def _ve_patch_global(name: str, value: Any) -> None:
+    """Patch a module-level symbol across all loaded ve.* modules (or single-file globals)."""
+    if is_singlefile_mode():
+        globals()[name] = value
+        return
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is not None and mod_name.startswith("ve."):
+            mod_dict = getattr(mod, "__dict__", None)
+            if isinstance(mod_dict, dict) and name in mod_dict:
+                mod_dict[name] = value
+
+
+@runtime_checkable
+class HTTPTransport(Protocol):
+    """Minimal async HTTP transport contract for upstream providers."""
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json_body: Any = None,
+        data: Any = None,
+        timeout_seconds: float | None = None,
+    ) -> Any: ...
+
+
+@runtime_checkable
+class ReadOnlyStatusProvider(Protocol):
+    """Read-only runtime status snapshot provider for health/debug endpoints."""
+
+    def snapshot(self) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class AudioLifecycleCallback(Protocol):
+    """Callback contract invoked by audio state/engine layers without upward imports."""
+
+    def on_playback_event(self, event: str, payload: dict[str, Any]) -> None: ...
+
+
+@runtime_checkable
+class BrowserRuntimeProvider(Protocol):
+    """Minimal browser runtime lifecycle contract for cross-domain coordination."""
+
+    def is_running(self) -> bool: ...
+
+
+@runtime_checkable
+class ModelTokenizerProvider(Protocol):
+    """Read-only tokenizer lookup contract for protocol parsers."""
+
+    def get_tokenizer(self) -> Any: ...
+
+
+# Robin core ports + IdGenerator type alias (5 core ports total).
+IdGenerator = Callable[[], str]
+
+
+@runtime_checkable
+class Clock(Protocol):
+    """Monotonic and wall-clock time source for deterministic testing."""
+
+    def monotonic(self) -> float: ...
+
+    def time(self) -> float: ...
+
+
+@runtime_checkable
+class CredentialProvider(Protocol):
+    """OAuth/access-token and identity credential provider for Robin runs."""
+
+    async def get_access_token(self, *, force_refresh: bool = False) -> str: ...
+
+
+@runtime_checkable
+class RobinStreamTransport(Protocol):
+    """Streaming RPC transport abstraction for Robin PQ/ERT/Presence channels."""
+
+    async def open_stream(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes,
+        timeout_seconds: float | None = None,
+    ) -> Any: ...
+
+
+@runtime_checkable
+class RelayTransport(Protocol):
+    """Bidirectional Relay tool-dispatch transport abstraction."""
+
+    async def dispatch_tool(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+    async def cancel_pending(self, run_id: str, reason: str = "") -> int: ...
+
+
+# Zero-coupling runtime callback registry populated by higher layers without static cycles.
+_PORT_HOOKS: dict[str, Callable[..., Any]] = {}
+
+
+def register_port_hook(name: str, fn: Callable[..., Any]) -> None:
+    """Register a runtime callback hook by logical port key."""
+    _PORT_HOOKS[name] = fn
+
+
+def get_port_hook(name: str) -> Callable[..., Any] | None:
+    """Retrieve a registered runtime callback hook, or None if unset."""
+    return _PORT_HOOKS.get(name)
+
+
+def require_port_hook(name: str) -> Callable[..., Any]:
+    """Retrieve a required runtime callback hook, raising RuntimeError if unset."""
+    fn = _PORT_HOOKS.get(name)
+    if fn is None:
+        raise RuntimeError(f"Required port hook not registered: {name}")
+    return fn
+
+
+def _parse_http_error_fields(
+    raw: bytes,
+    status: int,
+    *,
+    default_type: str = "upstream_error",
+    provider_label: str = "Upstream",
+) -> tuple[str, str]:
+    """Return `(error_type, message)` from a JSON or plain-text HTTP error body."""
+    import json
+
+    text = raw.decode(errors="replace").strip() if raw else ""
+    if not text:
+        return (
+            default_type,
+            f"{provider_label} upstream returned HTTP {status}"
+            if status
+            else f"{provider_label} request failed",
+        )
+    try:
+        payload = json.loads(text)
+    except Exception:
+        return default_type, text
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "").strip()
+            error_type = str(error.get("type") or "").strip()
+            if message:
+                return error_type or default_type, message
+        message = str(payload.get("message") or "").strip()
+        if message:
+            return str(payload.get("type") or default_type), message
+    return default_type, text
+
+
+class AisToolHopSessionProtocol(Protocol):
+    """Minimal structural contract shared by AI Studio Playground & Build sessions."""
+
+    active_pending_hop_key: str
+    tool_hop_user_counts: dict[str, int]
+    stale_retried_call_ids: set[str]
+
+
+class ClearableSequenceProtocol(Protocol):
+    """Minimal structural view of a mutable list supporting truthiness and clear()."""
+
+    def clear(self) -> None: ...
+
+    def __len__(self) -> int: ...
+
+
+class RobinTapeEntryProtocol(Protocol):
+    """Read-only structural view of a single Robin state tape entry."""
+
+    state_seq: int
+    source: str
+    response_id: str
+    raw_bytes: bytes
+
+
+class RobinStateTapeProtocol(Protocol):
+    """Structural contract for ``_RobinStateTape``."""
+
+    projection_conflict: bool
+
+    @property
+    def entries(self) -> Sequence[RobinTapeEntryProtocol]: ...
+
+
+class RobinThoughtRowProtocol(Protocol):
+    """Read-only structural view of a single projected Robin thought row."""
+
+    row_idx: int
+    state_seq: int
+    kind: str
+    call_id: str
+    text: str
+    raw_status: int
+    revision: int
+
+
+class RobinThoughtProjectorProtocol(Protocol):
+    """Structural contract for ``_RobinThoughtProjector``."""
+
+    delivered_char_offset: int
+    revision: int
+
+    @property
+    def rows(self) -> Sequence[RobinThoughtRowProtocol]: ...
+
+
+class RobinAnswerProjectorProtocol(Protocol):
+    """Structural contract for ``_RobinAnswerProjector``."""
+
+    delivered_char_offset: int
+    committed_text: str
+
+
+class RobinToolInvocationProtocol(Protocol):
+    """Structural contract for ``_RobinToolInvocation``."""
+
+    invocation_id: str
+    wire_call_id: str
+    wire_call_id_present: bool
+    public_tool_call_id: str
+    orig_call_name: str
+    dsh_tool_name: str
+    mcp_server: str
+    mcp_tool: str
+    status: str
+    result_str: str
+
+    @property
+    def orig_args(self) -> object: ...
+
+    @property
+    def adapted_args(self) -> object: ...
+
+
+class RobinToolLedgerProtocol(Protocol):
+    """Structural contract for ``_RobinToolLedger``."""
+
+    connected_folders: list[str]
+
+    @property
+    def invocations(self) -> Mapping[str, RobinToolInvocationProtocol]: ...
+
+    @property
+    def by_public_id(self) -> Mapping[str, RobinToolInvocationProtocol]: ...
+
+    @property
+    def dsh_tools(self) -> Sequence[object]: ...
+
+    @property
+    def normalized_mcp_tools(self) -> Sequence[Mapping[str, object]]: ...
+
+
+class RobinRunStateProtocol(Protocol):
+    """Structural contract for ``_RobinRunState``."""
+
+    run_id: str
+    session_key: str
+    client_session_id: str
+    principal_id: str
+    boot_key: str
+    full_key: str
+    conversation_id: str
+    query_text: str
+    submission_attempt: int
+    parent_conv_id: str
+    parent_req_id: str
+    parent_resp_id: str
+    request_id: str
+    response_id: str
+    dsh_sandbox_mode: str
+    dsh_approval_policy: str
+    conv_base_msg_idx: int
+    synced_turn_count: int
+    base_context_tokens: int
+    mid_turn_compacted: bool
+    provisional_owner_epoch: int
+    submission_state: str
+    execution_state: str
+    outcome_state: str
+    cancellation_state: str
+    finalization_state: str
+    attachment_state: str
+    pq_transport_state: str
+    ert_transport_state: str
+    connected_folders: list[str]
+    pending_chained_followup_texts: list[str]
+    pending_chained_prompt_context: str
+    last_high_watermark_warn_step: int
+    last_wait_agent_warn_step: int
+
+    @property
+    def dsh_tools(self) -> Sequence[object]: ...
+
+    @property
+    def initial_messages(self) -> Sequence[object]: ...
+
+    @property
+    def pending_chained_followup_attachments(self) -> ClearableSequenceProtocol: ...
+
+    @property
+    def pending_chained_pre_user_messages(self) -> ClearableSequenceProtocol: ...
+
+    @property
+    def state_tape(self) -> RobinStateTapeProtocol: ...
+
+    @property
+    def thought_projector(self) -> RobinThoughtProjectorProtocol: ...
+
+    @property
+    def answer_projector(self) -> RobinAnswerProjectorProtocol: ...
+
+    @property
+    def tool_ledger(self) -> RobinToolLedgerProtocol: ...
+
+
+class RobinStreamDecoderProtocol(Protocol):
+    """Structural contract for ``_RobinStreamDecoder`` accessed via an actor."""
+
+    conversation_id: str
+    request_id: str
+    response_id: str
+    is_completed: bool
+    ert_session_complete: bool
+    announced_client_tool_ids: set[str]
+    pending_tool_calls: list[dict[str, object]]
+
+    def _relay_pending_tool_calls(self) -> list[dict[str, object]]: ...
+
+
+class RobinMuxQueueProtocol(Protocol):
+    """Structural contract for an actor's in-memory PQ/ERT mux queue."""
+
+    def empty(self) -> bool: ...
+
+    def get_nowait(self) -> tuple[str, object]: ...
+
+    def put_nowait(self, item: tuple[str, object]) -> None: ...
+
+
+class RobinRunActorProtocol(Protocol):
+    """Structural contract for ``_RobinRunActor``."""
+
+    session_id: str
+    session_key: str
+    boot_key: str
+    full_key: str
+    conversation_id: str
+    request_id: str
+    response_id: str
+    credential_id: str
+    access_token: str
+    server_token: str
+    device_id: str
+    unplanned_no_progress_failed: bool
+    resume_turn_already_finished: bool
+    pq_recovery_exhausted: bool
+    _relay_tool_wait_max_seconds: float | None
+    pending_tool_calls: list[dict[str, object]]
+
+    def _is_ert_closing(self) -> bool: ...
+
+    @property
+    def run(self) -> RobinRunStateProtocol: ...
+
+    @property
+    def http_session(self) -> aiohttp.ClientSession: ...
+
+    @property
+    def decoder(self) -> RobinStreamDecoderProtocol: ...
+
+    @property
+    def mux_queue(self) -> RobinMuxQueueProtocol: ...
+
+    @property
+    def loop(self) -> object: ...
+
+    def _retire_pending_tool_call(
+        self,
+        tc_id: str,
+        *,
+        reason: str,
+        terminal_status: str = ...,
+        settle_relay: bool = ...,
+    ) -> bool: ...
+
+    async def _relay_abort_tool_call(self, job_id: str) -> None: ...
+
+    def _relay_cancel_pending(self, reason: str = ...) -> None: ...
+
+    async def _relay_dispatch_command_status(
+        self,
+        tool_args: dict[str, object],
+        job_id: str,
+        ctx: dict[str, str],
+    ) -> tuple[dict[str, object] | None, str]: ...
+
+    async def _relay_dispatch_tool_call(
+        self,
+        tool_name: str,
+        tool_args: dict[str, object],
+        job_id: str,
+        ctx: dict[str, str],
+    ) -> tuple[object, object]: ...
+
+    async def _relay_release_carrier(
+        self,
+        job_id: str,
+        *,
+        build_snapshot: bool = ...,
+    ) -> dict[str, object] | None: ...
+
+    async def _relay_try_background(self, inv: Any) -> dict[str, object] | None: ...
+
+
+_RobinActorT = TypeVar("_RobinActorT", bound=RobinRunActorProtocol)
+
+
+@dataclass(frozen=True)
+class RobinActorBudgetPolicy:
+    """Pure timeout and budget derivation parameters for a Robin run actor."""
+
+    pq_recovery_budget_default: float = 30.0
+    waiting_tools_probe_interval_default: float = 15.0
+    waiting_tools_total_budget_default: float = 600.0
+    non_watchdog_idle_cap_default: float = 90.0
+    reconcile_timeout_default: float = 20.0
+    pq_resume_timeout_default: float = 30.0
+    ert_io_timeout_default: float = 15.0
+
+    def effective_pq_recovery_budget(self, override: float | None = None) -> float:
+        val = self.pq_recovery_budget_default if override is None else float(override)
+        return max(0.05, val)
+
+    def effective_waiting_tools_probe_interval(
+        self, override: float | None = None
+    ) -> float:
+        val = (
+            self.waiting_tools_probe_interval_default
+            if override is None
+            else float(override)
+        )
+        return max(0.02, val)
+
+    def effective_waiting_tools_total_budget(
+        self, override: float | None = None
+    ) -> float:
+        val = (
+            self.waiting_tools_total_budget_default
+            if override is None
+            else float(override)
+        )
+        return max(0.05, val)
+
+    def effective_non_watchdog_idle_cap(self, override: float | None = None) -> float:
+        val = (
+            self.non_watchdog_idle_cap_default if override is None else float(override)
+        )
+        return max(0.05, val)
+
+    def effective_reconcile_timeout(self, override: float | None = None) -> float:
+        val = self.reconcile_timeout_default if override is None else float(override)
+        return max(0.05, val)
+
+    def effective_pq_resume_timeout(self, override: float | None = None) -> float:
+        val = self.pq_resume_timeout_default if override is None else float(override)
+        return max(0.05, val)
+
+    def effective_ert_io_timeout(self, override: float | None = None) -> float:
+        val = self.ert_io_timeout_default if override is None else float(override)
+        return max(0.05, val)
+
+
+@dataclass
+class RobinActorStepState:
+    """Pure in-memory state snapshot for deterministic Robin actor transitions."""
+
+    run_id: str
+    execution_state: str = "SUBMITTING"
+    cancellation_state: str = "NONE"
+    pq_transport_state: str = "OPEN"
+    ert_transport_state: str = "OPEN"
+    robin_step_count: int = 0
+    pending_tool_calls: set[str] = field(default_factory=set)
+    retired_tool_calls: set[str] = field(default_factory=set)
+    recovery_attempts: int = 0
+    max_recovery_attempts: int = 3
+    started_at_monotonic: float = 0.0
+    last_progress_monotonic: float = 0.0
+    step_events: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RobinActorTransition:
+    """Pure decision result produced by state-machine transitions."""
+
+    action: str
+    accepted: bool
+    reason: str = ""
+    next_execution_state: str = ""
+    step_committed: bool = False
+    event_id: str = ""
+
+
+def robin_sm_begin_run(
+    run_id: str,
+    *,
+    clock: Clock | None = None,
+    now_monotonic: float | None = None,
+    max_recovery_attempts: int = 3,
+) -> RobinActorStepState:
+    """Create an initial pure state snapshot for a Robin run."""
+    now = (
+        float(now_monotonic)
+        if now_monotonic is not None
+        else (clock.monotonic() if clock is not None else 0.0)
+    )
+    return RobinActorStepState(
+        run_id=run_id,
+        execution_state="RUNNING",
+        started_at_monotonic=now,
+        last_progress_monotonic=now,
+        max_recovery_attempts=max(0, int(max_recovery_attempts)),
+    )
+
+
+def robin_sm_register_pending_tool(
+    state: RobinActorStepState,
+    call_id: str,
+    *,
+    clock: Clock | None = None,
+    now_monotonic: float | None = None,
+) -> RobinActorTransition:
+    """Register a newly dispatched tool call and move execution_state to WAITING_TOOLS."""
+    cid = str(call_id or "").strip()
+    if not cid:
+        return RobinActorTransition(
+            action="reject_empty_call_id",
+            accepted=False,
+            reason="empty_call_id",
+            next_execution_state=state.execution_state,
+        )
+    if state.execution_state == "TERMINAL":
+        return RobinActorTransition(
+            action="reject_terminal_state",
+            accepted=False,
+            reason="run_already_terminal",
+            next_execution_state="TERMINAL",
+        )
+    if cid in state.retired_tool_calls:
+        return RobinActorTransition(
+            action="ignore_retired_call_id",
+            accepted=False,
+            reason="call_already_retired",
+            next_execution_state=state.execution_state,
+        )
+    state.pending_tool_calls.add(cid)
+    state.execution_state = "WAITING_TOOLS"
+    now = (
+        float(now_monotonic)
+        if now_monotonic is not None
+        else (clock.monotonic() if clock is not None else state.last_progress_monotonic)
+    )
+    state.last_progress_monotonic = now
+    state.step_events.append(f"dispatch:{cid}")
+    return RobinActorTransition(
+        action="tool_registered",
+        accepted=True,
+        next_execution_state=state.execution_state,
+    )
+
+
+def robin_sm_retire_tool_and_commit_step(
+    state: RobinActorStepState,
+    call_id: str,
+    *,
+    clock: Clock | None = None,
+    now_monotonic: float | None = None,
+    id_generator: IdGenerator | None = None,
+) -> RobinActorTransition:
+    """Retire a completed tool call and atomically commit the step if pending set drains."""
+    cid = str(call_id or "").strip()
+    if not cid or cid not in state.pending_tool_calls:
+        return RobinActorTransition(
+            action="ignore_unknown_or_duplicate_retire",
+            accepted=False,
+            reason="not_pending",
+            next_execution_state=state.execution_state,
+        )
+    state.pending_tool_calls.discard(cid)
+    state.retired_tool_calls.add(cid)
+    now = (
+        float(now_monotonic)
+        if now_monotonic is not None
+        else (clock.monotonic() if clock is not None else state.last_progress_monotonic)
+    )
+    state.last_progress_monotonic = now
+    drained = len(state.pending_tool_calls) == 0
+    if drained:
+        state.robin_step_count += 1
+        if state.execution_state == "WAITING_TOOLS":
+            state.execution_state = "RUNNING"
+        state.step_events.append(f"commit_step:{state.robin_step_count}:{cid}")
+    else:
+        state.step_events.append(f"retire:{cid}")
+    ev_id = id_generator() if id_generator is not None else ""
+    return RobinActorTransition(
+        action="step_committed" if drained else "tool_retired",
+        accepted=True,
+        next_execution_state=state.execution_state,
+        step_committed=drained,
+        event_id=ev_id,
+    )
+
+
+def robin_sm_request_pq_recovery(
+    state: RobinActorStepState,
+    *,
+    reason: str = "",
+    policy: RobinActorBudgetPolicy | None = None,
+    clock: Clock | None = None,
+    now_monotonic: float | None = None,
+) -> RobinActorTransition:
+    """Decide whether PQ stream recovery is allowed under budget, attempts, and state invariants."""
+    pol = policy or RobinActorBudgetPolicy()
+    now = (
+        float(now_monotonic)
+        if now_monotonic is not None
+        else (clock.monotonic() if clock is not None else state.last_progress_monotonic)
+    )
+    if state.execution_state == "TERMINAL" or state.cancellation_state in {
+        "REQUESTED",
+        "SENT",
+        "CONFIRMED",
+    }:
+        return RobinActorTransition(
+            action="deny_recovery",
+            accepted=False,
+            reason="terminal_or_cancelled",
+            next_execution_state=state.execution_state,
+        )
+    elapsed = max(0.0, now - state.last_progress_monotonic)
+    if elapsed > pol.effective_pq_recovery_budget():
+        state.execution_state = "TERMINAL"
+        state.pq_transport_state = "FAILED"
+        state.step_events.append("recovery_budget_exhausted")
+        return RobinActorTransition(
+            action="fail_budget_exhausted",
+            accepted=False,
+            reason="recovery_budget_exhausted",
+            next_execution_state="TERMINAL",
+        )
+    if state.recovery_attempts >= state.max_recovery_attempts:
+        state.execution_state = "TERMINAL"
+        state.pq_transport_state = "FAILED"
+        state.step_events.append("recovery_attempts_exhausted")
+        return RobinActorTransition(
+            action="fail_attempts_exhausted",
+            accepted=False,
+            reason="recovery_attempts_exhausted",
+            next_execution_state="TERMINAL",
+        )
+    state.recovery_attempts += 1
+    state.execution_state = "RECOVERING"
+    state.pq_transport_state = "ROLLING_OVER"
+    state.step_events.append(f"recover:{state.recovery_attempts}:{reason or 'fault'}")
+    return RobinActorTransition(
+        action="start_recovery",
+        accepted=True,
+        reason=reason,
+        next_execution_state="RECOVERING",
+    )
+
+
+def robin_sm_request_cancel(
+    state: RobinActorStepState,
+    *,
+    reason: str = "",
+) -> RobinActorTransition:
+    """Transition the actor state machine into a terminal cancellation state."""
+    if state.execution_state == "TERMINAL":
+        return RobinActorTransition(
+            action="already_terminal",
+            accepted=False,
+            reason="already_terminal",
+            next_execution_state="TERMINAL",
+        )
+    state.cancellation_state = "REQUESTED"
+    state.execution_state = "TERMINAL"
+    state.pending_tool_calls.clear()
+    state.step_events.append(f"cancel:{reason or 'user'}")
+    return RobinActorTransition(
+        action="cancelled",
+        accepted=True,
+        reason=reason,
+        next_execution_state="TERMINAL",
+    )
+
+
+def robin_sm_validate_invariants(state: RobinActorStepState) -> list[str]:
+    """Check core state-machine invariants; return list of violation codes (empty = valid)."""
+    violations: list[str] = []
+    if state.execution_state == "TERMINAL" and state.pending_tool_calls:
+        violations.append("terminal_with_pending_tools")
+    if state.pending_tool_calls & state.retired_tool_calls:
+        violations.append("pending_and_retired_overlap")
+    if state.recovery_attempts > state.max_recovery_attempts:
+        violations.append("recovery_attempts_exceeded_max")
+    if state.robin_step_count < 0:
+        violations.append("negative_step_count")
+    return violations
+
+
+def robin_sm_snapshot(state: RobinActorStepState) -> dict[str, Any]:
+    """Return a JSON-serializable snapshot of pure state-machine fields."""
+    return {
+        "run_id": state.run_id,
+        "execution_state": state.execution_state,
+        "cancellation_state": state.cancellation_state,
+        "pq_transport_state": state.pq_transport_state,
+        "ert_transport_state": state.ert_transport_state,
+        "robin_step_count": state.robin_step_count,
+        "pending_tool_calls": sorted(state.pending_tool_calls),
+        "retired_tool_calls": sorted(state.retired_tool_calls),
+        "recovery_attempts": state.recovery_attempts,
+    }
+
+
+class SystemClock:
+    """Default production Clock backed by time.monotonic() and time.time()."""
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def time(self) -> float:
+        return time.time()
+
+
+def default_id_generator() -> str:
+    """Default production IdGenerator returning a UUID4 hex string."""
+    return uuid.uuid4().hex
+
+
+@dataclass
+class RobinActorEffects:
+    """Injectable side-effect boundary for `_RobinRunActor`.
+
+    Host methods on `_RobinRunActor` (`ensure_ert_and_presence`,
+    `_ensure_fresh_access_token`, `submit_tool_results`,
+    `flush_pending_ert_outbound`) remain the authoritative entrypoints so legacy
+    `test/*.py` Monkey-Patches continue to intercept every call cleanly.
+    """
+
+    clock: Clock | None = None
+    credential_provider: CredentialProvider | None = None
+    stream_transport: RobinStreamTransport | None = None
+    relay_transport: RelayTransport | None = None
+    id_generator: IdGenerator | None = None
+
+    def now_monotonic(self) -> float:
+        clk = self.clock
+        return clk.monotonic() if clk is not None else time.monotonic()
+
+    def now_wall(self) -> float:
+        clk = self.clock
+        return clk.time() if clk is not None else time.time()
+
+    def next_id(self) -> str:
+        gen = self.id_generator
+        return gen() if gen is not None else default_id_generator()
+
+    async def resolve_access_token(
+        self,
+        *,
+        force_refresh: bool = False,
+        fallback_token: str = "",
+    ) -> str:
+        """Obtain an access token via injected CredentialProvider or fallback."""
+        if self.credential_provider is not None:
+            token = await self.credential_provider.get_access_token(
+                force_refresh=force_refresh
+            )
+            if not token:
+                raise RuntimeError("CredentialProvider returned an empty access token")
+            return token
+        return fallback_token
+
+    async def open_stream(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes,
+        timeout_seconds: float | None = None,
+    ) -> Any:
+        """Open a Robin RPC stream via injected RobinStreamTransport."""
+        if self.stream_transport is None:
+            raise RuntimeError("RobinStreamTransport is not configured")
+        return await self.stream_transport.open_stream(
+            url,
+            headers=headers,
+            body=body,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def dispatch_relay_tool(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Dispatch a tool call through the injected RelayTransport."""
+        if self.relay_transport is None:
+            raise RuntimeError("RelayTransport is not configured")
+        return await self.relay_transport.dispatch_tool(
+            run_id,
+            call_id,
+            tool_name,
+            arguments,
+        )
+
+    async def cancel_relay_pending(self, run_id: str, reason: str = "") -> int:
+        """Cancel pending Relay tool invocations via the injected RelayTransport."""
+        if self.relay_transport is None:
+            return 0
+        return await self.relay_transport.cancel_pending(run_id, reason=reason)
+
+
+@dataclass
+class GeminiClientStreamCoordinator:
+    """Port-injectable stream coordinator attached to `GeminiHTTPClient`."""
+
+    clock: Clock | None = None
+    credential_provider: CredentialProvider | None = None
+    stream_transport: RobinStreamTransport | None = None
+    id_generator: IdGenerator | None = None
+
+    async def open_stream_via_host(
+        self,
+        client: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Delegate stream opening through host `client._open_stream` for patch compatibility."""
+        return await client._open_stream(*args, **kwargs)
+
+    async def open_injected_stream(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes,
+        timeout_seconds: float | None = None,
+    ) -> Any:
+        """Open a stream directly through the injected `RobinStreamTransport` port."""
+        if self.stream_transport is None:
+            raise RuntimeError("No RobinStreamTransport injected on coordinator")
+        return await self.stream_transport.open_stream(
+            url,
+            headers=headers,
+            body=body,
+            timeout_seconds=timeout_seconds,
+        )
+
+
+# === DOMAIN: ve.core ===
 
 
 # 日志开关(提前解析为模块级常量, 供下方 logging 配置区引用; 只依赖已导入的 os)。
@@ -411,67 +1391,111 @@ def _ve_env_flag(name: str, default: str = "0") -> bool:
 
 
 VE_APP_LOG_DEBUG = _ve_env_flag("VE_APP_LOG_DEBUG")
+
 VE_AUTH_LOG_DEBUG = _ve_env_flag("VE_AUTH_LOG_DEBUG")
+
 VE_AUDIO_LOG_DEBUG = _ve_env_flag("VE_AUDIO_LOG_DEBUG")
+
 VE_DEEPSEEK_LOG_DEBUG = _ve_env_flag("VE_DEEPSEEK_LOG_DEBUG")
+
 VE_DEEPSEEK_LOG_STREAM_CHUNKS = _ve_env_flag(
     "VE_DEEPSEEK_LOG_STREAM_CHUNKS",
     "1" if VE_DEEPSEEK_LOG_DEBUG else "0",
 )
+
 VE_DEEPSEEK_LOG_PAGE_CONSOLE = _ve_env_flag(
     "VE_DEEPSEEK_LOG_PAGE_CONSOLE",
     "1" if VE_DEEPSEEK_LOG_DEBUG else "0",
 )
+
 VE_DICTATION_LOG_DEBUG = _ve_env_flag("VE_DICTATION_LOG_DEBUG")
+
 VE_DOUBAO_LOG_DEBUG = _ve_env_flag("VE_DOUBAO_LOG_DEBUG")
+
 VE_EMBEDDING_LOG_DEBUG = _ve_env_flag("VE_EMBEDDING_LOG_DEBUG")
+
 VE_GEMINI_LOG_DEBUG = _ve_env_flag("VE_GEMINI_LOG_DEBUG")
+
 VE_HTTP_LOG_DEBUG = _ve_env_flag("VE_HTTP_LOG_DEBUG")
+
 VE_HUD_LOG_DEBUG = _ve_env_flag("VE_HUD_LOG_DEBUG")
+
 VE_KEYBOARD_LOG_DEBUG = _ve_env_flag("VE_KEYBOARD_LOG_DEBUG")
+
 VE_KWS_LOG_DEBUG = _ve_env_flag("VE_KWS_LOG_DEBUG")
+
 VE_LLM_LOG_DEBUG = _ve_env_flag("VE_LLM_LOG_DEBUG")
+
 VE_M365_LOG_DEBUG = _ve_env_flag("VE_M365_LOG_DEBUG")
+
 VE_M365_LOG_RELAY_TRACE = _ve_env_flag(
     "VE_M365_LOG_RELAY_TRACE",
     "1" if VE_M365_LOG_DEBUG else "0",
 )
+
 VE_M365_LOG_ATTACHMENT = _ve_env_flag(
     "VE_M365_LOG_ATTACHMENT",
     "1" if VE_M365_LOG_DEBUG else "0",
 )
-VE_MEMORY_LOG_DEBUG = _ve_env_flag("VE_MEMORY_LOG_DEBUG")
-VE_QWEN_LOG_DEBUG = _ve_env_flag("VE_QWEN_LOG_DEBUG")
-VE_RERANK_LOG_DEBUG = _ve_env_flag("VE_RERANK_LOG_DEBUG")
-VE_SHUTDOWN_LOG_DEBUG = _ve_env_flag("VE_SHUTDOWN_LOG_DEBUG")
-VE_TRANSCRIPTION_LOG_DEBUG = _ve_env_flag("VE_TRANSCRIPTION_LOG_DEBUG")
-VE_TTS_LOG_DEBUG = _ve_env_flag("VE_TTS_LOG_DEBUG")
-VE_VLM_LOG_DEBUG = _ve_env_flag("VE_VLM_LOG_DEBUG")
-VE_XIAOAI_LOG_DEBUG = _ve_env_flag("VE_XIAOAI_LOG_DEBUG")
 
+VE_MEMORY_LOG_DEBUG = _ve_env_flag("VE_MEMORY_LOG_DEBUG")
+
+VE_QWEN_LOG_DEBUG = _ve_env_flag("VE_QWEN_LOG_DEBUG")
+
+VE_RERANK_LOG_DEBUG = _ve_env_flag("VE_RERANK_LOG_DEBUG")
+
+VE_SHUTDOWN_LOG_DEBUG = _ve_env_flag("VE_SHUTDOWN_LOG_DEBUG")
+
+VE_TRANSCRIPTION_LOG_DEBUG = _ve_env_flag("VE_TRANSCRIPTION_LOG_DEBUG")
+
+VE_TTS_LOG_DEBUG = _ve_env_flag("VE_TTS_LOG_DEBUG")
+
+VE_VLM_LOG_DEBUG = _ve_env_flag("VE_VLM_LOG_DEBUG")
+
+VE_XIAOAI_LOG_DEBUG = _ve_env_flag("VE_XIAOAI_LOG_DEBUG")
 
 # Functional logger namespaces are initialized before any function/class body can
 # reference them. Each namespace is independently controlled by _ve_env_flag.
 _app_log = logging.getLogger("voice.app")
+
 _auth_log = logging.getLogger("voice.auth")
+
 _audio_log = logging.getLogger("voice.audio")
+
 _deepseek_log = logging.getLogger("voice.deepseek")
+
 _dictation_log = logging.getLogger("voice.dictation")
+
 _doubao_log = logging.getLogger("voice.doubao")
+
 _embedding_log = logging.getLogger("voice.embedding")
+
 _http_log = logging.getLogger("voice.http")
+
 _hud_log = logging.getLogger("voice.hud")
+
 _keyboard_log = logging.getLogger("voice.keyboard")
+
 _kws_log = logging.getLogger("voice.kws")
+
 _llm_log = logging.getLogger("voice.llm")
+
 _m365_log = logging.getLogger("voice.m365")
+
 _memory_log = logging.getLogger("voice.memory")
+
 _qwen_log = logging.getLogger("voice.qwen")
+
 _rerank_log = logging.getLogger("voice.rerank")
+
 _shutdown_log = logging.getLogger("voice.shutdown")
+
 _transcription_log = logging.getLogger("voice.transcription")
+
 _tts_log = logging.getLogger("voice.tts")
+
 _vlm_log = logging.getLogger("voice.vlm")
+
 _xiaoai_log = logging.getLogger("voice.xiaoai")
 
 _FUNCTIONAL_LOG_LEVELS = (
@@ -498,12 +1522,14 @@ _FUNCTIONAL_LOG_LEVELS = (
     (_xiaoai_log, VE_XIAOAI_LOG_DEBUG),
 )
 
-# ==================== Configuration ====================
-
 VLM_APC_ENABLED = True
+
 VLM_APC_NUM_BLOCKS = 2048
+
 VLM_APC_BLOCK_SIZE = 16
+
 VLM_APC_DISK_PATH = os.path.expanduser("~/.cache/mlx-vlm/caching")
+
 VLM_APC_DISK_MAX_GB = 1
 
 
@@ -526,12 +1552,15 @@ VLM_KV_BITS = _parse_vlm_kv_pair_env(
     3.5,
     cast=float,
 )
+
 VLM_KV_GROUP_SIZE = _parse_vlm_kv_pair_env(
     "VE_VLM_KV_GROUP_SIZE",
     None,
     cast=int,
 )
+
 VLM_QUANTIZED_KV_START = int(os.getenv("VE_VLM_QUANTIZED_KV_START", "0"))
+
 VLM_KV_QUANT_SCHEME = os.getenv("VE_VLM_KV_QUANT_SCHEME", "turboquant").strip()
 
 VLM_MTP_ENABLED = True
@@ -544,18 +1573,21 @@ VLM_MTP_DRAFT_BLOCK_SIZE = 4
 
 AGGRESSIVE_RELEASE_AUX_ON_VLM_LOAD = True
 
-
 LLM_MODEL_ID = "mlx-community/unsloth-gemma-4-E4B-it-qat-oQ4"
+
 EMBED_MODEL_ID = "jinaai/jina-embeddings-v5-text-small-retrieval-mlx"
+
 RERANK_MODEL_ID = "jinaai/jina-reranker-v3-mlx"
+
 FIM_MODEL_ID = "mlx-community/Qwen2.5-Coder-7B-4bit"
 
-
 DEFAULT_LLM_ALIAS = "LLM:default"
-DEFAULT_EMBED_ALIAS = "embed:default"
-DEFAULT_RERANK_ALIAS = "rerank:default"
-DEFAULT_FIM_ALIAS = "FIM:default"
 
+DEFAULT_EMBED_ALIAS = "embed:default"
+
+DEFAULT_RERANK_ALIAS = "rerank:default"
+
+DEFAULT_FIM_ALIAS = "FIM:default"
 
 # -----------------------------------------------------------------------------
 # OpenRouter relay/provider configuration
@@ -564,9 +1596,13 @@ DEFAULT_FIM_ALIAS = "FIM:default"
 # It accepts a JSON string array, a comma-separated list, or newline-separated keys.
 # All other OpenRouter behavior is configured by the constants below.
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
 OPENROUTER_MODEL_PREFIX = "openrouter:"
+
 OPENROUTER_ALTERNATE_MODEL_PREFIX = "openrouter/"
+
 OPENROUTER_DEFAULT_MODEL = "z-ai/glm-5.2:free"
+
 OPENROUTER_MODEL_CAPABILITIES: dict[str, frozenset[str]] = {
     "z-ai/glm-5.2:free": frozenset(
         {"chat", "completions", "stream", "tools", "reasoning"}
@@ -581,24 +1617,38 @@ OPENROUTER_MODEL_CAPABILITIES: dict[str, frozenset[str]] = {
         {"chat", "completions", "stream", "tools", "reasoning"}
     ),
 }
+
 OPENROUTER_EXPOSED_MODELS = tuple(OPENROUTER_MODEL_CAPABILITIES)
+
 OPENROUTER_APP_NAME = "Voice Edge"
+
 OPENROUTER_CONNECT_TIMEOUT_SECONDS = 15.0
+
 OPENROUTER_FIRST_EVENT_TIMEOUT_SECONDS = 45.0
+
 OPENROUTER_STREAM_IDLE_TIMEOUT_SECONDS = 90.0
+
 OPENROUTER_TOTAL_TIMEOUT_SECONDS = 600.0
+
 OPENROUTER_MAX_ATTEMPTS = 3
+
 OPENROUTER_RETRY_BASE_SECONDS = 0.35
+
 OPENROUTER_KEY_COOLDOWN_SECONDS = 300.0
+
 OPENROUTER_MAX_INFLIGHT_PER_KEY = 8
+
 OPENROUTER_KEY_SELECTION_STRATEGY = "round-robin"
+
 OPENROUTER_KEY_SELECTION_OPTS: tuple[str, ...] = ()
+
 OPENROUTER_MODEL_ALIASES = {
     f"{OPENROUTER_MODEL_PREFIX}{model}": model for model in OPENROUTER_EXPOSED_MODELS
 }
-OPENROUTER_HTTP_REFERER = "http://localhost"
-OPENROUTER_GLOBAL_RATE_DELAY_SECONDS = 0.0
 
+OPENROUTER_HTTP_REFERER = "http://localhost"
+
+OPENROUTER_GLOBAL_RATE_DELAY_SECONDS = 0.0
 
 # -----------------------------------------------------------------------------
 # OpenCode Zen / OpenCode Go relay/provider configuration
@@ -615,13 +1665,18 @@ OPENROUTER_GLOBAL_RATE_DELAY_SECONDS = 0.0
 # Everything else (the two endpoints, the model catalogue and the upstream
 # protocol of every model) is configured by the constants below.
 OPENCODE_MODEL_PREFIX = "opencode:"
+
 OPENCODE_ALTERNATE_MODEL_PREFIX = "opencode/"
+
 OPENCODE_ZEN_ENDPOINT = "zen"
+
 OPENCODE_GO_ENDPOINT = "go"
+
 OPENCODE_ENDPOINT_BASE_URLS = {
     OPENCODE_ZEN_ENDPOINT: "https://opencode.ai/zen/v1",
     OPENCODE_GO_ENDPOINT: "https://opencode.ai/zen/go/v1",
 }
+
 # No hard-coded default model: a client asking for the bare "opencode:" prefix
 # gets the first model published for the current environment, see
 # _opencode_default_public_id(), so the default can never point at a model this
@@ -634,10 +1689,17 @@ OPENCODE_FREE_MODEL_SUFFIX = "-free"
 # example `minimax-m3` is Chat Completions on Zen but Anthropic Messages on Go.
 # That is why every OPENCODE_MODELS entry maps one protocol per endpoint.
 OPENCODE_PROTOCOL_CHAT = "chat"  # POST {base}/chat/completions (OpenAI compatible)
+
 OPENCODE_PROTOCOL_RESPONSES = "responses"  # POST {base}/responses (OpenAI Responses)
+
 OPENCODE_PROTOCOL_MESSAGES = "messages"  # POST {base}/messages (Anthropic Messages)
+
 OPENCODE_PROTOCOL_GOOGLE = "google"  # POST {base}/models/<id>:streamGenerateContent
+
 OPENCODE_PROTOCOL_SYSTEMONE = "systemone"  # POST {base}/systemone (TypeSafe AI Jev)
+
+
+# === DOMAIN: ve.providers ===
 
 # 内置基线模型目录 (Baseline)：在未联网、远端下线或启动前，提供已知的模型与协议映射保底。
 # 一行一个端口，key 为 "端口/模型ID"。同一个模型在 zen 和 go 上各占一行。
@@ -800,6 +1862,9 @@ _OPENCODE_BASELINE_MODELS: dict[str, dict[str, Any]] = {
     "zen/nemotron-3.5-super-vl-free": {"protocol": OPENCODE_PROTOCOL_CHAT},
 }
 
+
+# === DOMAIN: ve.core ===
+
 # 人工补充 (EXTRA)：即使远端 /models 列表尚未收录，也强制注册到本地目录。
 # 必须指定 protocol；可选指定 publish=True/False、text_only=True 等。
 OPENCODE_EXTRA_MODELS: dict[str, dict[str, Any]] = {
@@ -820,6 +1885,9 @@ OPENCODE_MODEL_OVERRIDES: dict[str, dict[str, Any]] = {
     # "go/glm-5.1": {"text_only": True},
     # "zen/<model-id>": {"publish": False},
 }
+
+
+# === DOMAIN: ve.providers ===
 
 # 活跃模型目录 (运行时动态更新，业务代码继续读取此变量)。
 # 初始载入 baseline 保证模块 import 时立即安全可用。
@@ -851,6 +1919,9 @@ def _rebuild_opencode_derived_catalogs() -> None:
 
 
 _rebuild_opencode_derived_catalogs()
+
+
+# === DOMAIN: ve.core ===
 
 OPENCODE_PROTOCOL_CAPABILITIES: dict[str, frozenset[str]] = {
     OPENCODE_PROTOCOL_CHAT: frozenset({"chat", "completions", "stream", "tools"}),
@@ -1033,6 +2104,9 @@ def _clean_opencode_catalog_entry(key: str, entry: Any) -> dict[str, Any] | None
             return None
         cleaned["text_only"] = parsed_to
     return cleaned
+
+
+# === DOMAIN: ve.providers ===
 
 
 def _initialize_opencode_catalog(timeout: float = 4.0) -> None:
@@ -1304,14 +2378,19 @@ def _initialize_opencode_catalog(timeout: float = 4.0) -> None:
     _rebuild_opencode_derived_catalogs()
 
 
+# === DOMAIN: ve.core ===
+
 # Local voice_edge request fields that must never leak upstream.
 OPENCODE_LOCAL_REQUEST_FIELDS = frozenset(
     {"conversation_id", "new_conversation", "source"}
 )
+
 # The Go endpoint requires third-party clients to identify themselves and to
 # send a stable per-conversation session id (routing + prompt caching).
 OPENCODE_USER_AGENT = "voice-edge/1.0"
+
 OPENCODE_ANTHROPIC_VERSION = "2023-06-01"
+
 # Zen free-tier gate. Measured against real OpenCode CLI traffic: the gateway
 # only serves "-free" models to requests that look like the CLI, so a relay has
 # to satisfy all of these or it gets 403 FreeTierError:
@@ -1321,12 +2400,17 @@ OPENCODE_ANTHROPIC_VERSION = "2023-06-01"
 #   * the tools array declares functions named exactly "bash" and "read"
 # Free models additionally need no Authorization header at all.
 OPENCODE_FREE_TIER_USER_AGENT = "opencode/1.18.31 voice-edge/1.0"
+
 OPENCODE_SESSION_ID_PREFIX = "ses_"
+
 OPENCODE_FREE_TIER_REQUIRED_TOOLS = ("bash", "read")
+
 OPENCODE_BASE62_ALPHABET = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 )
+
 OPENCODE_DEFAULT_MAX_TOKENS = 4096
+
 OPENCODE_SCHEMA_KEYS_UNSUPPORTED_BY_GOOGLE = frozenset(
     {
         "$schema",
@@ -1340,29 +2424,46 @@ OPENCODE_SCHEMA_KEYS_UNSUPPORTED_BY_GOOGLE = frozenset(
         "default",
     }
 )
-OPENCODE_CONNECT_TIMEOUT_SECONDS = 15.0
-OPENCODE_FIRST_EVENT_TIMEOUT_SECONDS = 45.0
-OPENCODE_STREAM_IDLE_TIMEOUT_SECONDS = 90.0
-OPENCODE_TOTAL_TIMEOUT_SECONDS = 600.0
-OPENCODE_MAX_ATTEMPTS = 3
-OPENCODE_RETRY_BASE_SECONDS = 0.35
-OPENCODE_KEY_COOLDOWN_SECONDS = 300.0
-OPENCODE_MAX_INFLIGHT_PER_KEY = 8
-OPENCODE_KEY_SELECTION_STRATEGY = "round-robin"
-OPENCODE_KEY_SELECTION_OPTS: tuple[str, ...] = ()
-OPENCODE_GLOBAL_RATE_DELAY_SECONDS = 0.0
 
+OPENCODE_CONNECT_TIMEOUT_SECONDS = 15.0
+
+OPENCODE_FIRST_EVENT_TIMEOUT_SECONDS = 45.0
+
+OPENCODE_STREAM_IDLE_TIMEOUT_SECONDS = 90.0
+
+OPENCODE_TOTAL_TIMEOUT_SECONDS = 600.0
+
+OPENCODE_MAX_ATTEMPTS = 3
+
+OPENCODE_RETRY_BASE_SECONDS = 0.35
+
+OPENCODE_KEY_COOLDOWN_SECONDS = 300.0
+
+OPENCODE_MAX_INFLIGHT_PER_KEY = 8
+
+OPENCODE_KEY_SELECTION_STRATEGY = "round-robin"
+
+OPENCODE_KEY_SELECTION_OPTS: tuple[str, ...] = ()
+
+OPENCODE_GLOBAL_RATE_DELAY_SECONDS = 0.0
 
 # -----------------------------------------------------------------------------
 # Gemini relay configuration (RobinService gRPC + CCPA / AICode / GenAI SSE)
 # -----------------------------------------------------------------------------
 GEMINI_MODEL_PREFIX = "gemini:"
+
 GEMINI_ALTERNATE_MODEL_PREFIX = "gemini/"
+
 GEMINI_BACKEND_AUTO = "auto"
+
 GEMINI_BACKEND_ROBIN = "robin"
+
 GEMINI_BACKEND_CCPA = "ccpa"
+
 GEMINI_BACKEND_AICODE = "aicode"
+
 GEMINI_BACKEND_GENAI = "genai"
+
 GEMINI_VALID_BACKENDS = frozenset(
     {
         GEMINI_BACKEND_AUTO,
@@ -1372,20 +2473,31 @@ GEMINI_VALID_BACKENDS = frozenset(
         GEMINI_BACKEND_GENAI,
     }
 )
+
 GEMINI_CCPA_DAILY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
+
 GEMINI_CCPA_PROD_BASE_URL = "https://cloudcode-pa.googleapis.com"
+
 GEMINI_AICODE_BASE_URL = "https://aicode.googleapis.com"
+
 GEMINI_GENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
 GEMINI_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
 GEMINI_USER_AGENT = (
     "antigravity/1.3.5 (os_type=darwin; arch=arm64; aidev_client=voice-edge)"
 )
 
 GEMINI_APP_KEYCHAIN_SERVICE = "Gemini Safe Storage"
+
 GEMINI_APP_KEYCHAIN_ACCOUNT = "Gemini Keys"
+
 GEMINI_APP_DIR = "~/Library/Application Support/com.google.GeminiMacOS"
+
 GEMINI_APP_DATA_DIR = "~/Library/Application Support/com.google.GeminiMacOS/Data"
+
 GEMINI_ARGO_KEYSTORE_MAGIC = 0xDEADBEEE
+
 GEMINI_ARGO_CONTAINER_MAGIC = b"\x2e\xba\xfe\xca\x2e\xba\xfe\xca"
 
 
@@ -1682,27 +2794,36 @@ GEMINI_KEYRING_SERVICES: tuple[str, ...] = (
     "antigravity-oauth-token",
     "jetski-standalone-oauth-token",
 )
+
 GEMINI_KEYRING_ACCOUNTS: tuple[str, ...] = ("gemini", "default", "")
+
 GEMINI_HUB_TOKEN_FILE_PATHS: tuple[str, ...] = (
     "~/.gemini/antigravity-cli/cache/antigravity-oauth-token",
     "~/.gemini/antigravity/cache/antigravity-oauth-token",
 )
+
 GEMINI_CLI_TOKEN_FILE_PATHS: tuple[str, ...] = (
     "~/.gemini/jetski-standalone-oauth-token",
     "~/.gemini/oauth_creds.json",
 )
+
 GEMINI_TOKEN_FILE_PATHS: tuple[str, ...] = (
     *GEMINI_HUB_TOKEN_FILE_PATHS,
     *GEMINI_CLI_TOKEN_FILE_PATHS,
 )
 
 GEMINI_APP_ENDPOINT = "app"
+
 GEMINI_AISTUDIO_ENDPOINT = "aistudio"
+
 GEMINI_VALID_ENDPOINTS: frozenset[str] = frozenset(
     {GEMINI_APP_ENDPOINT, GEMINI_AISTUDIO_ENDPOINT}
 )
+
 GEMINI_DEFAULT_ENDPOINT = GEMINI_APP_ENDPOINT
+
 GEMINI_DEFAULT_MODEL = "gemini-4-argon"
+
 GEMINI_APP_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
     "gemini-4-carbon-high",
@@ -1729,6 +2850,7 @@ GEMINI_APP_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-3.5-flash-lite-medium",
     "gemini-3.5-flash-lite-low",
 )
+
 GEMINI_AISTUDIO_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
     "gemini-4-carbon-high",
@@ -1763,61 +2885,85 @@ GEMINI_AISTUDIO_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-neon-build-medium",
     "gemini-4-neon-build-low",
 )
+
 GEMINI_EXPOSED_MODELS: tuple[str, ...] = (
     *(f"{GEMINI_APP_ENDPOINT}/{slug}" for slug in GEMINI_APP_EXPOSED_MODELS),
     *(f"{GEMINI_AISTUDIO_ENDPOINT}/{slug}" for slug in GEMINI_AISTUDIO_EXPOSED_MODELS),
 )
+
 GEMINI_THINKING_SUFFIXES: dict[str, str] = {
     "-high": "HIGH",
     "-medium": "MEDIUM",
     "-low": "LOW",
     "-minimal": "MINIMAL",
 }
+
 GEMINI_DEFAULT_CAPABILITIES: frozenset[str] = frozenset(
     {"chat", "completions", "stream", "tools", "reasoning"}
 )
+
 GEMINI_CONNECT_TIMEOUT_SECONDS = 15.0
+
 GEMINI_FIRST_EVENT_TIMEOUT_SECONDS = 120.0
+
 GEMINI_STREAM_IDLE_TIMEOUT_SECONDS = 180.0
+
 GEMINI_TOTAL_TIMEOUT_SECONDS = 600.0
+
 GEMINI_MAX_ATTEMPTS = 3
+
 GEMINI_RETRY_BASE_SECONDS = 0.35
+
 GEMINI_CREDENTIAL_CACHE_TTL_SECONDS = 30.0
+
 GEMINI_ERT_ROLLOVER_SECONDS = 240.0
+
 GEMINI_PQ_ROLLOVER_SECONDS = 270.0
+
 GEMINI_PQ_RECOVERY_BUDGET_SECONDS = max(
     1.0, float(os.getenv("GEMINI_PQ_RECOVERY_BUDGET_SECONDS", "45.0"))
 )
+
 GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS = max(
     1.0, float(os.getenv("GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS", "30.0"))
 )
+
 _ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS = 5.0
+
 _ROBIN_RECONCILE_TIMEOUT_SECONDS = 8.0
+
 _ROBIN_PQ_RESUME_TIMEOUT_SECONDS = 15.0
+
 _ROBIN_HTTP2_OPEN_TIMEOUT_SECONDS = 15.0
+
 _ROBIN_ERT_IO_TIMEOUT_SECONDS = 10.0
+
 GEMINI_WEB_ERT_COALESCE_WINDOW_MS = int(
     os.environ.get("GEMINI_WEB_ERT_COALESCE_WINDOW_MS", "60")
 )
+
 GEMINI_STREAM_IDLE_REMINDER_SECONDS = float(
     os.environ.get("VE_GEMINI_STREAM_IDLE_REMINDER_SECONDS", "60.0")
 )
+
 # The service publishes the generated session title around the end of the bound turn
 # (measured 1-55s after conversation creation, and it can land after the turn reaches
 # TERMINAL). The DSH title request waits up to this budget and returns as soon as the
 # title arrives; the turn's own state is irrelevant to title generation.
 # Keep it below the DSH client timeout (60s): a longer wait could never be delivered.
 GEMINI_TITLE_WAIT_SECONDS = 50.0
+
 # DSH may send the title request a few ms BEFORE or AFTER the chat request. The chat side
 # creates its session synchronously, so a match created within this window is "the turn
 # that just arrived"; anything older is a repeated prompt from an earlier conversation.
 GEMINI_TITLE_RECENT_WINDOW_SECONDS = 3.0
+
 # When the chat request has not created its session yet, poll this long for it to appear.
 # Only sessions created after the title request arrived are accepted, so a stale one can
 # never be picked up while waiting.
 GEMINI_TITLE_SESSION_WAIT_SECONDS = 5.0
-GEMINI_LOG_DEBUG = VE_GEMINI_LOG_DEBUG
 
+GEMINI_LOG_DEBUG = VE_GEMINI_LOG_DEBUG
 
 DICTATION_CORRECTION_MODEL = "LLM:gemma-4-unsloth"
 
@@ -1846,7 +2992,8 @@ LLM_MODEL_BACKENDS = {
 # expressed as a relative path: no developer's home directory is baked into the source and
 # the same tree works after cloning elsewhere. Override with VE_MODELS_DIR when the models
 # live somewhere else; an empty/unset value keeps the repository-relative default.
-_PROJECT_ROOT = Path(__file__).resolve().parent
+_PROJECT_ROOT = project_root()
+
 _MODELS_DIR = os.path.normpath(
     str(
         Path(
@@ -1854,7 +3001,6 @@ _MODELS_DIR = os.path.normpath(
         ).resolve()
     )
 )
-
 
 LLM_MODEL_ALIASES = {
     "LLM:default": LLM_MODEL_ID,
@@ -1913,6 +3059,7 @@ _DEEPSEEK_ENV_SENTINEL = (
 )
 
 M365_BROWSER_AGENT_A_ID = os.getenv("M365_BROWSER_AGENT_A_ID", "")
+
 M365_BROWSER_AGENT_B_ID = os.getenv("M365_BROWSER_AGENT_B_ID", "")
 
 BROWSER_MODEL_METADATA = {
@@ -2084,32 +3231,31 @@ RERANK_MODEL_ALIASES = {
 
 MODEL_REVISIONS = {}
 
-# ==================== Embedding / Rerank Debug ====================
-
-
 DEFAULT_EMBED_MAX_LENGTH = 512
+
 DEFAULT_EMBED_BATCH_SIZE = 16
+
 DEFAULT_RERANK_BATCH_SIZE = 8
 
 DEFAULT_RERANK_INSTRUCTION = "Retrieve documents relevant to the user's query."
 
 LOAD_EMBED_MODEL_ON_START = True
+
 LOAD_RERANK_MODEL_ON_START = True
 
 EMBEDDING_TRUNCATE_NORMALIZE_DEFAULT = True
 
-
-# ==================== Completion / FIM ====================
-
 VE_LLM_LOG_DEBUG_MAX_CHARS = 1200
 
-
 FIM_PREFIX_TOKEN = "<|fim_prefix|>"
-FIM_SUFFIX_TOKEN = "<|fim_suffix|>"
-FIM_MIDDLE_TOKEN = "<|fim_middle|>"
-FIM_PAD_TOKEN = "<|fim_pad|>"
-FILE_SEP_TOKEN = "<|file_sep|>"
 
+FIM_SUFFIX_TOKEN = "<|fim_suffix|>"
+
+FIM_MIDDLE_TOKEN = "<|fim_middle|>"
+
+FIM_PAD_TOKEN = "<|fim_pad|>"
+
+FILE_SEP_TOKEN = "<|file_sep|>"
 
 FIM_PROFILES = {
     "qwen": {
@@ -2163,90 +3309,119 @@ VLM_STOP_SEQUENCES = [
     "<|turn|>model",
 ]
 
-
 _TTS_THINK_OPEN_RE = re.compile(
     r"<\s*think\s*>",
     re.IGNORECASE,
 )
-
 
 _TTS_THINK_CLOSE_RE = re.compile(
     r"<\s*/\s*think\s*>",
     re.IGNORECASE,
 )
 
-
 LLM_JOB_QUEUE = queue.Queue(maxsize=32)
 
 LLM_WORKER_START_LOCK = threading.Lock()
+
 LLM_WORKER_READY = threading.Event()
+
 LLM_WORKER_STOPPED = threading.Event()
+
 LLM_WORKER_THREAD = None
+
 LLM_WORKER_THREAD_ID = None
+
 LLM_CURRENT_MODEL_ID = None
+
 LLM_MODEL_LOCK = threading.Lock()
+
 LLM_CONTROL_FIFO = "/tmp/llm_control.fifo"
+
 LLM_FORCED_MODEL = None
+
 LLM_FORCED_MODEL_LOCK = threading.Lock()
+
 LLM_CONTROL_THREAD = None
 
-
 mlx_vlm_model = None
+
 mlx_vlm_processor = None
+
 MLX_VLM_CURRENT_MODEL_ID = None
+
 mlx_vlm_apc_manager = None
+
 MLX_VLM_APC_MODEL_ID = None
+
 MLX_VLM_DRAFT_MODEL = None
+
 MLX_VLM_DRAFT_KIND = None
+
 MLX_VLM_DRAFTER_ID = None
+
 MLX_VLM_DRAFTER_TARGET_ID = None
 
 embed_model = None
+
 embed_processor = None
+
 embed_model_id_loaded = None
 
 rerank_model = None
-rerank_processor = None
-rerank_model_id_loaded = None
 
+rerank_processor = None
+
+rerank_model_id_loaded = None
 
 # Strong references retained only during process shutdown. Moving MLX-backed objects here
 # lets the worker clear its business-visible model state without synchronously triggering
 # native destructors, gc.collect(), or Metal cache cleanup on the shutdown path.
 _LLM_PROCESS_EXIT_MODEL_RETENTION = []
 
-
 DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
+
 MAX_CHUNK_LENGTH = 200
 
 WHISPER_MODEL_SIZE = "turbo"
+
 WHISPER_DEVICE = "cpu"
+
 WHISPER_COMPUTE_TYPE = "int8"
 
 EXPOSE_AUX_MODELS_IN_MODELS_API = True
 
 MCP_PORT = 5001
+
 HTTP_PORT = 5002
 
 VE_BLE_REMOTE_ENABLED = os.getenv("VE_BLE_REMOTE_ENABLED", "0") == "1"
+
 VE_BLE_REMOTE_MAC = os.getenv("VE_BLE_REMOTE_MAC", "")
+
 VE_BLE_REMOTE_KEY = os.getenv("VE_BLE_REMOTE_KEY", "")
+
 VE_BLE_REMOTE_SERVICE_UUID = os.getenv(
     "VE_BLE_REMOTE_SERVICE_UUID", "0000fe95-0000-1000-8000-00805f9b34fb"
 )
+
 _BLE_REMOTE_SERVICE_UUID_NORM = VE_BLE_REMOTE_SERVICE_UUID.strip().casefold()
+
 _BLE_REMOTE_ACTIONS = {
     bytes.fromhex(os.getenv("VE_BLE_REMOTE_BACKWARD", "0c4e0101")): "seek_backward",
     bytes.fromhex(os.getenv("VE_BLE_REMOTE_FORWARD", "0c4e0102")): "seek_forward",
     bytes.fromhex(os.getenv("VE_BLE_REMOTE_PAUSE", "0e4e0101")): "pause",
     bytes.fromhex(os.getenv("VE_BLE_REMOTE_PLAY", "0e4e0102")): "play",
 }
-_BLE_REMOTE_SUBSCRIBERS: set[queue.Queue] = set()
-_BLE_REMOTE_SUBSCRIBERS_LOCK = threading.Lock()
-_BLE_REMOTE_THREAD: threading.Thread | None = None
-_BLE_REMOTE_THREAD_LOCK = threading.Lock()
-_BLE_REMOTE_STOP = threading.Event()
 
+_BLE_REMOTE_SUBSCRIBERS: set[queue.Queue] = set()
+
+_BLE_REMOTE_SUBSCRIBERS_LOCK = threading.Lock()
+
+_BLE_REMOTE_THREAD: threading.Thread | None = None
+
+_BLE_REMOTE_THREAD_LOCK = threading.Lock()
+
+_BLE_REMOTE_STOP = threading.Event()
 
 EMPTY_AUDIO_F32 = np.empty(0, dtype=np.float32)
 
@@ -2266,6 +3441,7 @@ BLOCK_SIZE = 1024
 
 # Maximum audio buffer length (seconds) to prevent memory issues
 MAX_RECORDING_SECONDS = 300
+
 MAX_AUDIO_BUFFER_SIZE = AUDIO_INPUT_SAMPLE_RATE * MAX_RECORDING_SECONDS
 
 # HTTP uploads are read into memory before faster-whisper decodes them.  Keep a
@@ -2276,26 +3452,37 @@ MAX_HTTP_TTS_BYTES = 100 * 1024 * 1024
 
 # TTS 合并配置
 TTS_MERGE_WINDOW = 0.5  # 合并窗口（秒）
+
 TTS_MERGE_MAX_SIZE = 3000  # 合并最大字符数
+
 _TTS_REASONING_LOCK = threading.Lock()
+
 _TTS_REASONING_ACTIVE = False
+
 _TTS_HUD_HIDE_TIMER = None
+
 _TTS_HUD_HIDE_LOCK = threading.Lock()
+
 _TTS_HUD_HIDE_GENERATION = 0
 
 TTS_CONSUMER_THREAD = None
+
 TTS_CONSUMER_LOCK = threading.Lock()
+
 TTS_FFMPEG_WRITE_BUFFER_BYTES = 32 * 1024
 
 GLOBAL_AUDIO_QUEUE_PUT_TIMEOUT = 5.0
 
-
 AUDIO_RECOVERY_MAX_FAILURES = 3
+
 AUDIO_RECOVERY_BASE_BACKOFF = 0.5
+
 AUDIO_RECOVERY_MAX_BACKOFF = 30.0
 
 AUDIO_PROBATION_SECONDS = 0.75
+
 AUDIO_PROBATION_POLL_INTERVAL = 0.025
+
 AUDIO_CALLBACK_MAX_AGE = 1.5
 
 # TTS 首句预缓冲(毫秒): 在开始【入队/播放】前, 先攒够这么多【真实解码音频】再放。
@@ -2313,10 +3500,12 @@ VE_TTS_PREBUFFER_MS = max(0.0, float(os.getenv("VE_TTS_PREBUFFER_MS", "0")))
 # 有淡入淡出的低电平双音并等待 callback 确认消费，作为可牺牲的硬件 ramp 载荷。只在冷启动
 # consumer 时执行；热流不重复。幅度 0 可禁用，便于 A/B。
 VE_TTS_OUTPUT_PRIME_MS = max(0.0, float(os.getenv("VE_TTS_OUTPUT_PRIME_MS", "280")))
+
 VE_TTS_OUTPUT_PRIME_AMPLITUDE = min(
     0.05,
     max(0.0, float(os.getenv("VE_TTS_OUTPUT_PRIME_AMPLITUDE", "0.012"))),
 )
+
 VE_TTS_OUTPUT_PRIME_TIMEOUT = max(
     0.5,
     float(os.getenv("VE_TTS_OUTPUT_PRIME_TIMEOUT", "3.0")),
@@ -2329,40 +3518,44 @@ VE_TTS_OUTPUT_PRIME_TIMEOUT = max(
 #   开头就缺        -> 数据丢失(上游 Edge-TTS/ffmpeg 启动丢帧或淡入吃多), 可精确定位修。
 # 默认空 = 关闭, 零热路径开销; 每进程只 dump 一次。
 VE_TTS_DUMP_FIRST_PCM = os.getenv("VE_TTS_DUMP_FIRST_PCM", "").strip()
+
 _VE_FIRST_PCM_DUMPED = False
 
 AUDIO_FAULT_HISTORY_SIZE = 32
+
 LOCAL_PLAYBACK_FENCE_TIMEOUT = 180.0
 
 AUDIO_OUTPUT_CLOSE_MAX_ATTEMPTS = 3
+
 AUDIO_SHUTDOWN_CALL_TIMEOUT = max(
     0.5, float(os.getenv("AUDIO_SHUTDOWN_CALL_TIMEOUT", "3.0"))
 )
+
 AUDIO_ROUTE_MONITOR_SWIFT = os.path.realpath(
     os.path.expanduser(
         os.getenv(
             "AUDIO_ROUTE_MONITOR_SWIFT",
             os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
+                str(project_root()),
                 "tools",
                 "audio_route_monitor.swift",
             ),
         )
     )
 )
+
 AUDIO_ROUTE_MONITOR_BIN = os.path.realpath(
     os.path.expanduser(
         os.getenv(
             "AUDIO_ROUTE_MONITOR_BIN",
             os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
+                str(project_root()),
                 "tools",
                 "audio_route_monitor",
             ),
         )
     )
 )
-
 
 # Edge TTS 在连续这么长时间没有返回任何流事件时，
 # 认为当前网络流已经失去响应。
@@ -2371,22 +3564,31 @@ EDGE_TTS_STREAM_IDLE_TIMEOUT = 20.0
 # 等待 Edge TTS 下一条流事件时，检查取消状态的频率。
 EDGE_TTS_CANCEL_POLL_INTERVAL = 0.10
 
-
 OUTPUT_CALLBACK_LAST_AT = 0.0
+
 OUTPUT_CALLBACK_COUNT = 0
 
 # DICTATION
 GLOBAL_DICTATION_USE_APPLE_SPEECH = True
+
 GLOBAL_DICTATION_CORRECTION_MIN_CHARS = 12
+
 CURRENT_APPLE_SPEECH_PROCESS = None
+
 CURRENT_APPLE_SPEECH_PROCESS_LOCK = threading.Lock()
+
 APPLE_SPEECH_START_LOCK = threading.Lock()
+
 _APPLE_SPEECH_REAPER_LOCK = threading.Lock()
+
 _APPLE_SPEECH_REAPER_KEYS = set()
 
 _LAST_APPLE_SPEECH_EXIT_AT = 0.0
+
 _APPLE_KWS_RESUME_NOT_BEFORE = 0.0
+
 _APPLE_KWS_RESUME_LOCK = threading.Lock()
+
 APPLE_SPEECH_RESTART_GAP = 1.2
 
 APPLE_SPEECH_FINAL_EXIT_TIMEOUT = 8.0
@@ -2397,18 +3599,27 @@ APPLE_SPEECH_FINAL_EXIT_TIMEOUT = 8.0
 APPLE_SPEECH_SILENCE_STOP_SECONDS = max(
     1.0, float(os.getenv("APPLE_SPEECH_SILENCE_STOP_SECONDS", "2.5"))
 )
+
 APPLE_SPEECH_REAPER_LOG_INTERVAL = 15.0
 
 DICTATION_LOCALE_EN = "en-US"
+
 DICTATION_LOCALE_ZH = "zh-CN"
+
 DICTATION_LOCALE_DEFAULT = DICTATION_LOCALE_ZH
 
 GLOBAL_DICTATION_FINAL_CORRECT = True
+
 GLOBAL_DICTATION_SILENT_FINALIZE = False
+
 GLOBAL_DICTATION_SHOW_DONE = True
+
 GLOBAL_DICTATION_LIVE_HUD = True
+
 GLOBAL_DICTATION_SKIP_PORTAUDIO_PRECHECK_FOR_APPLE = True
+
 APPLE_SPEECH_RELEASE_COOLDOWN = 0.8
+
 APPLE_SPEECH_RELEASE_COOLDOWN_AFTER_CANCEL = 1.0
 
 # 更快启动 live preview
@@ -2427,13 +3638,18 @@ GLOBAL_DICTATION_HUD_HEARTBEAT = False
 
 MAX_LIVE_HUD_TEXT_CHARS = 4096
 
-
 CURRENT_CANCEL_EVENT = None
+
 CURRENT_CANCEL_LOCK = threading.Lock()
+
 WHISPER_LOCK = threading.Lock()
+
 WHISPER_MODEL_LOAD_LOCK = threading.Lock()
+
 WHISPER_MODEL = None
+
 WHISPER_PRELOAD = False
+
 SERVER_SHUTTING_DOWN = threading.Event()
 
 # 🌟 全局双按 ESC 检测上下文
@@ -2441,6 +3657,7 @@ ESC_CANCEL_CONTEXT = "tts_global"
 
 # 🌟 全局 FIFO 文本队列 (存放字典) - 限制队列大小防止无限增长
 TTS_TEXT_QUEUE = queue.Queue(maxsize=200)
+
 IS_SPEAKING = False
 
 # 【KWS 抢占预热】TTS 即将播放时, 请 apple KWS 提前让麦(terminate helper -> 释放 HFP)的信号。
@@ -2451,6 +3668,7 @@ IS_SPEAKING = False
 # False)时清除 —— 与 IS_SPEAKING 无缝衔接, 覆盖"请求->首次 IS_SPEAKING"空窗, 无竞态。
 # 仅在 VE_TTS_KWS_PREEMPT_PREWARM 开启且 voice chat 模式下才会被置位; 否则恒 clear, 让麦门不受影响。
 _TTS_PREEMPT_KWS = threading.Event()
+
 # 串行化 KWS 让麦、route settle、建流和 prime。所有 TTS 入口共用同一提交边界，避免两套
 # prewarm 同时建流或其中一套只看 consumer thread 存活就误判“已热”。
 _TTS_OUTPUT_PREPARE_LOCK = threading.Lock()
@@ -2458,14 +3676,12 @@ _TTS_OUTPUT_PREPARE_LOCK = threading.Lock()
 GLOBAL_AUDIO_QUEUE = queue.Queue(maxsize=256)
 
 OUTPUT_STREAM = None
+
 OUTPUT_STREAM_DEVICE_SIGNATURE = None
 
 OUTPUT_STREAM_LOCK = threading.RLock()
 
 TTS_OUTPUT_RECOVERY_REQUIRED = threading.Event()
-
-
-# ==================== CoreAudio Route Monitor ====================
 
 AUDIO_ROUTE_MONITOR_PROCESS = None
 
@@ -2487,16 +3703,25 @@ AUDIO_INPUT_DEVICE_CHANGED = threading.Event()
 AUDIO_ROUTE_CHANGE_LOCK = threading.Lock()
 
 AUDIO_ROUTE_CHANGE_TIMER = None
+
 AUDIO_ROUTE_CHANGE_SEQUENCE = 0
+
 AUDIO_ROUTE_CHANGE_DEBOUNCE_SECONDS = 1.0
+
 AUDIO_ROUTE_LAST_CHANGE_AT = 0.0
+
 AUDIO_ROUTE_MIN_STABLE_SECONDS = 2.0
 
 AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT = None
+
 AUDIO_ROUTE_LAST_OUTPUT_ID = None
+
 AUDIO_ROUTE_LAST_OUTPUT_NAME = None
+
 AUDIO_ROUTE_LAST_INPUT_ID = None
+
 AUDIO_ROUTE_LAST_INPUT_NAME = None
+
 # 语音助手静音恢复: 上次为哪个 CoreAudio 输入设备 id 做过强制 PortAudio 刷新。用于区分
 # "新输入设备接入(需强制刷新露出新麦)"与"同一设备 A2DP<->HFP profile 抖动(输入 id 不变,
 # 绝不能重复 terminate/reinit, 否则与 KWS 反复对撞)"。
@@ -2525,11 +3750,10 @@ _AUDIO_INPUT_DEVICE_IDS_SEEN = False
 # None 严格等价于 helper 打开默认输入报 code=10 的条件, 专供无麦闸门判据 (b)。
 _AUDIO_DEFAULT_INPUT_ID = None
 
-
 # ==================== Interactive Question Recording ====================
-
 # 🔧 新增：全局状态标记，防止多个 listener 冲突
 IS_DICTATION_ACTIVE = False
+
 DICTATION_LOCK = threading.Lock()
 
 QUESTION_RECORDING_LOCK = threading.RLock()
@@ -2547,72 +3771,90 @@ QUESTION_RECORDING_SKIP = threading.Event()
 QUESTION_RECORDING_CANCEL_ALL = threading.Event()
 
 QUESTION_RECORDING_ESC_TIMER = None
+
 QUESTION_RECORDING_LAST_ESC_AT = 0.0
 
-
 _dictation_state = "idle"
-_dictation_cancel = False
-_dictation_stop = False
-_dictation_state_lock = threading.Lock()
-_dictation_generation = 0
-_dictation_state_changed_at = time.monotonic()
-_dictation_shortcut_block_until = 0.0
-_dictation_started_at = 0.0
 
+_dictation_cancel = False
+
+_dictation_stop = False
+
+_dictation_state_lock = threading.Lock()
+
+_dictation_generation = 0
+
+_dictation_state_changed_at = time.monotonic()
+
+_dictation_shortcut_block_until = 0.0
+
+_dictation_started_at = 0.0
 
 # Quartz keyboard event tap
 _keyboard_event_tap_started = False
+
 _keyboard_event_tap_port = None
+
 _keyboard_event_tap_runloop = None
 
 # Dictation Enter behavior
 _dictation_submit_after_insert = False
 
 # Modifier double-tap detection
-
 _last_ctrl_tap_at = 0.0
+
 _last_ctrl_opt_tap_at = 0.0
 
 _modifier_down_since = {}
+
 _ctrl_tap_had_option = {}
+
 _MODIFIER_STATE_LOCK = threading.RLock()
+
 SYNTHETIC_ENTER_EVENT_TAG = 0x564F494345454E54
 
 _suppress_plain_ctrl_until = 0.0
+
 _last_appkit_media_event_at = 0.0
 
 _last_esc_tap_at = 0.0
+
 _suppress_esc_until = 0.0
 
-
 DOUBLE_TAP_WINDOW = 0.45
+
 ESC_DOUBLE_TAP_WINDOW = 0.45
 
 MAX_MODIFIER_TAP_DURATION = 0.35
-
 
 _appkit_media_monitor = None
 
 MEDIA_KEY_SUBTYPE = 8
 
 NX_KEYTYPE_MUTE = 7
-NX_KEYTYPE_PLAY = 16
-NX_KEYTYPE_NEXT = 17
-NX_KEYTYPE_PREVIOUS = 18
-NX_KEYTYPE_FAST = 19
-NX_KEYTYPE_REWIND = 20
-NX_KEYTYPE_SOUND_UP = 0
-NX_KEYTYPE_SOUND_DOWN = 1
 
+NX_KEYTYPE_PLAY = 16
+
+NX_KEYTYPE_NEXT = 17
+
+NX_KEYTYPE_PREVIOUS = 18
+
+NX_KEYTYPE_FAST = 19
+
+NX_KEYTYPE_REWIND = 20
+
+NX_KEYTYPE_SOUND_UP = 0
+
+NX_KEYTYPE_SOUND_DOWN = 1
 
 # 全局事件循环引用，用于清理异步资源
 _main_event_loop = None
+
 _shutdown_complete = threading.Event()
 
 # Cleanup should be idempotent because it can be called from atexit,
 # signal handlers, and the main finally block.
 _cleanup_started = threading.Event()
-
 
 # ---------------------------------------------------------------------
 # Process-wide asyncio loop dedicated to Edge-TTS network streaming.
@@ -2624,12 +3866,14 @@ _cleanup_started = threading.Event()
 # - receives Edge-TTS coroutines through run_coroutine_threadsafe();
 # - never performs PortAudio operations.
 # ---------------------------------------------------------------------
-
 TTS_ASYNC_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
 TTS_ASYNC_LOOP_THREAD: Optional[threading.Thread] = None
 
 TTS_ASYNC_LOOP_READY = threading.Event()
+
 TTS_ASYNC_LOOP_STOPPED = threading.Event()
+
 TTS_ASYNC_LOOP_START_LOCK = threading.Lock()
 
 # concurrent.futures.Future returned by run_coroutine_threadsafe()
@@ -2643,8 +3887,8 @@ TTS_ASYNC_FUTURES: dict[
     concurrent.futures.Future,
     int,
 ] = {}
-TTS_ASYNC_FUTURES_LOCK = threading.Lock()
 
+TTS_ASYNC_FUTURES_LOCK = threading.Lock()
 
 TAVILY_API_KEY = os.environ.get(
     "TAVILY_API_KEY",
@@ -2652,19 +3896,26 @@ TAVILY_API_KEY = os.environ.get(
 ).strip()
 
 TAVILY_SEARCH_DEPTH = "basic"
+
 TAVILY_TOPIC = "general"
 
+
+# === DOMAIN: ve.providers ===
+
 _tavily_client = None
+
 _TAVILY_CLIENT_LOCK = threading.Lock()
 
-
 TAVILY_MAX_RESULTS = 3
+
 TAVILY_MAX_CHARS_PER_RESULT = 1_500
+
 TAVILY_MAX_TOTAL_CHARS = 5_000
 
 
-FFMPEG_BIN = os.path.expanduser("/opt/homebrew/bin/ffmpeg")
+# === DOMAIN: ve.core ===
 
+FFMPEG_BIN = os.path.expanduser("/opt/homebrew/bin/ffmpeg")
 
 _FFMPEG_FALLBACK_CANDIDATES: tuple[str, ...] = (
     "/opt/homebrew/bin/ffmpeg",
@@ -2786,13 +4037,11 @@ Critical rules:
 - Output only the final answer visible to the user.
 """.strip()
 
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(levelname)s:%(name)s:%(message)s [line %(lineno)d] %(asctime)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
-
 
 # sounddevice 是在下面的看门狗线程里运行时导入并赋值给模块级变量 `sd` 的，静态类型
 # 检查器因此把 `sd` 看成普通变量，`-> sd.InputStream` 之类注解会报
@@ -2801,7 +4050,7 @@ logging.basicConfig(
 # 把它判成变量)。因文件顶部有 `from __future__ import annotations`，注解是惰性字符串，
 # 运行时永不求值，故 `-> _sd_typing.InputStream` 在运行时零副作用、也不需要真正导入。
 if TYPE_CHECKING:
-    import sounddevice as _sd_typing
+    pass
 
 # sounddevice 导入时会立即调用 Pa_Initialize(触碰 CoreAudio)。若 HAL 因异常退出残留
 # 而卡死(典型: 旧实例在清理中途被杀), 该导入会无限挂起且没有任何日志 —— 表现为
@@ -2878,8 +4127,9 @@ def _ve_update_input_device_ids(event):
     (若字段缺失就把集合当空, 会让 `标记 not in 空集` 恒真 -> 每个 devices 事件都重置,
     过度失效反而更糟, 故必须以字段存在为前提。)
     """
-    global _AUDIO_INPUT_DEVICE_IDS
-    global _AUDIO_INPUT_DEVICE_IDS_SEEN
+    global _AUDIO_INPUT_DEVICE_IDS, _AUDIO_INPUT_DEVICE_IDS_SEEN
+    pass
+    pass
     raw = event.get("input_device_ids")
     if not isinstance(raw, list):
         return
@@ -2914,6 +4164,7 @@ def _ve_note_input_device_removed():
     profile 抖动不会触发本函数(抖动的 input_id 非 None), 故不影响抖动不打断 KWS。
     """
     global _VE_LAST_REFRESHED_INPUT_ID
+    pass
     if _VE_LAST_REFRESHED_INPUT_ID is not None:
         _audio_log.warning(
             "Voice chat: input device removed; reset refresh dedup marker (was id=%r)",
@@ -2923,7 +4174,6 @@ def _ve_note_input_device_removed():
 
 
 PORTAUDIO_LIFECYCLE_LOCK = threading.RLock()
-
 
 # PortAudio abort/stop/close 的超时上限(秒)。蓝牙耳机连接/移除/profile 切换瞬间, 这些
 # 调用可能在 PortAudio C 层永久阻塞; 超时即放弃并泄漏该流, 避免焊死调用线程。正常关闭
@@ -2966,6 +4216,9 @@ def _pa_call_with_timeout(fn, *, timeout, label):
     return False
 
 
+# === DOMAIN: ve.protocol ===
+
+
 # ###########################################################################
 # BROWSER CLIENT RELAY
 # Model-agnostic client-adaptation layer for the browser relay. Driven by
@@ -2976,10 +4229,8 @@ def _pa_call_with_timeout(fn, *, timeout, label):
 #                send prepared.text as the single user turn.
 #   #2 stream  : tp = prepared.new_transpiler(); feed model deltas via
 #                tp.push(delta); at end tp.finish_tool_calls() -> tool_calls.
-# XiaoAI (source=='xiaoai') bypasses entirely: no prompt, no tools.
+# Plain-text bypass callers (via injected bypass policy) bypass entirely: no prompt, no tools.
 # ###########################################################################
-
-
 # ===========================================================================
 # 0) POLICY  — derived from BROWSER_MODEL_METADATA (single source of truth)
 # ===========================================================================
@@ -3144,7 +4395,7 @@ def _browser_inline_files_as_text(messages: list) -> str:
     standalone, parseable <file_content> blocks so the model still sees the file
     text, matching the pre-unification behavior where these families sent the
     XML-wrapped file inline. Empty string when there are no inline files (e.g.
-    the XiaoAI smart-speaker bypass, which sends plain text)."""
+    plain-text bypass callers)."""
     message = _client_latest_user_message(messages)
     if not message:
         return ""
@@ -3208,9 +4459,6 @@ def _xml_escape(text: str) -> str:
     )
 
 
-# ===========================================================================
-# 2) TOOL MODEL  — normalized view + schema arg-types
-# ===========================================================================
 @dataclass(frozen=True)
 class NormalizedTool:
     name: str
@@ -3369,7 +4617,7 @@ class ClientTurn:
         # <task> is unwrapped via the shared _client_extract_prompt, so the raw
         # IDE wrapper never becomes the prompt and inline files are not
         # duplicated (prose here + attachment egress per family). bypass callers
-        # (XiaoAI) pass parse_client_envelope=False for a pure passthrough.
+        # (plain-text bypass callers) pass parse_client_envelope=False for a pure passthrough.
         client_kind = "plain"
         if parse_client_envelope:
             client_kind = _client_detect_kind(messages)
@@ -3455,7 +4703,6 @@ _CLINE_NO_WRAP_INSTRUCTION = (
     "Emitting those tags yourself produces a broken, double-wrapped response.\n"
     "</transport_output_contract>"
 )
-
 
 # --- 4b. client tools -> <tool_use_instructions> --------------------------
 # Text below is copied verbatim from Continue's
@@ -3545,7 +4792,9 @@ def _render_example_call(tool: NormalizedTool) -> str:
     return (prefix + "\n" + call) if prefix else call
 
 
-def build_tool_use_instructions(tools: Sequence[NormalizedTool]) -> str:
+def build_tool_use_instructions(
+    tools: Sequence[NormalizedTool],
+) -> str:
     """Full <tool_use_instructions> block; "" when there are no tools."""
     if not tools:
         return ""
@@ -3614,7 +4863,9 @@ _JSON_EXAMPLE = (
 )
 
 
-def build_json_tool_instructions(tools: Sequence[NormalizedTool]) -> str:
+def build_json_tool_instructions(
+    tools: Sequence[NormalizedTool],
+) -> str:
     """Full <tool_use_instructions> block for the JSON (```tool_json```) dialect.
 
     Tools are declared as a compact JSON manifest (name/description/parameters),
@@ -3770,9 +5021,12 @@ def compose_turn_text(policy: RelayPolicy, turn: ClientTurn, mode: str = "auto")
 # Continue accepts TWO call starts (acceptedToolCallStarts): a fenced ```tool
 # and a bare `tool_name:` line (poor models skip the fence). We honor both.
 _FENCE_OPEN_RE = re.compile(r"(?:^|\n)[ \t]*```tool[ \t]*(?:\r?\n)", re.IGNORECASE)
+
 _BARE_OPEN_RE = re.compile(r"(?:^|\n)[ \t]*TOOL_?NAME[ \t]*:", re.IGNORECASE)
+
 # The longest opener prefix we must hold back across a chunk boundary.
 _HOLDBACK = "\n```tool\n"
+
 _HOLDBACK_MAX = len(_HOLDBACK)
 
 
@@ -3984,8 +5238,11 @@ class ToolCallTranspiler:
 _JSON_FENCE_OPEN_RE = re.compile(
     r"(?:^|\n)[ \t]*```tool_json[ \t]*(?:\r?\n)", re.IGNORECASE
 )
+
 _JSON_HOLDBACK = "\n```tool_json\n"
+
 _JSON_HOLDBACK_MAX = len(_JSON_HOLDBACK)
+
 _JSON_MAX_CALLS = 8
 
 
@@ -4370,6 +5627,26 @@ class BrowserRelay:
     def policy_for(self, model_id: str) -> RelayPolicy:
         return RelayPolicy.from_metadata(model_id, self._registry)
 
+    _bypass_detector: Callable[[dict], bool] | None = None
+    _passthrough_detector: Callable[[dict], bool] | None = None
+    _full_messages_formatter: Callable[[list], str] | None = None
+
+    @classmethod
+    def configure_policy(
+        cls,
+        *,
+        should_bypass: Callable[[dict], bool] | None = None,
+        is_passthrough: Callable[[dict], bool] | None = None,
+        format_full_messages: Callable[[list], str] | None = None,
+    ) -> None:
+        """Inject upper-layer request routing and passthrough formatting callbacks."""
+        if should_bypass is not None:
+            cls._bypass_detector = should_bypass
+        if is_passthrough is not None:
+            cls._passthrough_detector = is_passthrough
+        if format_full_messages is not None:
+            cls._full_messages_formatter = format_full_messages
+
     def prepare(
         self, model_id: str, body: dict, messages: list, *, bypass: bool = False
     ) -> PreparedTurn:
@@ -4377,13 +5654,10 @@ class BrowserRelay:
         stream-side config. `text` is the single user turn to send to the
         browser model; history is stripped (browser owns it).
 
-        bypass=True forces the historical plain passthrough regardless of the
-        model's metadata: NO system prompt relay, NO tool instructions, NO tool
-        interception — just the latest user turn. This preserves the current
-        behavior for non-IDE callers such as the XiaoAI smart-speaker bridge
-        (which POSTs to the same endpoint tagged `source":"xiaoai"` and must not
-        have the IDE's system prose or tools injected). The caller decides when
-        to bypass; a convenience detector is provided as `should_bypass(body)`.
+        bypass=True forces plain passthrough regardless of the model's metadata:
+        NO system prompt relay, NO tool instructions, NO tool interception —
+        just the latest user turn. The caller decides when to bypass; a
+        convenience detector is provided as `should_bypass(body)`.
         """
         if BrowserRelay.is_passthrough(body):
             full_text = BrowserRelay.format_full_messages(messages)
@@ -4398,7 +5672,7 @@ class BrowserRelay:
 
         if bypass:
             # Pure passthrough: no system relay, no tools, and NO client-envelope
-            # parsing (XiaoAI sends plain text; parsing would be a no-op anyway).
+            # parsing for plain-text callers.
             turn = ClientTurn.from_openai(body, messages, parse_client_envelope=False)
             return PreparedTurn(
                 text=turn.user_text,
@@ -4450,22 +5724,24 @@ class BrowserRelay:
 
     @staticmethod
     def should_bypass(body: dict) -> bool:
-        """Whether this request must skip the relay entirely. True for the
-        XiaoAI smart-speaker bridge, which tags its body `source":"xiaoai"`."""
-        return str((body or {}).get("source") or "").strip().lower() == "xiaoai"
+        """Whether this request must skip the relay entirely via injected policy or flag."""
+        detector = BrowserRelay._bypass_detector or get_port_hook(
+            "browser_relay_should_bypass"
+        )
+        if callable(detector):
+            return bool(detector(body))
+        return bool((body or {}).get("bypass"))
 
     @staticmethod
     def is_passthrough(body: dict) -> bool:
-        """Whether this request wants full messages passed through without stripping
-        prompts or history (e.g. Xianyu customer service helper)."""
+        """Whether this request wants full messages passed through without stripping prompts."""
+        detector = BrowserRelay._passthrough_detector or get_port_hook(
+            "browser_relay_is_passthrough"
+        )
+        if callable(detector):
+            return bool(detector(body))
         b = body or {}
-        if str(b.get("user") or "").strip().lower() == "xianyu":
-            return True
-        if str(b.get("source") or "").strip().lower() in (
-            "xianyu",
-            "raw",
-            "passthrough",
-        ):
+        if str(b.get("source") or "").strip().lower() in ("raw", "passthrough"):
             return True
         if b.get("raw_prompt") or b.get("full_prompt") or b.get("passthrough"):
             return True
@@ -4473,7 +5749,12 @@ class BrowserRelay:
 
     @staticmethod
     def format_full_messages(messages: list) -> str:
-        """Format OpenAI multi-turn messages into a single coherent prompt."""
+        """Format OpenAI multi-turn messages into a single prompt via injected formatter or generic default."""
+        formatter = BrowserRelay._full_messages_formatter or get_port_hook(
+            "browser_relay_format_full_messages"
+        )
+        if callable(formatter):
+            return str(formatter(messages))
         system_chunks: list[str] = []
         turns: list[tuple[str, str]] = []
         for m in messages or []:
@@ -4485,10 +5766,8 @@ class BrowserRelay:
                 continue
             if role in ("system", "developer"):
                 system_chunks.append(content)
-            elif role == "user":
-                turns.append(("买家", content))
-            elif role == "assistant":
-                turns.append(("客服", content))
+            elif role in ("user", "assistant"):
+                turns.append((role, content))
 
         # 如果只有一条消息且无系统提示，原样直通（如连接测试）
         if not system_chunks and len(turns) == 1:
@@ -4496,16 +5775,9 @@ class BrowserRelay:
 
         sections: list[str] = []
         if system_chunks:
-            sections.append("【商品背景与店铺规则】\n" + "\n\n".join(system_chunks))
+            sections.append("\n\n".join(system_chunks))
         if turns:
-            if len(turns) == 1:
-                sections.append(f"买家咨询: {turns[0][1]}")
-            else:
-                history_lines = [f"{r}: {t}" for r, t in turns[:-1]]
-                if history_lines:
-                    sections.append("【历史对话】\n" + "\n".join(history_lines))
-                last_role, last_text = turns[-1]
-                sections.append(f"【{last_role}最新消息】\n{last_text}")
+            sections.append("\n".join(f"{r}: {t}" for r, t in turns))
         return "\n\n".join(sections).strip()
 
 
@@ -4560,12 +5832,6 @@ def tool_call_message(tool_call: dict) -> dict:
 
 # Single relay instance bound to the live model registry.
 BROWSER_RELAY = BrowserRelay(BROWSER_MODEL_METADATA)
-# ############## END BROWSER CLIENT RELAY #########################
-
-
-# ============================================================
-# Parser events
-# ============================================================
 
 EventKind = Literal[
     "content",
@@ -4616,7 +5882,6 @@ class ParserEvent:
 # ============================================================
 # Protocol markers
 # ============================================================
-
 # These markers are interpreted as opening markers only when
 # the parser is currently outside a tool call.
 TOOL_CALL_OPEN_MARKERS = (
@@ -4624,7 +5889,6 @@ TOOL_CALL_OPEN_MARKERS = (
     "<|tool_call>",
     "<|tool_call|>",
 )
-
 
 # These markers are interpreted as closing markers only when
 # the parser is currently inside a tool call.
@@ -4635,11 +5899,10 @@ TOOL_CALL_CLOSE_MARKERS = (
     "<tool_call|>",
 )
 
-
 # Aliases used internally by the parser.
 OPEN_MARKERS = TOOL_CALL_OPEN_MARKERS
-CLOSE_MARKERS = TOOL_CALL_CLOSE_MARKERS
 
+CLOSE_MARKERS = TOOL_CALL_CLOSE_MARKERS
 
 CHANNEL_OPEN_MARKERS = (
     "<|channel>",
@@ -4661,18 +5924,15 @@ CHANNEL_NAMES = (
     "final",
 )
 
-
 THINK_OPEN_RE = re.compile(
     r"<\s*think\s*>",
     re.IGNORECASE,
 )
 
-
 THINK_CLOSE_RE = re.compile(
     r"<\s*/\s*think\s*>",
     re.IGNORECASE,
 )
-
 
 # Gemma native tool-call payload:
 #
@@ -4688,7 +5948,6 @@ NATIVE_TOOL_HEAD_RE = re.compile(
     r"(?P<args>\{)",
     re.IGNORECASE | re.DOTALL,
 )
-
 
 # Convert:
 #
@@ -4706,7 +5965,6 @@ UNQUOTED_OBJECT_KEY_RE = re.compile(
     r"\s*:"
 )
 
-
 CHAT_EOS_MARKERS = (
     "<|im_end|>",
     "<|endoftext|>",
@@ -4714,11 +5972,6 @@ CHAT_EOS_MARKERS = (
     "<|end|>",
     "</s>",
 )
-
-
-# ============================================================
-# Marker scanning helpers
-# ============================================================
 
 
 def _find_first_marker(
@@ -4815,11 +6068,6 @@ def _longest_marker_prefix_suffix(
                 break
 
     return maximum
-
-
-# ============================================================
-# JSON-like value boundary scanner
-# ============================================================
 
 
 def _find_complete_json_value_end(
@@ -4964,11 +6212,6 @@ def _find_complete_json_value_end(
     return None
 
 
-# ============================================================
-# Gemma native token normalization
-# ============================================================
-
-
 def _canonicalize_native_tool_tokens(
     text: str,
 ) -> str:
@@ -5056,11 +6299,6 @@ def _normalize_native_tool_arguments(
     )
 
 
-# ============================================================
-# Tool-name resolution
-# ============================================================
-
-
 def resolve_generated_tool_name(
     generated_name: str,
     allowed_names: Sequence[str],
@@ -5100,11 +6338,6 @@ def resolve_generated_tool_name(
             return bare_name
 
     return None
-
-
-# ============================================================
-# Unified incremental protocol parser
-# ============================================================
 
 
 class ModelProtocolParser:
@@ -6239,11 +7472,6 @@ class ModelProtocolParser:
         )
 
 
-# ============================================================
-# Non-streaming response adapter
-# ============================================================
-
-
 def parse_complete_response(
     text: str,
     *,
@@ -6374,11 +7602,6 @@ def parse_complete_response(
     )
 
 
-# ============================================================
-# Incremental EOS filter
-# ============================================================
-
-
 class StreamingStopFilter:
     """
     Incrementally remove actual EOS markers from model output.
@@ -6494,11 +7717,6 @@ class StreamingStopFilter:
             return ""
 
         return remaining
-
-
-# ============================================================
-# OpenAI-compatible SSE event adapter
-# ============================================================
 
 
 def parser_events_to_chat_sse(
@@ -6632,7 +7850,7 @@ class RerankPayload(TypedDict):
     score_method: str
 
 
-# ==================== TTS Merge Data Structures ====================
+# === DOMAIN: ve.audio ===
 
 
 class AudioRuntimePhase(str, Enum):
@@ -6845,7 +8063,6 @@ class AudioCallbackTelemetry:
 
 
 AUDIO_CALLBACK_TELEMETRY = AudioCallbackTelemetry()
-
 
 OUTPUT_CALLBACK_CONTEXT: Optional[AudioCallbackContext] = None
 
@@ -7798,9 +9015,6 @@ class PendingOutputClose:
 OUTPUT_STREAM_PENDING_CLOSE: Optional[PendingOutputClose] = None
 
 
-# ==================== 统一的取消管理器 ====================
-
-
 class CancellationToken:
     """统一的取消令牌，用于跨组件取消操作"""
 
@@ -7977,9 +9191,6 @@ class GlobalCancelManager:
 cancel_manager = GlobalCancelManager()
 
 
-# ==================== TTS Pipeline ====================
-
-
 def _tts_async_loop_worker() -> None:
     """
     Own the process-wide Edge-TTS asyncio event loop.
@@ -7994,6 +9205,7 @@ def _tts_async_loop_worker() -> None:
     asyncio.run_coroutine_threadsafe().
     """
     global TTS_ASYNC_LOOP
+    pass
 
     loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -8094,6 +9306,7 @@ def start_tts_async_loop() -> bool:
     This function is thread-safe and may be called repeatedly.
     """
     global TTS_ASYNC_LOOP_THREAD
+    pass
 
     if SERVER_SHUTTING_DOWN.is_set():
         return False
@@ -8390,6 +9603,7 @@ def stop_tts_async_loop() -> bool:
     TTS cancellation or generation changes.
     """
     global TTS_ASYNC_LOOP_THREAD
+    pass
 
     cancelled = cancel_all_tts_async_futures()
 
@@ -8753,14 +9967,23 @@ def wait_for_audio_route_stability(
 def _schedule_coreaudio_route_change(
     event: dict,
 ):
-    global AUDIO_ROUTE_CHANGE_TIMER
-    global AUDIO_ROUTE_CHANGE_SEQUENCE
-    global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
-    global AUDIO_ROUTE_LAST_OUTPUT_ID
-    global AUDIO_ROUTE_LAST_OUTPUT_NAME
-    global AUDIO_ROUTE_LAST_INPUT_ID
-    global AUDIO_ROUTE_LAST_INPUT_NAME
-    global AUDIO_ROUTE_LAST_CHANGE_AT
+    global \
+        AUDIO_ROUTE_CHANGE_SEQUENCE, \
+        AUDIO_ROUTE_CHANGE_TIMER, \
+        AUDIO_ROUTE_LAST_CHANGE_AT, \
+        AUDIO_ROUTE_LAST_INPUT_ID, \
+        AUDIO_ROUTE_LAST_INPUT_NAME, \
+        AUDIO_ROUTE_LAST_OUTPUT_ID, \
+        AUDIO_ROUTE_LAST_OUTPUT_NAME, \
+        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     event = dict(event)
     selector = event.get("selector")
@@ -8853,6 +10076,7 @@ def _finalize_coreaudio_route_change(
     sequence: int,
 ):
     global AUDIO_ROUTE_CHANGE_TIMER
+    pass
 
     with AUDIO_ROUTE_CHANGE_LOCK:
         # 如果这是被后续通知取代的旧 Timer，直接忽略。
@@ -8956,13 +10180,21 @@ def _audio_route_monitor_reader(
     retry_backoff_base: float = 1.0,
     retry_backoff_max: float = 30.0,
 ):
-    global AUDIO_ROUTE_MONITOR_PROCESS
-    global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
-    global AUDIO_ROUTE_LAST_OUTPUT_ID
-    global AUDIO_ROUTE_LAST_OUTPUT_NAME
-    global AUDIO_ROUTE_LAST_INPUT_ID
-    global AUDIO_ROUTE_LAST_INPUT_NAME
-    global _AUDIO_DEFAULT_INPUT_ID
+    global \
+        AUDIO_ROUTE_LAST_INPUT_ID, \
+        AUDIO_ROUTE_LAST_INPUT_NAME, \
+        AUDIO_ROUTE_LAST_OUTPUT_ID, \
+        AUDIO_ROUTE_LAST_OUTPUT_NAME, \
+        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT, \
+        AUDIO_ROUTE_MONITOR_PROCESS, \
+        _AUDIO_DEFAULT_INPUT_ID
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     helper_swift = AUDIO_ROUTE_MONITOR_SWIFT
     helper_bin = AUDIO_ROUTE_MONITOR_BIN
@@ -9242,14 +10474,23 @@ def _audio_route_monitor_reader(
 
 
 def start_audio_route_monitor() -> bool:
-    global AUDIO_ROUTE_MONITOR_THREAD
-    global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
-    global AUDIO_ROUTE_LAST_OUTPUT_ID
-    global AUDIO_ROUTE_LAST_OUTPUT_NAME
-    global AUDIO_ROUTE_LAST_INPUT_ID
-    global AUDIO_ROUTE_LAST_INPUT_NAME
-    global _AUDIO_INPUT_DEVICE_IDS
-    global _AUDIO_DEFAULT_INPUT_ID
+    global \
+        AUDIO_ROUTE_LAST_INPUT_ID, \
+        AUDIO_ROUTE_LAST_INPUT_NAME, \
+        AUDIO_ROUTE_LAST_OUTPUT_ID, \
+        AUDIO_ROUTE_LAST_OUTPUT_NAME, \
+        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT, \
+        AUDIO_ROUTE_MONITOR_THREAD, \
+        _AUDIO_DEFAULT_INPUT_ID, \
+        _AUDIO_INPUT_DEVICE_IDS
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     if not os.path.isfile(AUDIO_ROUTE_MONITOR_SWIFT):
         AUDIO_ROUTE_MONITOR_READY.set()
@@ -9322,9 +10563,13 @@ def stop_audio_route_monitor(
     *,
     clear_pending: bool = False,
 ):
-    global AUDIO_ROUTE_MONITOR_THREAD
-    global AUDIO_ROUTE_CHANGE_TIMER
-    global AUDIO_ROUTE_CHANGE_SEQUENCE
+    global \
+        AUDIO_ROUTE_CHANGE_SEQUENCE, \
+        AUDIO_ROUTE_CHANGE_TIMER, \
+        AUDIO_ROUTE_MONITOR_THREAD
+    pass
+    pass
+    pass
 
     AUDIO_ROUTE_MONITOR_STOP.set()
 
@@ -9874,8 +11119,9 @@ def make_persistent_output_callback(
         time_info,
         status,
     ):
-        global OUTPUT_CALLBACK_LAST_AT
-        global OUTPUT_CALLBACK_COUNT
+        global OUTPUT_CALLBACK_COUNT, OUTPUT_CALLBACK_LAST_AT
+        pass
+        pass
 
         now = time.monotonic()
 
@@ -10133,6 +11379,7 @@ def _retain_pending_output_close(
     attempts: int = 1,
 ) -> None:
     global OUTPUT_STREAM_PENDING_CLOSE
+    pass
 
     if stream is None:
         return
@@ -10174,10 +11421,15 @@ def start_persistent_audio_output(
     第一级 recreate 的瞬时 PaError(如 -9986)刷 ERROR 误导。默认 False: 无 fallback 的直接
     建流(startup / 阶梯最后一级)失败仍记 ERROR。仅影响日志级别, 不改任何控制流。
     """
-    global OUTPUT_STREAM
-    global OUTPUT_STREAM_DEVICE_SIGNATURE
-    global CURRENT_OUTPUT_SAMPLE_RATE
-    global OUTPUT_CALLBACK_CONTEXT
+    global \
+        CURRENT_OUTPUT_SAMPLE_RATE, \
+        OUTPUT_CALLBACK_CONTEXT, \
+        OUTPUT_STREAM, \
+        OUTPUT_STREAM_DEVICE_SIGNATURE
+    pass
+    pass
+    pass
+    pass
 
     current_signature = _get_output_device_signature()
 
@@ -10657,7 +11909,7 @@ def _try_close_output_stream(
 def stop_persistent_audio_output(
     *,
     reason: str = ("persistent audio output stopped"),
-    fence_status: TTSPlaybackStatus = (TTSPlaybackStatus.UNAVAILABLE),
+    fence_status: TTSPlaybackStatus | None = None,
     invalidate_playback: bool = True,
 ) -> bool:
     """
@@ -10675,11 +11927,19 @@ def stop_persistent_audio_output(
     A callback already in flight still owns its private context and
     will discard its remainder after observing the new playback epoch.
     """
-    global OUTPUT_STREAM
-    global OUTPUT_CALLBACK_CONTEXT
-    global OUTPUT_STREAM_DEVICE_SIGNATURE
-    global CURRENT_OUTPUT_SAMPLE_RATE
-    global OUTPUT_STREAM_PENDING_CLOSE
+    global \
+        CURRENT_OUTPUT_SAMPLE_RATE, \
+        OUTPUT_CALLBACK_CONTEXT, \
+        OUTPUT_STREAM, \
+        OUTPUT_STREAM_DEVICE_SIGNATURE, \
+        OUTPUT_STREAM_PENDING_CLOSE
+    if fence_status is None:
+        fence_status = TTSPlaybackStatus.UNAVAILABLE
+    pass
+    pass
+    pass
+    pass
+    pass
 
     # shutdown/route churn 时，旧 PortAudio worker 可能永久持有此锁。锁获取本身也必须
     # 有边界，否则外层 _run_shutdown_call_bounded 超时后留下 daemon，而真正 cleanup
@@ -10764,6 +12024,7 @@ def stop_persistent_audio_output(
 
 def retry_pending_output_close() -> bool:
     global OUTPUT_STREAM_PENDING_CLOSE
+    pass
 
     with OUTPUT_STREAM_LOCK:
         pending = OUTPUT_STREAM_PENDING_CLOSE
@@ -11330,7 +12591,7 @@ def _advance_audio_generation(
 def clear_global_audio_queue(
     reason: str = "PCM queue cleared",
     *,
-    fence_status: TTSPlaybackStatus = (TTSPlaybackStatus.CANCELLED),
+    fence_status: TTSPlaybackStatus | None = None,
 ) -> int:
     """
     Start a new playback epoch and terminally discard all
@@ -11340,6 +12601,8 @@ def clear_global_audio_queue(
     The callback observes the new playback epoch and
     terminally discards that remainder itself.
     """
+    if fence_status is None:
+        fence_status = TTSPlaybackStatus.CANCELLED
     new_epoch = _advance_audio_generation(reason)
 
     cleared = 0
@@ -11481,6 +12744,7 @@ def get_whisper_model():
     enable eager preload.
     """
     global WHISPER_MODEL
+    pass
     model = WHISPER_MODEL
     if model is not None:
         return model
@@ -12393,9 +13657,10 @@ def stop_tts_immediately(
     立即取消当前 TTS，清空待播放文本与 PCM，
     并解除当前播放会话的全局状态。
     """
-    global IS_SPEAKING
-    global CURRENT_CANCEL_EVENT
-    global _APPLE_KWS_RESUME_NOT_BEFORE
+    global CURRENT_CANCEL_EVENT, IS_SPEAKING, _APPLE_KWS_RESUME_NOT_BEFORE
+    pass
+    pass
+    pass
 
     _tts_log.debug(
         "🛑 立即停止 TTS: %s",
@@ -12438,7 +13703,8 @@ def stop_tts_immediately(
     )
 
     if reason in {"double_esc", "TTS playback cancelled"}:
-        if _apple_speech_process_is_running():
+        _speech_running_fn = get_port_hook("apple_speech_process_is_running")
+        if _speech_running_fn is not None and _speech_running_fn():
             _kws_log.debug(
                 "Apple KWS remains on persistent AVAudioEngine after TTS cancellation: "
                 "reason=%s; recognition events stay suppressed until soft reset",
@@ -12447,7 +13713,8 @@ def stop_tts_immediately(
         else:
             with _APPLE_KWS_RESUME_LOCK:
                 _APPLE_KWS_RESUME_NOT_BEFORE = max(
-                    _APPLE_KWS_RESUME_NOT_BEFORE, time.monotonic() + 3.0
+                    _APPLE_KWS_RESUME_NOT_BEFORE,
+                    time.monotonic() + 3.0,
                 )
             _kws_log.debug(
                 "Apple KWS cold-start deferred after TTS cancellation: "
@@ -12542,6 +13809,7 @@ def speak_edge_tts_stream(
     # SyntaxError(name used prior to global declaration) —— 该错误只在 compile 期暴露,
     # ast.parse 抓不到。故提到函数顶部。
     global _VE_FIRST_PCM_DUMPED
+    pass
 
     if global_token is None:
         global_token = cancel_manager.get_token()
@@ -13487,8 +14755,9 @@ def speak_edge_tts_stream(
 
 
 def _schedule_tts_hud_hide(delay=1.2):
-    global _TTS_HUD_HIDE_TIMER
-    global _TTS_HUD_HIDE_GENERATION
+    global _TTS_HUD_HIDE_GENERATION, _TTS_HUD_HIDE_TIMER
+    pass
+    pass
 
     with _TTS_HUD_HIDE_LOCK:
         _TTS_HUD_HIDE_GENERATION += 1
@@ -13500,6 +14769,7 @@ def _schedule_tts_hud_hide(delay=1.2):
 
         def _delayed_hide():
             global _TTS_HUD_HIDE_TIMER
+            pass
             with _TTS_HUD_HIDE_LOCK:
                 if generation != _TTS_HUD_HIDE_GENERATION:
                     return
@@ -13532,8 +14802,9 @@ def _schedule_tts_hud_hide(delay=1.2):
 
 def _cancel_tts_hud_hide() -> None:
     """Invalidate and cancel any delayed TTS-owned HUD hide."""
-    global _TTS_HUD_HIDE_TIMER
-    global _TTS_HUD_HIDE_GENERATION
+    global _TTS_HUD_HIDE_GENERATION, _TTS_HUD_HIDE_TIMER
+    pass
+    pass
     with _TTS_HUD_HIDE_LOCK:
         _TTS_HUD_HIDE_GENERATION += 1
         timer = _TTS_HUD_HIDE_TIMER
@@ -13556,8 +14827,9 @@ def tts_queue_consumer_worker():
     - Always release done_results.
     - Call task_done() exactly once for every queue.get().
     """
-    global IS_SPEAKING
-    global CURRENT_CANCEL_EVENT
+    global CURRENT_CANCEL_EVENT, IS_SPEAKING, _VE_LAST_REFRESHED_INPUT_ID
+    pass
+    pass
 
     _tts_log.debug(
         "🚀 TTS 队列消费线程已启动: ident=%s",
@@ -13712,7 +14984,7 @@ def tts_queue_consumer_worker():
                         #    对撞 = "TTS 播放后 KWS 停止监听"。
                         # 为何不用 check_audio_input_device: 内置麦恒可用 -> 恒 True,
                         # 区分不了 "麦已进表"与"没进表但内置麦兜底"。
-                        global _VE_LAST_REFRESHED_INPUT_ID
+                        pass
                         cur_input_id = _AUDIO_DEFAULT_INPUT_ID  # 忠实镜像: 断开即 None
                         force_refresh = (
                             bool(marker_route_pending)
@@ -14505,13 +15777,14 @@ def start_tts_consumer_worker():
     A candidate OutputStream is READY only after full probation.
     Startup failure enters DEGRADED but must not kill the consumer.
     """
+    global TTS_CONSUMER_THREAD
     if SERVER_SHUTTING_DOWN.is_set():
         _tts_log.debug(
             "TTS consumer startup was abandoned because service shutdown has started"
         )
         return
 
-    global TTS_CONSUMER_THREAD
+    pass
 
     with TTS_CONSUMER_LOCK:
         if TTS_CONSUMER_THREAD is not None and TTS_CONSUMER_THREAD.is_alive():
@@ -14770,6 +16043,7 @@ def filter_streaming_tts_reasoning(text: str) -> str:
     this should be changed to maintain state per stream/session id.
     """
     global _TTS_REASONING_ACTIVE
+    pass
 
     if not text:
         return ""
@@ -14816,6 +16090,7 @@ def reset_tts_reasoning_state():
     discarded, or terminated before all model-control tags arrive.
     """
     global _TTS_REASONING_ACTIVE
+    pass
 
     with _TTS_REASONING_LOCK:
         _TTS_REASONING_ACTIVE = False
@@ -14932,7 +16207,7 @@ def _terminate_and_reap_process(
         pass
 
 
-# ==================== Unified Browser Provider State ====================
+# === DOMAIN: ve.protocol ===
 
 VOICE_EDGE_BROWSER_STATE_PATH = Path(
     os.path.realpath(
@@ -15102,6 +16377,9 @@ def _browser_nav_landed_on_root(actual_path: str) -> bool:
     return path in {"", "/"}
 
 
+# === DOMAIN: ve.browser ===
+
+
 class BrowserStaleConversationError(RuntimeError):
     """A specific browser conversation URL was redirected to the site root,
     i.e. the conversation no longer exists on the server.
@@ -15136,6 +16414,9 @@ def _browser_stored_auth(provider: str) -> dict:
     return dict(value) if isinstance(value, dict) else {}
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def _browser_persisted_conversation(provider: str) -> dict:
     """Read persisted conversation metadata without auto-restore policy."""
     if VOICE_EDGE_DISABLE_CONVERSATION_PERSISTENCE:
@@ -15143,6 +16424,9 @@ def _browser_persisted_conversation(provider: str) -> dict:
     state = _browser_state_read()
     value = state["providers"][provider].get("conversation", {})
     return dict(value) if isinstance(value, dict) else {}
+
+
+# === DOMAIN: ve.browser ===
 
 
 def _browser_stored_conversation(provider: str) -> dict:
@@ -15172,7 +16456,12 @@ def _browser_cookie_header_to_cookies(raw: str, host: str) -> list[dict]:
     ]
 
 
+# === DOMAIN: ve.protocol ===
+
 _SSE_DONE_FRAME = "data: [DONE]\n\n"
+
+
+# === DOMAIN: ve.browser ===
 
 
 def _qwen_emit_binding_name(page_key: int) -> str:
@@ -15194,25 +16483,29 @@ def _qwen_is_stream_content_event(kind: str) -> bool:
     return kind in {"delta", "reasoning"}
 
 
-# ==================== Direct Qwen Web Browser Backend ====================
-
 QWEN_BROWSER_BASE_URL = (
     os.getenv("QWEN_BROWSER_BASE_URL", "https://chat.qwen.ai").strip().rstrip("/")
 )
+
 QWEN_BROWSER_MODEL = os.getenv("QWEN_BROWSER_MODEL", "qwen3.7-plus").strip()
+
 QWEN_BROWSER_HEADLESS = os.getenv("QWEN_BROWSER_HEADLESS", "1").strip().lower() in {
     "1",
     "true",
     "yes",
     "on",
 }
+
 QWEN_BROWSER_POOL_SIZE = max(1, int(os.getenv("QWEN_BROWSER_POOL_SIZE", "1")))
+
 QWEN_BROWSER_FIRST_EVENT_TIMEOUT = max(
     5.0, float(os.getenv("QWEN_BROWSER_FIRST_EVENT_TIMEOUT", "45"))
 )
+
 QWEN_BROWSER_IDLE_TIMEOUT = max(
     5.0, float(os.getenv("QWEN_BROWSER_IDLE_TIMEOUT", "180"))
 )
+
 # A deleted Qwen conversation loads /c/<id>, then redirects to the site root a
 # few seconds later (the SPA toast says "3 秒后..."). On a stream failure for an
 # existing conversation, poll the settled path up to this many seconds to catch
@@ -15221,9 +16514,11 @@ QWEN_BROWSER_IDLE_TIMEOUT = max(
 QWEN_STALE_REDIRECT_PROBE_SECONDS = max(
     0.0, float(os.getenv("QWEN_STALE_REDIRECT_PROBE_SECONDS", "5"))
 )
+
 # Optional cold-start Cookie header for the browser-backed Qwen account.
 # A later Firefox AUTH_SNAPSHOT always replaces this environment snapshot.
 QWEN_COOKIE_HEADER = os.getenv("QWEN_COOKIE_HEADER", "").strip()
+
 # The current Qwen web client authenticates browser requests with its Cookie
 # store (including the cookie named "token"). QWEN_TOKEN/QWEN_TOKENS are kept
 # only as local account selectors and are never sent as Authorization headers.
@@ -16341,7 +17636,9 @@ class QwenBrowserRuntime:
                 # the fetch is running, destroying its JS execution context.
                 # Convert only that specific case into the stale signal.
                 stale = await self._qwen_stale_redirect(
-                    page, effective_chat_id, QWEN_STALE_REDIRECT_PROBE_SECONDS
+                    page,
+                    effective_chat_id,
+                    QWEN_STALE_REDIRECT_PROBE_SECONDS,
                 )
                 if stale is not None:
                     raise stale from exc
@@ -16498,7 +17795,9 @@ class QwenBrowserRuntime:
 
 
 QWEN_BROWSER_RUNTIME = QwenBrowserRuntime()
+
 _QWEN_HTTP_CHAT_LOCK = threading.Lock()
+
 _QWEN_HTTP_LAST_CHAT_ID = ""
 
 
@@ -16920,29 +18219,38 @@ async def _direct_qwen_chat_response(body: dict, messages: list, stream_mode: bo
     )
 
 
-# ==================== Direct DeepSeek Web Browser Backend ====================
-
 DEEPSEEK_WEB_BASE_URL = "https://chat.deepseek.com"
+
 DEEPSEEK_SIGN_IN_URL = DEEPSEEK_WEB_BASE_URL + "/sign_in"
+
 DEEPSEEK_AUTHENTICATED_ROOT_URL = DEEPSEEK_WEB_BASE_URL + "/"
+
 DEEPSEEK_BROWSER_HEADLESS = os.getenv(
     "DEEPSEEK_BROWSER_HEADLESS", "1"
 ).strip().lower() in {"1", "true", "yes", "on"}
+
 DEEPSEEK_COOKIE_HEADER = os.getenv("DEEPSEEK_COOKIE_HEADER", "").strip()
+
 DEEPSEEK_AUTHORIZATION = os.getenv("DEEPSEEK_AUTHORIZATION", "").strip()
+
 DEEPSEEK_CLIENT_VERSION = (
     os.getenv("DEEPSEEK_CLIENT_VERSION", "2.2.0").strip() or "2.2.0"
 )
+
 DEEPSEEK_CLIENT_LOCALE = os.getenv("DEEPSEEK_CLIENT_LOCALE", "zh_CN").strip() or "zh_CN"
+
 DEEPSEEK_CLIENT_TIMEZONE_OFFSET = (
     os.getenv("DEEPSEEK_CLIENT_TIMEZONE_OFFSET", "28800").strip() or "28800"
 )
+
 DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT = max(
     5.0, float(os.getenv("DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT", "60"))
 )
+
 DEEPSEEK_BROWSER_IDLE_TIMEOUT = max(
     5.0, float(os.getenv("DEEPSEEK_BROWSER_IDLE_TIMEOUT", "180"))
 )
+
 DEEPSEEK_BROWSER_LOGIN_TIMEOUT = max(
     30.0, float(os.getenv("DEEPSEEK_BROWSER_LOGIN_TIMEOUT", "300"))
 )
@@ -16960,11 +18268,13 @@ def _deepseek_request_auth() -> dict:
 
 
 _DEEPSEEK_HTTP_LOCK = threading.RLock()
+
 _DEEPSEEK_HTTP_LAST_SESSION_BY_MODEL_TYPE = {
     "default": "",
     "expert": "",
     "vision": "",
 }
+
 _DEEPSEEK_RUNTIME_CONVERSATION_MODES: dict[str, str] = {}
 
 
@@ -17067,9 +18377,13 @@ DEEPSEEK_UPLOAD_MAX_BYTES = max(
     1024 * 1024,
     int(os.getenv("DEEPSEEK_UPLOAD_MAX_BYTES", str(50 * 1024 * 1024))),
 )
+
 DEEPSEEK_FILE_PARSE_TIMEOUT = max(
     5.0, float(os.getenv("DEEPSEEK_FILE_PARSE_TIMEOUT", "30"))
 )
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def _deepseek_decode_data_uri(value: str) -> tuple[bytes, str] | None:
@@ -17087,6 +18401,9 @@ def _deepseek_decode_data_uri(value: str) -> tuple[bytes, str] | None:
     except (ValueError, binascii.Error):
         return None
     return data, mime
+
+
+# === DOMAIN: ve.browser ===
 
 
 def _deepseek_safe_filename(value: str, fallback: str) -> str:
@@ -19641,40 +20958,56 @@ async def _direct_deepseek_chat_response(
     )
 
 
-# ==================== Direct Doubao Web Backend ====================
-
 DOUBAO_BASE_URL = "https://www.doubao.com"
+
 DOUBAO_BROWSER_ENGINE = os.getenv("DOUBAO_BROWSER_ENGINE", "camoufox").strip().lower()
+
 DOUBAO_BROWSER_HEADLESS = os.getenv("DOUBAO_BROWSER_HEADLESS", "1").strip().lower() in {
     "1",
     "true",
     "yes",
     "on",
 }
+
 DOUBAO_DEFAULT_BOT_ID = os.getenv("DOUBAO_BOT_ID", "7338286299411103781").strip()
+
 DOUBAO_DEFAULT_FP = os.getenv("DOUBAO_FP", "doubao_voice_edge").strip()
+
 DOUBAO_BROWSER_POOL_SIZE = 1
+
 DOUBAO_MAX_INFLIGHT = 1
+
 DOUBAO_ACCOUNT_MIN_INTERVAL_MS = 1200
+
 DOUBAO_REQUEST_JITTER_MIN_MS = 120
+
 DOUBAO_REQUEST_JITTER_MAX_MS = 360
+
 DOUBAO_RATE_LIMIT_BASE_COOLDOWN = 600
+
 DOUBAO_RATE_LIMIT_MAX_COOLDOWN = 3600
+
 DOUBAO_REQUEST_TIMEOUT = float(os.getenv("DOUBAO_REQUEST_TIMEOUT", "1800"))
+
 DOUBAO_STREAM_FIRST_EVENT_TIMEOUT = max(
     5.0, float(os.getenv("DOUBAO_STREAM_FIRST_EVENT_TIMEOUT", "45"))
 )
+
 DOUBAO_STREAM_IDLE_TIMEOUT = max(
     5.0, float(os.getenv("DOUBAO_STREAM_IDLE_TIMEOUT", "120"))
 )
+
 DOUBAO_STREAM_MAX_RETRIES = max(1, int(os.getenv("DOUBAO_STREAM_MAX_RETRIES", "3")))
+
 DOUBAO_STREAM_RETRY_BASE_DELAY = max(
     0.1, float(os.getenv("DOUBAO_STREAM_RETRY_BASE_DELAY", "0.75"))
 )
+
 DOUBAO_STREAM_RETRY_MAX_DELAY = max(
     DOUBAO_STREAM_RETRY_BASE_DELAY,
     float(os.getenv("DOUBAO_STREAM_RETRY_MAX_DELAY", "6.0")),
 )
+
 DOUBAO_HTTP_MISSING_CONVERSATION_POLICY = (
     os.getenv(
         "DOUBAO_HTTP_MISSING_CONVERSATION_POLICY",
@@ -19683,6 +21016,7 @@ DOUBAO_HTTP_MISSING_CONVERSATION_POLICY = (
     .strip()
     .lower()
 )
+
 if DOUBAO_HTTP_MISSING_CONVERSATION_POLICY not in {
     "allow",
     "reject",
@@ -19693,25 +21027,34 @@ if DOUBAO_HTTP_MISSING_CONVERSATION_POLICY not in {
         "DOUBAO_HTTP_MISSING_CONVERSATION_POLICY must be one of: "
         "allow, reject, bootstrap_then_reject, reuse"
     )
+
 # Keep the verified upstream request behavior by default: Chromium consumes the
 # complete SSE response body before Python parses it. The live Playwright
 # binding path remains opt-in while its request-signing behavior is diagnosed.
 DOUBAO_LIVE_STREAM_ENABLED = os.getenv(
     "DOUBAO_LIVE_STREAM_ENABLED", "1"
 ).strip().lower() in {"1", "true", "yes", "on"}
+
 DOUBAO_FETCH_HOOK_WAIT_SECONDS = max(
     1.0, float(os.getenv("DOUBAO_FETCH_HOOK_WAIT_SECONDS", "12"))
 )
+
 DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS = max(
     2.0, float(os.getenv("DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS", "20"))
 )
+
 DOUBAO_WEB_AID = os.getenv("DOUBAO_WEB_AID", "497858").strip()
+
 DOUBAO_WEB_REGION = os.getenv("DOUBAO_WEB_REGION", "CN").strip()
+
 DOUBAO_WEB_LANGUAGE = os.getenv("DOUBAO_WEB_LANGUAGE", "zh").strip()
+
 DOUBAO_WEB_TIMEZONE = os.getenv("DOUBAO_WEB_TIMEZONE", "Asia/Shanghai").strip()
+
 DOUBAO_VERIFICATION_COOLDOWN = max(
     60.0, float(os.getenv("DOUBAO_VERIFICATION_COOLDOWN", "3600"))
 )
+
 DOUBAO_OPTIONAL_COOKIE_ENV = {
     "sid_guard": "DOUBAO_SID_GUARD",
     "session_tlb_tag": "DOUBAO_SESSION_TLB_TAG",
@@ -19730,18 +21073,20 @@ DOUBAO_OPTIONAL_COOKIE_ENV = {
     "has_biz_token": "DOUBAO_HAS_BIZ_TOKEN",
 }
 
-
 # Local-only Firefox/Chrome authentication synchronization.  The WebExtension sends
 # structured cookies through Native Messaging to a Unix-domain socket;
 # raw credential values are never logged.
 AUTH_SYNC_ENABLED = _ve_env_flag("AUTH_SYNC_ENABLED", "1")
+
 AUTH_SYNC_NATIVE_HOST_NAME = os.getenv(
     "AUTH_SYNC_NATIVE_HOST_NAME", "com.voice_edge.auth_bridge"
 ).strip()
-AUTH_SYNC_NATIVE_HOST_DIR = Path.home() / ".voice-edge" / "native-host"
-AUTH_SYNC_NATIVE_HOST_PATH = AUTH_SYNC_NATIVE_HOST_DIR / "auth_bridge.py"
-AUTH_SYNC_BRIDGE_SOURCE = '#!/usr/bin/env python3\nimport json\nimport os\nimport socket\nimport struct\nimport sys\nimport threading\nimport time\n\nSOCKET_PATH = os.path.realpath(os.path.expanduser(\n    os.environ.get("FIREFOX_AUTH_SYNC_SOCKET", "~/.voice-edge/auth-sync.sock")\n))\nMAX_NATIVE_MESSAGE = 4 * 1024 * 1024\n_WRITE_LOCK = threading.Lock()\n_STOP = threading.Event()\n_SOCKET_LOCK = threading.RLock()\n_SOCKET = None\n\n\ndef _read_exact(stream, size):\n    chunks = []\n    remaining = int(size)\n    while remaining:\n        data = stream.read(remaining)\n        if not data:\n            return None\n        chunks.append(data)\n        remaining -= len(data)\n    return b"".join(chunks)\n\n\ndef _read_native_message():\n    header = _read_exact(sys.stdin.buffer, 4)\n    if header is None:\n        return None\n    length = struct.unpack("=I", header)[0]\n    if length <= 0 or length > MAX_NATIVE_MESSAGE:\n        raise ValueError("invalid native message length")\n    payload = _read_exact(sys.stdin.buffer, length)\n    if payload is None:\n        return None\n    value = json.loads(payload.decode("utf-8"))\n    if not isinstance(value, dict):\n        raise ValueError("native message must be a JSON object")\n    return value\n\n\ndef _send_native_message(message):\n    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")\n    if len(payload) > MAX_NATIVE_MESSAGE:\n        payload = json.dumps({"type": "AUTH_ERROR", "message": "native response is too large"}).encode("utf-8")\n    with _WRITE_LOCK:\n        sys.stdout.buffer.write(struct.pack("=I", len(payload)))\n        sys.stdout.buffer.write(payload)\n        sys.stdout.buffer.flush()\n\n\ndef _set_socket(sock):\n    global _SOCKET\n    with _SOCKET_LOCK:\n        _SOCKET = sock\n\n\ndef _get_socket():\n    with _SOCKET_LOCK:\n        return _SOCKET\n\n\ndef _discard_socket(sock):\n    global _SOCKET\n    with _SOCKET_LOCK:\n        if _SOCKET is sock:\n            _SOCKET = None\n    try:\n        sock.close()\n    except OSError:\n        pass\n\n\ndef _connect_socket():\n    global _SOCKET\n    while not _STOP.is_set():\n        with _SOCKET_LOCK:\n            if _SOCKET is not None:\n                return _SOCKET\n            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n            try:\n                sock.connect(SOCKET_PATH)\n                sock.settimeout(1.0)\n                _SOCKET = sock\n                return sock\n            except OSError:\n                try:\n                    sock.close()\n                except OSError:\n                    pass\n        time.sleep(1.0)\n    return None\n\n\ndef _socket_reader():\n    buffer = b""\n    while not _STOP.is_set():\n        sock = _connect_socket()\n        if sock is None:\n            return\n        try:\n            data = sock.recv(65536)\n            if not data:\n                raise OSError("Voice Edge auth socket closed")\n            buffer += data\n            if len(buffer) > MAX_NATIVE_MESSAGE:\n                raise ValueError("Voice Edge socket response is too large")\n            while b"\\n" in buffer:\n                line, buffer = buffer.split(b"\\n", 1)\n                if not line.strip():\n                    continue\n                _send_native_message(json.loads(line.decode("utf-8")))\n        except socket.timeout:\n            continue\n        except Exception as exc:\n            _discard_socket(sock)\n            buffer = b""\n            if not isinstance(exc, OSError):\n                _send_native_message({"type": "AUTH_ERROR", "message": str(exc).replace("\\n", " ")[:500]})\n\n\ndef _send_to_voice_edge(message):\n    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\\n"\n    for _attempt in range(2):\n        sock = _connect_socket()\n        if sock is None:\n            break\n        try:\n            sock.sendall(payload)\n            return True\n        except OSError:\n            _discard_socket(sock)\n    _send_native_message({"type": "AUTH_ERROR", "message": "Voice Edge auth socket is unavailable"})\n    return False\n\n\ndef main():\n    threading.Thread(target=_socket_reader, name="voice-edge-auth-socket-reader", daemon=True).start()\n    try:\n        while True:\n            try:\n                message = _read_native_message()\n            except Exception as exc:\n                _send_native_message({"type": "AUTH_ERROR", "message": str(exc).replace("\\n", " ")[:500]})\n                continue\n            if message is None:\n                break\n            _send_to_voice_edge(message)\n    finally:\n        _STOP.set()\n        sock = _get_socket()\n        if sock is not None:\n            _discard_socket(sock)\n\n\nif __name__ == "__main__":\n    main()\n'
 
+AUTH_SYNC_NATIVE_HOST_DIR = Path.home() / ".voice-edge" / "native-host"
+
+AUTH_SYNC_NATIVE_HOST_PATH = AUTH_SYNC_NATIVE_HOST_DIR / "auth_bridge.py"
+
+AUTH_SYNC_BRIDGE_SOURCE = '#!/usr/bin/env python3\nimport json\nimport os\nimport socket\nimport struct\nimport sys\nimport threading\nimport time\n\nSOCKET_PATH = os.path.realpath(os.path.expanduser(\n    os.environ.get("FIREFOX_AUTH_SYNC_SOCKET", "~/.voice-edge/auth-sync.sock")\n))\nMAX_NATIVE_MESSAGE = 4 * 1024 * 1024\n_WRITE_LOCK = threading.Lock()\n_STOP = threading.Event()\n_SOCKET_LOCK = threading.RLock()\n_SOCKET = None\n\n\ndef _read_exact(stream, size):\n    chunks = []\n    remaining = int(size)\n    while remaining:\n        data = stream.read(remaining)\n        if not data:\n            return None\n        chunks.append(data)\n        remaining -= len(data)\n    return b"".join(chunks)\n\n\ndef _read_native_message():\n    header = _read_exact(sys.stdin.buffer, 4)\n    if header is None:\n        return None\n    length = struct.unpack("=I", header)[0]\n    if length <= 0 or length > MAX_NATIVE_MESSAGE:\n        raise ValueError("invalid native message length")\n    payload = _read_exact(sys.stdin.buffer, length)\n    if payload is None:\n        return None\n    value = json.loads(payload.decode("utf-8"))\n    if not isinstance(value, dict):\n        raise ValueError("native message must be a JSON object")\n    return value\n\n\ndef _send_native_message(message):\n    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")\n    if len(payload) > MAX_NATIVE_MESSAGE:\n        payload = json.dumps({"type": "AUTH_ERROR", "message": "native response is too large"}).encode("utf-8")\n    with _WRITE_LOCK:\n        sys.stdout.buffer.write(struct.pack("=I", len(payload)))\n        sys.stdout.buffer.write(payload)\n        sys.stdout.buffer.flush()\n\n\ndef _set_socket(sock):\n    global _SOCKET\n    with _SOCKET_LOCK:\n        _SOCKET = sock\n\n\ndef _get_socket():\n    with _SOCKET_LOCK:\n        return _SOCKET\n\n\ndef _discard_socket(sock):\n    global _SOCKET\n    with _SOCKET_LOCK:\n        if _SOCKET is sock:\n            _SOCKET = None\n    try:\n        sock.close()\n    except OSError:\n        pass\n\n\ndef _connect_socket():\n    global _SOCKET\n    while not _STOP.is_set():\n        with _SOCKET_LOCK:\n            if _SOCKET is not None:\n                return _SOCKET\n            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n            try:\n                sock.connect(SOCKET_PATH)\n                sock.settimeout(1.0)\n                _SOCKET = sock\n                return sock\n            except OSError:\n                try:\n                    sock.close()\n                except OSError:\n                    pass\n        time.sleep(1.0)\n    return None\n\n\ndef _socket_reader():\n    buffer = b""\n    while not _STOP.is_set():\n        sock = _connect_socket()\n        if sock is None:\n            return\n        try:\n            data = sock.recv(65536)\n            if not data:\n                raise OSError("Voice Edge auth socket closed")\n            buffer += data\n            if len(buffer) > MAX_NATIVE_MESSAGE:\n                raise ValueError("Voice Edge socket response is too large")\n            while b"\\n" in buffer:\n                line, buffer = buffer.split(b"\\n", 1)\n                if not line.strip():\n                    continue\n                _send_native_message(json.loads(line.decode("utf-8")))\n        except socket.timeout:\n            continue\n        except Exception as exc:\n            _discard_socket(sock)\n            buffer = b""\n            if not isinstance(exc, OSError):\n                _send_native_message({"type": "AUTH_ERROR", "message": str(exc).replace("\\n", " ")[:500]})\n\n\ndef _send_to_voice_edge(message):\n    payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\\n"\n    for _attempt in range(2):\n        sock = _connect_socket()\n        if sock is None:\n            break\n        try:\n            sock.sendall(payload)\n            return True\n        except OSError:\n            _discard_socket(sock)\n    _send_native_message({"type": "AUTH_ERROR", "message": "Voice Edge auth socket is unavailable"})\n    return False\n\n\ndef main():\n    threading.Thread(target=_socket_reader, name="voice-edge-auth-socket-reader", daemon=True).start()\n    try:\n        while True:\n            try:\n                message = _read_native_message()\n            except Exception as exc:\n                _send_native_message({"type": "AUTH_ERROR", "message": str(exc).replace("\\n", " ")[:500]})\n                continue\n            if message is None:\n                break\n            _send_to_voice_edge(message)\n    finally:\n        _STOP.set()\n        sock = _get_socket()\n        if sock is not None:\n            _discard_socket(sock)\n\n\nif __name__ == "__main__":\n    main()\n'
 
 # Firefox Native Messaging bootstrap. Firefox extensions cannot install native
 # hosts themselves, so Voice Edge installs/repairs its user-local stdio bridge
@@ -19749,6 +21094,7 @@ AUTH_SYNC_BRIDGE_SOURCE = '#!/usr/bin/env python3\nimport json\nimport os\nimpor
 FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED = _ve_env_flag(
     "FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED", "1"
 )
+
 FIREFOX_AUTH_SYNC_SOCKET = os.path.realpath(
     os.path.expanduser(
         os.getenv(
@@ -19757,13 +21103,16 @@ FIREFOX_AUTH_SYNC_SOCKET = os.path.realpath(
         )
     )
 )
+
 FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES = max(
     65536,
     int(os.getenv("FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES", "2097152")),
 )
+
 FIREFOX_AUTH_SYNC_EXTENSION_ID = os.getenv(
     "FIREFOX_AUTH_SYNC_EXTENSION_ID", "voice-edge-auth-sync@local"
 ).strip()
+
 FIREFOX_AUTH_SYNC_MANIFEST_PATH = (
     Path.home()
     / "Library"
@@ -19772,7 +21121,6 @@ FIREFOX_AUTH_SYNC_MANIFEST_PATH = (
     / "NativeMessagingHosts"
     / f"{AUTH_SYNC_NATIVE_HOST_NAME}.json"
 )
-
 
 # Chrome/Chromium Native Messaging bootstrap. The bridge script, Unix socket
 # and AuthSyncServer are shared with Firefox verbatim; only the host manifest
@@ -19783,9 +21131,11 @@ FIREFOX_AUTH_SYNC_MANIFEST_PATH = (
 CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED = _ve_env_flag(
     "CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED", "1"
 )
+
 CHROME_AUTH_SYNC_EXTENSION_ID = os.getenv(
     "CHROME_AUTH_SYNC_EXTENSION_ID", "lbhjpomjdikihplfkgdmdkgjdjnklmak"
 ).strip()
+
 # Chrome and Chromium read native-host manifests from parallel per-user dirs.
 # Install into every channel present so the bridge works regardless of which
 # Chromium-family browser loads the extension.
@@ -19949,6 +21299,7 @@ def ensure_auth_sync_native_host() -> dict:
 
 
 _DOUBAO_LIVE_COOKIES_LOCK = threading.RLock()
+
 _DOUBAO_LIVE_COOKIES: list[dict] = []
 
 # Firefox 插件在 AUTH_SNAPSHOT 顶层显式带上 ttwid（cookies API 缺失时
@@ -19956,6 +21307,7 @@ _DOUBAO_LIVE_COOKIES: list[dict] = []
 # 在页面导航后用 Set-Cookie 写入新的 ttwid 与 Firefox 登录态不一致，
 # 进而触发豆包风控（shark_admin / 710022004）。
 _DOUBAO_FORCED_TTWID_LOCK = threading.Lock()
+
 _DOUBAO_FORCED_TTWID = ""
 
 
@@ -22648,7 +24000,11 @@ class DoubaoStaleConversationError(RuntimeError):
 class DoubaoClient:
     """豆包聊天客户端，串联引擎+账号池+会话管理+SSE 解析。"""
 
-    def __init__(self, engine: DoubaoBrowserEngine, account_pool: DoubaoAccountPool):
+    def __init__(
+        self,
+        engine: DoubaoBrowserEngine,
+        account_pool: DoubaoAccountPool,
+    ):
         self.engine = engine
         self.account_pool = account_pool
         self.session_store = DoubaoConversationStore()
@@ -23502,6 +24858,9 @@ class DoubaoClient:
         }
 
 
+# === DOMAIN: ve.local_llm ===
+
+
 def _local_model_residency_snapshot() -> dict:
     """Return local MLX model object identities without loading or releasing anything."""
     return {
@@ -23516,6 +24875,9 @@ def _local_model_residency_snapshot() -> dict:
         else None,
         "mlx_vlm_model_id": MLX_VLM_CURRENT_MODEL_ID,
     }
+
+
+# === DOMAIN: ve.browser ===
 
 
 class DoubaoRuntime:
@@ -24637,8 +25999,8 @@ class AuthSyncServer:
 
 AUTH_SYNC_SERVER = AuthSyncServer(FIREFOX_AUTH_SYNC_SOCKET)
 
-
 _DOUBAO_HTTP_CONVERSATION_LOCK = threading.Lock()
+
 _DOUBAO_HTTP_LAST_CONVERSATION_ID = ""
 
 
@@ -25287,12 +26649,14 @@ async def dispatch_browser_chat_model(
     raise ValueError(f"No browser provider registered for model: {model_name}")
 
 
-# ==================== M365 Copilot Browser Backend ====================
-
+# === DOMAIN: ve.protocol ===
 
 M365_ENTRY_URL = os.getenv("M365_ENTRY_URL", "").strip()
+
 SHAREPOINT_HOME_URL = os.getenv("SHAREPOINT_HOME_URL", "").strip().rstrip("/")
+
 SHAREPOINT_UPLOAD_FOLDER = os.getenv("SHAREPOINT_UPLOAD_FOLDER", "").strip().strip("/")
+
 SHAREPOINT_DOWNLOAD_FOLDER = os.getenv("SHAREPOINT_DOWNLOAD_FOLDER", "").strip()
 
 
@@ -25321,18 +26685,25 @@ def _validate_sharepoint_settings() -> None:
 
 
 M365_BRIDGE_HOST = os.getenv("M365_BRIDGE_HOST", "127.0.0.1").strip()
+
 M365_BRIDGE_PORT = int(os.getenv("M365_BRIDGE_PORT", "5003"))
+
 M365_FIRST_EVENT_TIMEOUT = max(5.0, float(os.getenv("M365_FIRST_EVENT_TIMEOUT", "60")))
+
 M365_IDLE_BASE_SECONDS = max(5.0, float(os.getenv("M365_IDLE_BASE_SECONDS", "180")))
+
 M365_IDLE_SECONDS_PER_FILE = max(
     0.0, float(os.getenv("M365_IDLE_SECONDS_PER_FILE", "15"))
 )
+
 M365_IDLE_SECONDS_PER_MIB = max(
     0.0, float(os.getenv("M365_IDLE_SECONDS_PER_MIB", "12"))
 )
+
 M365_IDLE_MAX_SECONDS = max(
     M365_IDLE_BASE_SECONDS, float(os.getenv("M365_IDLE_MAX_SECONDS", "900"))
 )
+
 # Code Interpreter may legitimately emit no Chathub frames for longer than the
 # normal request idle budget. Apply this separate absolute ceiling only after an
 # explicit codeExecuting signal; ordinary stalled requests keep the short idle
@@ -25341,6 +26712,7 @@ M365_CODE_EXECUTION_MAX_SECONDS = max(
     M365_IDLE_BASE_SECONDS,
     float(os.getenv("M365_CODE_EXECUTION_MAX_SECONDS", "1800")),
 )
+
 M365_GETCHATS_TIMEOUT = max(3.0, float(os.getenv("M365_GETCHATS_TIMEOUT", "20")))
 
 
@@ -25363,6 +26735,7 @@ def _m365_request_idle_seconds(attachments: Optional[Sequence[dict]]) -> float:
 M365_TERMINAL_DRAIN_SECONDS = max(
     0.0, float(os.getenv("M365_TERMINAL_DRAIN_SECONDS", "6.0"))
 )
+
 # 模型产出的图片现在会以 base64 data-URI 内联进答案（随 M365_DONE.appendText，
 # 方向为 extension→Python）。aiohttp 的 WSResponse 默认 max_msg_size 是 4 MiB，
 # 单张大图 + 答案正文就可能超限 → 桥会丢掉整个 DONE 帧，图片和链接一起消失。
@@ -25370,6 +26743,8 @@ M365_TERMINAL_DRAIN_SECONDS = max(
 M365_BRIDGE_MAX_MSG_SIZE = int(
     os.getenv("M365_BRIDGE_MAX_MSG_SIZE", str(32 * 1024 * 1024))
 )
+
+
 # Observation-only relay tracing. When enabled, the M365 pipeline accounts for
 # every answer character at two points and logs a per-request summary:
 #   [producer] the driver() coroutine that converts the extension's cumulative
@@ -25379,8 +26754,6 @@ M365_BRIDGE_MAX_MSG_SIZE = int(
 # any text loss happens inside Python (relay/queue) or downstream (SSE transport
 # / Continue rendering). It never alters the reconstruction logic; it only
 # counts and hashes what already flows. Gated so production stays silent.
-
-
 def _m365_trace_digest(text: str) -> str:
     """Short, non-sensitive fingerprint of accumulated answer text for tracing.
 
@@ -25452,6 +26825,7 @@ def _validate_m365_entry_url(value: str) -> str:
 
 # ---- conversation-id persistence (mirrors _qwen_http_* / _doubao_http_*) --------
 _M365_HTTP_CONVERSATION_LOCK = threading.RLock()
+
 _M365_HTTP_LAST_BY_TONE = {tone: "" for tone in M365_BROWSER_MODEL_TONES.values()}
 
 
@@ -25538,6 +26912,7 @@ def _m365_ingest_chats_snapshot(chats: list) -> dict:
 # Memory is bounded by an LRU cap; a dropped mapping degrades to a fresh M365
 # conversation on that chat's next turn (never an error, never cross-talk).
 M365_CONV_MAP_MAX = max(16, int(os.getenv("M365_CONV_MAP_MAX", "1024")))
+
 _M365_CONV_BY_KEY: "OrderedDict[str, str]" = OrderedDict()
 
 
@@ -25859,23 +27234,30 @@ def _m365_remember_conversation(
 # model context, and this file never asks for any — the model request, the
 # tool loop, and the Continue-visible output stay owned here.
 VOICE_EDGE_HARNESS_URL = os.getenv("VOICE_EDGE_HARNESS_URL", "").strip().rstrip("/")
+
 VOICE_EDGE_HARNESS_TOKEN = os.getenv("VOICE_EDGE_HARNESS_TOKEN", "").strip()
+
 VOICE_EDGE_HARNESS_TIMEOUT = max(
     3.0, float(os.getenv("VOICE_EDGE_HARNESS_TIMEOUT", "30"))
 )
+
 VOICE_EDGE_HARNESS_MAX_STEPS = max(
     1, int(os.getenv("VOICE_EDGE_HARNESS_MAX_STEPS", "8"))
 )
+
 # Tool executions outlive the sync budget (the plugin's own default tool
 # timeout is 120s), so the execute call gets its own floor.
 VOICE_EDGE_HARNESS_TOOL_TIMEOUT = max(
     VOICE_EDGE_HARNESS_TIMEOUT,
     float(os.getenv("VOICE_EDGE_HARNESS_TOOL_TIMEOUT", "150")),
 )
+
+
+# === DOMAIN: ve.gemini ===
+
+
 # The user-message mirror sends the final prompt verbatim; the plugin's
 # maxBodyBytes request-body cap is the single size bound.
-
-
 def _harness_enabled(model_name: str) -> bool:
     """True only for metadata-opted-in models or `gemini:` models with a configured endpoint.
     Everything else takes the historical direct path byte-for-byte."""
@@ -25884,6 +27266,9 @@ def _harness_enabled(model_name: str) -> bool:
     if _gemini_is_model(model_name):
         return True
     return bool((BROWSER_MODEL_METADATA.get(model_name) or {}).get("deepseek_harness"))
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def _harness_tools_enabled(model_name: str) -> bool:
@@ -26188,7 +27573,6 @@ M365_UPLOAD_MAX_BYTES = max(
     1024 * 1024,
     int(os.getenv("M365_UPLOAD_MAX_BYTES", str(50 * 1024 * 1024))),
 )
-
 
 # A client tool result (the output of an MCP / IDE tool call — e.g. a large
 # read_file) is normally inlined verbatim into this turn's prompt via
@@ -26567,7 +27951,12 @@ async def _client_collect_attachments(messages: list) -> list[dict]:
         if decoded is not None:
             data, detected_mime = decoded
         elif raw.startswith(("https://", "http://")):
-            data, detected_mime = await _deepseek_download_attachment(raw)
+            _dl_fn = get_port_hook("deepseek_download_attachment")
+            if _dl_fn is None:
+                raise RuntimeError(
+                    "deepseek_download_attachment port hook is not registered"
+                )
+            data, detected_mime = await _dl_fn(raw)
         else:
             try:
                 data = base64.b64decode(raw, validate=True)
@@ -26663,6 +28052,7 @@ _CLINE_ENVELOPE_TAG_RE = re.compile(
     r"<\s*/?\s*(?:attempt_completion|result)\s*>",
     re.IGNORECASE,
 )
+
 _CLINE_ENVELOPE_TAG_MARKERS = (
     "<attempt_completion>",
     "</attempt_completion>",
@@ -26884,6 +28274,7 @@ def _client_extract_prompt(messages: list) -> str:
 # Normalize the three M365 citation encodings plus host-protocol inline images.
 # Ordinary Markdown (links, brackets, code samples) must never enter this path.
 _M365_CITE_REFID = r"[A-Za-z0-9][A-Za-z0-9_:\-]*"
+
 # —— 完整跨度：位置稳定、可安全整体删除。全部限定单行：引用编码是服务器下发的
 #    原子 token，永不跨行；不这么限，散文里一个孤零零的 "【1-" 会和几百字符之后
 #    真正的 【N-x】 拼成巨型跨度被整体删除（= 吞正文）。——
@@ -26904,6 +28295,10 @@ _M365_CITE_COMPLETE_RES = (
         re.IGNORECASE,
     ),
 )
+
+
+# === DOMAIN: ve.browser ===
+
 # —— 结尾“在途”跨度（锚定文末 \Z）：删完整跨度后可能剩半个引用，扣住一帧等下一帧
 #    补全，避免先发半个再回收（破坏 relay 前缀单调、触发丢弃）。单条正则、取最左
 #    匹配即扣留点；②③ 各分支不跨换行（引用编码恒为单行，换行即证明是字面文本，
@@ -26922,7 +28317,6 @@ _M365_CITE_TAIL_RE = re.compile(
     r")\Z",
     re.IGNORECASE,
 )
-
 
 # 终态(final=True)专用:删除文末【带 REFID 的未闭合】引用跨度——
 #   <cite …>REFID(</… 半个闭标签，可无)  且锚定 \Z。
@@ -27159,6 +28553,7 @@ class M365BrowserRuntime:
     def start(self, timeout: float = 5.0) -> None:
         """Start the local WebSocket bridge during service initialization."""
         global M365_ENTRY_URL
+        pass
         _validate_sharepoint_settings()
         M365_ENTRY_URL = _validate_m365_entry_url(M365_ENTRY_URL)
         self._ensure_loop()
@@ -29170,9 +30565,12 @@ async def _direct_m365_chat_response(
             future.cancel()
 
 
-# ==================== Initialize ====================
+# === DOMAIN: ve.core ===
 
 logger = logging.getLogger("voice")
+
+
+# === DOMAIN: ve.lifecycle ===
 
 
 def _initialize_logging_and_preloads() -> None:
@@ -29191,7 +30589,10 @@ def _initialize_logging_and_preloads() -> None:
     )
 
 
+# === DOMAIN: ve.local_llm ===
+
 mlx_llm_model = None
+
 mlx_llm_tokenizer = None
 
 
@@ -29389,6 +30790,9 @@ async def cleanup_async_resources(
     )
 
 
+# === DOMAIN: ve.audio ===
+
+
 def _audio_shutdown_closed(
     *,
     consumer_stopped: bool,
@@ -29406,6 +30810,9 @@ def _audio_shutdown_closed(
         and route_monitor_stopped
         and stream_closed
     )
+
+
+# === DOMAIN: ve.lifecycle ===
 
 
 def _run_shutdown_call_bounded(label: str, func, timeout: float | None = None):
@@ -29482,6 +30889,7 @@ def _log_shutdown_thread_snapshot(label: str):
 
 def cleanup_service():
     """彻底关闭所有硬件占用和常驻线程"""
+    global IS_DICTATION_ACTIVE, IS_SPEAKING
     if _cleanup_started.is_set():
         return
 
@@ -29584,7 +30992,7 @@ def cleanup_service():
     except Exception:
         pass
 
-    global IS_SPEAKING, IS_DICTATION_ACTIVE, CURRENT_APPLE_SPEECH_PROCESS
+    pass
     IS_SPEAKING = False
 
     with DICTATION_LOCK:
@@ -30090,7 +31498,7 @@ def _install_process_signal_handlers() -> None:
     signal.signal(signal.SIGTERM, signal_handler)
 
 
-# ==================== Native HUD Overlay ====================
+# === DOMAIN: ve.speech ===
 
 HUD_SCRIPT = """
 import Cocoa
@@ -30714,6 +32122,9 @@ class NativeHUD:
 hud = NativeHUD()
 
 
+# === DOMAIN: ve.local_llm ===
+
+
 def _atexit_minimal_cleanup() -> None:
     """Non-blocking last resort only; normal shutdown owns the full cleanup transaction."""
     try:
@@ -30739,6 +32150,9 @@ def _register_process_cleanup() -> None:
     atexit.register(_atexit_minimal_cleanup)
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def _llm_stop_markers() -> List[str]:
     """Return text markers that should terminate visible model output."""
     markers = [
@@ -30758,7 +32172,8 @@ def _llm_stop_markers() -> List[str]:
     ]
 
     try:
-        eos = getattr(mlx_llm_tokenizer, "eos_token", None)
+        eos_hook = get_port_hook("local_llm_eos_token")
+        eos = eos_hook() if callable(eos_hook) else None
         if eos:
             markers.insert(0, eos)
     except Exception:
@@ -30793,6 +32208,9 @@ def cut_at_llm_stop_marker(text: str) -> tuple[str, bool]:
         return text, False
 
     return text[:earliest], True
+
+
+# === DOMAIN: ve.local_llm ===
 
 
 def normalize_chat_messages_for_template(messages: list) -> list:
@@ -31385,16 +32803,18 @@ def _resolve_generated_tool_name(
     return None
 
 
-# ==================== Dedicated LLM Worker ====================
-
-
 def _ensure_vlm_drafter_loaded(
     target_model_id: str,
 ):
-    global MLX_VLM_DRAFT_MODEL
-    global MLX_VLM_DRAFT_KIND
-    global MLX_VLM_DRAFTER_ID
-    global MLX_VLM_DRAFTER_TARGET_ID
+    global \
+        MLX_VLM_DRAFTER_ID, \
+        MLX_VLM_DRAFTER_TARGET_ID, \
+        MLX_VLM_DRAFT_KIND, \
+        MLX_VLM_DRAFT_MODEL
+    pass
+    pass
+    pass
+    pass
 
     if not VLM_MTP_ENABLED:
         return None, None
@@ -31472,10 +32892,15 @@ def _ensure_vlm_drafter_loaded(
 def _release_vlm_drafter(
     reason: str = "",
 ):
-    global MLX_VLM_DRAFT_MODEL
-    global MLX_VLM_DRAFT_KIND
-    global MLX_VLM_DRAFTER_ID
-    global MLX_VLM_DRAFTER_TARGET_ID
+    global \
+        MLX_VLM_DRAFTER_ID, \
+        MLX_VLM_DRAFTER_TARGET_ID, \
+        MLX_VLM_DRAFT_KIND, \
+        MLX_VLM_DRAFT_MODEL
+    pass
+    pass
+    pass
+    pass
 
     if MLX_VLM_DRAFT_MODEL is None:
         return
@@ -31502,7 +32927,8 @@ def _ensure_vlm_apc_manager(model_id: str):
 
     APC helps when multiple prompts share the same long prefix.
     """
-    global mlx_vlm_apc_manager, MLX_VLM_APC_MODEL_ID
+    global MLX_VLM_APC_MODEL_ID, mlx_vlm_apc_manager
+    pass
 
     if not VLM_APC_ENABLED:
         return None
@@ -31540,7 +32966,8 @@ def _ensure_vlm_apc_manager(model_id: str):
 
 
 def _release_vlm_apc_manager(reason: str = "release_vlm_apc"):
-    global mlx_vlm_apc_manager, MLX_VLM_APC_MODEL_ID
+    global MLX_VLM_APC_MODEL_ID, mlx_vlm_apc_manager
+    pass
 
     if mlx_vlm_apc_manager is None:
         return
@@ -31700,9 +33127,10 @@ def _best_effort_memory_cleanup(reason: str = ""):
 def _release_vlm_model(
     reason: str = "switch_vlm_model",
 ):
-    global mlx_vlm_model
-    global mlx_vlm_processor
-    global MLX_VLM_CURRENT_MODEL_ID
+    global MLX_VLM_CURRENT_MODEL_ID, mlx_vlm_model, mlx_vlm_processor
+    pass
+    pass
+    pass
 
     _release_vlm_drafter(reason=f"target_release:{reason}")
 
@@ -31725,7 +33153,8 @@ def _release_vlm_model(
 
 
 def _release_llm_model(reason: str = "release_llm_model"):
-    global mlx_llm_model, mlx_llm_tokenizer, LLM_CURRENT_MODEL_ID
+    global LLM_CURRENT_MODEL_ID, mlx_llm_model, mlx_llm_tokenizer
+    pass
 
     if mlx_llm_model is None and mlx_llm_tokenizer is None:
         return
@@ -31740,7 +33169,8 @@ def _release_llm_model(reason: str = "release_llm_model"):
 
 
 def _release_embed_model(reason: str = "switch_embed_model"):
-    global embed_model, embed_processor, embed_model_id_loaded
+    global embed_model, embed_model_id_loaded, embed_processor
+    pass
 
     if embed_model is None and embed_processor is None:
         return
@@ -31755,7 +33185,8 @@ def _release_embed_model(reason: str = "switch_embed_model"):
 
 
 def _release_rerank_model(reason: str = "switch_rerank_model"):
-    global rerank_model, rerank_processor, rerank_model_id_loaded
+    global rerank_model, rerank_model_id_loaded, rerank_processor
+    pass
 
     if rerank_model is None and rerank_processor is None:
         return
@@ -31828,6 +33259,9 @@ def normalize_stop_sequences(stop, fim_profile: Optional[dict] = None) -> list:
     return normalized
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def cut_at_stop_sequences(text: str, stop_sequences: list[str]) -> tuple[str, bool]:
     if not text or not stop_sequences:
         return text or "", False
@@ -31847,6 +33281,9 @@ def cut_at_stop_sequences(text: str, stop_sequences: list[str]) -> tuple[str, bo
         return text, False
 
     return text[:earliest], True
+
+
+# === DOMAIN: ve.local_llm ===
 
 
 def cut_at_suffix_overlap(
@@ -31917,13 +33354,32 @@ def _detach_llm_worker_models_for_process_exit():
     This deliberately skips model release helpers, APC close, gc.collect(), and MLX/Metal
     cache cleanup because those native paths can block indefinitely during shutdown.
     """
-    global mlx_llm_model, mlx_llm_tokenizer, LLM_CURRENT_MODEL_ID
-    global embed_model, embed_processor, embed_model_id_loaded
-    global rerank_model, rerank_processor, rerank_model_id_loaded
-    global mlx_vlm_model, mlx_vlm_processor, MLX_VLM_CURRENT_MODEL_ID
-    global mlx_vlm_apc_manager, MLX_VLM_APC_MODEL_ID
-    global MLX_VLM_DRAFT_MODEL, MLX_VLM_DRAFT_KIND
-    global MLX_VLM_DRAFTER_ID, MLX_VLM_DRAFTER_TARGET_ID
+    global \
+        LLM_CURRENT_MODEL_ID, \
+        MLX_VLM_APC_MODEL_ID, \
+        MLX_VLM_CURRENT_MODEL_ID, \
+        MLX_VLM_DRAFTER_ID, \
+        MLX_VLM_DRAFTER_TARGET_ID, \
+        MLX_VLM_DRAFT_KIND, \
+        MLX_VLM_DRAFT_MODEL, \
+        embed_model, \
+        embed_model_id_loaded, \
+        embed_processor, \
+        mlx_llm_model, \
+        mlx_llm_tokenizer, \
+        mlx_vlm_apc_manager, \
+        mlx_vlm_model, \
+        mlx_vlm_processor, \
+        rerank_model, \
+        rerank_model_id_loaded, \
+        rerank_processor
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     retained = (
         mlx_llm_model,
@@ -32122,7 +33578,8 @@ def _debug_rerank(msg: str, **kwargs):
 
 
 def _ensure_embed_model_loaded(model_id: Optional[str] = None):
-    global embed_model, embed_processor, embed_model_id_loaded
+    global embed_model, embed_model_id_loaded, embed_processor
+    pass
 
     model_id = resolve_embed_model_name(model_id)
 
@@ -32149,7 +33606,8 @@ def _ensure_embed_model_loaded(model_id: Optional[str] = None):
 
 
 def _ensure_rerank_model_loaded(model_id: Optional[str] = None):
-    global rerank_model, rerank_processor, rerank_model_id_loaded
+    global rerank_model, rerank_model_id_loaded, rerank_processor
+    pass
 
     model_id = resolve_rerank_model_name(model_id)
 
@@ -33143,6 +34601,9 @@ def _build_vlm_prompt_for_worker(
         return prompt_text
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def _normalize_max_tokens(
     value,
     *,
@@ -33165,6 +34626,9 @@ def _normalize_max_tokens(
         raise ValueError("max_tokens must be greater than 0")
 
     return result
+
+
+# === DOMAIN: ve.local_llm ===
 
 
 def _log_vlm_speculative_stats(
@@ -33664,8 +35128,14 @@ def validate_local_model_cache():
 
 def validate_default_local_models():
     defaults = [
-        ("LLM", resolve_llm_model_name(DEFAULT_LLM_ALIAS)),
-        ("FIM", resolve_fim_model_name(DEFAULT_FIM_ALIAS)),
+        (
+            "LLM",
+            resolve_llm_model_name(DEFAULT_LLM_ALIAS),
+        ),
+        (
+            "FIM",
+            resolve_fim_model_name(DEFAULT_FIM_ALIAS),
+        ),
     ]
 
     for kind, model_id in defaults:
@@ -33682,7 +35152,8 @@ def validate_default_local_models():
 
 
 def _ensure_vlm_model_loaded(model_id: str):
-    global mlx_vlm_model, mlx_vlm_processor, MLX_VLM_CURRENT_MODEL_ID
+    global MLX_VLM_CURRENT_MODEL_ID, mlx_vlm_model, mlx_vlm_processor
+    pass
 
     model_id = str(model_id or "").strip()
 
@@ -33739,7 +35210,8 @@ def _ensure_vlm_model_loaded(model_id: str):
 
 
 def _ensure_llm_model_loaded(model_id: str):
-    global mlx_llm_model, mlx_llm_tokenizer, LLM_CURRENT_MODEL_ID
+    global LLM_CURRENT_MODEL_ID, mlx_llm_model, mlx_llm_tokenizer
+    pass
 
     requested_model = resolve_llm_model_name(model_id)
 
@@ -33781,7 +35253,11 @@ def _ensure_llm_model_loaded(model_id: str):
         local_model_path,
     )
 
-    mlx_llm_model, mlx_llm_tokenizer, *_ = mlx_load(local_model_path)
+    (
+        mlx_llm_model,
+        mlx_llm_tokenizer,
+        *_,
+    ) = mlx_load(local_model_path)
 
     LLM_CURRENT_MODEL_ID = requested_model
 
@@ -33790,6 +35266,7 @@ def _ensure_llm_model_loaded(model_id: str):
 
 def llm_control_fifo_worker():
     global LLM_FORCED_MODEL
+    pass
 
     try:
         if not os.path.exists(LLM_CONTROL_FIFO):
@@ -33858,6 +35335,7 @@ def llm_control_fifo_worker():
 
 def start_llm_control_fifo_worker():
     global LLM_CONTROL_THREAD
+    pass
 
     if LLM_CONTROL_THREAD and LLM_CONTROL_THREAD.is_alive():
         return
@@ -34000,9 +35478,10 @@ def _get_job_thinking_options(
 
 
 def _llm_worker_loop():
-    global LLM_WORKER_THREAD_ID
+    global LLM_CURRENT_MODEL_ID, LLM_WORKER_THREAD_ID
+    pass
     global mlx_llm_model, mlx_llm_tokenizer
-    global LLM_CURRENT_MODEL_ID
+    pass
 
     LLM_WORKER_THREAD_ID = threading.get_ident()
 
@@ -34513,6 +35992,7 @@ def start_llm_worker():
     Start the dedicated LLM worker thread once.
     """
     global LLM_WORKER_THREAD
+    pass
 
     with LLM_WORKER_START_LOCK:
         if LLM_WORKER_THREAD is not None and LLM_WORKER_THREAD.is_alive():
@@ -35092,6 +36572,9 @@ def _generate_llm_text_via_worker(
         return None
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def strip_llm_artifacts(text: str, remove_reasoning: bool = True) -> str:
     """
     Remove model-side artifacts from raw mlx_lm output.
@@ -35198,6 +36681,9 @@ def strip_vlm_artifacts(text: str) -> str:
     return text.strip()
 
 
+# === DOMAIN: ve.local_llm ===
+
+
 def correct_text_sync(text: str, context: str = "") -> str:
     """Correct transcription errors using LLM."""
     result = _generate_llm_text_via_worker(
@@ -35233,6 +36719,9 @@ def correct_text_sync(text: str, context: str = "") -> str:
 
     _llm_log.warning("LLM correction failed, using raw text")
     return text
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def _complete_missing_json_closers(
@@ -35376,7 +36865,7 @@ def _complete_missing_json_closers(
     return text + "".join(closers)
 
 
-# ==================== Recording ====================
+# === DOMAIN: ve.speech ===
 
 
 def _begin_question_recording_session() -> int:
@@ -35386,10 +36875,15 @@ def _begin_question_recording_session() -> int:
     Returns:
         The generation assigned to this session.
     """
-    global QUESTION_RECORDING_ACTIVE
-    global QUESTION_RECORDING_GENERATION
-    global QUESTION_RECORDING_ESC_TIMER
-    global QUESTION_RECORDING_LAST_ESC_AT
+    global \
+        QUESTION_RECORDING_ACTIVE, \
+        QUESTION_RECORDING_ESC_TIMER, \
+        QUESTION_RECORDING_GENERATION, \
+        QUESTION_RECORDING_LAST_ESC_AT
+    pass
+    pass
+    pass
+    pass
 
     with QUESTION_RECORDING_LOCK:
         old_timer = QUESTION_RECORDING_ESC_TIMER
@@ -35430,9 +36924,13 @@ def _end_question_recording_session(
     A stale session is not allowed to clear the state of a newer
     question.
     """
-    global QUESTION_RECORDING_ACTIVE
-    global QUESTION_RECORDING_ESC_TIMER
-    global QUESTION_RECORDING_LAST_ESC_AT
+    global \
+        QUESTION_RECORDING_ACTIVE, \
+        QUESTION_RECORDING_ESC_TIMER, \
+        QUESTION_RECORDING_LAST_ESC_AT
+    pass
+    pass
+    pass
 
     timer = None
 
@@ -35483,6 +36981,7 @@ def record_audio_interactive(
         Cancel the current and all remaining questions.
     """
     global IS_DICTATION_ACTIVE
+    pass
 
     audio_chunks = []
     total_frames = 0
@@ -35663,6 +37162,7 @@ def transcribe_question_with_apple_speech() -> tuple[str, Optional[str]]:
     lifecycle unchanged.
     """
     global IS_DICTATION_ACTIVE
+    pass
 
     question_generation = _begin_question_recording_session()
     with DICTATION_LOCK:
@@ -35732,8 +37232,9 @@ def _commit_question_single_escape(
     This runs after ESC_DOUBLE_TAP_WINDOW has elapsed without a
     second ESC.
     """
-    global QUESTION_RECORDING_ESC_TIMER
-    global QUESTION_RECORDING_LAST_ESC_AT
+    global QUESTION_RECORDING_ESC_TIMER, QUESTION_RECORDING_LAST_ESC_AT
+    pass
+    pass
 
     with QUESTION_RECORDING_LOCK:
         if not QUESTION_RECORDING_ACTIVE or generation != QUESTION_RECORDING_GENERATION:
@@ -35770,8 +37271,9 @@ def _handle_escape_during_question_recording() -> bool:
         swallowed.
         False when no interactive question recording is active.
     """
-    global QUESTION_RECORDING_ESC_TIMER
-    global QUESTION_RECORDING_LAST_ESC_AT
+    global QUESTION_RECORDING_ESC_TIMER, QUESTION_RECORDING_LAST_ESC_AT
+    pass
+    pass
 
     now = time.monotonic()
 
@@ -35861,8 +37363,6 @@ def _handle_escape_during_question_recording() -> bool:
 
 
 # ==================== Global Dictation (Ctrl+Opt Double-Tap) ====================
-
-
 def _cancel_question_or_stop_speaking_from_esc():
     with QUESTION_RECORDING_LOCK:
         question_active = QUESTION_RECORDING_ACTIVE
@@ -35887,6 +37387,7 @@ def _handle_escape_keydown_global():
       First ESC passes through; second ESC is swallowed.
     """
     global _last_esc_tap_at, _suppress_esc_until
+    pass
 
     now = time.monotonic()
 
@@ -36110,6 +37611,7 @@ def _compute_hud_stream_delta(
 
 def _register_apple_speech_process(proc: subprocess.Popen):
     global CURRENT_APPLE_SPEECH_PROCESS
+    pass
 
     with CURRENT_APPLE_SPEECH_PROCESS_LOCK:
         previous = CURRENT_APPLE_SPEECH_PROCESS
@@ -36125,8 +37627,9 @@ def _register_apple_speech_process(proc: subprocess.Popen):
 def _clear_apple_speech_process_if_exited(
     proc: subprocess.Popen,
 ) -> bool:
-    global CURRENT_APPLE_SPEECH_PROCESS
-    global _LAST_APPLE_SPEECH_EXIT_AT
+    global CURRENT_APPLE_SPEECH_PROCESS, _LAST_APPLE_SPEECH_EXIT_AT
+    pass
+    pass
 
     if proc.poll() is None:
         return False
@@ -36293,7 +37796,7 @@ def _ensure_apple_speech_helper_binary(
 
 def _handoff_apple_speech_to_dictation() -> bool:
     """Acquire the single Apple Speech/CoreAudio owner before starting Dictation."""
-    global _LAST_APPLE_SPEECH_EXIT_AT
+    pass
     with CURRENT_APPLE_SPEECH_PROCESS_LOCK:
         previous = CURRENT_APPLE_SPEECH_PROCESS
     if previous is not None and previous.poll() is None:
@@ -36346,10 +37849,10 @@ def _run_apple_speech_dictation(
     - _dictation_cancel gracefully stops helper but discards text
     - generation prevents stale sessions from affecting new dictation sessions
     """
-    global _LAST_APPLE_SPEECH_EXIT_AT
-    global CURRENT_APPLE_SPEECH_PROCESS
+    pass
+    pass
 
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+    base_dir = str(project_root())
     tools_dir = os.path.join(base_dir, "tools")
     helper_path = os.path.join(tools_dir, "apple_speech_helper.swift")
 
@@ -36952,8 +38455,9 @@ def _global_dictation_flow(
     - On Enter/stop, performs final transcription + optional correction.
     - Inserts final text once at cursor.
     """
-    global _dictation_state, _dictation_cancel, _dictation_stop, IS_DICTATION_ACTIVE
-    global _dictation_generation
+    global IS_DICTATION_ACTIVE, _dictation_cancel, _dictation_state, _dictation_stop
+    pass
+    pass
 
     _dictation_log.debug("🎤 Global dictation starting")
 
@@ -37650,9 +39154,6 @@ def _global_dictation_flow(
         _reset_dictation_state(cooldown=0.8, generation=generation)
 
 
-# ==================== Combined Global Keyboard Listener ====================
-
-
 def _physical_key_down(keycode: int) -> bool:
     try:
         return bool(
@@ -37674,7 +39175,8 @@ def _physical_option_down() -> bool:
 
 
 def _set_dictation_state(state: str):
-    global _dictation_state, _dictation_state_changed_at, _dictation_started_at
+    global _dictation_started_at, _dictation_state, _dictation_state_changed_at
+    pass
 
     now = time.monotonic()
     _dictation_state = state
@@ -37710,13 +39212,21 @@ def _force_reset_timed_out_dictation_locked(
     Returns:
         The invalidated generation.
     """
-    global _dictation_state
-    global _dictation_cancel
-    global _dictation_stop
-    global _dictation_generation
-    global _dictation_state_changed_at
-    global _dictation_shortcut_block_until
-    global _dictation_submit_after_insert
+    global \
+        _dictation_cancel, \
+        _dictation_generation, \
+        _dictation_shortcut_block_until, \
+        _dictation_state, \
+        _dictation_state_changed_at, \
+        _dictation_stop, \
+        _dictation_submit_after_insert
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     invalidated_generation = _dictation_generation
 
@@ -37752,10 +39262,17 @@ def _force_reset_timed_out_dictation_locked(
 
 
 def _reset_dictation_state(cooldown: float = 0.8, generation: Optional[int] = None):
-    global _dictation_state, _dictation_cancel, _dictation_stop
-    global _dictation_state_changed_at, _dictation_shortcut_block_until
-    global _dictation_generation
-    global _dictation_submit_after_insert
+    global \
+        _dictation_cancel, \
+        _dictation_shortcut_block_until, \
+        _dictation_state, \
+        _dictation_state_changed_at, \
+        _dictation_stop, \
+        _dictation_submit_after_insert
+    pass
+    pass
+    pass
+    pass
 
     # Important:
     # An old dictation thread must not reset a newer dictation session.
@@ -37782,10 +39299,16 @@ def _dictation_processing_timed_out(timeout: float = 12.0) -> bool:
 
 
 def reset_tap_state():
-    global _last_ctrl_tap_at, _last_ctrl_opt_tap_at
-    global _modifier_down_since, _ctrl_tap_had_option
-    global _suppress_plain_ctrl_until
-    global _last_esc_tap_at, _suppress_esc_until
+    global \
+        _last_ctrl_opt_tap_at, \
+        _last_ctrl_tap_at, \
+        _last_esc_tap_at, \
+        _suppress_esc_until, \
+        _suppress_plain_ctrl_until
+    pass
+    pass
+    pass
+    pass
 
     with _MODIFIER_STATE_LOCK:
         _last_ctrl_tap_at = 0.0
@@ -37805,9 +39328,15 @@ def _toggle_dictation_from_hotkey(locale: str, label: str):
       - "en"
       - "zh"
     """
-    global _dictation_cancel, _dictation_stop
-    global _dictation_generation, _dictation_shortcut_block_until
-    global _dictation_submit_after_insert
+    global \
+        _dictation_cancel, \
+        _dictation_generation, \
+        _dictation_shortcut_block_until, \
+        _dictation_stop, \
+        _dictation_submit_after_insert
+    pass
+    pass
+    pass
 
     now = time.monotonic()
 
@@ -37932,9 +39461,14 @@ def _toggle_dictation_from_hotkey(locale: str, label: str):
 
 
 def cancel_active_dictation():
-    global _dictation_cancel, _dictation_stop
-    global _dictation_shortcut_block_until
-    global _dictation_submit_after_insert
+    global \
+        _dictation_cancel, \
+        _dictation_shortcut_block_until, \
+        _dictation_stop, \
+        _dictation_submit_after_insert
+    pass
+    pass
+    pass
 
     with _dictation_state_lock:
         if _dictation_state in ("recording", "processing"):
@@ -37954,8 +39488,13 @@ def cancel_active_dictation():
 
 
 def _handle_enter_during_dictation():
-    global _dictation_stop, _dictation_cancel
-    global _dictation_submit_after_insert, _dictation_shortcut_block_until
+    global \
+        _dictation_cancel, \
+        _dictation_shortcut_block_until, \
+        _dictation_stop, \
+        _dictation_submit_after_insert
+    pass
+    pass
 
     with _dictation_state_lock:
         if _dictation_state == "recording":
@@ -38015,8 +39554,9 @@ def _handle_modifier_flags_changed_locked(event):
     - Ctrl+Opt tap will not fall through to plain Ctrl.
     - Media/system key events recently seen by AppKit suppress plain Ctrl.
     """
-    global _last_ctrl_tap_at, _last_ctrl_opt_tap_at
-    global _suppress_plain_ctrl_until
+    global _last_ctrl_opt_tap_at, _last_ctrl_tap_at, _suppress_plain_ctrl_until
+    pass
+    pass
 
     now = time.monotonic()
 
@@ -38216,9 +39756,9 @@ def _start_quartz_keyboard_event_tap():
 
     This replaces pynput.Listener.
     """
-    global _keyboard_event_tap_started
-    global _keyboard_event_tap_port
-    global _keyboard_event_tap_runloop
+    pass
+    pass
+    pass
 
     if _keyboard_event_tap_started:
         return True
@@ -38327,9 +39867,13 @@ def _start_quartz_keyboard_event_tap():
             return event
 
     def event_tap_thread():
-        global _keyboard_event_tap_started
-        global _keyboard_event_tap_port
-        global _keyboard_event_tap_runloop
+        global \
+            _keyboard_event_tap_port, \
+            _keyboard_event_tap_runloop, \
+            _keyboard_event_tap_started
+        pass
+        pass
+        pass
 
         try:
             event_mask = (
@@ -38393,9 +39937,13 @@ def _start_quartz_keyboard_event_tap():
 
 
 def _stop_quartz_keyboard_event_tap():
-    global _keyboard_event_tap_started
-    global _keyboard_event_tap_port
-    global _keyboard_event_tap_runloop
+    global \
+        _keyboard_event_tap_port, \
+        _keyboard_event_tap_runloop, \
+        _keyboard_event_tap_started
+    pass
+    pass
+    pass
 
     try:
         if _keyboard_event_tap_port is not None:
@@ -38429,6 +39977,7 @@ def _decode_system_defined_media_key(event):
 
 def _handle_appkit_media_event(event):
     global _last_appkit_media_event_at
+    pass
 
     decoded = _decode_system_defined_media_key(event)
 
@@ -38462,6 +40011,7 @@ def _handle_appkit_media_event(event):
 
 def _start_appkit_media_monitor():
     global _appkit_media_monitor
+    pass
 
     if not HAS_APPKIT:
         _keyboard_log.warning("AppKit not available; media key monitor disabled")
@@ -38486,19 +40036,23 @@ def _start_appkit_media_monitor():
         return False
 
 
+# === DOMAIN: ve.xiaoai ===
+
 # ==================== Xiaomi / XiaoAI Streaming Bridge ====================
 # Embedded control plane + continuous audio data plane.
 #
 # Control: EmbeddedMiAccount -> XiaoAIMiNAClient -> player_play_url / stop.
 # Audio: LLM SSE -> coalesced speech segments -> Edge-TTS -> segment decoder
 #        -> one persistent MP3 encoder -> byte-bounded HTTP stream -> speaker.
-
 XIAOAI_ENABLED = os.getenv("XIAOAI_ENABLED", "0") == "1"
+
 XIAOAI_LATEST_ASK_API = (
     "https://userprofile.mina.mi.com/device_profile/v2/conversation"
     "?source=dialogu&hardware={hardware}&timestamp={timestamp}&limit=2"
 )
+
 XIAOAI_WAKEUP_KEYWORD = "小爱同学"
+
 # Hardware actions use two distinct conventions:
 # - directive: XiaoGPT-style execute-text action with ["小爱同学", 0]
 # - miot: MiGPT-style native wake action with no input arguments
@@ -38634,6 +40188,7 @@ XIAOAI_HARDWARE_PROFILES = {
         "continuous_recommended": False,
     },
 }
+
 XIAOAI_DEFAULT_PROFILE = {
     "tts": (5, 1),
     "directive": (5, 5),
@@ -38722,12 +40277,15 @@ def _discover_lan_ip() -> str:
 
 
 XIAOMI_ACCOUNT_BASE = "https://account.xiaomi.com"
+
 XIAOMI_JSON_PREFIX = b"&&&START&&&"
+
 XIAOMI_UA_LOGIN = (
     "APP/com.xiaomi.mihome APPV/11.3.203 iosPassportSDK/4.2.50 "
     "iOS/26.3.1 MK/aVBob25lMTcsMg== DEVT/aVBob25l DEVS/aU9T "
     "BRA/QXBwbGU= L/zh_CN"
 )
+
 XIAOMI_UA_OTP = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 "
@@ -38740,11 +40298,13 @@ XIAOMI_UA_OTP = (
     "MK/aVBob25lMTcsMg== DEVT/aVBob25l DEVS/aU9T "
     "BRA/QXBwbGU= L/zh_CN"
 )
+
 XIAOMI_UA_MIIO = (
     "iOS-14.4-6.0.103-iPhone12,3--"
     "D7744744F7AF32F0544445285880DD63E47D9BE9-"
     "8816080-84A3F44E137B71AE-iPhone"
 )
+
 XIAOMI_UA_MINA = (
     "MiHome/6.0.103 (com.xiaomi.mihome; build:6.0.103.1; "
     "iOS 14.4.0) Alamofire/6.0.103 MICO/iOSApp/appStore/6.0.103"
@@ -38888,11 +40448,15 @@ class EmbeddedMiTokenStore:
 # app itself simply retries. Model them as a typed error (a RuntimeError
 # subclass, so existing except-clauses are unaffected) so callers can retry.
 XIAOAI_TRANSIENT_TOP_CODES = frozenset({101})
+
 XIAOAI_TRANSIENT_DEVICE_CODES = frozenset({3012})
+
 XIAOAI_PLAY_MAX_RETRIES = max(1, int(os.getenv("XIAOAI_PLAY_MAX_RETRIES", "3")))
+
 XIAOAI_PLAY_RETRY_BASE_DELAY = max(
     0.1, float(os.getenv("XIAOAI_PLAY_RETRY_BASE_DELAY", "0.6"))
 )
+
 XIAOAI_PLAY_RETRY_MAX_DELAY = max(
     XIAOAI_PLAY_RETRY_BASE_DELAY,
     float(os.getenv("XIAOAI_PLAY_RETRY_MAX_DELAY", "3.0")),
@@ -39673,6 +41237,7 @@ class XiaoAIMiIOClient:
 
 
 _MIIO_LOCAL_PORT = 54321
+
 _MIIO_LOCAL_HELLO = b"\x21\x31\x00\x20" + b"\xff" * 28
 
 
@@ -40167,6 +41732,7 @@ def _xiaoai_device_configs() -> tuple[XiaoAIConfig, ...]:
     return tuple(configs)
 
 
+@dataclass(slots=True)
 class XiaoAIHandledTurnError(RuntimeError):
     """Expected operational failure already surfaced to the user/extension."""
 
@@ -40185,6 +41751,9 @@ class XiaoAITurnPhase(str, Enum):
     SUPERSEDED = "superseded"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+# === DOMAIN: ve.audio ===
 
 
 class SpeechChunkCoalescer:
@@ -40242,6 +41811,9 @@ class SpeechChunkCoalescer:
                 output.append(value)
                 self.emitted = True
         return output
+
+
+# === DOMAIN: ve.xiaoai ===
 
 
 class XiaoAIByteBuffer:
@@ -43279,6 +44851,74 @@ def stop_xiaoai_bridge():
     XIAOAI_BRIDGE_THREAD.stop()
 
 
+def _xiaoai_should_bypass(body: dict) -> bool:
+    """Skip browser relay prompt/tool injection for XiaoAI smart-speaker requests."""
+    return str((body or {}).get("source") or "").strip().lower() == "xiaoai"
+
+
+def _xianyu_is_passthrough(body: dict) -> bool:
+    """Pass full multi-turn messages through for Xianyu customer-service or raw requests."""
+    b = body or {}
+    if str(b.get("user") or "").strip().lower() == "xianyu":
+        return True
+    if str(b.get("source") or "").strip().lower() in (
+        "xianyu",
+        "raw",
+        "passthrough",
+    ):
+        return True
+    if b.get("raw_prompt") or b.get("full_prompt") or b.get("passthrough"):
+        return True
+    return False
+
+
+def _xianyu_format_full_messages(messages: list) -> str:
+    """Format multi-turn customer-service messages into a single coherent prompt."""
+    system_chunks: list[str] = []
+    turns: list[tuple[str, str]] = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "").strip().lower()
+        content = _content_to_text(m.get("content")).strip()
+        if not content:
+            continue
+        if role in ("system", "developer"):
+            system_chunks.append(content)
+        elif role == "user":
+            turns.append(("买家", content))
+        elif role == "assistant":
+            turns.append(("客服", content))
+
+    if not system_chunks and len(turns) == 1:
+        return turns[0][1]
+
+    sections: list[str] = []
+    if system_chunks:
+        sections.append("【商品背景与店铺规则】\n" + "\n\n".join(system_chunks))
+    if turns:
+        if len(turns) == 1:
+            sections.append(f"买家咨询: {turns[0][1]}")
+        else:
+            history_lines = [f"{r}: {t}" for r, t in turns[:-1]]
+            if history_lines:
+                sections.append("【历史对话】\n" + "\n".join(history_lines))
+            last_role, last_text = turns[-1]
+            sections.append(f"【{last_role}最新消息】\n{last_text}")
+    return "\n\n".join(sections).strip()
+
+
+def register_default_browser_relay_policy() -> None:
+    """Register upper-layer XiaoAI bypass and Xianyu passthrough policies on BrowserRelay."""
+    BrowserRelay.configure_policy(
+        should_bypass=_xiaoai_should_bypass,
+        is_passthrough=_xianyu_is_passthrough,
+        format_full_messages=_xianyu_format_full_messages,
+    )
+
+
+# === DOMAIN: ve.core ===
+
 # ==================== Local Voice Chat (Wake-Word) Subsystem ====================
 # grep anchor: VE_VOICE_CHAT
 #
@@ -43289,15 +44929,17 @@ def stop_xiaoai_bridge():
 # 双击右⌘(keycode 54)切换监听开/关,独立于听写。
 # 复用(不重造): SpeechChunkCoalescer / _run_apple_speech_dictation /
 #              speak_local_async / HTTP_PORT chat endpoint / clean_text_for_tts / hud。
-
 VE_VOICE_CHAT_ENABLED = os.getenv("VE_VOICE_CHAT_ENABLED", "0").strip() == "1"
+
+
+# === DOMAIN: ve.voice_chat ===
 
 VE_VOICE_CHAT_MODEL_DIR = os.path.realpath(
     os.path.expanduser(
         os.getenv(
             "VE_VOICE_CHAT_MODEL_DIR",
             os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
+                str(project_root()),
                 "models",
                 "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20",
             ),
@@ -43402,9 +45044,15 @@ VE_VOICE_CHAT_KWS_ENGINE = (
     os.getenv("VE_VOICE_CHAT_KWS_ENGINE", "apple").strip().lower()
 )
 
+
+# === DOMAIN: ve.core ===
+
 # Apple Speech 是否用设备端(离线)识别。默认在线(与既有听写路径一致,
 # 已验证稳定); 置 1 走 on-device, 但该路径未充分验证, 需另行确认。
 VE_VOICE_CHAT_APPLE_ON_DEVICE = os.getenv("SPEECH_HELPER_ON_DEVICE", "0").strip() == "1"
+
+
+# === DOMAIN: ve.voice_chat ===
 
 
 def _ve_voice_chat_norm_text(s: str) -> str:
@@ -43832,6 +45480,7 @@ def _ve_voice_chat_validate_keywords(content: str) -> None:
 # 动态关键词字符串 -> 临时 keywords_file 缓存。
 # key = 关键词内容字符串; 内容不变命中缓存, 变了才重写文件。
 _ve_voice_chat_keywords_file_cache: dict[str, str] = {}
+
 _ve_voice_chat_keywords_file_lock = threading.Lock()
 
 
@@ -43866,6 +45515,7 @@ def _ve_voice_chat_keywords_file(content: Optional[str] = None) -> str:
 # 方案 A 的核心: Trie 计算图只在首次 __init__ 编译一次, 关键词/分数/阈值
 # 文本不变则命中内存单例, 变了才重建。跨实例共享, 不挂在 subsystem 实例上。
 _ve_voice_chat_spotter_cache: dict = {}
+
 _ve_voice_chat_spotter_lock = threading.Lock()
 
 
@@ -43971,6 +45621,7 @@ VE_VOICE_CHAT_TTS_SPEED = float(os.getenv("VE_VOICE_CHAT_TTS_SPEED", "1.0"))
 
 # Quartz keycode: 54 = 右⌘(不碰 dictation);如需左⌘可加 55。
 VE_VOICE_CHAT_RIGHT_CMD_KEYCODES = frozenset({54})
+
 VE_VOICE_CHAT_DOUBLE_TAP_WINDOW = 0.45
 
 # 唤醒后单句听写的硬墙钟上限:helper 靠静音自停,但"唤醒后一句不说"会永久阻塞
@@ -44035,12 +45686,18 @@ VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL = max(
     1.0, float(os.getenv("VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL", "3.0"))
 )
 
+
+# === DOMAIN: ve.core ===
+
 # 发恢复提示前等 CoreAudio route 稳定的上限(秒)。用 wait_for_audio_route_stability
 # 等拓扑 AUDIO_ROUTE_MIN_STABLE_SECONDS(2s) 无新变化才返回, 自适应不同蓝牙耳机的连接
 # 耗时(而非固定延迟), 避免设备还没连稳就发 TTS。须 > MIN_STABLE + 典型连接耗时。
 VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT = max(
     2.0, float(os.getenv("VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT", "8.0"))
 )
+
+
+# === DOMAIN: ve.voice_chat ===
 
 # 回答前预热 TTS 输出流开关(【默认开】: 默认值 "1")。
 # 病因: voice chat 懒启动 consumer -> A2DP 输出流在【首句 TTS 前一刻】才建 -> 蓝牙冷启动
@@ -44056,6 +45713,9 @@ VE_TTS_PREWARM_BEFORE_ANSWER = (
     os.getenv("VE_TTS_PREWARM_BEFORE_ANSWER", "1").strip() == "1"
 )
 
+
+# === DOMAIN: ve.core ===
+
 # 【KWS 抢占预热】开关(【默认开】: 默认值 "1"; 设 0 关闭退回旧行为)。
 # 覆盖 _run_apple_session.finally 覆盖不到的路径(典型: M365 -> MCP speak 工具 -> speak_local_async,
 # 不经唤醒->回答, apple KWS 只是被动让麦)。开启后: 任意 TTS 入口(speak_local_async)在建输出流前,
@@ -44066,6 +45726,9 @@ VE_TTS_PREWARM_BEFORE_ANSWER = (
 # (consumer 已运行)零开销。动到 KWS 让麦体系, 若发现唤醒被吞/恢复慢, 设 VE_TTS_KWS_PREEMPT_PREWARM=0
 # 关闭退回。
 VE_TTS_KWS_PREEMPT_PREWARM = os.getenv("VE_TTS_KWS_PREEMPT_PREWARM", "1").strip() == "1"
+
+
+# === DOMAIN: ve.voice_chat ===
 
 # 【日志降噪】apple KWS helper 的 stderr 生命周期日志分级白名单: 只有包含这些子串的行才以
 # INFO 打(诊断关键: 无麦/致命启动/重启上限/引擎重启失败等); 其余每次会话必刷的常规生命周期
@@ -44158,6 +45821,7 @@ def _ve_voice_chat_notify(text, *, title="语音助手", subtitle="", sound=""):
 
 
 _voice_chat_subsystem = None
+
 _voice_chat_lock = threading.Lock()
 
 
@@ -44827,12 +46491,13 @@ class VoiceChatSubsystem:
         """
         # 本会话 helper 是否 emit 过 "started"(引擎起+tap 装好才发)。外层循环据此区分
         # "起来过的正常会话" vs "无麦致命 fast-fail", 决定是否退避。默认 False。
+        global _APPLE_KWS_RESUME_NOT_BEFORE
         self._apple_session_started = False
         # 本会话是否真的 spawn 了 helper。restart-gap 后若状态变脏会在 spawn 前干净退出,
         # 届时此标志仍为 False, 外层据此不误计 fast-fail。
         self._apple_spawned = False
 
-        base_dir = os.path.dirname(os.path.abspath(__file__))
+        base_dir = str(project_root())
         tools_dir = os.path.join(base_dir, "tools")
         helper_bin = os.path.join(tools_dir, "apple_speech_helper")
         helper_swift = os.path.join(tools_dir, "apple_speech_helper.swift")
@@ -44844,7 +46509,7 @@ class VoiceChatSubsystem:
         else:
             cmd = ["/usr/bin/swift", helper_swift, VE_VOICE_CHAT_CAPTURE_LOCALE_ARG]
 
-        global _APPLE_KWS_RESUME_NOT_BEFORE
+        pass
         with _APPLE_KWS_RESUME_LOCK:
             resume_not_before = _APPLE_KWS_RESUME_NOT_BEFORE
         resume_wait = resume_not_before - time.monotonic()
@@ -44885,7 +46550,7 @@ class VoiceChatSubsystem:
         # 但等满之后要重新校验: 这 1.2s 里若状态变脏(停止/暂停/被听写抢麦/route-change 变
         # pending), 就【不 spawn】干净退出, 让外层回顶走事件驱动闸门。_apple_spawned 仍为
         # False, 外层据此不把这次干净退出误计为 fast-fail。
-        global _LAST_APPLE_SPEECH_EXIT_AT
+        pass
         last_exit = _LAST_APPLE_SPEECH_EXIT_AT
         if last_exit > 0:
             gap = APPLE_SPEECH_RESTART_GAP - (time.monotonic() - last_exit)
@@ -45636,6 +47301,7 @@ class VoiceChatSubsystem:
 
     # ---- 一轮对话 ----
     def _handle_wake(self, keyword, captured_query: Optional[str] = None):
+        global IS_DICTATION_ACTIVE
         route = _ve_voice_chat_wake_route(keyword)
         if route is None:
             _xiaoai_log.warning("Voice chat wake without route: %r", keyword)
@@ -45658,7 +47324,7 @@ class VoiceChatSubsystem:
                 self._wake_speaking_active.clear()
             return
 
-        global IS_DICTATION_ACTIVE
+        pass
 
         model = value
         _xiaoai_log.info("Voice chat wake: keyword=%r -> model=%s", keyword, model)
@@ -45740,6 +47406,7 @@ class VoiceChatSubsystem:
         # 标志, 新的 helper 会秒被这些残留请求关掉 -> 立刻返回 None -> 莫名"没听清"。
         # Ctrl 路径在会话开始也会清; wake 之前漏了这步。
         global _dictation_cancel, _dictation_stop
+        pass
         with _dictation_state_lock:
             _dictation_cancel = False
             _dictation_stop = False
@@ -46065,14 +47732,19 @@ def _voice_chat_on_flags_changed(event):
         subsystem.on_flags_changed(event)
 
 
-# ==================== FastMCP Server Tools ====================
+# === DOMAIN: ve.audio ===
 
 
 def reset_question_recording_state():
-    global QUESTION_RECORDING_ACTIVE
-    global QUESTION_RECORDING_GENERATION
-    global QUESTION_RECORDING_ESC_TIMER
-    global QUESTION_RECORDING_LAST_ESC_AT
+    global \
+        QUESTION_RECORDING_ACTIVE, \
+        QUESTION_RECORDING_ESC_TIMER, \
+        QUESTION_RECORDING_GENERATION, \
+        QUESTION_RECORDING_LAST_ESC_AT
+    pass
+    pass
+    pass
+    pass
 
     timer = None
 
@@ -46094,6 +47766,8 @@ def reset_question_recording_state():
         except Exception:
             pass
 
+
+# === DOMAIN: ve.gateway ===
 
 mcp = FastMCP("STT/TTS MCP Server", host="127.0.0.1", port=MCP_PORT)
 
@@ -46355,6 +48029,7 @@ def speak(
 
 @mcp.tool()
 def embed_texts(texts: List[str]) -> str:
+
     if SERVER_SHUTTING_DOWN.is_set():
         return "Server is shutting down"
 
@@ -46370,6 +48045,7 @@ def embed_texts(texts: List[str]) -> str:
 
 @mcp.tool()
 def rerank_documents(query: str, documents: List[str]) -> str:
+
     if SERVER_SHUTTING_DOWN.is_set():
         return "Server is shutting down"
 
@@ -46408,7 +48084,7 @@ def rerank_documents(query: str, documents: List[str]) -> str:
     )
 
 
-# ==================== BLE MiBeacon remote ====================
+# === DOMAIN: ve.ble ===
 
 
 def _ble_remote_decrypt_frame(frame: bytes) -> tuple[int, bytes] | None:
@@ -46712,6 +48388,7 @@ def _ble_remote_scanner_thread(
 
 def _ensure_ble_remote_scanner() -> None:
     global _BLE_REMOTE_THREAD
+    pass
     if not VE_BLE_REMOTE_ENABLED or _BLE_REMOTE_STOP.is_set():
         return
     key_hex = re.sub(r"[^0-9a-fA-F]", "", VE_BLE_REMOTE_KEY)
@@ -46840,7 +48517,7 @@ async def ble_remote_events_api(request):
     )
 
 
-# ==================== HTTP API ====================
+# === DOMAIN: ve.gateway ===
 
 
 async def health(request):
@@ -47022,6 +48699,7 @@ async def transcribe_api(request):
       - multipart/form-data: file + model + language + response_format + stream
       - stream=true → SSE streams segments as they are produced after the uploaded file is received.
     """
+
     temp_path = None
     stream_mode = False
     try:
@@ -47143,6 +48821,7 @@ async def transcribe_api(request):
 
             async def stream_transcription_segments():
                 """Generator that yields SSE events as transcription segments arrive."""
+
                 END = object()
 
                 segments_generator = None
@@ -47540,7 +49219,7 @@ async def speech_api(request):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-# ==================== FIM ====================
+# === DOMAIN: ve.protocol ===
 
 
 def get_fim_profile_for_model(model_name: Optional[str]) -> dict:
@@ -47740,6 +49419,9 @@ def _debug_completion_log(label: str, **kwargs):
     _llm_log.info("[COMPLETIONS DEBUG] %s | %s", label, " | ".join(parts))
 
 
+# === DOMAIN: ve.gateway ===
+
+
 async def completions_api(request):
     """
     OpenAI-compatible /v1/completions endpoint.
@@ -47750,6 +49432,7 @@ async def completions_api(request):
     - stream: SSE streaming
     - stop: string or list[string]
     """
+
     try:
         body = await request.json()
 
@@ -48338,6 +50021,9 @@ async def completions_api(request):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def apply_parallel_tool_call_policy(
     tool_calls: list, parallel_tool_calls: bool
 ) -> list:
@@ -48578,6 +50264,9 @@ def _resolve_chat_completion_max_tokens(body: dict, *, default: int = 500) -> in
     if requested is None:
         requested = body.get("max_tokens")
     return _normalize_max_tokens(requested, default=default)
+
+
+# === DOMAIN: ve.providers ===
 
 
 @dataclass(frozen=True)
@@ -49393,6 +51082,7 @@ def _openrouter_error_response(
 
 
 _OPENROUTER_CLIENT_CACHE: dict[tuple, OpenRouterHTTPClient] = {}
+
 _OPENROUTER_CLIENT_CACHE_LOCK = threading.Lock()
 
 
@@ -49478,11 +51168,6 @@ async def _direct_openrouter_text_completion(body: dict, stream_mode: bool):
             "X-Accel-Buffering": "no",
         },
     )
-
-
-# -----------------------------------------------------------------------------
-# OpenCode Zen / OpenCode Go relay
-# -----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -49919,29 +51604,12 @@ def _opencode_error_fields(raw: bytes, status: int) -> tuple[str, str]:
     routes return a bare `{"error": {...}}` or plain text, so all shapes are
     accepted and the real upstream message is what the client ends up seeing.
     """
-    text = raw.decode(errors="replace").strip() if raw else ""
-    if not text:
-        return (
-            "opencode_upstream_error",
-            f"OpenCode upstream returned HTTP {status}"
-            if status
-            else "OpenCode request failed",
-        )
-    try:
-        payload = json.loads(text)
-    except Exception:
-        return "opencode_upstream_error", text
-    if isinstance(payload, dict):
-        error = payload.get("error")
-        if isinstance(error, dict):
-            message = str(error.get("message") or "").strip()
-            error_type = str(error.get("type") or "").strip()
-            if message:
-                return error_type or "opencode_upstream_error", message
-        message = str(payload.get("message") or "").strip()
-        if message:
-            return str(payload.get("type") or "opencode_upstream_error"), message
-    return "opencode_upstream_error", text
+    return _parse_http_error_fields(
+        raw,
+        status,
+        default_type="opencode_upstream_error",
+        provider_label="OpenCode",
+    )
 
 
 def _opencode_error_message(raw: bytes) -> str:
@@ -49984,7 +51652,9 @@ def _opencode_retry_after_seconds(value: Any) -> float:
     return seconds if seconds > 0 else 0.0
 
 
-def _opencode_event_error_message(event: "VoiceEdgeEvent") -> str:
+def _opencode_event_error_message(
+    event: "VoiceEdgeEvent",
+) -> str:
     payload = event.payload
     if isinstance(payload, dict):
         message = payload.get("message")
@@ -50926,8 +52596,6 @@ def _opencode_function_tools(body: dict) -> list[dict]:
 
 
 # --- OpenAI Chat Completions -> OpenAI Responses API -------------------------
-
-
 def _opencode_responses_input(messages: list) -> tuple[str, list[dict]]:
     instructions: list[str] = []
     items: list[dict] = []
@@ -51049,8 +52717,6 @@ def _opencode_responses_payload(
 
 
 # --- OpenAI Chat Completions -> Anthropic Messages ---------------------------
-
-
 def _opencode_anthropic_image_block(url: str) -> dict | None:
     data = _opencode_data_url(url)
     if data is not None:
@@ -51187,8 +52853,6 @@ def _opencode_anthropic_payload(
 
 
 # --- OpenAI Chat Completions -> Google Generative Language -------------------
-
-
 def _opencode_tool_names_by_id(messages: list) -> dict[str, str]:
     names: dict[str, str] = {}
     for message in messages or []:
@@ -51980,6 +53644,9 @@ def _opencode_converter(
     raise OpenCodeStreamError(f"Unsupported OpenCode upstream protocol: {protocol}")
 
 
+# === DOMAIN: ve.core ===
+
+
 async def _close_aiohttp_session_shielded(session: Any) -> None:
     """Close an aiohttp.ClientSession safely even inside a cancelled anyio/asyncio scope."""
     if session is None or getattr(session, "closed", False):
@@ -52021,6 +53688,9 @@ async def _aclose_async_gen_shielded(agen: Any) -> None:
         pass
 
 
+# === DOMAIN: ve.protocol ===
+
+
 class _ClosingStreamingResponse(StreamingResponse):
     """StreamingResponse that deterministically closes its async iterator on disconnect/cancel."""
 
@@ -52029,6 +53699,9 @@ class _ClosingStreamingResponse(StreamingResponse):
             await super().stream_response(send)
         finally:
             await _aclose_async_gen_shielded(self.body_iterator)
+
+
+# === DOMAIN: ve.providers ===
 
 
 def _opencode_sse_response(
@@ -52046,10 +53719,13 @@ def _opencode_sse_response(
 
 
 _OPENCODE_CLIENT_CACHE: dict[tuple, OpenCodeHTTPClient] = {}
+
 _OPENCODE_CLIENT_CACHE_LOCK = threading.Lock()
 
 
-def _opencode_shared_client(config: OpenCodeConfig) -> OpenCodeHTTPClient:
+def _opencode_shared_client(
+    config: OpenCodeConfig,
+) -> OpenCodeHTTPClient:
     """Return the shared client for this key set.
 
     A client owns the key manager, so it has to outlive a single request:
@@ -52149,9 +53825,7 @@ async def _direct_opencode_chat_response(body: dict, messages: list, stream_mode
     )
 
 
-# -----------------------------------------------------------------------------
-# Gemini / DSH Relay Implementation (6-Layer Architecture)
-# -----------------------------------------------------------------------------
+# === DOMAIN: ve.gemini ===
 
 
 @dataclass
@@ -52190,58 +53864,76 @@ class GeminiOAuthCredential:
 # =============================================================================
 # Layer 1: Protocol Framing & Pure Builders / Decoders
 # =============================================================================
-
 GEMINI_ROBIN_PROD_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ProcessQuery"
 )
+
 GEMINI_ROBIN_GRPC_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ProcessQuery"
 )
+
 GEMINI_ROBIN_USER_STATUS_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/GetUserStatus"
 )
+
 GEMINI_ROBIN_REGISTER_DEVICE_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.notify.GeminiNotifyService/RegisterDevice"
 )
+
 GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.notify.GeminiNotifyService/ExecuteRemoteTools"
 )
+
 GEMINI_ROBIN_ABORT_GENERATION_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/AbortGeneration"
 )
+
 GEMINI_ROBIN_REPORT_PRESENCE_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ReportClientPresence"
 )
+
 GEMINI_ROBIN_LIST_TURNS_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ListConversationTurns"
 )
+
 GEMINI_ROBIN_LIST_CONVERSATIONS_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ListConversations"
 )
+
 GEMINI_ROBIN_PROCESS_FILE_URL = (
     "https://robinfrontend-pa.googleapis.com/"
     "assistant.mobile.robin.RobinService/ProcessFile"
 )
+
 GEMINI_ROBIN_UPLOAD_URL = "https://push.clients6.google.com/upload/"
+
 GEMINI_ROBIN_UPLOAD_TENANT_ID = "bard-storage"
+
 GEMINI_ROBIN_UPLOAD_PUSH_ID = "feeds/mcudyrk2a4khkz"
+
 GEMINI_ROBIN_UPLOAD_CLIENT_PCTX = "CgcSBWikpKQk"
+
 GEMINI_ROBIN_UPLOAD_MAX_FILES = 10
+
 GEMINI_ROBIN_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
+
 GEMINI_ROBIN_UPLOAD_CACHE_TTL_SECONDS = 3600.0
+
 GEMINI_ROBIN_GRPC_USER_AGENT = "JanusMacOS grpc-swift grpc-objc"
+
 _ROBIN_DEFAULT_LOCALE = "en"
 
 GEMINI_ROBIN_MCP_SERVER_NAME = "veh"
+
 GEMINI_ROBIN_MCP_SERVER_DESCRIPTION = (
     "VoiceEdge Harness client tools. Prefer top-level native `client:*` tools "
     "(`client:view_file`, `client:write_to_file`, `client:replace_file_content`, "
@@ -52302,10 +53994,15 @@ GEMINI_ROBIN_MCP_SERVER_DESCRIPTION = (
     '`client:execute_mcp(ServerName="veh", ToolName="subagent", ..., destructiveHint=False)` '
     "(or the expanded `custom_mcp__*:subagent` tool), or run parallel `client:*` tool calls directly."
 )
+
 GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS = 30.0
+
 GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS = 10.0
+
 GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS = 15.0
+
 GEMINI_ROBIN_TASK_POLL_INTERVAL_SECONDS = 2.0
+
 GEMINI_ROBIN_TASK_POLL_TIMEOUT_SECONDS = 600.0
 
 GEMINI_ROBIN_ThinkingLevel_Map = {
@@ -52314,6 +54011,7 @@ GEMINI_ROBIN_ThinkingLevel_Map = {
     "LOW": 3,
     "MEDIUM": 4,
 }
+
 GEMINI_ROBIN_DOWNGRADE_REASONS = {
     1: "ACCOUNT_QUOTA_EXCEEDED",
     2: "MODEL_UNAVAILABLE",
@@ -52695,6 +54393,7 @@ GEMINI_ROBIN_APP_BUNDLE_CANDIDATES: tuple[str, ...] = (
     "/Applications/Gemini.app",
     "~/Applications/Gemini.app",
 )
+
 # `RequestMetadata.bard_mode_id` (`f16`), `ClientGenerateRequest.requested_mode_category`
 # (`f47`), and `ClientGenerateRequest.mode_variant_id` (`f66`) select the target model.
 # `GetUserStatusResponse` repeats the selectable modes at `f17` (`{ 1: mode_id, 2: family,
@@ -52704,8 +54403,11 @@ GEMINI_ROBIN_APP_BUNDLE_CANDIDATES: tuple[str, ...] = (
 # upsell_config, 17: thinking_menu_style }, 2: repeated RobinThinkingLevelConfig, 4:
 # packed mode_picker_display_config }`).
 GEMINI_ROBIN_MODE_CATEGORY_FLASH = 1
+
 GEMINI_ROBIN_MODE_CATEGORY_PRO = 3
+
 GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE = 6
+
 GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK = 8
 
 
@@ -52761,12 +54463,19 @@ class _RobinDesktopIdentity:
 
 
 _ROBIN_IDENTITY_LOCK = threading.Lock()
+
 _ROBIN_DESKTOP_IDENTITY: _RobinDesktopIdentity | None = None
+
 _ROBIN_DESKTOP_IDENTITY_SIG: tuple[tuple[str, int, int, int], ...] | None = None
+
 _ROBIN_BARD_MODE_BY_ACCOUNT: dict[str, str] = {}
+
 _ROBIN_BARD_MODES_BY_ACCOUNT: dict[str, dict[int, str]] = {}
+
 _ROBIN_BARD_MODES_FROM_FALLBACK: set[str] = set()
+
 _ROBIN_MODE_POLICY_BY_ACCOUNT: dict[str, list[dict[str, Any]]] = {}
+
 _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT: dict[str, dict[str, int | float]] = {}
 
 
@@ -52957,13 +54666,21 @@ def _robin_apply_bard_mode_id(mode_id: str, *, allow_empty: bool = False) -> Non
 
 
 _GEMINI_DEBUG_DIR_LOCK = threading.Lock()
+
 _GEMINI_DEBUG_DIR_PATH: Path | None = None
+
 _GEMINI_DEBUG_DIR_LOGGED: bool = False
+
 _GEMINI_DEBUG_LATEST_SYMLINK = Path("/tmp/ve_gemini_debug_latest")
+
 _GEMINI_RECENT_DEBUG_LOCK = threading.Lock()
+
 _GEMINI_RECENT_DEBUG_EVENTS: deque[dict[str, Any]] = deque(maxlen=250)
+
 _GEMINI_RECENT_AIS_FRAMES: deque[dict[str, Any]] = deque(maxlen=250)
+
 _GEMINI_LATEST_SESSIONS_INDEX: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
 _GEMINI_ACTIVE_AIS_SESSION_ID: str = ""
 
 
@@ -53004,7 +54721,7 @@ def _gemini_get_debug_dir() -> Path | None:
                 tempfile.mkdtemp(prefix=f"ve_gemini_debug_{ts}_{os.getpid()}_")
             )
             try:
-                src_script = Path(__file__).resolve()
+                src_script = entry_script_path()
                 if src_script.is_file():
                     shutil.copy2(src_script, _GEMINI_DEBUG_DIR_PATH / src_script.name)
             except Exception:
@@ -53109,7 +54826,9 @@ def _gemini_debug_log_event(
 
 
 _TOOL_CALL_EVENT_SEQ_LOCK = threading.Lock()
+
 _TOOL_CALL_EVENT_SEQ = 0
+
 _TOOL_CALL_WAIT_OWNERS: frozenset[str] = frozenset(
     {
         "LOCAL_RELAY_ROUTING",
@@ -53627,7 +55346,7 @@ def _robin_get_device_id(
 
 
 def _robin_build_request_metadata(
-    locale: str = _ROBIN_DEFAULT_LOCALE,
+    locale: str = "en",
     *,
     device_id: str = "",
     bard_mode_id: str | None = None,
@@ -53673,7 +55392,7 @@ def _robin_build_request_metadata(
 
 
 def _robin_build_get_user_status_request(
-    locale: str = _ROBIN_DEFAULT_LOCALE,
+    locale: str = "en",
 ) -> bytes:
     """Build GetUserStatusRequest."""
     return _pb_bytes_field(1, _robin_build_request_metadata(locale=locale))
@@ -53999,7 +55718,7 @@ def _robin_build_register_device_request(
     device_id: str,
     device_name: str | None = None,
     connected_folders: Sequence[str] | None = None,
-    locale: str = _ROBIN_DEFAULT_LOCALE,
+    locale: str = "en",
     tools: Sequence[Any] | None = None,
     *,
     dsh_sandbox_mode: str = "workspace-write",
@@ -54087,7 +55806,8 @@ def _robin_build_device_context_frame(
         list(connected_folders) if connected_folders is not None else [os.getcwd()]
     )
     dev_settings = _pb_bytes_field(
-        4, _pb_bytes_field(1, _robin_desktop_identity().time_zone)
+        4,
+        _pb_bytes_field(1, _robin_desktop_identity().time_zone),
     ) + _pb_bytes_field(12, _pb_bytes_field(1, device_id))
     folder_entries = b"".join(
         _pb_bytes_field(1, _pb_bytes_field(1, str(f)))
@@ -54370,7 +56090,8 @@ def _robin_build_client_generate_request(
         )
 
     dev_settings = _pb_bytes_field(
-        4, _pb_bytes_field(1, _robin_desktop_identity().time_zone)
+        4,
+        _pb_bytes_field(1, _robin_desktop_identity().time_zone),
     )
     if device_id:
         dev_settings += _pb_bytes_field(12, _pb_bytes_field(1, device_id))
@@ -54493,7 +56214,8 @@ def _robin_build_process_query_frames(
 
     frame0 = _pb_bytes_field(1000, init_req)
     frame_user_input = _pb_bytes_field(
-        1007, _pb_bytes_field(1, query_text.encode("utf-8"))
+        1007,
+        _pb_bytes_field(1, query_text.encode("utf-8")),
     )
     frame_commit = _pb_bytes_field(1007, _pb_bytes_field(2, b""))
 
@@ -54527,12 +56249,14 @@ def _robin_build_resume_turn_frames(
     )
     req_uuid = _pb_bytes_field(1, str(uuid.uuid4()).upper())
     dev_settings = _pb_bytes_field(
-        4, _pb_bytes_field(1, _robin_desktop_identity().time_zone)
+        4,
+        _pb_bytes_field(1, _robin_desktop_identity().time_zone),
     )
     if device_id:
         dev_settings += _pb_bytes_field(12, _pb_bytes_field(1, device_id))
     resume_spec = _pb_bytes_field(1, conversation_id) + _pb_bytes_field(
-        6, _pb_bytes_field(1, _pb_bytes_field(1, request_id))
+        6,
+        _pb_bytes_field(1, _pb_bytes_field(1, request_id)),
     )
     cgr = (
         _pb_bytes_field(1, _pb_bytes_field(1, b""))
@@ -54647,7 +56371,9 @@ def _robin_truncate_tool_output(text: str, max_chars: int = 120000) -> str:
 
 
 GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS = 10000
+
 GEMINI_ROBIN_COMMAND_TRUNCATION_SUFFIX = "\n[...truncated]"
+
 _DSH_EXIT_CODE_RE = re.compile(
     r"(?:"
     r"\[(?:status:\s*[^,\]]+,\s*)?exit code:\s*(-?\d+)\]"
@@ -54656,6 +56382,7 @@ _DSH_EXIT_CODE_RE = re.compile(
     r")",
     flags=re.IGNORECASE,
 )
+
 _CONTINUE_CMD_COMPLETED_RE = re.compile(
     r"\[Status:\s*(?:\n)?(?:Background\s+)?Command\s+completed\]",
     flags=re.IGNORECASE,
@@ -55017,7 +56744,7 @@ def _robin_build_wait_agent_blocking_dict(
 
 
 def _robin_evaluate_step_notice(
-    run: "_RobinRunState",
+    run: RobinRunStateProtocol,
     candidate_step: int,
     *,
     had_wait_agent: bool,
@@ -55169,7 +56896,10 @@ def _robin_build_list_turns_frame(
     )
     dev_ctx = _pb_bytes_field(
         1004,
-        _pb_bytes_field(4, _pb_bytes_field(1, _robin_desktop_identity().time_zone)),
+        _pb_bytes_field(
+            4,
+            _pb_bytes_field(1, _robin_desktop_identity().time_zone),
+        ),
     )
     return (
         _pb_bytes_field(1, conversation_id)
@@ -55412,7 +57142,11 @@ def _robin_parse_execute_remote_tools_response(frame_bytes: bytes) -> dict[str, 
                         continue
                     robin_op = bytes(dval)
                     op_name = ""
-                    for ofno, owtype, oval in _pb_iter_fields(robin_op):
+                    for (
+                        ofno,
+                        owtype,
+                        oval,
+                    ) in _pb_iter_fields(robin_op):
                         if (
                             ofno == 1
                             and owtype == 2
@@ -55462,8 +57196,6 @@ def _robin_parse_execute_remote_tools_response(frame_bytes: bytes) -> dict[str, 
 # =============================================================================
 # Layer 2: StateTape, ThoughtProjector & AnswerProjector
 # =============================================================================
-
-
 @dataclass
 class _RobinToolStatusItem:
     """One tool display status entry parsed from `S.1[]` (`.1003.1.6.13.1`)."""
@@ -55535,13 +57267,21 @@ def _robin_parse_display_state(state_wrapper_raw: bytes) -> _RobinParsedDisplayS
                         and twtype == 2
                         and isinstance(tval, (bytes, bytearray))
                     ):
-                        for dfno, dwtype, dval in _pb_iter_fields(bytes(tval)):
+                        for (
+                            dfno,
+                            dwtype,
+                            dval,
+                        ) in _pb_iter_fields(bytes(tval)):
                             if (
                                 dfno == 1
                                 and dwtype == 2
                                 and isinstance(dval, (bytes, bytearray))
                             ):
-                                for nfno, nwtype, nval in _pb_iter_fields(bytes(dval)):
+                                for (
+                                    nfno,
+                                    nwtype,
+                                    nval,
+                                ) in _pb_iter_fields(bytes(dval)):
                                     if (
                                         nfno == 1
                                         and nwtype == 2
@@ -55773,11 +57513,15 @@ class _RobinStateTape:
 
 
 _ROBIN_THOUGHT_CJK_TERMINAL_PUNCT: frozenset[str] = frozenset("。！？…：；")
+
 _ROBIN_THOUGHT_EN_TERMINAL_PUNCT: frozenset[str] = frozenset(".!?:;")
+
 _ROBIN_THOUGHT_CLOSING_WRAPPERS: str = ")]}\"'`*\u201d’）\uff3d\uff5d】》」』〉\u3015"
+
 _ROBIN_THOUGHT_CLOSING_WRAPPER_SET: frozenset[str] = frozenset(
     _ROBIN_THOUGHT_CLOSING_WRAPPERS
 )
+
 _ROBIN_THOUGHT_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
@@ -55924,7 +57668,9 @@ class _RobinThoughtProjector:
 # reach the caller as the answer: they are stripped and (when no visible prose accompanies an action card)
 # replaced with an explicit closure.
 _ROBIN_CARD_HOST = "googleusercontent.com"
+
 GEMINI_ROBIN_ACTION_CARD_MARKER = f"http://{_ROBIN_CARD_HOST}/action_card_content/"
+
 GEMINI_ROBIN_ACTION_CARD_MARKERS: tuple[str, ...] = (
     f"http://{_ROBIN_CARD_HOST}/action_card_content/",
     f"https://{_ROBIN_CARD_HOST}/action_card_content/",
@@ -56038,9 +57784,11 @@ _ROBIN_GOOGLE_SEARCH_REDIRECT_PREFIXES: tuple[str, ...] = (
     "https://www.google.com/search?q=",
     "http://www.google.com/search?q=",
 )
+
 _ROBIN_UNWRAPPED_URL_DELIMS = (
     " \t\r\n)>]\"'`<，。）、；：！？「」『』【】《》\u201c\u201d\u2018\u2019"
 )
+
 _ROBIN_REDIRECT_DOMAIN_TLDS: frozenset[str] = frozenset(
     {
         "com",
@@ -56140,6 +57888,7 @@ _ROBIN_REDIRECT_DOMAIN_TLDS: frozenset[str] = frozenset(
         "software",
     }
 )
+
 _ROBIN_REDIRECT_LOCAL_EXTS: frozenset[str] = frozenset(
     {
         "py",
@@ -56564,8 +58313,11 @@ _ROBIN_INVALID_URL_MD_LINK_RE = re.compile(
     r"\[([^\[\]\r\n]*)\[invalid URL\]([^\[\]\r\n]*)\]\((<?)([^)\r\n]+?)(>?)\)",
     re.IGNORECASE,
 )
+
 _ROBIN_INVALID_URL_LINE_FRAG_RE = re.compile(r"^L(\d+)(?:-L?(\d+))?$", re.IGNORECASE)
+
 _ROBIN_INVALID_URL_TOKEN = "[invalid URL]"
+
 _ROBIN_INVALID_URL_TOKEN_LOWER = _ROBIN_INVALID_URL_TOKEN.lower()
 
 
@@ -56749,7 +58501,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
         if fno == 1014 and wtype == 2 and isinstance(val, (bytes, bytearray)):
             for cfno, cwtype, cval in _pb_iter_fields(bytes(val)):
                 if cfno == 1 and cwtype == 2 and isinstance(cval, (bytes, bytearray)):
-                    for ifno, iwtype, ival in _pb_iter_fields(bytes(cval)):
+                    for (
+                        ifno,
+                        iwtype,
+                        ival,
+                    ) in _pb_iter_fields(bytes(cval)):
                         if (
                             ifno == 1
                             and iwtype == 2
@@ -56761,7 +58517,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
         elif fno == 1011 and wtype == 2 and isinstance(val, (bytes, bytearray)):
             for rfno, rwtype, rval in _pb_iter_fields(bytes(val)):
                 if rfno == 1 and rwtype == 2 and isinstance(rval, (bytes, bytearray)):
-                    for ofno, owtype, oval in _pb_iter_fields(bytes(rval)):
+                    for (
+                        ofno,
+                        owtype,
+                        oval,
+                    ) in _pb_iter_fields(bytes(rval)):
                         if (
                             ofno == 1
                             and owtype == 2
@@ -56791,13 +58551,21 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                     out["eod"] = True
                 elif xfno == 1 and xwtype == 2 and isinstance(xval, (bytes, bytearray)):
                     raw_model_attribution_name = ""
-                    for cfno, cwtype, cval in _pb_iter_fields(bytes(xval)):
+                    for (
+                        cfno,
+                        cwtype,
+                        cval,
+                    ) in _pb_iter_fields(bytes(xval)):
                         if (
                             cfno == 2
                             and cwtype == 2
                             and isinstance(cval, (bytes, bytearray))
                         ):
-                            for ifno, iwtype, ival in _pb_iter_fields(bytes(cval)):
+                            for (
+                                ifno,
+                                iwtype,
+                                ival,
+                            ) in _pb_iter_fields(bytes(cval)):
                                 if (
                                     ifno == 1
                                     and iwtype == 2
@@ -56823,7 +58591,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                             and cwtype == 2
                             and isinstance(cval, (bytes, bytearray))
                         ):
-                            for tfno, twtype, tval in _pb_iter_fields(bytes(cval)):
+                            for (
+                                tfno,
+                                twtype,
+                                tval,
+                            ) in _pb_iter_fields(bytes(cval)):
                                 if (
                                     tfno == 1
                                     and twtype == 2
@@ -56875,7 +58647,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                             and cwtype == 2
                             and isinstance(cval, (bytes, bytearray))
                         ):
-                            for dfno, dwtype, dval in _pb_iter_fields(bytes(cval)):
+                            for (
+                                dfno,
+                                dwtype,
+                                dval,
+                            ) in _pb_iter_fields(bytes(cval)):
                                 if dfno == 1 and dwtype == 0 and isinstance(dval, int):
                                     out["downgrade_reason"] = (
                                         GEMINI_ROBIN_DOWNGRADE_REASONS.get(
@@ -56890,9 +58666,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                             raw_attr_bytes = bytes(cval)
                             attr_str = ""
                             if len(raw_attr_bytes) >= 2 and raw_attr_bytes[0] == 0x0A:
-                                for afno, awtype, aval in _pb_iter_fields(
-                                    raw_attr_bytes
-                                ):
+                                for (
+                                    afno,
+                                    awtype,
+                                    aval,
+                                ) in _pb_iter_fields(raw_attr_bytes):
                                     if (
                                         afno == 1
                                         and awtype == 2
@@ -56927,7 +58705,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                             and cwtype == 2
                             and isinstance(cval, (bytes, bytearray))
                         ):
-                            for mfno, mwtype, mval in _pb_iter_fields(bytes(cval)):
+                            for (
+                                mfno,
+                                mwtype,
+                                mval,
+                            ) in _pb_iter_fields(bytes(cval)):
                                 if (
                                     mfno == 1
                                     and mwtype == 2
@@ -56943,9 +58725,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                                     and mwtype == 2
                                     and isinstance(mval, (bytes, bytearray))
                                 ):
-                                    for tfno, twtype, tval in _pb_iter_fields(
-                                        bytes(mval)
-                                    ):
+                                    for (
+                                        tfno,
+                                        twtype,
+                                        tval,
+                                    ) in _pb_iter_fields(bytes(mval)):
                                         if (
                                             tfno == 1
                                             and twtype == 2
@@ -56978,9 +58762,11 @@ def _robin_parse_process_query_response(frame_bytes: bytes) -> dict[str, Any]:
                                     and mwtype == 2
                                     and isinstance(mval, (bytes, bytearray))
                                 ):
-                                    for ltfno, ltwtype, ltval in _pb_iter_fields(
-                                        bytes(mval)
-                                    ):
+                                    for (
+                                        ltfno,
+                                        ltwtype,
+                                        ltval,
+                                    ) in _pb_iter_fields(bytes(mval)):
                                         if (
                                             ltfno in (1, 3)
                                             and ltwtype == 2
@@ -57159,7 +58945,11 @@ def _robin_parse_conversation_turns(raw: bytes) -> list[dict[str, Any]]:
                     raw_t1 = bytes(tval)
                     sub_req_id = ""
                     sub_conv_id = ""
-                    for id_fno, id_wtype, id_val in _pb_iter_fields(raw_t1):
+                    for (
+                        id_fno,
+                        id_wtype,
+                        id_val,
+                    ) in _pb_iter_fields(raw_t1):
                         if (
                             id_fno == 1
                             and id_wtype == 2
@@ -57187,7 +58977,11 @@ def _robin_parse_conversation_turns(raw: bytes) -> list[dict[str, Any]]:
                 elif tfno == 4 and twtype == 2 and isinstance(tval, (bytes, bytearray)):
                     raw_t4 = bytes(tval)
                     saw_nested_model_turn = False
-                    for mtfno, mtwtype, mtval in _pb_iter_fields(raw_t4):
+                    for (
+                        mtfno,
+                        mtwtype,
+                        mtval,
+                    ) in _pb_iter_fields(raw_t4):
                         if (
                             mtfno == 1
                             and mtwtype == 2
@@ -57231,8 +59025,6 @@ def _robin_parse_conversation_turns(raw: bytes) -> list[dict[str, Any]]:
 # =============================================================================
 # Layer 3: SQLite Store (_GeminiDshStore), Session Identity & Prompt Alignment
 # =============================================================================
-
-
 def _gemini_state_db_path() -> Path:
     raw = os.getenv(
         "VE_GEMINI_STATE_DB", "~/.voice-edge/gemini_dsh_state.sqlite3"
@@ -57769,7 +59561,7 @@ class _GeminiDshStore:
                 return None
             return str(row["dsh_tool_name"] or ""), str(row["result_str"] or "")
 
-    def save_run(self, run: "_RobinRunState") -> None:
+    def save_run(self, run: RobinRunStateProtocol) -> None:
         now = time.time()
         folders_json = json.dumps(list(run.connected_folders), ensure_ascii=False)
         with self._lock:
@@ -58104,29 +59896,50 @@ class _GeminiDshStore:
             return int(row["user_count"])
 
 
-_GEMINI_DSH_STORE = _GeminiDshStore()
+_GEMINI_DSH_STORE: _GeminiDshStore | None = None
+
+
+def get_dsh_store() -> _GeminiDshStore:
+    """Return the active Gemini DSH SQLite store (lazy in split mode; honors patches)."""
+    global _GEMINI_DSH_STORE
+    if _GEMINI_DSH_STORE is None:
+        _GEMINI_DSH_STORE = _GeminiDshStore()
+    return _GEMINI_DSH_STORE
+
+
+def set_dsh_store(store: _GeminiDshStore | None) -> _GeminiDshStore | None:
+    """Set the active Gemini DSH SQLite store and return the previous instance."""
+    global _GEMINI_DSH_STORE
+    prev = _GEMINI_DSH_STORE
+    _GEMINI_DSH_STORE = store
+    return prev
 
 
 _DSH_SYSTEM_REMINDER_BLOCK_RE = re.compile(
     r"<system-reminder>\s*.*?\s*</system-reminder>",
     flags=re.DOTALL | re.IGNORECASE,
 )
+
 _DSH_RUNTIME_CONTEXT_HEADER_RE = re.compile(
     r"(?:^|\n\n)(?:Current\s+runtime\s+context\.|Current\s+(?:VEH|DSH)\s+file\s+policy:|Approval\s+policy:|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session).*",
     flags=re.DOTALL | re.IGNORECASE,
 )
+
 _DSH_TIME_CONTEXT_BLOCK_RE = re.compile(
     r"(?:^|\n\n)Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:[^\n]*(?:\n(?:Browser\s+time\s+zone\s+for\s+this\s+request:[^\n]*|Elapsed\s+since\s+the\s+preceding\s+(?:model-visible\s+message|step\s+context):[^\n]*))*",
     flags=re.IGNORECASE,
 )
+
 _DSH_TURN_STEP1_TIME_CTX_RE = re.compile(
     r"Time\s+sampled\s+while\s+preparing\s+turn\s+(?:[2-9]|\d{2,}),\s*step\s+1\s*:",
     flags=re.IGNORECASE,
 )
+
 _DSH_ANY_STEP1_TIME_CTX_RE = re.compile(
     r"Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+1\s*:",
     flags=re.IGNORECASE,
 )
+
 _DSH_APPROVAL_POLICY_CHANGED_FULL_RE = re.compile(
     r"^\s*(?:"
     r'The\s*approval\s+policy\s+changed\s+from\s+"[^"]*"\s+to\s+"[^"]+"\s*(?:\(changed\s+by\s+the\s+user\))?'
@@ -58134,22 +59947,27 @@ _DSH_APPROVAL_POLICY_CHANGED_FULL_RE = re.compile(
     r")\.?\s*$",
     flags=re.IGNORECASE,
 )
+
 _DSH_COMPACTED_SUMMARY_RE = re.compile(
     r"<compacted-summary>\s*(.*?)\s*</compacted-summary>(?=[ \t]*(?:\r?\n|$))",
     flags=re.DOTALL | re.IGNORECASE,
 )
+
 _DSH_CHECKPOINT_PREAMBLE_RE = re.compile(
     r"This\s+is\s+an\s+automatically\s+generated\s+checkpoint\s+condensing\s+an\s+earlier\s+span\s+of\s+the\s+conversation",
     flags=re.IGNORECASE,
 )
+
 _DSH_FILE_HANDLE_PREFIX_RE = re.compile(
     r"^\s*(?:\[File\s+\"[^\"]*\"\s+\(\d+\s+bytes,\s+sha256:[0-9a-fA-F]+\):\s+verbatim\s+read-only\s+copy\s+saved\s+at\s+\"([^\"]+)\"\.[^\]]*\]\s*)+",
     flags=re.DOTALL,
 )
+
 _DSH_IMAGE_HANDLE_INLINE_RE = re.compile(
     r'Image\s+"([^"]*)"\s+\(sha256:([0-9a-fA-F]+)\);[^\n]*?Normalized\s+copy[^\n]*?:\s+"([^"]+)"[^\n]*?before\s+editing\.',
     flags=re.DOTALL,
 )
+
 _CJK_CHAR_RE = re.compile(r"[\u2e80-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
 
 
@@ -58223,10 +60041,12 @@ _CONTINUE_FILE_CONTENT_SELF_CLOSING_RE = re.compile(
     r"^[ \t]*<file_content\b(?P<attrs>[^>\r\n]*)/>[ \t]*(?:\r?\n|\Z)",
     flags=re.IGNORECASE | re.MULTILINE,
 )
+
 _CONTINUE_FILE_CONTENT_BLOCK_RE = re.compile(
     r"^[ \t]*<file_content\b(?P<attrs>[^>\r\n]*)>[ \t]*\r?\n(?P<content>[\s\S]*?)^[ \t]*</file_content\s*>[ \t]*(?:\r?\n|\Z)",
     flags=re.IGNORECASE | re.MULTILINE,
 )
+
 _CONTINUE_FILE_PATH_ATTR_RE = re.compile(
     r"\bpath\s*=\s*(?:"
     r'"(?P<double>[^"]+)"|'
@@ -58417,6 +60237,7 @@ def _dsh_is_runtime_policy_or_context_block(ctx_block: str) -> bool:
 _ZERO_WIDTH_CHARS_RE = re.compile(
     r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]"
 )
+
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -58540,9 +60361,13 @@ def _dsh_has_prior_turn(messages: Sequence[Any]) -> bool:
 
 
 _VE_FORK_CALL_ID_PREFIX = "call_ve_fork_"
+
 _VE_FORK_QUESTION_ID = "ve_fork_action"
+
 _VE_FORK_OPTION_CONTINUE = "继续原远端会话"
+
 _VE_FORK_OPTION_NEW = "新建独立远端会话"
+
 _VE_FORK_CANCELLED_REPLY = (
     "已取消本次分支会话选择，未向远端发送请求。"
     "继续发送消息时可重新选择「新建独立远端会话」或「继续原远端会话」。"
@@ -58744,12 +60569,14 @@ def _dsh_canonicalize_assistant_turn_for_key(msg: dict[str, Any]) -> str:
 
 
 _DSH_KNOWN_JOB_IDS_LOCK = threading.RLock()
+
 _DSH_KNOWN_JOB_IDS: set[str] = set()
 
 _DSH_MOVED_TO_BG_JOB_RE = re.compile(
     r"(?:^|\n)\s*(?:Command\s+|\[\s*still running\b[^\n;\]]*;\s*)?moved to background (?:job|as)\s+([A-Za-z0-9_.:-]+)",
     flags=re.IGNORECASE,
 )
+
 _DSH_JOB_COMPLETION_NOTICE_RE = re.compile(
     r"^\s*(?:"
     r"background job\s+([A-Za-z0-9_.:-]+)\s+(?:\([^\n]*?\)\s+)?finished\s+\[status:[^\n]*?\](?:\.\s*Read its output with job_output\.?)?"
@@ -58758,6 +60585,7 @@ _DSH_JOB_COMPLETION_NOTICE_RE = re.compile(
     r")\s*$",
     flags=re.IGNORECASE,
 )
+
 _DSH_JOB_COMPLETION_PREFIX_RE = re.compile(
     r"^\s*(?:"
     r"background job\s+([A-Za-z0-9_.:-]+)\s+(?:\([^\n]*?\)\s+)?finished\s+\[status:[^\n]*?\](?:\.\s*Read its output with job_output\.?)?"
@@ -58766,10 +60594,12 @@ _DSH_JOB_COMPLETION_PREFIX_RE = re.compile(
     r")[ \t]*(?:\n+|$)",
     flags=re.IGNORECASE,
 )
+
 _DSH_JOB_STILL_RUNNING_RE = re.compile(
     r"(?:\[still running\b| keeps running in the background\b|status:\s*running\b|is still running\b)",
     flags=re.IGNORECASE,
 )
+
 _DSH_JOB_TERMINAL_NOTICE_RE = re.compile(
     r"(?:\bjob_kill\b|\bkilled\b|\bcancelled\b|\bcanceled\b|\bremoved\b|"
     r"\bno such job\b|\bunknown job\b|\bjob not found\b|"
@@ -58777,6 +60607,7 @@ _DSH_JOB_TERMINAL_NOTICE_RE = re.compile(
     r"\[exit code:\s*-?\d+\])",
     flags=re.IGNORECASE,
 )
+
 _DSH_STALE_FILE_ERROR_RE = re.compile(
     r"\bfile (?:changed since it was read|has not been read)\b",
     flags=re.IGNORECASE,
@@ -60044,6 +61875,7 @@ def _robin_extract_aligned_user_query(
 
 
 _ROBIN_SENT_TOOL_TOKENS_LOCK = threading.RLock()
+
 _ROBIN_SENT_TOOL_TOKENS: OrderedDict[str, int] = OrderedDict()
 
 
@@ -60075,7 +61907,7 @@ def _robin_estimate_ert_tool_output_tokens(
             return recorded
         if "[... tool result middle pruned ...]" in str(raw_text or ""):
             try:
-                db_inv = _GEMINI_DSH_STORE.get_invocation_result_by_public_id(tc_id)
+                db_inv = get_dsh_store().get_invocation_result_by_public_id(tc_id)
             except Exception:
                 db_inv = None
             if db_inv is not None:
@@ -60531,7 +62363,9 @@ def _robin_strip_resolvable_dsh_file_handles(text: str) -> str:
     return cleaned
 
 
-def _robin_extract_message_attachments(msg: Any) -> list[_RobinAttachmentSpec]:
+def _robin_extract_message_attachments(
+    msg: Any,
+) -> list[_RobinAttachmentSpec]:
     """Extract file/media attachments from one `role == "user"` message (including DSH `[File ...]`, `Image "..."` handles, and OpenAI multimodal blocks)."""
     if (
         not isinstance(msg, dict)
@@ -60934,8 +62768,6 @@ def _robin_extract_turn_attachments(
 # =============================================================================
 # Layer 4: ToolLedger, MCP Bridge & Native Tool Adapters
 # =============================================================================
-
-
 def _robin_normalize_dsh_tools(tools: Sequence[Any] | None) -> list[dict[str, Any]]:
     """Normalize OpenAI `tools` into compact MCP tool descriptors for `list_mcp`."""
     if not tools:
@@ -61182,9 +63014,13 @@ def _robin_to_continue_filepath(raw_path: Any, workspace_root: str = "") -> str:
 
 
 GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS = 10000
+
 GEMINI_ROBIN_DSH_BASH_DEFAULT_TIMEOUT_MS = 10000
+
 GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS = 10000
+
 GEMINI_ROBIN_BG_JOB_MAX_POLLS = 2
+
 _DSH_JOB_WHITELIST_TOOLS: frozenset[str] = frozenset(
     {"job_output", "job_kill", "job_list"}
 )
@@ -62712,7 +64548,10 @@ class _RobinToolLedger:
         )
         char_limit = max_output_chars or inv.carrier_output_char_count
         eff_max_chars = (
-            min(max(1, int(char_limit)), GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS)
+            min(
+                max(1, int(char_limit)),
+                GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS,
+            )
             if char_limit > 0
             else GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
         )
@@ -63436,15 +65275,12 @@ class _RobinToolOutputReconcile:
         ]
 
 
-# -----------------------------------------------------------------------------
 # Relay HTTP response waiters
 #
 # In-memory only: one entry per public MCP `tools/call` that is still waiting for its
 # DSH result. Keys are Relay `job_id`s (public tool call ids), never ERT wire ids, and
 # nothing here is written to the tool ledger, SQLite or any ERT frame queue.
-# -----------------------------------------------------------------------------
-
-_RELAY_HTTP_WAITERS: dict[str, asyncio.Future[dict[str, Any]]] = {}
+_RELAY_HTTP_WAITERS: dict[str, asyncio.Future[dict[str, Any]]]
 
 
 def _relay_open_waiter(key: str) -> asyncio.Future[dict[str, Any]] | None:
@@ -63499,8 +65335,6 @@ def _relay_settle(
 # =============================================================================
 # Layer 5: Runtime Actor, HTTP/2 Multiplexer, OAuth & Multi-Backend Client
 # =============================================================================
-
-
 @dataclass
 class _RobinRunState:
     """Orthogonal per-Run state machine binding StateTape, ThoughtProjector, AnswerProjector, and ToolLedger."""
@@ -63652,7 +65486,7 @@ class _RobinSessionState:
     dsh_approval_policy: str = "ask"
     connected_folders: list[str] = field(default_factory=list)
     active_run_id: str = ""
-    active_run: _RobinRunState | None = None
+    active_run: RobinRunStateProtocol | None = None
     owner_epoch: int = 1
     message_count: int = 0
     prefix_hash: str = ""
@@ -63672,9 +65506,13 @@ class _RobinSessionState:
 
 
 _RobinSession = _RobinSessionState
+
 _ROBIN_SESSION_STATE_LOCK = threading.RLock()
+
 _ROBIN_SESSION_STATE_CACHE: OrderedDict[str, _RobinSessionState] = OrderedDict()
-_ROBIN_ACTIVE_RUNS: dict[str, _RobinRunState] = {}
+
+_ROBIN_ACTIVE_RUNS: dict[str, RobinRunStateProtocol] = {}
+
 _ROBIN_BG_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -63892,7 +65730,7 @@ def _robin_load_lineage_sessions(
         ):
             by_sk[cand.session_key] = cand
 
-    db_rows = _GEMINI_DSH_STORE.list_sessions_by_lineage(
+    db_rows = get_dsh_store().list_sessions_by_lineage(
         full_key=full_key,
         boot_key=boot_key,
         principal_id=principal if credential_id else "",
@@ -63930,7 +65768,7 @@ def _robin_load_lineage_sessions(
             ):
                 by_sk[cand_legacy.session_key] = cand_legacy
             else:
-                row_leg = _GEMINI_DSH_STORE.find_session(
+                row_leg = get_dsh_store().find_session(
                     full_key=legacy_full_key,
                     boot_key=legacy_boot_key,
                     session_key=legacy_full_key or legacy_boot_key,
@@ -63948,7 +65786,7 @@ def _robin_load_lineage_sessions(
                     leg_state.session_key = base_key
                     leg_state.boot_key = boot_key
                     leg_state.full_key = full_key
-                    _GEMINI_DSH_STORE.upsert_session(
+                    get_dsh_store().upsert_session(
                         session_key=base_key,
                         client_session_id=client_sid,
                         principal_id=leg_state.principal_id,
@@ -64075,7 +65913,7 @@ def _robin_mark_session_compacted(
             state.synced_turn_count = comp_cnt
             state.synced_turns_hash = comp_hash
         _robin_bind_session_in_cache(state)
-        _GEMINI_DSH_STORE.upsert_session(
+        get_dsh_store().upsert_session(
             session_key=state.session_key,
             client_session_id=state.client_session_id,
             principal_id=state.principal_id,
@@ -64138,7 +65976,7 @@ def _robin_unmark_session_compacted(
             state.compacted = False
             updated_any = True
             _robin_bind_session_in_cache(state)
-            _GEMINI_DSH_STORE.upsert_session(
+            get_dsh_store().upsert_session(
                 session_key=state.session_key,
                 client_session_id=state.client_session_id,
                 principal_id=state.principal_id,
@@ -64175,6 +66013,7 @@ _CONTINUE_DIALECT_TOOL_NAMES = frozenset(
         "view_subdirectory",
     }
 )
+
 _VEH_DIALECT_TOOL_NAMES = frozenset(
     {
         "bash",
@@ -64785,7 +66624,9 @@ def _gemini_parse_transcript(
     )
 
 
-def _robin_bind_session_in_cache(state: _RobinSessionState) -> None:
+def _robin_bind_session_in_cache(
+    state: _RobinSessionState,
+) -> None:
     """Index `state` under its `session_key` (and `boot_key`/`full_key` for non-fork root sessions) in memory."""
     with _ROBIN_SESSION_STATE_LOCK:
         if state.session_key:
@@ -64918,7 +66759,7 @@ def _robin_load_session_by_keys(
         ):
             state = cand_f
         if state is None:
-            row_f = _GEMINI_DSH_STORE.find_session(
+            row_f = get_dsh_store().find_session(
                 session_key=session_key,
                 principal_id=principal if credential_id else "",
             )
@@ -65072,7 +66913,9 @@ def _robin_lookup_continuation(
             messages=messages,
         )
 
-        def _cand_matches_interrupted_turn(c: _RobinSessionState) -> bool:
+        def _cand_matches_interrupted_turn(
+            c: _RobinSessionState,
+        ) -> bool:
             if not (
                 c.conversation_id
                 and c.interrupted_req_id
@@ -65096,7 +66939,9 @@ def _robin_lookup_continuation(
                 return True
             return False
 
-        def _promote_interrupted_turn(c: _RobinSessionState) -> _RobinSessionState:
+        def _promote_interrupted_turn(
+            c: _RobinSessionState,
+        ) -> _RobinSessionState:
             c.parent_request_id = c.interrupted_req_id
             c.parent_response_id = c.interrupted_resp_id
             c.binding_state = "committed"
@@ -65107,7 +66952,7 @@ def _robin_lookup_continuation(
             c.interrupted_turn_count = 0
             c.interrupted_turns_hash = ""
             c.updated_at = time.time()
-            _GEMINI_DSH_STORE.upsert_session(
+            get_dsh_store().upsert_session(
                 session_key=c.session_key,
                 client_session_id=c.client_session_id,
                 principal_id=c.principal_id,
@@ -65247,7 +67092,7 @@ def _robin_lookup_continuation(
                     veh_mcp_tools_hash=parent_state.veh_mcp_tools_hash,
                 )
                 _robin_bind_session_in_cache(fork_state)
-                _GEMINI_DSH_STORE.upsert_session(
+                get_dsh_store().upsert_session(
                     session_key=fork_state.session_key,
                     client_session_id=fork_state.client_session_id,
                     principal_id=fork_state.principal_id,
@@ -65276,7 +67121,9 @@ def _robin_lookup_continuation(
         if not candidates:
             return None, trailing_idx, False
 
-        def _finalize_matched_branch(matched: _RobinSessionState) -> _RobinSessionState:
+        def _finalize_matched_branch(
+            matched: _RobinSessionState,
+        ) -> _RobinSessionState:
             if boot_key and matched.boot_key != boot_key:
                 matched.boot_key = boot_key
             if full_key and matched.full_key != full_key:
@@ -65298,7 +67145,7 @@ def _robin_lookup_continuation(
                 if same_conv_bases:
                     matched.conv_base_msg_idx = min(same_conv_bases)
                     matched.context_tokens = 0
-                    _GEMINI_DSH_STORE.upsert_session(
+                    get_dsh_store().upsert_session(
                         session_key=matched.session_key,
                         client_session_id=matched.client_session_id,
                         principal_id=matched.principal_id,
@@ -65432,7 +67279,7 @@ def _robin_lookup_continuation(
             )
             if same_fork_cand is not None:
                 same_fork_cand.synced_turns_hash = prior_hash
-                _GEMINI_DSH_STORE.upsert_session(
+                get_dsh_store().upsert_session(
                     session_key=same_fork_cand.session_key,
                     client_session_id=same_fork_cand.client_session_id,
                     principal_id=same_fork_cand.principal_id,
@@ -65799,7 +67646,7 @@ def _robin_store_continuation(
             ):
                 if not any(v for k, v in db_q.items() if k != "principal_id"):
                     continue
-                r_found = _GEMINI_DSH_STORE.find_session(**db_q)
+                r_found = get_dsh_store().find_session(**db_q)
                 if r_found is not None and all(
                     r_found.get("session_key") != r_prev.get("session_key")
                     for r_prev in cas_db_rows
@@ -65881,7 +67728,7 @@ def _robin_store_continuation(
                     existing.interrupted_turns_hash = through_hash
             existing.updated_at = time.time()
             _robin_bind_session_in_cache(existing)
-            _GEMINI_DSH_STORE.upsert_session(
+            get_dsh_store().upsert_session(
                 session_key=existing.session_key,
                 client_session_id=existing.client_session_id,
                 principal_id=existing.principal_id,
@@ -66120,7 +67967,7 @@ def _robin_store_continuation(
         if resolved_title and state.title_ready_event is not None:
             state.title_ready_event.set()
         _robin_bind_session_in_cache(state)
-        _GEMINI_DSH_STORE.upsert_session(
+        get_dsh_store().upsert_session(
             session_key=primary_key,
             client_session_id=client_sid,
             principal_id=principal,
@@ -66375,7 +68222,9 @@ class _RobinPqRecoveryPlan:
 
 
 _ROBIN_PQ_GRPC_STATUS_RE = re.compile(r"grpc-status\s*=\s*(\d+)", re.IGNORECASE)
+
 _ROBIN_PQ_EYE3_METHOD_RE = re.compile(r"<eye3\s+title=['\"]([^,'\"]+)", re.IGNORECASE)
+
 _ROBIN_PQ_OLD_STATUS_RE = re.compile(r"old\s+status\s*:\s*([^)\r\n]+)", re.IGNORECASE)
 
 _ROBIN_PQ_TRANSIENT_OLD_STATUS_KEYWORDS: tuple[str, ...] = (
@@ -66385,6 +68234,7 @@ _ROBIN_PQ_TRANSIENT_OLD_STATUS_KEYWORDS: tuple[str, ...] = (
     "deadline_exceeded",
     "cancelled",
 )
+
 _ROBIN_PQ_TRANSIENT_RPC_KEYWORDS: tuple[str, ...] = (
     "dependency rpc failed",
     "createinteractionbidistream",
@@ -66781,6 +68631,203 @@ class _RobinRunActor:
     _relay_tool_wait_max_seconds: float | None = None
     _non_watchdog_idle_timeout_seconds: float | None = None
     _token_refresh_timeout_seconds: float | None = None
+    _LIVE_ERT_CLEANUP_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
+
+    pq_recovery_exhausted: bool = False
+    pq_recovery_exhausted_reason: str = ""
+    _ert_closing: bool = False
+    _ert_cleanup_done: bool = False
+    _ert_cleanup_task: asyncio.Task[None] | None = None
+    _ert_inflight_tasks: set[object] = field(default_factory=set)
+    _last_pq_rollover_failed_mux: object | None = None
+    budget_policy: RobinActorBudgetPolicy = field(
+        default_factory=RobinActorBudgetPolicy
+    )
+    effects: RobinActorEffects = field(default_factory=RobinActorEffects)
+
+    def _is_ert_closing(self) -> bool:
+        return bool(
+            self._ert_closing
+            or self.pq_recovery_exhausted
+            or self.run.execution_state == "TERMINAL"
+            or self.run.cancellation_state != "NONE"
+        )
+
+    def _attach_ert_write_guard(self, ert_resp: _RobinHTTP2Response | None) -> None:
+        if ert_resp is None:
+            return
+        try:
+            ert_resp._write_guard = lambda: not self._is_ert_closing()
+        except Exception:
+            pass
+
+    async def _release_ert_response_async(
+        self,
+        resp: _RobinHTTP2Response | None,
+        *,
+        reset: bool = True,
+    ) -> None:
+        if resp is None:
+            return
+        try:
+            resp.keep_open = False
+        except Exception:
+            pass
+        arelease_fn = getattr(resp, "arelease", None)
+        if callable(arelease_fn):
+            res = arelease_fn(reset=reset)
+            if inspect.isawaitable(res):
+                await res
+        else:
+            release_fn = getattr(resp, "release", None)
+            if callable(release_fn):
+                release_fn()
+
+    async def _run_ert_cleanup(self, *, exclude_task: object | None = None) -> None:
+        self._ert_closing = True
+        cur_task = asyncio.current_task()
+        skip_ids = {
+            id(t)
+            for t in (cur_task, exclude_task, self._ert_cleanup_task)
+            if t is not None
+        }
+        to_cancel: list[asyncio.Task[object]] = []
+        seen_ids: set[int] = set()
+        for t in (
+            *list(self._ert_inflight_tasks),
+            self.ert_pump_task,
+            self.presence_task,
+        ):
+            if (
+                isinstance(t, asyncio.Task)
+                and not t.done()
+                and id(t) not in skip_ids
+                and id(t) not in seen_ids
+            ):
+                seen_ids.add(id(t))
+                to_cancel.append(t)
+        for t in to_cancel:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+        if to_cancel:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*to_cancel, return_exceptions=True),
+                    timeout=1.5,
+                )
+            except Exception:
+                pass
+        resp = self.ert_response
+        self.ert_response = None
+        self.ert_iterator = None
+        if resp is not None:
+            try:
+                await self._release_ert_response_async(resp, reset=True)
+            except Exception:
+                pass
+        self._ert_cleanup_done = True
+
+    async def aclose_ert_resources(self, *, timeout_s: float = 2.0) -> bool:
+        """Idempotently cancel in-flight ERT/presence tasks and release ERT response."""
+        self._ert_closing = True
+        caller_task = asyncio.current_task()
+        if caller_task is not None and caller_task in (
+            self.ert_pump_task,
+            self.presence_task,
+        ):
+            await self._run_ert_cleanup(exclude_task=caller_task)
+            return True
+        if self._ert_cleanup_task is None:
+            task = asyncio.create_task(self._run_ert_cleanup())
+            self._ert_cleanup_task = task
+            self._LIVE_ERT_CLEANUP_TASKS.add(task)
+            task.add_done_callback(self._LIVE_ERT_CLEANUP_TASKS.discard)
+            _ROBIN_BG_TASKS.add(task)
+            task.add_done_callback(_ROBIN_BG_TASKS.discard)
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(self._ert_cleanup_task),
+                timeout=max(0.01, float(timeout_s)),
+            )
+            return True
+        except asyncio.TimeoutError:
+            _llm_log.warning(
+                "Robin ERT cleanup timed out after %.2fs (run=%s, cleanup_timed_out=True)",
+                float(timeout_s),
+                self.run.run_id,
+            )
+            return False
+
+    async def _mark_pq_recovery_exhausted_and_cleanup(
+        self,
+        reason: str,
+        exc: BaseException,
+        *,
+        await_timeout_s: float = 2.0,
+    ) -> None:
+        """Single idempotent writer for PQ exhaustion: finalize, clean up ERT, and enqueue pq_err once."""
+        if self.pq_recovery_exhausted:
+            return
+        reason_lc = str(reason or "").lower()
+        norm_reason = str(reason or "pq_recovery_exhausted_error")
+        if not any(
+            k in reason_lc
+            for k in (
+                "timeout",
+                "silence",
+                "idle",
+                "stalled",
+                "error",
+                "grpc",
+                "rst",
+                "eof",
+                "desync",
+                "fail",
+                "exception",
+                "500",
+                "502",
+                "503",
+            )
+        ):
+            norm_reason = f"{norm_reason}_error"
+        self.pq_recovery_exhausted = True
+        self.pq_recovery_exhausted_reason = norm_reason
+        self._ert_closing = True
+        if self.run.execution_state != "TERMINAL":
+            self._finalize_parked_or_terminal_from_driver(
+                outcome="FAILED", reason=norm_reason
+            )
+        try:
+            cleanup_ok = await self.aclose_ert_resources(timeout_s=await_timeout_s)
+            if not cleanup_ok:
+                _llm_log.warning(
+                    "Robin PQ exhaustion ERT cleanup timed out (run=%s, cleanup_timed_out=True)",
+                    self.run.run_id,
+                )
+        finally:
+            await self.mux_queue.put(("pq_err", exc))
+
+    async def _call_rollover_pq_stream(
+        self, *, avoid_mux: object | None = None
+    ) -> bool:
+        """Invoke `_rollover_pq_stream` while staying compatible with zero-arg and timeout_s-only test stubs."""
+        if avoid_mux is None:
+            return await self._rollover_pq_stream()
+        fn = self._rollover_pq_stream
+        accepts_avoid = False
+        try:
+            sig = inspect.signature(fn)
+            if "avoid_mux" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                accepts_avoid = True
+        except (TypeError, ValueError):
+            accepts_avoid = False
+        if accepts_avoid:
+            return await fn(avoid_mux=avoid_mux)
+        return await fn()
 
     def __getattribute__(self, name: str) -> Any:
         if name == "pending_tool_calls":
@@ -67083,7 +69130,11 @@ class _RobinRunActor:
             has_pending_tools=has_pending_tools,
             ert_session_complete=ert_complete,
             is_h2_resumable=isinstance(
-                self.response, (_RobinHTTP2Response, _RobinMuxResponse)
+                self.response,
+                (
+                    _RobinHTTP2Response,
+                    _RobinMuxResponse,
+                ),
             ),
             attempt=attempt,
             elapsed_recovery_s=elapsed_recovery_s,
@@ -67199,7 +69250,7 @@ class _RobinRunActor:
             wait_owner=term_owner,
             outcome=f"{outcome}:{reason}",
         )
-        _GEMINI_DSH_STORE.save_run(self.run)
+        get_dsh_store().save_run(self.run)
         cur_task = None
         try:
             cur_task = asyncio.current_task()
@@ -67308,13 +69359,20 @@ class _RobinRunActor:
         if self.ert_flush_lock is None:
             self.ert_flush_lock = asyncio.Lock()
         async with self.ert_flush_lock:
-            while self.decoder.pending_ert_outbound_frames:
+            while (
+                self.decoder.pending_ert_outbound_frames and not self._is_ert_closing()
+            ):
                 frame_to_send = self.decoder.pending_ert_outbound_frames[0]
                 sent_ok = False
                 timed_out = False
                 last_err = ""
+                avoid_mux: object | None = None
                 t0 = time.monotonic()
                 for attempt in range(2):
+                    if self._is_ert_closing():
+                        sent_ok = False
+                        last_err = last_err or "ert_closing_cancelled"
+                        break
                     ert_unusable = (
                         self.ert_response is None
                         or getattr(self.ert_response, "_done", False)
@@ -67337,50 +69395,110 @@ class _RobinRunActor:
                     if (ert_unusable or attempt > 0) and self.decoder.conversation_id:
                         if self.ert_response is not None:
                             try:
-                                self.ert_response.keep_open = False
-                                self.ert_response.release()
+                                await self._release_ert_response_async(
+                                    self.ert_response, reset=True
+                                )
                             except Exception:
                                 pass
                             self.ert_response = None
                             self.ert_iterator = None
                         await self._ensure_fresh_access_token()
+                        if self._is_ert_closing():
+                            sent_ok = False
+                            last_err = last_err or "ert_closing_cancelled"
+                            break
                         shared_mux = getattr(self.response, "_mux", None)
                         ert_io_timeout = self._effective_ert_io_timeout()
+                        open_err_out: dict[str, object] = {}
+                        open_task = asyncio.create_task(
+                            _robin_open_execute_remote_tools_stream(
+                                self.http_session,
+                                self.access_token,
+                                self.decoder.conversation_id,
+                                server_token=self.server_token,
+                                mux=shared_mux,
+                                timeout_s=ert_io_timeout,
+                                avoid_mux=avoid_mux,
+                                err_out=open_err_out,
+                            )
+                        )
+                        self._ert_inflight_tasks.add(open_task)
+                        open_task.add_done_callback(self._ert_inflight_tasks.discard)
                         try:
-                            (
-                                ert_resp,
-                                ert_iter,
-                            ) = await asyncio.wait_for(
-                                _robin_open_execute_remote_tools_stream(
-                                    self.http_session,
-                                    self.access_token,
-                                    self.decoder.conversation_id,
-                                    server_token=self.server_token,
-                                    mux=shared_mux,
-                                ),
+                            ert_resp, ert_iter = await asyncio.wait_for(
+                                open_task,
                                 timeout=ert_io_timeout,
                             )
+                        except asyncio.CancelledError:
+                            cur_task = asyncio.current_task()
+                            if self._is_ert_closing() and (
+                                cur_task is None or cur_task.cancelling() == 0
+                            ):
+                                sent_ok = False
+                                last_err = "ert_closing_cancelled"
+                                break
+                            raise
                         except asyncio.TimeoutError:
                             timed_out = True
                             last_err = (
                                 f"ert stream open timed out after {ert_io_timeout:.1f}s"
                             )
-                            ert_resp, ert_iter = None, None
-                        if ert_resp is not None and ert_iter is not None:
-                            self.ert_response = ert_resp
-                            self.ert_iterator = ert_iter
-                            self.ert_opened_monotonic = time.monotonic()
-                            self.ert_rollover_deferred = False
-                            self.run.ert_transport_state = "OPEN"
-                            if self.has_robin_tools and (
-                                self.ert_pump_task is None or self.ert_pump_task.done()
-                            ):
-                                self.ert_pump_task = asyncio.create_task(
-                                    self._ert_driver_loop(self.ert_iterator)
+                            if open_err_out.get("error_kind") != "get_mux_timeout":
+                                avoid_mux = (
+                                    open_err_out.get("attempted_mux") or shared_mux
                                 )
+                            else:
+                                avoid_mux = None
+                            continue
+                        if self._is_ert_closing():
+                            if ert_resp is not None:
+                                try:
+                                    await self._release_ert_response_async(
+                                        ert_resp, reset=True
+                                    )
+                                except Exception:
+                                    pass
+                            sent_ok = False
+                            last_err = "ert_closing_cancelled"
+                            break
+                        if ert_resp is None or ert_iter is None:
+                            err_kind = str(open_err_out.get("error_kind") or "")
+                            timed_out = err_kind == "open_timeout"
+                            last_err = (
+                                str(open_err_out.get("detail") or "").strip()
+                                or "ert stream open failed"
+                            )
+                            if err_kind in ("open_timeout", "transport_error"):
+                                avoid_mux = open_err_out.get("mux") or open_err_out.get(
+                                    "attempted_mux"
+                                )
+                            else:
+                                avoid_mux = None
+                            continue
+                        self._attach_ert_write_guard(ert_resp)
+                        self.ert_response = ert_resp
+                        self.ert_iterator = ert_iter
+                        self.ert_opened_monotonic = time.monotonic()
+                        self.ert_rollover_deferred = False
+                        self.run.ert_transport_state = "OPEN"
+                        if (
+                            self.has_robin_tools
+                            and not self._is_ert_closing()
+                            and (
+                                self.ert_pump_task is None or self.ert_pump_task.done()
+                            )
+                        ):
+                            self.ert_pump_task = asyncio.create_task(
+                                self._ert_driver_loop(self.ert_iterator)
+                            )
+                    if self._is_ert_closing():
+                        sent_ok = False
+                        last_err = last_err or "ert_closing_cancelled"
+                        break
                     if self.ert_response is not None and hasattr(
                         self.ert_response, "send_grpc_frames"
                     ):
+                        self._attach_ert_write_guard(self.ert_response)
                         ert_send_timeout = self._effective_ert_io_timeout()
                         _emit_tool_call_event(
                             self.session_id,
@@ -67392,29 +69510,54 @@ class _RobinRunActor:
                             timeout_budget_ms=ert_send_timeout * 1000.0,
                             payload_len=len(frame_to_send),
                         )
+                        send_task = asyncio.create_task(
+                            self.ert_response.send_grpc_frames(
+                                [frame_to_send], end_stream=False
+                            )
+                        )
+                        self._ert_inflight_tasks.add(send_task)
+                        send_task.add_done_callback(self._ert_inflight_tasks.discard)
                         try:
                             await asyncio.wait_for(
-                                self.ert_response.send_grpc_frames(
-                                    [frame_to_send], end_stream=False
-                                ),
+                                send_task,
                                 timeout=ert_send_timeout,
                             )
+                            if self._is_ert_closing():
+                                sent_ok = False
+                                last_err = "ert_closing_cancelled"
+                                break
                             sent_ok = True
                             timed_out = False
                             break
+                        except asyncio.CancelledError:
+                            cur_task = asyncio.current_task()
+                            if self._is_ert_closing() and (
+                                cur_task is None or cur_task.cancelling() == 0
+                            ):
+                                sent_ok = False
+                                last_err = "ert_closing_cancelled"
+                                break
+                            raise
                         except asyncio.TimeoutError:
                             timed_out = True
                             last_err = f"ert send_grpc_frames timed out after {ert_send_timeout:.1f}s"
+                            avoid_mux = getattr(self.ert_response, "_mux", None)
                         except Exception as exc:
                             timed_out = False
                             last_err = str(exc)
+                            avoid_mux = getattr(self.ert_response, "_mux", None)
+                        if self._is_ert_closing():
+                            sent_ok = False
+                            last_err = last_err or "ert_closing_cancelled"
+                            break
                     elif self.ert_response is not None:
                         timed_out = False
                         last_err = f"transport {type(self.ert_response).__name__} cannot push frames after connect"
                         break
                     else:
-                        timed_out = False
-                        last_err = "ert_response is None"
+                        if not last_err:
+                            timed_out = False
+                            last_err = "ert_response is None"
                 elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
                 _gemini_debug_log_event(
                     self.session_id,
@@ -67515,7 +69658,13 @@ class _RobinRunActor:
         reconciled_ids: set[str] = set()
         has_crash_or_abort_output = False
         regular_targets: list[
-            tuple[str, int, _RobinToolInvocation | None, dict[str, Any], bool]
+            tuple[
+                str,
+                int,
+                _RobinToolInvocation | None,
+                dict[str, Any],
+                bool,
+            ]
         ] = []
         batch_had_wait_agent = False
         batch_wait_agent_timed_out = False
@@ -68358,6 +70507,17 @@ class _RobinRunActor:
         dsh_approval_policy: str = "",
     ) -> str:
         """Resume a parked run with the DSH tool outputs carried by `role == "tool"` messages."""
+        if (
+            self._ert_closing
+            or self.pq_recovery_exhausted
+            or self._ert_cleanup_task is not None
+            or self.run.cancellation_state != "NONE"
+            or (
+                self.run.execution_state == "TERMINAL"
+                and self.run.outcome_state not in ("", "NONE", "UNKNOWN")
+            )
+        ):
+            return "send_failed"
         rec = self._robin_reconcile_dsh_tool_outputs(messages)
         remaining_pending = rec.remaining_pending
         pure_ert_absorb_with_remaining = bool(
@@ -68466,7 +70626,7 @@ class _RobinRunActor:
             await self.mux_queue.put(("ert_chunks", [synth_chunk]))
         if not remaining_pending and self.tools_resumed_event is not None:
             self.tools_resumed_event.set()
-        _GEMINI_DSH_STORE.save_run(self.run)
+        get_dsh_store().save_run(self.run)
         return "ok"
 
     async def _finalize_ert_tool_submit(self, rec: _RobinToolOutputReconcile) -> str:
@@ -68475,6 +70635,14 @@ class _RobinRunActor:
         Only runs when the batch carried ERT output, so a Relay-only submission can never
         reset ERT step counters, post-tool snapshots or the outbound ERT frame queue.
         """
+        if self._is_ert_closing():
+            self.last_submitted_ert_frames = []
+            self.awaiting_post_tool_progress = False
+            for _rec_tc_id, rec_inv, prev_st, prev_res, _ in rec.frame_records:
+                if rec_inv is not None and prev_st:
+                    rec_inv.status = prev_st
+                    rec_inv.result_str = prev_res
+            return "send_failed"
         if not rec.remaining_ert:
             step_ann = int(getattr(self.decoder, "step_announced_count", 0) or 0)
             step_rec = int(getattr(self.decoder, "step_ert_received_count", 0) or 0)
@@ -68501,9 +70669,14 @@ class _RobinRunActor:
             self.last_submitted_ert_frames = list(frames)
             self.decoder.pending_ert_outbound_frames.extend(frames)
         conv_id = self.conversation_id or self.decoder.conversation_id
-        if self.ert_response is None and conv_id and frames:
+        if (
+            self.ert_response is None
+            and conv_id
+            and frames
+            and not self._is_ert_closing()
+        ):
             await self.ensure_ert_and_presence(conv_id)
-        if self.decoder.pending_ert_outbound_frames:
+        if self.decoder.pending_ert_outbound_frames and not self._is_ert_closing():
             await self.flush_pending_ert_outbound()
         if frames:
             unsent_records = [
@@ -68513,7 +70686,7 @@ class _RobinRunActor:
                     q is rec_item[4] for q in self.decoder.pending_ert_outbound_frames
                 )
             ]
-            if unsent_records:
+            if unsent_records and not self._is_ert_closing():
                 await self.flush_pending_ert_outbound()
                 unsent_records = [
                     rec_item
@@ -68539,23 +70712,26 @@ class _RobinRunActor:
                     if rec_inv is not None and prev_st:
                         rec_inv.status = prev_st
                         rec_inv.result_str = prev_res
-                restored_pending = [
-                    tc
-                    for tc in rec.pending_before
-                    if str(tc.get("id") or "").strip() in unsent_tc_ids
-                ] + list(rec.remaining_pending)
-                for idx, tc in enumerate(restored_pending):
-                    tc["index"] = idx
-                self.decoder.pending_tool_calls = restored_pending
-                self.pending_tool_calls = list(restored_pending)
-                self.decoder.finish_reason = "tool_calls" if restored_pending else None
-                self.run.execution_state = (
-                    "WAITING_TOOLS" if restored_pending else "RUNNING"
-                )
-                self.run.attachment_state = (
-                    "TOOL_HANDOFF" if restored_pending else "STREAMING"
-                )
-                _GEMINI_DSH_STORE.save_run(self.run)
+                if not self._is_ert_closing():
+                    restored_pending = [
+                        tc
+                        for tc in rec.pending_before
+                        if str(tc.get("id") or "").strip() in unsent_tc_ids
+                    ] + list(rec.remaining_pending)
+                    for idx, tc in enumerate(restored_pending):
+                        tc["index"] = idx
+                    self.decoder.pending_tool_calls = restored_pending
+                    self.pending_tool_calls = list(restored_pending)
+                    self.decoder.finish_reason = (
+                        "tool_calls" if restored_pending else None
+                    )
+                    self.run.execution_state = (
+                        "WAITING_TOOLS" if restored_pending else "RUNNING"
+                    )
+                    self.run.attachment_state = (
+                        "TOOL_HANDOFF" if restored_pending else "STREAMING"
+                    )
+                    get_dsh_store().save_run(self.run)
                 return "send_failed"
         return "ok"
 
@@ -68579,7 +70755,10 @@ class _RobinRunActor:
         tool_args: dict[str, Any],
         job_id: str,
         ctx: dict[str, str],
-    ) -> tuple[_RobinToolInvocation | None, _RobinLocalToolResult | None]:
+    ) -> tuple[
+        _RobinToolInvocation | None,
+        _RobinLocalToolResult | None,
+    ]:
         """Register one Relay `tools/call` and push its DSH delta into the live SSE queue.
 
         Runs on the actor's own loop: `pending_tool_calls` and `mux_queue` belong to it.
@@ -68683,7 +70862,10 @@ class _RobinRunActor:
             try:
                 out_chars = max(
                     0,
-                    min(int(raw_chars), GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS),
+                    min(
+                        int(raw_chars),
+                        GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS,
+                    ),
                 )
             except (TypeError, ValueError):
                 out_chars = 0
@@ -68874,7 +71056,7 @@ class _RobinRunActor:
                                 self.run.attachment_state = "STREAMING"
                             if self.tools_resumed_event is not None:
                                 self.tools_resumed_event.set()
-                        _GEMINI_DSH_STORE.save_run(self.run)
+                        get_dsh_store().save_run(self.run)
             if not build_snapshot:
                 return None
             snap_inv = inv.bg_parent_inv or inv
@@ -68909,7 +71091,7 @@ class _RobinRunActor:
         inv.status = "BACKGROUNDED"
         if not inv.bg_command_id:
             inv.bg_command_id = str(uuid.uuid4()).upper()
-        _GEMINI_DSH_STORE.save_run(self.run)
+        get_dsh_store().save_run(self.run)
         handoff_dict = self.run.tool_ledger._build_background_handoff_dict(inv)
         if inv.public_tool_call_id:
             _robin_record_sent_tool_tokens(
@@ -68950,7 +71132,7 @@ class _RobinRunActor:
                     self.tools_resumed_event.set()
             else:
                 await self.mux_queue.put(("ert_chunks", []))
-            _GEMINI_DSH_STORE.save_run(self.run)
+            get_dsh_store().save_run(self.run)
 
     def _relay_cancel_pending(self, reason: str = "cancelled") -> None:
         """Cancel Relay invocations of this actor and answer their waiting HTTP requests."""
@@ -68981,7 +71163,7 @@ class _RobinRunActor:
 
     async def _rollover_ert_stream(self, *, timeout_s: float | None = None) -> bool:
         """Close the current ERT stream and immediately open a fresh ERT stream on the shared HTTP/2 connection."""
-        if not self.decoder.conversation_id or self.run.execution_state == "TERMINAL":
+        if not self.decoder.conversation_id or self._is_ert_closing():
             return False
         old_pump = self.ert_pump_task
         if (
@@ -68997,12 +71179,13 @@ class _RobinRunActor:
             self.ert_pump_task = None
         if self.ert_response is not None:
             try:
-                self.ert_response.keep_open = False
-                self.ert_response.release()
+                await self._release_ert_response_async(self.ert_response, reset=True)
             except Exception:
                 pass
             self.ert_response = None
             self.ert_iterator = None
+        if self._is_ert_closing():
+            return False
         self.decoder.on_ert_stream_rollover()
         self.run.ert_transport_state = "ROLLING_OVER"
         eff_timeout = (
@@ -69014,17 +71197,32 @@ class _RobinRunActor:
             await asyncio.wait_for(
                 self._ensure_fresh_access_token(), timeout=eff_timeout
             )
+            if self._is_ert_closing():
+                return False
             shared_mux = getattr(self.response, "_mux", None)
-            ert_resp, ert_iter = await asyncio.wait_for(
+            open_task = asyncio.create_task(
                 _robin_open_execute_remote_tools_stream(
                     self.http_session,
                     self.access_token,
                     self.decoder.conversation_id,
                     server_token=self.server_token,
                     mux=shared_mux,
-                ),
+                    timeout_s=eff_timeout,
+                )
+            )
+            self._ert_inflight_tasks.add(open_task)
+            open_task.add_done_callback(self._ert_inflight_tasks.discard)
+            ert_resp, ert_iter = await asyncio.wait_for(
+                open_task,
                 timeout=eff_timeout,
             )
+        except asyncio.CancelledError:
+            cur_task = asyncio.current_task()
+            if self._is_ert_closing() and (
+                cur_task is None or cur_task.cancelling() == 0
+            ):
+                return False
+            raise
         except asyncio.TimeoutError:
             _llm_log.warning(
                 "Robin ERT rollover stream open timed out after %.1fs (run=%s)",
@@ -69032,15 +71230,25 @@ class _RobinRunActor:
                 self.run.run_id,
             )
             return False
+        if self._is_ert_closing():
+            if ert_resp is not None:
+                try:
+                    await self._release_ert_response_async(ert_resp, reset=True)
+                except Exception:
+                    pass
+            return False
         if ert_resp is None or ert_iter is None:
             return False
+        self._attach_ert_write_guard(ert_resp)
         self.ert_response = ert_resp
         self.ert_iterator = ert_iter
         self.ert_opened_monotonic = time.monotonic()
         self.ert_rollover_deferred = False
         self.run.ert_transport_state = "OPEN"
-        if self.has_robin_tools and (
-            self.ert_pump_task is None or self.ert_pump_task.done()
+        if (
+            self.has_robin_tools
+            and not self._is_ert_closing()
+            and (self.ert_pump_task is None or self.ert_pump_task.done())
         ):
             self.ert_pump_task = asyncio.create_task(
                 self._ert_driver_loop(self.ert_iterator)
@@ -69070,7 +71278,11 @@ class _RobinRunActor:
                 and self.run.cancellation_state == "NONE"
             ):
                 use_rollover_watchdog = GEMINI_PQ_ROLLOVER_SECONDS > 0 and isinstance(
-                    self.response, (_RobinHTTP2Response, _RobinMuxResponse)
+                    self.response,
+                    (
+                        _RobinHTTP2Response,
+                        _RobinMuxResponse,
+                    ),
                 )
                 next_pq_task: asyncio.Task[bytes] | None = None
                 active_recovery_fault: _RobinPqFault | None = None
@@ -69129,7 +71341,9 @@ class _RobinRunActor:
                                         planned_reason,
                                         seg_start_states=progress_at_stream_open[0],
                                     )
-                                    rolled = await self._rollover_pq_stream()
+                                    rolled = await self._call_rollover_pq_stream(
+                                        avoid_mux=self._last_pq_rollover_failed_mux
+                                    )
                                     if rolled:
                                         next_rollover_deadline = (
                                             self.pq_opened_monotonic
@@ -69577,18 +71791,24 @@ class _RobinRunActor:
                                 ex_plan,
                                 outcome="recovery_exhausted",
                             )
-                            raise _RobinPqFaultError(
+                            fault_exc = _RobinPqFaultError(
                                 active_recovery_fault.raw_message
                                 or "PQ recovery exhausted",
                                 fault=active_recovery_fault,
-                            ) from None
+                            )
+                            await self._mark_pq_recovery_exhausted_and_cleanup(
+                                "pq_recovery_exhausted_timeout",
+                                fault_exc,
+                            )
+                            break
                     break
                 except BaseException:
                     await _robin_cleanup_anext_future(next_pq_task)
                     next_pq_task = None
                     raise
         except BaseException as exc:
-            await self.mux_queue.put(("pq_err", exc))
+            if not self.pq_recovery_exhausted:
+                await self.mux_queue.put(("pq_err", exc))
         finally:
             if recovery_wait_task is not None:
                 if not recovery_wait_task.done():
@@ -69758,7 +71978,9 @@ class _RobinRunActor:
             prev_resume_t = self._pq_resume_timeout_seconds
             self._pq_resume_timeout_seconds = step_resume_t
             try:
-                rolled_step = await self._rollover_pq_stream()
+                rolled_step = await self._call_rollover_pq_stream(
+                    avoid_mux=self._last_pq_rollover_failed_mux
+                )
             finally:
                 self._pq_resume_timeout_seconds = prev_resume_t
             if rolled_step:
@@ -69813,7 +72035,9 @@ class _RobinRunActor:
                 break
         return False, time.monotonic() - recovery_started
 
-    async def _rollover_pq_stream(self, *, timeout_s: float | None = None) -> bool:
+    async def _rollover_pq_stream(
+        self, *, timeout_s: float | None = None, avoid_mux: object | None = None
+    ) -> bool:
         """Execute bounded `resumeTurn` ProcessQuery rollover on the shared HTTP/2 connection."""
         conv_id = self.decoder.conversation_id
         req_id = self.decoder.request_id
@@ -69826,10 +72050,15 @@ class _RobinRunActor:
         )
         deadline = time.monotonic() + eff_timeout
         new_resp: Any = None
+        shared_mux: _RobinHTTP2Mux | None = None
+        post_err_out: dict[str, object] = {}
+        in_h2_post_phase = False
         try:
             rem = max(0.02, deadline - time.monotonic())
             await asyncio.wait_for(self._ensure_fresh_access_token(), timeout=rem)
             shared_mux = getattr(self.response, "_mux", None)
+            if avoid_mux is not None and shared_mux is avoid_mux:
+                shared_mux = None
             account_mode_id = self.bard_mode_id or _robin_account_bard_mode_id(
                 self.access_token, category=self.mode_category
             )
@@ -69870,6 +72099,8 @@ class _RobinRunActor:
                 headers["X-Server-Token"] = self.server_token
             self.run.pq_transport_state = "ROLLING_OVER"
             rem = max(0.02, deadline - time.monotonic())
+            post_err_out.clear()
+            in_h2_post_phase = True
             new_resp = await asyncio.wait_for(
                 _robin_post_http2_grpc(
                     GEMINI_ROBIN_PROD_URL,
@@ -69877,15 +72108,19 @@ class _RobinRunActor:
                     payload,
                     end_stream=True,
                     mux=shared_mux,
+                    avoid_mux=avoid_mux,
+                    err_out=post_err_out,
                     timeout_s=rem,
                 ),
                 timeout=rem,
             )
+            in_h2_post_phase = False
             if (
                 new_resp.status == 401
                 and self.credential is not None
                 and self.token_refresher is not None
             ):
+                self._last_pq_rollover_failed_mux = None
                 new_resp.release()
                 new_resp = None
                 rem = max(0.02, deadline - time.monotonic())
@@ -69896,6 +72131,8 @@ class _RobinRunActor:
                     headers = dict(headers)
                     headers["Authorization"] = f"Bearer {self.access_token}"
                     rem = max(0.02, deadline - time.monotonic())
+                    post_err_out.clear()
+                    in_h2_post_phase = True
                     new_resp = await asyncio.wait_for(
                         _robin_post_http2_grpc(
                             GEMINI_ROBIN_PROD_URL,
@@ -69903,13 +72140,30 @@ class _RobinRunActor:
                             payload,
                             end_stream=True,
                             mux=shared_mux,
+                            avoid_mux=avoid_mux,
+                            err_out=post_err_out,
                             timeout_s=rem,
                         ),
                         timeout=rem,
                     )
+                    in_h2_post_phase = False
             if new_resp is None:
                 return False
             if new_resp.status >= 400:
+                synth_kind = str(getattr(new_resp, "_synthetic_error_kind", "") or "")
+                if synth_kind != "get_mux_timeout" and (
+                    new_resp.status in (502, 504)
+                    or synth_kind in ("open_timeout", "transport_error")
+                ):
+                    failed_mux = (
+                        getattr(new_resp, "_mux", None)
+                        or post_err_out.get("attempted_mux")
+                        or shared_mux
+                    )
+                    if failed_mux is not None:
+                        self._last_pq_rollover_failed_mux = failed_mux
+                else:
+                    self._last_pq_rollover_failed_mux = None
                 err_detail = urllib.parse.unquote(
                     str(new_resp.headers.get("grpc-message") or "")
                 )
@@ -69929,6 +72183,7 @@ class _RobinRunActor:
                 new_resp.release()
                 new_resp = None
                 return False
+            self._last_pq_rollover_failed_mux = None
             try:
                 self.response.keep_open = False
                 self.response.release()
@@ -69943,6 +72198,7 @@ class _RobinRunActor:
             if (
                 self.has_robin_tools
                 and conv_id
+                and not self._is_ert_closing()
                 and self.ert_response is None
                 and not self.decoder._ert_pending_tool_calls()
                 and not self.run.tool_ledger.has_active_background_or_dispatched(
@@ -69954,6 +72210,10 @@ class _RobinRunActor:
                 )
             return True
         except asyncio.TimeoutError:
+            if in_h2_post_phase:
+                failed_mux = post_err_out.get("attempted_mux") or shared_mux
+                if failed_mux is not None:
+                    self._last_pq_rollover_failed_mux = failed_mux
             _llm_log.warning(
                 "Robin PQ resumeTurn rollover timed out after %.1fs (run=%s)",
                 eff_timeout,
@@ -70007,11 +72267,9 @@ class _RobinRunActor:
         if self.ert_opened_monotonic <= 0.0:
             self.ert_opened_monotonic = time.monotonic()
         ert_connect_failures: int = 0
+        ert_avoid_mux: object | None = None
         try:
-            while (
-                self.run.execution_state != "TERMINAL"
-                and self.run.cancellation_state == "NONE"
-            ):
+            while not self._is_ert_closing():
                 if cur_iter is None:
                     if not self.decoder.conversation_id:
                         await asyncio.sleep(0.1)
@@ -70019,33 +72277,75 @@ class _RobinRunActor:
                     await self._ensure_fresh_access_token(
                         force=(ert_connect_failures > 0)
                     )
+                    if self._is_ert_closing():
+                        break
                     shared_mux = getattr(self.response, "_mux", None)
                     ert_open_timeout = self._effective_pq_resume_timeout()
+                    open_err_out: dict[str, object] = {}
+                    open_timed_out = False
                     try:
-                        ert_resp, ert_iter = await asyncio.wait_for(
-                            _robin_open_execute_remote_tools_stream(
-                                self.http_session,
-                                self.access_token,
-                                self.decoder.conversation_id,
-                                server_token=self.server_token,
-                                mux=shared_mux,
-                            ),
-                            timeout=ert_open_timeout,
-                        )
+                        if ert_avoid_mux is not None:
+                            ert_resp, ert_iter = await asyncio.wait_for(
+                                _robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    self.decoder.conversation_id,
+                                    server_token=self.server_token,
+                                    mux=None,
+                                    timeout_s=ert_open_timeout,
+                                    avoid_mux=ert_avoid_mux,
+                                    err_out=open_err_out,
+                                ),
+                                timeout=ert_open_timeout,
+                            )
+                        else:
+                            ert_resp, ert_iter = await asyncio.wait_for(
+                                _robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    self.decoder.conversation_id,
+                                    server_token=self.server_token,
+                                    mux=shared_mux,
+                                    timeout_s=ert_open_timeout,
+                                    err_out=open_err_out,
+                                ),
+                                timeout=ert_open_timeout,
+                            )
                     except asyncio.TimeoutError:
+                        open_timed_out = True
+                        if open_err_out.get("error_kind") != "get_mux_timeout":
+                            ert_avoid_mux = (
+                                open_err_out.get("attempted_mux") or shared_mux
+                            )
+                        else:
+                            ert_avoid_mux = None
                         _llm_log.warning(
                             "Robin ERT driver stream open timed out after %.1fs (run=%s)",
                             ert_open_timeout,
                             self.run.run_id,
                         )
                         ert_resp, ert_iter = None, None
+                    if self._is_ert_closing():
+                        if ert_resp is not None:
+                            await self._release_ert_response_async(ert_resp)
+                        break
                     if ert_resp is None or ert_iter is None:
+                        if not open_timed_out:
+                            err_kind = str(open_err_out.get("error_kind") or "")
+                            if err_kind in ("open_timeout", "transport_error"):
+                                ert_avoid_mux = open_err_out.get(
+                                    "mux"
+                                ) or open_err_out.get("attempted_mux")
+                            else:
+                                ert_avoid_mux = None
                         ert_connect_failures += 1
                         if ert_connect_failures >= 5:
                             break
                         await asyncio.sleep(0.5)
                         continue
                     ert_connect_failures = 0
+                    ert_avoid_mux = None
+                    self._attach_ert_write_guard(ert_resp)
                     self.ert_response = ert_resp
                     self.ert_iterator = ert_iter
                     self.ert_opened_monotonic = time.monotonic()
@@ -70055,12 +72355,17 @@ class _RobinRunActor:
 
                 use_ert_watchdog = GEMINI_ERT_ROLLOVER_SECONDS > 0 and isinstance(
                     self.ert_response,
-                    (_RobinHTTP2Response, _RobinMuxResponse),
+                    (
+                        _RobinHTTP2Response,
+                        _RobinMuxResponse,
+                    ),
                 )
                 next_ert_task: asyncio.Task[bytes] | None = None
                 wakeup_reconnect = False
                 try:
                     while True:
+                        if self._is_ert_closing():
+                            break
                         ledger = getattr(self.run, "tool_ledger", None)
                         if ledger is not None:
                             async_frames = ledger.collect_async_keepalive_frames()
@@ -70279,27 +72584,30 @@ class _RobinRunActor:
                     continue
                 # ERT stream closed, triggered wake-up reconnect, or reached 240s rollover window; release only ERT handle
                 if self.ert_response is not None:
-                    try:
-                        self.ert_response.keep_open = False
-                        self.ert_response.release()
-                    except Exception:
-                        pass
+                    old_ert_resp = self.ert_response
                     self.ert_response = None
                     self.ert_iterator = None
+                    try:
+                        old_ert_resp.keep_open = False
+                        old_ert_resp.release()
+                    except Exception:
+                        pass
                 cur_iter = None
                 premature_session_complete = bool(
                     getattr(self.decoder, "ert_session_complete", False)
                 )
                 if (
-                    self.run.execution_state == "TERMINAL"
-                    or self.run.cancellation_state != "NONE"
+                    self._is_ert_closing()
                     or self.decoder.is_completed
                     or (premature_session_complete and not wakeup_reconnect)
                     or not (
                         wakeup_reconnect
                         or isinstance(
                             self.response,
-                            (_RobinHTTP2Response, _RobinMuxResponse),
+                            (
+                                _RobinHTTP2Response,
+                                _RobinMuxResponse,
+                            ),
                         )
                     )
                 ):
@@ -70317,17 +72625,13 @@ class _RobinRunActor:
     async def _presence_driver_loop(self, conv_id: str) -> None:
         """Background `ReportClientPresence` heartbeat loop (every 30s while Run is active)."""
         try:
-            while (
-                self.run.execution_state != "TERMINAL"
-                and self.run.cancellation_state == "NONE"
-            ):
+            while not self._is_ert_closing():
                 await asyncio.sleep(GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS)
-                if (
-                    self.run.execution_state == "TERMINAL"
-                    or self.run.cancellation_state != "NONE"
-                ):
+                if self._is_ert_closing():
                     break
                 await self._ensure_fresh_access_token()
+                if self._is_ert_closing():
+                    break
                 await _robin_send_report_presence(
                     self.http_session,
                     self.access_token,
@@ -70364,6 +72668,7 @@ class _RobinRunActor:
             or self.decoder.is_completed
             or getattr(self, "resume_turn_already_finished", False)
             or self.run.ert_transport_state == "ENDED"
+            or self._is_ert_closing()
         )
         ert_io_timeout = self._effective_ert_io_timeout()
         if (
@@ -70373,15 +72678,21 @@ class _RobinRunActor:
         ):
             if self.ert_response is None:
                 shared_mux = getattr(self.response, "_mux", None)
+                io_task = asyncio.create_task(
+                    _robin_open_execute_remote_tools_stream(
+                        self.http_session,
+                        self.access_token,
+                        conv_id,
+                        server_token=self.server_token,
+                        mux=shared_mux,
+                        timeout_s=ert_io_timeout,
+                    )
+                )
+                self._ert_inflight_tasks.add(io_task)
+                io_task.add_done_callback(self._ert_inflight_tasks.discard)
                 try:
                     ert_resp, ert_iter = await asyncio.wait_for(
-                        _robin_open_execute_remote_tools_stream(
-                            self.http_session,
-                            self.access_token,
-                            conv_id,
-                            server_token=self.server_token,
-                            mux=shared_mux,
-                        ),
+                        io_task,
                         timeout=ert_io_timeout,
                     )
                 except asyncio.TimeoutError:
@@ -70391,18 +72702,34 @@ class _RobinRunActor:
                         self.run.run_id,
                     )
                     ert_resp, ert_iter = None, None
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if self._is_ert_closing() and (
+                        cur_task is None or cur_task.cancelling() == 0
+                    ):
+                        return
+                    raise
+                if self._is_ert_closing():
+                    if ert_resp is not None:
+                        await self._release_ert_response_async(ert_resp)
+                    return
                 if ert_resp is not None and ert_iter is not None:
+                    self._attach_ert_write_guard(ert_resp)
                     self.ert_response = ert_resp
                     self.ert_iterator = ert_iter
                     self.ert_opened_monotonic = time.monotonic()
                     self.ert_rollover_deferred = False
                     self.run.ert_transport_state = "OPEN"
-            if self.ert_iterator is not None:
+            if self.ert_iterator is not None and not self._is_ert_closing():
                 self.ert_pump_task = asyncio.create_task(
                     self._ert_driver_loop(self.ert_iterator)
                 )
 
-        if self.presence_task is None and not turn_remotely_ended:
+        if (
+            self.presence_task is None
+            and not turn_remotely_ended
+            and not self._is_ert_closing()
+        ):
             try:
                 await asyncio.wait_for(
                     _robin_send_report_presence(
@@ -70423,9 +72750,10 @@ class _RobinRunActor:
                     ert_io_timeout,
                     self.run.run_id,
                 )
-            self.presence_task = asyncio.create_task(
-                self._presence_driver_loop(conv_id)
-            )
+            if not self._is_ert_closing():
+                self.presence_task = asyncio.create_task(
+                    self._presence_driver_loop(conv_id)
+                )
 
     def start_pq_driver(self) -> None:
         """Start the background `_pq_driver_loop` task if not already running."""
@@ -70434,12 +72762,14 @@ class _RobinRunActor:
 
 
 _RobinParkedStream = _RobinRunActor
-_ROBIN_PARKED_STREAMS_LOCK = threading.RLock()
-_ROBIN_PARKED_STREAMS: dict[str, _RobinRunActor] = {}
+
+_ROBIN_PARKED_STREAMS_LOCK: threading.RLock
+
+_ROBIN_PARKED_STREAMS: dict[str, RobinRunActorProtocol]
 
 
 def _robin_is_independent_live_tool_actor(
-    cand: _RobinRunActor,
+    cand: RobinRunActorProtocol,
     *,
     session_id: str = "",
     session_key: str = "",
@@ -70494,7 +72824,10 @@ def _robin_is_independent_live_tool_actor(
 
 
 def _robin_park_stream(
-    session_id: str, parked: _RobinRunActor, *, is_auxiliary: bool = False
+    session_id: str,
+    parked: RobinRunActorProtocol,
+    *,
+    is_auxiliary: bool = False,
 ) -> None:
     is_fork_actor = "::fork::" in str(parked.session_key or session_id or "")
     run_slot = f"run::{parked.run.run_id}" if parked.run.run_id else ""
@@ -70524,8 +72857,8 @@ def _robin_park_stream(
         or parked.run.conversation_id
         or ""
     ).strip()
-    old_to_release: list[_RobinRunActor] = []
-    preserved_independent: list[_RobinRunActor] = []
+    old_to_release: list[RobinRunActorProtocol] = []
+    preserved_independent: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
         seen_old_ids: set[int] = set()
         for key in keys:
@@ -70584,9 +72917,11 @@ def _robin_park_stream(
         _robin_release_parked_stream_sync(old, abort_remote=True)
 
 
-def _robin_pop_parked_stream(*keys: str) -> _RobinRunActor | None:
+def _robin_pop_parked_stream(
+    *keys: str,
+) -> RobinRunActorProtocol | None:
     with _ROBIN_PARKED_STREAMS_LOCK:
-        parked: _RobinRunActor | None = None
+        parked: RobinRunActorProtocol | None = None
         for k in keys:
             if k and k in _ROBIN_PARKED_STREAMS:
                 parked = _ROBIN_PARKED_STREAMS.pop(k, None)
@@ -70615,7 +72950,7 @@ def _robin_pop_parked_stream(*keys: str) -> _RobinRunActor | None:
         return parked
 
 
-def _robin_is_dead_parked_actor(cand: _RobinRunActor) -> bool:
+def _robin_is_dead_parked_actor(cand: RobinRunActorProtocol) -> bool:
     """Return True if a parked actor cannot be resumed or flushed by a follow-up turn."""
     if cand.http_session.closed or cand.unplanned_no_progress_failed:
         return True
@@ -70630,7 +72965,7 @@ def _robin_is_dead_parked_actor(cand: _RobinRunActor) -> bool:
 
 
 def _robin_purge_dead_actor_slots_locked(
-    dead: _RobinRunActor, hit_key: str = ""
+    dead: RobinRunActorProtocol, hit_key: str = ""
 ) -> None:
     """Remove every `_ROBIN_PARKED_STREAMS` slot pointing to `dead` (caller holds lock)."""
     dead_run_slot = f"run::{dead.run.run_id}" if dead.run.run_id else ""
@@ -70647,10 +72982,10 @@ def _robin_purge_dead_actor_slots_locked(
 
 
 def _robin_evict_specific_parked_actor(
-    target: _RobinRunActor, *extra_keys: str
-) -> _RobinRunActor:
+    target: _RobinActorT, *extra_keys: str
+) -> _RobinActorT:
     """Remove `target` (and any closed/terminal/failed stale entries under `extra_keys`) from `_ROBIN_PARKED_STREAMS`."""
-    dead_to_release: list[_RobinRunActor] = []
+    dead_to_release: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
         target_is_fork = "::fork::" in str(
             target.session_key or target.session_id or ""
@@ -70683,7 +73018,9 @@ def _robin_evict_specific_parked_actor(
     return target
 
 
-def _robin_peek_parked_stream(session_id: str) -> _RobinRunActor | None:
+def _robin_peek_parked_stream(
+    session_id: str,
+) -> RobinRunActorProtocol | None:
     with _ROBIN_PARKED_STREAMS_LOCK:
         return _ROBIN_PARKED_STREAMS.get(session_id)
 
@@ -70699,7 +73036,7 @@ def _robin_resolve_parked_actor_for_turn(
     fork_cancelled: bool = False,
     post_notice_only: bool = False,
     pop_matched: bool = False,
-) -> tuple[_RobinRunActor | None, str, list[str]]:
+) -> tuple[RobinRunActorProtocol | None, str, list[str]]:
     """Locate and validate a parked `_RobinRunActor` for `transcript`.
 
     Returns `(actor, actor_request_kind, lookup_actor_keys)` where `actor_request_kind` is:
@@ -70732,7 +73069,9 @@ def _robin_resolve_parked_actor_for_turn(
     tail_tool_outputs = transcript.tail_tool_outputs
     tail_spliced_user_texts = transcript.tail_spliced_user_texts
 
-    def _actor_tc_sets(cand_a: _RobinRunActor) -> tuple[set[str], set[str], set[str]]:
+    def _actor_tc_sets(
+        cand_a: RobinRunActorProtocol,
+    ) -> tuple[set[str], set[str], set[str]]:
         p_ids = {
             str(tc.get("id") or "").strip()
             for tc in (
@@ -70754,7 +73093,9 @@ def _robin_resolve_parked_actor_for_turn(
                     active_l_ids.add(ks)
         return p_ids, active_l_ids, reported_l_ids
 
-    def _actor_has_live_relay_pending(cand_a: _RobinRunActor) -> bool:
+    def _actor_has_live_relay_pending(
+        cand_a: RobinRunActorProtocol,
+    ) -> bool:
         return bool(
             cand_a.decoder._relay_pending_tool_calls()
             and not cand_a.decoder.is_completed
@@ -70762,7 +73103,9 @@ def _robin_resolve_parked_actor_for_turn(
             and cand_a.run.execution_state != "TERMINAL"
         )
 
-    def _actor_finished_remotely(cand_a: _RobinRunActor) -> bool:
+    def _actor_finished_remotely(
+        cand_a: RobinRunActorProtocol,
+    ) -> bool:
         if _actor_has_live_relay_pending(cand_a):
             return False
         return bool(
@@ -70772,7 +73115,9 @@ def _robin_resolve_parked_actor_for_turn(
             or cand_a.run.ert_transport_state == "ENDED"
         )
 
-    def _actor_has_unflushed_cached_turn(cand_a: _RobinRunActor) -> bool:
+    def _actor_has_unflushed_cached_turn(
+        cand_a: RobinRunActorProtocol,
+    ) -> bool:
         return _actor_finished_remotely(cand_a) and (
             not cand_a.mux_queue.empty()
             or bool((cand_a.run.answer_projector.committed_text or "").strip())
@@ -70780,8 +73125,8 @@ def _robin_resolve_parked_actor_for_turn(
         )
 
     seen_actor_ids: set[int] = set()
-    cand_actors: list[_RobinRunActor] = []
-    dead_lookup_actors: list[_RobinRunActor] = []
+    cand_actors: list[RobinRunActorProtocol] = []
+    dead_lookup_actors: list[RobinRunActorProtocol] = []
     for k in lookup_actor_keys:
         cand = _robin_peek_parked_stream(k)
         if cand is None:
@@ -70887,7 +73232,7 @@ def _robin_resolve_parked_actor_for_turn(
             )
         return None, "", lookup_actor_keys
 
-    selected_actor: _RobinRunActor | None = None
+    selected_actor: RobinRunActorProtocol | None = None
     if probe_tc_ids:
         best_rank = 0
         for cand in cand_actors:
@@ -71022,7 +73367,7 @@ def _robin_peek_in_flight_actor_for_messages(
     boot_key: str = "",
     full_key: str = "",
     transcript: GeminiTranscriptView | None = None,
-) -> _RobinRunActor | None:
+) -> RobinRunActorProtocol | None:
     """Return the live parked `_RobinRunActor` when `messages` is an in-flight tool continuation."""
     if not messages:
         return None
@@ -71043,7 +73388,7 @@ def _robin_peek_in_flight_actor_for_messages(
 
 
 def _robin_rollback_uncommitted_run_continuation(
-    run: _RobinRunState | None,
+    run: RobinRunStateProtocol | None,
     *,
     session_id: str = "",
     session_key: str = "",
@@ -71155,7 +73500,7 @@ def _robin_rollback_uncommitted_run_continuation(
                     ):
                         return
             for sk_cand in cand_keys:
-                row_chk = _GEMINI_DSH_STORE.find_session(
+                row_chk = get_dsh_store().find_session(
                     session_key=sk_cand, principal_id=eff_cred
                 )
                 if row_chk is not None:
@@ -71278,7 +73623,7 @@ def _robin_rollback_uncommitted_run_continuation(
                 if cached_s is not None and eff_epoch > 0 and cached_s.owner_epoch > 0:
                     if cached_s.owner_epoch != eff_epoch:
                         return
-                row_chk1 = _GEMINI_DSH_STORE.find_session(
+                row_chk1 = get_dsh_store().find_session(
                     session_key=sk_cand, principal_id=eff_cred
                 )
                 if row_chk1 is not None:
@@ -71355,7 +73700,7 @@ def _robin_rollback_uncommitted_run_continuation(
                     t1_state.interrupted_turns_hash = int_hash
                     t1_state.updated_at = time.time()
                 _robin_bind_session_in_cache(t1_state)
-                _GEMINI_DSH_STORE.upsert_session(
+                get_dsh_store().upsert_session(
                     session_key=t1_state.session_key,
                     client_session_id=t1_state.client_session_id,
                     principal_id=t1_state.principal_id,
@@ -71410,7 +73755,7 @@ def _robin_rollback_uncommitted_run_continuation(
                 ):
                     if sk_extra and sk_extra not in cand_keys:
                         cand_keys.append(sk_extra)
-        _GEMINI_DSH_STORE.delete_provisional_session(
+        get_dsh_store().delete_provisional_session(
             *cand_keys,
             request_id=eff_req_id,
             conversation_id=eff_conv_id,
@@ -71432,7 +73777,7 @@ async def _robin_flush_deferred_aborts() -> None:
 
 
 def _robin_release_parked_stream_sync(
-    item: _RobinRunActor | None,
+    item: RobinRunActorProtocol | None,
     *,
     abort_remote: bool = False,
     restore_parent_continuation: bool = False,
@@ -71484,7 +73829,7 @@ def _robin_release_parked_stream_sync(
         item.run.outcome_state = "CANCELLED"
         item.run.execution_state = "TERMINAL"
         item.run.attachment_state = "CLOSED"
-        _GEMINI_DSH_STORE.save_run(item.run)
+        get_dsh_store().save_run(item.run)
     for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
         t = getattr(item, task_attr, None)
         if t is not None and not t.done():
@@ -71499,7 +73844,9 @@ def _robin_release_parked_stream_sync(
                 pass
     if item.http_session is not None and not item.http_session.closed:
 
-        async def _abort_and_close(_actor: _RobinRunActor = item) -> None:
+        async def _abort_and_close(
+            _actor: RobinRunActorProtocol = item,
+        ) -> None:
             try:
                 if (
                     should_abort_remote
@@ -71516,7 +73863,7 @@ def _robin_release_parked_stream_sync(
                         server_token=_actor.server_token,
                         run=_actor.run,
                     )
-                    _GEMINI_DSH_STORE.save_run(_actor.run)
+                    get_dsh_store().save_run(_actor.run)
             except Exception:
                 pass
             finally:
@@ -71533,7 +73880,8 @@ def _robin_release_parked_stream_sync(
 
 async def _robin_shutdown_close_all_async() -> None:
     """Close all parked Robin actors, deferred aborts, background tasks, and HTTP/2 muxes on server shutdown."""
-    parked_actors: list[_RobinRunActor] = []
+    cur_task = asyncio.current_task()
+    parked_actors: list[RobinRunActorProtocol] = []
     seen_ids: set[int] = set()
     with _ROBIN_PARKED_STREAMS_LOCK:
         for actor in list(_ROBIN_PARKED_STREAMS.values()):
@@ -71550,7 +73898,7 @@ async def _robin_shutdown_close_all_async() -> None:
         _ROBIN_ACTIVE_RUNS.pop(actor.run.run_id, None)
         for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
             t = getattr(actor, task_attr, None)
-            if t is not None and not t.done():
+            if t is not None and not t.done() and t is not cur_task:
                 t.cancel()
         for resp_attr in ("ert_response", "response"):
             r = getattr(actor, resp_attr, None)
@@ -71562,29 +73910,62 @@ async def _robin_shutdown_close_all_async() -> None:
                     pass
         await _close_aiohttp_session_shielded(actor.http_session)
     await _robin_flush_deferred_aborts()
-    pending_bg = [t for t in list(_ROBIN_BG_TASKS) if not t.done()]
-    if pending_bg:
+
+    # Stage 1: bounded graceful wait for in-flight cleanup, release, and abort tasks
+    stage1_tasks: list[asyncio.Task[None]] = []
+    seen_task_ids: set[int] = set()
+    for t in (
+        *list(_ROBIN_BG_TASKS),
+        *list(_RobinHTTP2Mux._LIVE_RELEASE_TASKS),
+    ):
+        if not t.done() and t is not cur_task and id(t) not in seen_task_ids:
+            seen_task_ids.add(id(t))
+            stage1_tasks.append(t)
+    if stage1_tasks:
         try:
             await asyncio.wait_for(
-                asyncio.gather(*pending_bg, return_exceptions=True),
+                asyncio.gather(*stage1_tasks, return_exceptions=True),
                 timeout=2.0,
             )
         except BaseException:
             pass
-    for mux in list(_ROBIN_HTTP2_MUXES.values()):
+
+    # Stage 2: close all live (ACTIVE & DRAINING) muxes, then resample & cancel remaining tasks
+    _RobinHTTP2Mux.close_all_live_nowait()
+    stage2_tasks: list[asyncio.Task[None]] = []
+    seen_task_ids.clear()
+    for t in (
+        *list(_ROBIN_BG_TASKS),
+        *list(_ROBIN_HTTP2_READER_TASKS),
+        *list(_RobinHTTP2Mux._LIVE_RELEASE_TASKS),
+    ):
+        if not t.done() and t is not cur_task and id(t) not in seen_task_ids:
+            seen_task_ids.add(id(t))
+            stage2_tasks.append(t)
+    for t in stage2_tasks:
+        t.cancel()
+    if stage2_tasks:
         try:
-            mux.close_nowait()
-        except Exception:
+            await asyncio.wait_for(
+                asyncio.gather(*stage2_tasks, return_exceptions=True),
+                timeout=1.0,
+            )
+        except BaseException:
             pass
-    _ROBIN_HTTP2_MUXES.clear()
+
+    # Stage 3: final sweep for any mux created during stages 1-2 and clear tracking sets
+    _RobinHTTP2Mux.close_all_live_nowait()
+    _ROBIN_BG_TASKS.clear()
+    _ROBIN_HTTP2_READER_TASKS.clear()
+    _RobinHTTP2Mux._LIVE_RELEASE_TASKS.clear()
 
 
 @dataclass
-class _RobinAttemptContext:
+class _RobinAttemptContext(Generic[_RobinActorT]):
     """Explicit per-turn attempt context owning actor, decoder, run, identity, provisional cursor, and cleanup state."""
 
     attempt_index: int
-    actor: _RobinRunActor
+    actor: _RobinActorT
     decoder: "_RobinStreamDecoder"
     run: _RobinRunState
     session_id: str
@@ -72081,7 +74462,11 @@ class _RobinStreamDecoder:
                         # namespace mirrors the MCP server name we declare
                         # (`veh`, or `dsh` from older sessions).
                         it.tool_namespace
-                        in ("client", "dsh", GEMINI_ROBIN_MCP_SERVER_NAME)
+                        in (
+                            "client",
+                            "dsh",
+                            GEMINI_ROBIN_MCP_SERVER_NAME,
+                        )
                         and it.raw_status == 1
                         and it.tool_name != "list_mcp"
                         and it.call_id
@@ -72303,7 +74688,7 @@ class _RobinStreamDecoder:
                 self.eod = False
                 self.on_pq_stream_rollover(clear_buffer=False)
 
-        _GEMINI_DSH_STORE.save_run(self.run)
+        get_dsh_store().save_run(self.run)
         return out
 
     def on_pq_stream_rollover(self, *, clear_buffer: bool = True) -> None:
@@ -72561,7 +74946,7 @@ class _RobinStreamDecoder:
             self.run.attachment_state = "TOOL_HANDOFF"
             self.finish_reason = "tool_calls"
             out.append(self._make_chunk({"tool_calls": dsh_tool_deltas}))
-            _GEMINI_DSH_STORE.save_run(self.run)
+            get_dsh_store().save_run(self.run)
         return out
 
     def _ert_pending_tool_calls(self) -> list[dict[str, Any]]:
@@ -72692,6 +75077,10 @@ class _RobinBufferedContent:
 class _RobinHTTP2Response:
     """HTTP/2 gRPC response built on `h2`, with trailer and bidirectional frame support."""
 
+    _synthetic_error_kind: str = ""
+    _mux: object | None = None
+    _write_guard: Callable[[], bool] | None = None
+
     def __init__(
         self,
         status: int,
@@ -72776,7 +75165,8 @@ class _RobinHTTP2Response:
         try:
             if not self._client_ended:
                 await self.send_grpc_frames(
-                    [_robin_build_half_close_frame()], end_stream=True
+                    [_robin_build_half_close_frame()],
+                    end_stream=True,
                 )
             loop = asyncio.get_running_loop()
             deadline = loop.time() + max(0.1, timeout_seconds)
@@ -72939,6 +75329,7 @@ def _robin_absorb_headers(target: dict[str, str], raw_headers: Any) -> int:
 
 
 _AIOHTTP_CLIENT_SESSION_POST = aiohttp.ClientSession.post
+
 _AIOHTTP_CLIENT_SESSION_PUT = aiohttp.ClientSession.put
 
 
@@ -72976,13 +75367,21 @@ def _robin_session_put_is_custom(session: Any) -> bool:
 
 
 def _robin_synthetic_response(
-    status: int, message: str, headers: dict[str, str] | None = None
+    status: int,
+    message: str,
+    headers: dict[str, str] | None = None,
+    *,
+    error_kind: str = "",
+    mux: object | None = None,
 ) -> _RobinHTTP2Response:
     body = json.dumps({"error": {"message": message}}).encode("utf-8")
     base_headers = {"Content-Type": "application/grpc"}
     if headers:
         base_headers.update(headers)
-    return _RobinHTTP2Response(status, base_headers, None, None, None, 0, [body])
+    resp = _RobinHTTP2Response(status, base_headers, None, None, None, 0, [body])
+    resp._synthetic_error_kind = str(error_kind or "")
+    resp._mux = mux
+    return resp
 
 
 @dataclass
@@ -73038,6 +75437,12 @@ class _RobinMuxResponse(_RobinHTTP2Response):
         self._mux = mux
         self._state = state
         self._release_tasks: set[asyncio.Task[None]] = set()
+        self._release_lock = threading.Lock()
+        self._release_started: bool = False
+        self._release_cfut: concurrent.futures.Future[None] = (
+            concurrent.futures.Future()
+        )
+        self._release_task: asyncio.Task[None] | None = None
         super().__init__(
             state.status,
             state.headers,
@@ -73069,15 +75474,29 @@ class _RobinMuxResponse(_RobinHTTP2Response):
     async def send_grpc_frames(
         self, frames: list[bytes], *, end_stream: bool = False
     ) -> None:
+        if self._write_guard is not None and not self._write_guard():
+            raise GeminiStreamError(
+                "RobinService HTTP/2 stream write blocked by closing guard"
+            )
         if self._done or self._state.client_ended or self._state.closed:
             raise GeminiStreamError(
                 "RobinService HTTP/2 stream is no longer writable for follow-up frames"
             )
         packed = _robin_pack_grpc_frames(frames) if frames else b""
         if packed or end_stream:
-            await self._mux.send_data(
-                self._state.stream_id, packed, end_stream=end_stream
-            )
+            if isinstance(self._mux, _RobinHTTP2Mux):
+                await self._mux.send_data(
+                    self._state.stream_id,
+                    packed,
+                    end_stream=end_stream,
+                    write_guard=self._write_guard,
+                )
+            else:
+                send_fn = getattr(self._mux, "send_data", None)
+                if callable(send_fn):
+                    res = send_fn(self._state.stream_id, packed, end_stream=end_stream)
+                    if isinstance(res, Awaitable):
+                        await res
             if end_stream:
                 self._state.client_ended = True
 
@@ -73087,7 +75506,8 @@ class _RobinMuxResponse(_RobinHTTP2Response):
         try:
             if not self._state.client_ended and not self._state.ended:
                 await self.send_grpc_frames(
-                    [_robin_build_half_close_frame()], end_stream=True
+                    [_robin_build_half_close_frame()],
+                    end_stream=True,
                 )
             if self._state.ended_event is not None:
                 await asyncio.wait_for(
@@ -73103,37 +75523,134 @@ class _RobinMuxResponse(_RobinHTTP2Response):
             return await self.content.read_all()
         return await super().read()
 
-    def _schedule_release(self, *, reset: bool) -> None:
+    def _sync_drop_fallback(self) -> None:
         try:
-            asyncio.get_running_loop()
+            drop_fn = getattr(self._mux, "_drop_state_and_maybe_close_sync", None)
+            if callable(drop_fn):
+                drop_fn(self._state.stream_id)
+            else:
+                self._state.closed = True
+                self._state.ended = True
+                if (
+                    self._state.headers_ready is not None
+                    and not self._state.headers_ready.done()
+                ):
+                    self._state.headers_ready.set_result(False)
+                if self._state.ended_event is not None:
+                    self._state.ended_event.set()
+                try:
+                    self._state.queue.put_nowait(None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        finally:
+            if not self._release_cfut.done():
+                self._release_cfut.set_result(None)
+
+    async def _run_release(self, *, reset: bool) -> None:
+        try:
+            rel_fn = getattr(self._mux, "release_stream", None)
+            if callable(rel_fn):
+                res = rel_fn(self._state.stream_id, reset=reset)
+                if isinstance(res, Awaitable):
+                    await res
+        except Exception:
+            pass
+        finally:
+            if not self._release_cfut.done():
+                self._release_cfut.set_result(None)
+
+    def _ensure_release_started(
+        self, *, reset: bool
+    ) -> concurrent.futures.Future[None]:
+        with self._release_lock:
+            self._done = True
+            if self._release_started:
+                return self._release_cfut
+            self._release_started = True
+
+        mux_loop = getattr(self._mux, "_loop", None)
+        try:
+            cur_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
-            return
-        task = asyncio.create_task(
-            self._mux.release_stream(self._state.stream_id, reset=reset)
+            cur_loop = None
+
+        def _spawn_on_loop(target_loop: asyncio.AbstractEventLoop) -> None:
+            if target_loop.is_closed():
+                self._sync_drop_fallback()
+                return
+            try:
+                task = target_loop.create_task(self._run_release(reset=reset))
+            except RuntimeError:
+                self._sync_drop_fallback()
+                return
+            self._release_task = task
+            self._release_tasks.add(task)
+            task.add_done_callback(self._release_tasks.discard)
+            _RobinHTTP2Mux._LIVE_RELEASE_TASKS.add(task)
+            task.add_done_callback(_RobinHTTP2Mux._LIVE_RELEASE_TASKS.discard)
+
+        if mux_loop is not None and not mux_loop.is_closed():
+            if cur_loop is mux_loop:
+                _spawn_on_loop(mux_loop)
+            else:
+                try:
+                    mux_loop.call_soon_threadsafe(_spawn_on_loop, mux_loop)
+                except RuntimeError:
+                    self._sync_drop_fallback()
+        elif mux_loop is None and cur_loop is not None and not cur_loop.is_closed():
+            _spawn_on_loop(cur_loop)
+        else:
+            self._sync_drop_fallback()
+        return self._release_cfut
+
+    async def arelease(self, *, reset: bool | None = None) -> None:
+        eff_reset = (
+            (not self._state.ended and not self.keep_open)
+            if reset is None
+            else (bool(reset) and not self._state.ended)
         )
-        self._release_tasks.add(task)
-        task.add_done_callback(self._release_tasks.discard)
+        cfut = self._ensure_release_started(reset=eff_reset)
+        cur_loop = asyncio.get_running_loop()
+        task = self._release_task
+        if task is not None and task.get_loop() is cur_loop:
+            await asyncio.shield(task)
+            return
+        timeout_s = float(
+            getattr(
+                self._mux,
+                "DEFAULT_WRITE_TIMEOUT_SECONDS",
+                _RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS,
+            )
+        )
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(asyncio.wrap_future(cfut)),
+                timeout=max(0.05, timeout_s),
+            )
+        except asyncio.TimeoutError:
+            mux_loop = getattr(self._mux, "_loop", None)
+            if (mux_loop is not None and mux_loop.is_closed()) or bool(
+                getattr(self._mux, "closed", False)
+            ):
+                self._sync_drop_fallback()
+
+    def _schedule_release(self, *, reset: bool) -> None:
+        self._ensure_release_started(reset=reset)
 
     def release(self) -> None:
-        if self._done:
-            return
-        self._done = True
-        self._schedule_release(reset=not self._state.ended and not self.keep_open)
+        self._ensure_release_started(reset=not self._state.ended and not self.keep_open)
 
     def _finish(self) -> None:
-        if self._done:
-            return
-        self._done = True
-        self._schedule_release(reset=not self._state.ended and not self.keep_open)
+        self._ensure_release_started(reset=not self._state.ended and not self.keep_open)
 
     def _close(self, *, reset: bool) -> None:
-        if self._done:
-            return
-        self._done = True
-        self._schedule_release(reset=reset and not self._state.ended)
+        self._ensure_release_started(reset=reset and not self._state.ended)
 
 
 _ROBIN_HTTP2_READER_TASKS: set[asyncio.Task[Any]] = set()
+
 _ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, asyncio.Lock
 ] = weakref.WeakKeyDictionary()
@@ -73141,6 +75658,13 @@ _ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
 
 class _RobinHTTP2Mux:
     """Shared TLS/HTTP-2 connection multiplexing ProcessQuery and ExecuteRemoteTools."""
+
+    STATE_ACTIVE: ClassVar[str] = "ACTIVE"
+    STATE_DRAINING: ClassVar[str] = "DRAINING"
+    STATE_CLOSED: ClassVar[str] = "CLOSED"
+    _LIVE_MUXES: ClassVar[set[_RobinHTTP2Mux]] = set()
+    _LIVE_RELEASE_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
+    DEFAULT_WRITE_TIMEOUT_SECONDS: float = 5.0
 
     def __init__(
         self,
@@ -73157,13 +75681,64 @@ class _RobinHTTP2Mux:
         self.pool_key = pool_key
         self.streams: dict[int, _RobinHTTP2StreamState] = {}
         self.closed = False
+        self._mux_state: str = self.STATE_ACTIVE
+        self._write_failed: bool = False
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
         self._window_event = asyncio.Event()
         self._release_tasks: set[asyncio.Task[None]] = set()
+        self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
         _ROBIN_HTTP2_READER_TASKS.add(self._reader_task)
         self._reader_task.add_done_callback(_ROBIN_HTTP2_READER_TASKS.discard)
+
+    @property
+    def draining(self) -> bool:
+        return self._mux_state == self.STATE_DRAINING
+
+    def enter_draining(self) -> None:
+        """Transition an ACTIVE mux to DRAINING, displace it from the pool, and close if empty."""
+        if self.closed or self._mux_state == self.STATE_CLOSED:
+            return
+        self._mux_state = self.STATE_DRAINING
+        if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
+            _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
+        if not self.streams:
+            self.close_nowait()
+
+    @classmethod
+    def close_all_live_nowait(cls) -> int:
+        """Close all live (ACTIVE and DRAINING) muxes and clear tracking containers."""
+        unique: dict[int, _RobinHTTP2Mux] = {}
+        for mux in list(cls._LIVE_MUXES):
+            unique[id(mux)] = mux
+        for mux in list(_ROBIN_HTTP2_MUXES.values()):
+            unique[id(mux)] = mux
+        closed_cnt = 0
+        for mux in unique.values():
+            try:
+                mux.close_nowait()
+                closed_cnt += 1
+            except Exception:
+                pass
+        cls._LIVE_MUXES.clear()
+        _ROBIN_HTTP2_MUXES.clear()
+        return closed_cnt
+
+    def _drop_state_and_maybe_close_sync(self, stream_id: int) -> None:
+        self._drop_state(stream_id)
+        if (
+            not self.closed
+            and not self.streams
+            and (
+                self.draining
+                or (
+                    self.pool_key is not None
+                    and _ROBIN_HTTP2_MUXES.get(self.pool_key) is not self
+                )
+            )
+        ):
+            self.close_nowait()
 
     def _schedule_release_stream(self, stream_id: int, *, reset: bool = True) -> None:
         if stream_id <= 0:
@@ -73171,15 +75746,19 @@ class _RobinHTTP2Mux:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            self._drop_state(stream_id)
+            self._drop_state_and_maybe_close_sync(stream_id)
             return
         task = asyncio.create_task(self.release_stream(stream_id, reset=reset))
         self._release_tasks.add(task)
         task.add_done_callback(self._release_tasks.discard)
+        self._LIVE_RELEASE_TASKS.add(task)
+        task.add_done_callback(self._LIVE_RELEASE_TASKS.discard)
 
     def close_nowait(self) -> None:
         """Mark the mux closed, close the underlying transport, and cancel `_reader_task` cleanly."""
         self.closed = True
+        self._mux_state = self.STATE_CLOSED
+        self._LIVE_MUXES.discard(self)
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         try:
@@ -73192,7 +75771,9 @@ class _RobinHTTP2Mux:
             except RuntimeError:
                 cur_loop = None
             if cur_loop is self._loop:
-                self._reader_task.cancel()
+                cur_task = asyncio.current_task()
+                if self._reader_task is not cur_task:
+                    self._reader_task.cancel()
             elif not self._loop.is_closed():
                 self._loop.call_soon_threadsafe(self._reader_task.cancel)
 
@@ -73202,23 +75783,32 @@ class _RobinHTTP2Mux:
                 data = await self.reader.read(65536)
                 if not data:
                     break
-                async with self._lock:
-                    try:
-                        events = self.conn.receive_data(data)
-                    except H2Error:
-                        break
-                    for event in events:
-                        self._dispatch(event)
-                    try:
-                        await self._flush_locked()
-                    except OSError:
-                        break
-                if self.closed:
+                should_break = False
+                try:
+                    async with self._lock:
+                        try:
+                            events = self.conn.receive_data(data)
+                        except H2Error:
+                            should_break = True
+                            events = []
+                        if not should_break:
+                            for event in events:
+                                self._dispatch(event)
+                            try:
+                                await self._flush_locked()
+                            except (OSError, asyncio.TimeoutError):
+                                should_break = True
+                finally:
+                    if self._write_failed and not self.closed:
+                        self.close_nowait()
+                if should_break or self.closed:
                     break
-        except (OSError, asyncio.CancelledError):
+        except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
             pass
         finally:
             self.closed = True
+            self._mux_state = self.STATE_CLOSED
+            self._LIVE_MUXES.discard(self)
             for state in list(self.streams.values()):
                 state.closed = True
                 state.ended = True
@@ -73285,7 +75875,14 @@ class _RobinHTTP2Mux:
         outbound = self.conn.data_to_send()
         if outbound:
             self.writer.write(outbound)
-            await self.writer.drain()
+            try:
+                await asyncio.wait_for(
+                    self.writer.drain(),
+                    timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                )
+            except (asyncio.TimeoutError, OSError):
+                self._write_failed = True
+                raise
 
     def _drop_state(self, stream_id: int) -> None:
         state = self.streams.pop(stream_id, None)
@@ -73306,9 +75903,16 @@ class _RobinHTTP2Mux:
         *,
         end_stream: bool = True,
     ) -> _RobinHTTP2Response:
-        if self.closed:
+        if self.closed or self.draining:
             return _robin_synthetic_response(
-                502, "RobinService HTTP/2 connection is closed"
+                502,
+                (
+                    "RobinService HTTP/2 connection is draining"
+                    if self.draining and not self.closed
+                    else "RobinService HTTP/2 connection is closed"
+                ),
+                error_kind="transport_error",
+                mux=self,
             )
         state = _RobinHTTP2StreamState(
             stream_id=0,
@@ -73361,34 +75965,71 @@ class _RobinHTTP2Mux:
                 request_headers.append((extra_name, str(extra_value)))
         try:
             try:
-                async with self._lock:
-                    if self.closed:
-                        return _robin_synthetic_response(
-                            502, "RobinService HTTP/2 connection is closed"
+                try:
+                    async with self._lock:
+                        if self.closed or self.draining:
+                            return _robin_synthetic_response(
+                                502,
+                                (
+                                    "RobinService HTTP/2 connection is draining"
+                                    if self.draining and not self.closed
+                                    else "RobinService HTTP/2 connection is closed"
+                                ),
+                                error_kind="transport_error",
+                                mux=self,
+                            )
+                        stream_id = self.conn.get_next_available_stream_id()
+                        state.stream_id = stream_id
+                        self.streams[stream_id] = state
+                        header_only_end = bool(end_stream and not payload)
+                        self.conn.send_headers(
+                            stream_id, request_headers, end_stream=header_only_end
                         )
-                    stream_id = self.conn.get_next_available_stream_id()
-                    state.stream_id = stream_id
-                    self.streams[stream_id] = state
-                    header_only_end = bool(end_stream and not payload)
-                    self.conn.send_headers(
-                        stream_id, request_headers, end_stream=header_only_end
-                    )
-                    state.client_ended = header_only_end
-                    await self._flush_locked()
-            except (H2Error, OSError) as exc:
-                self._drop_state(state.stream_id)
+                        state.client_ended = header_only_end
+                        await self._flush_locked()
+                finally:
+                    if self._write_failed and not self.closed:
+                        self.close_nowait()
+            except asyncio.TimeoutError:
+                self._drop_state_and_maybe_close_sync(state.stream_id)
                 return _robin_synthetic_response(
-                    502, f"RobinService HTTP/2 send failed: {exc}"
+                    504,
+                    "RobinService HTTP/2 headers flush timed out",
+                    error_kind="open_timeout",
+                    mux=self,
+                )
+            except (H2Error, OSError) as exc:
+                self._drop_state_and_maybe_close_sync(state.stream_id)
+                return _robin_synthetic_response(
+                    502,
+                    f"RobinService HTTP/2 send failed: {exc}",
+                    error_kind="transport_error",
+                    mux=self,
                 )
             if payload:
                 try:
                     await self.send_data(
                         state.stream_id, payload, end_stream=end_stream
                     )
-                except (H2Error, OSError, GeminiStreamError) as exc:
-                    self._drop_state(state.stream_id)
+                except asyncio.TimeoutError:
+                    self._drop_state_and_maybe_close_sync(state.stream_id)
                     return _robin_synthetic_response(
-                        502, f"RobinService HTTP/2 send failed: {exc}"
+                        504,
+                        "RobinService HTTP/2 payload flush timed out",
+                        error_kind="open_timeout",
+                        mux=self,
+                    )
+                except (
+                    H2Error,
+                    OSError,
+                    GeminiStreamError,
+                ) as exc:
+                    self._drop_state_and_maybe_close_sync(state.stream_id)
+                    return _robin_synthetic_response(
+                        502,
+                        f"RobinService HTTP/2 send failed: {exc}",
+                        error_kind="transport_error",
+                        mux=self,
                     )
             try:
                 assert state.headers_ready is not None
@@ -73398,13 +76039,18 @@ class _RobinHTTP2Mux:
             except asyncio.TimeoutError:
                 await self.release_stream(state.stream_id, reset=True)
                 return _robin_synthetic_response(
-                    504, "RobinService HTTP/2 response headers timed out"
+                    504,
+                    "RobinService HTTP/2 response headers timed out",
+                    error_kind="open_timeout",
+                    mux=self,
                 )
             if not state.status:
                 await self.release_stream(state.stream_id, reset=True)
                 return _robin_synthetic_response(
                     502,
                     "RobinService closed the stream before sending response headers",
+                    error_kind="transport_error",
+                    mux=self,
                 )
             grpc_status = str(state.headers.get("grpc-status") or "")
             if state.status >= 400 or grpc_status not in ("", "0"):
@@ -73424,8 +76070,17 @@ class _RobinHTTP2Mux:
                         f"RobinService returned HTTP {state.status}"
                     )
                 await self.release_stream(state.stream_id, reset=not state.ended)
+                err_kind = (
+                    "auth_401"
+                    if mapped == 401
+                    else ("open_timeout" if mapped == 504 else "http_error")
+                )
                 return _robin_synthetic_response(
-                    mapped, detail, headers=dict(state.headers)
+                    mapped,
+                    detail,
+                    headers=dict(state.headers),
+                    error_kind=err_kind,
+                    mux=self,
                 )
             return _RobinMuxResponse(self, state)
         except asyncio.CancelledError:
@@ -73434,28 +76089,43 @@ class _RobinHTTP2Mux:
             raise
 
     async def send_data(
-        self, stream_id: int, data: bytes, *, end_stream: bool = False
+        self,
+        stream_id: int,
+        data: bytes,
+        *,
+        end_stream: bool = False,
+        write_guard: Callable[[], bool] | None = None,
     ) -> None:
         if self.closed:
             raise GeminiStreamError("RobinService HTTP/2 connection is closed")
         offset = 0
         while offset < len(data):
             wait_for_window = False
-            async with self._lock:
-                state = self.streams.get(stream_id)
-                if state is None or state.closed:
-                    raise GeminiStreamError("RobinService HTTP/2 stream is closed")
-                window = self.conn.local_flow_control_window(stream_id)
-                if window <= 0:
-                    self._window_event.clear()
-                    wait_for_window = True
-                else:
-                    chunk = data[
-                        offset : offset + min(window, self.conn.max_outbound_frame_size)
-                    ]
-                    self.conn.send_data(stream_id, chunk, end_stream=False)
-                    offset += len(chunk)
-                    await self._flush_locked()
+            try:
+                async with self._lock:
+                    state = self.streams.get(stream_id)
+                    if (
+                        self.closed
+                        or state is None
+                        or state.closed
+                        or (write_guard is not None and not write_guard())
+                    ):
+                        raise GeminiStreamError("RobinService HTTP/2 stream is closed")
+                    window = self.conn.local_flow_control_window(stream_id)
+                    if window <= 0:
+                        self._window_event.clear()
+                        wait_for_window = True
+                    else:
+                        chunk = data[
+                            offset : offset
+                            + min(window, self.conn.max_outbound_frame_size)
+                        ]
+                        self.conn.send_data(stream_id, chunk, end_stream=False)
+                        offset += len(chunk)
+                        await self._flush_locked()
+            finally:
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
             if wait_for_window:
                 try:
                     await asyncio.wait_for(
@@ -73467,13 +76137,22 @@ class _RobinHTTP2Mux:
                         "RobinService HTTP/2 flow-control window timed out"
                     ) from exc
         if end_stream:
-            async with self._lock:
-                state = self.streams.get(stream_id)
-                if state is None or state.closed:
-                    raise GeminiStreamError("RobinService HTTP/2 stream is closed")
-                self.conn.send_data(stream_id, b"", end_stream=True)
-                state.client_ended = True
-                await self._flush_locked()
+            try:
+                async with self._lock:
+                    state = self.streams.get(stream_id)
+                    if (
+                        self.closed
+                        or state is None
+                        or state.closed
+                        or (write_guard is not None and not write_guard())
+                    ):
+                        raise GeminiStreamError("RobinService HTTP/2 stream is closed")
+                    self.conn.send_data(stream_id, b"", end_stream=True)
+                    state.client_ended = True
+                    await self._flush_locked()
+            finally:
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
 
     async def collect_body(
         self, state: _RobinHTTP2StreamState, timeout_seconds: float = 2.0
@@ -73494,11 +76173,9 @@ class _RobinHTTP2Mux:
         return bytes(out)
 
     async def release_stream(self, stream_id: int, *, reset: bool) -> None:
-        should_close_displaced = False
-        async with self._lock:
-            state = self.streams.pop(stream_id, None)
-            if state is None:
-                return
+        # Stage 1: lock-free local removal & waiter wakeup (idempotent)
+        state = self.streams.pop(stream_id, None)
+        if state is not None:
             state.closed = True
             state.ended = True
             if state.headers_ready is not None and not state.headers_ready.done():
@@ -73506,30 +76183,58 @@ class _RobinHTTP2Mux:
             if state.ended_event is not None:
                 state.ended_event.set()
             state.queue.put_nowait(None)
-            if reset and not self.closed:
+        try:
+            # Stage 2: bounded best-effort RST_STREAM + flush
+            if state is not None and reset and not self.closed:
+                acquired = False
                 try:
-                    self.conn.reset_stream(stream_id)
-                except H2Error:
-                    pass
-                else:
+                    await asyncio.wait_for(
+                        self._lock.acquire(),
+                        timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                    )
+                    acquired = True
+                except asyncio.TimeoutError:
+                    acquired = False
+                if acquired:
                     try:
-                        await self._flush_locked()
-                    except OSError:
-                        pass
+                        if not self.closed:
+                            try:
+                                self.conn.reset_stream(stream_id)
+                            except H2Error:
+                                pass
+                            else:
+                                try:
+                                    await self._flush_locked()
+                                except (OSError, asyncio.TimeoutError):
+                                    pass
+                    finally:
+                        self._lock.release()
+                        if self._write_failed and not self.closed:
+                            self.close_nowait()
+        finally:
             if (
-                not self.streams
-                and self.pool_key is not None
-                and _ROBIN_HTTP2_MUXES.get(self.pool_key) is not self
+                not self.closed
+                and not self.streams
+                and (
+                    self.draining
+                    or (
+                        self.pool_key is not None
+                        and _ROBIN_HTTP2_MUXES.get(self.pool_key) is not self
+                    )
+                )
             ):
-                should_close_displaced = True
-        if should_close_displaced:
-            self.close_nowait()
+                self.close_nowait()
 
 
 _ROBIN_HTTP2_MUXES: dict[tuple[str, str], _RobinHTTP2Mux] = {}
 
 
-async def _robin_get_http2_mux(host: str, headers: dict[str, str]) -> _RobinHTTP2Mux:
+async def _robin_get_http2_mux(
+    host: str,
+    headers: dict[str, str],
+    *,
+    avoid_mux: object | None = None,
+) -> _RobinHTTP2Mux:
     key = (host, headers.get("Authorization") or "")
     cur_loop = asyncio.get_running_loop()
     mux_lock = _ROBIN_HTTP2_MUX_LOCKS.get(cur_loop)
@@ -73539,8 +76244,11 @@ async def _robin_get_http2_mux(host: str, headers: dict[str, str]) -> _RobinHTTP
     async with mux_lock:
         existing = _ROBIN_HTTP2_MUXES.get(key)
         if existing is not None:
+            existing_draining = bool(getattr(existing, "draining", False))
             if (
-                not existing.closed
+                existing is not avoid_mux
+                and not existing.closed
+                and not existing_draining
                 and existing._loop is cur_loop
                 and not existing._reader_task.done()
             ):
@@ -73566,7 +76274,13 @@ async def _robin_get_http2_mux(host: str, headers: dict[str, str]) -> _RobinHTTP
             writer.write(outbound)
             await writer.drain()
         mux = _RobinHTTP2Mux(host, reader, writer, conn, pool_key=key)
+        prev = _ROBIN_HTTP2_MUXES.get(key)
         _ROBIN_HTTP2_MUXES[key] = mux
+        for displaced in (prev, avoid_mux):
+            if displaced is not None and displaced is not mux:
+                enter_draining_fn = getattr(displaced, "enter_draining", None)
+                if callable(enter_draining_fn):
+                    enter_draining_fn()
         return mux
 
 
@@ -73578,6 +76292,8 @@ async def _robin_post_http2_grpc(
     end_stream: bool = True,
     mux: _RobinHTTP2Mux | None = None,
     timeout_s: float = _ROBIN_HTTP2_OPEN_TIMEOUT_SECONDS,
+    avoid_mux: object | None = None,
+    err_out: dict[str, object] | None = None,
 ) -> _RobinHTTP2Response:
     parsed = urllib.parse.urlsplit(url)
     host = parsed.hostname or ""
@@ -73586,27 +76302,65 @@ async def _robin_post_http2_grpc(
         path = f"{path}?{parsed.query}"
     eff_timeout = max(0.02, float(timeout_s))
     deadline = time.monotonic() + eff_timeout
+    attempted_mux: object | None = None
     try:
-        if mux is None or mux.closed:
+        mux_unusable = (
+            mux is None
+            or mux.closed
+            or bool(getattr(mux, "draining", False))
+            or (avoid_mux is not None and mux is avoid_mux)
+        )
+        if mux_unusable:
             rem = max(0.02, deadline - time.monotonic())
-            mux = await asyncio.wait_for(
-                _robin_get_http2_mux(host, headers), timeout=rem
-            )
+            if avoid_mux is not None:
+                mux = await asyncio.wait_for(
+                    _robin_get_http2_mux(host, headers, avoid_mux=avoid_mux),
+                    timeout=rem,
+                )
+            else:
+                mux = await asyncio.wait_for(
+                    _robin_get_http2_mux(host, headers),
+                    timeout=rem,
+                )
+        assert mux is not None
+        attempted_mux = mux
+        if err_out is not None:
+            err_out["attempted_mux"] = mux
         rem = max(0.02, deadline - time.monotonic())
-        return await asyncio.wait_for(
+        resp = await asyncio.wait_for(
             mux.open_stream(path, headers, payload, end_stream=end_stream),
             timeout=rem,
         )
+        if resp.status >= 400 and getattr(resp, "_mux", None) is None:
+            resp._mux = mux
+        return resp
     except asyncio.TimeoutError:
+        err_kind = "get_mux_timeout" if attempted_mux is None else "open_timeout"
+        if err_out is not None:
+            err_out["error_kind"] = err_kind
+            err_out["attempted_mux"] = attempted_mux
         return _robin_synthetic_response(
-            504, f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s"
+            504,
+            f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s",
+            error_kind=err_kind,
+            mux=attempted_mux,
         )
     except (OSError, H2Error, GeminiStreamError) as exc:
-        return _robin_synthetic_response(502, f"RobinService HTTP/2 error: {exc}")
+        if err_out is not None:
+            err_out["error_kind"] = "transport_error"
+            err_out["attempted_mux"] = attempted_mux
+        return _robin_synthetic_response(
+            502,
+            f"RobinService HTTP/2 error: {exc}",
+            error_kind="transport_error",
+            mux=attempted_mux,
+        )
 
 
 _ROBIN_REGISTERED_DEVICES: dict[str, tuple[str, ...]] = {}
+
 _ROBIN_UPLOADED_FILE_CACHE_LOCK = threading.Lock()
+
 _ROBIN_UPLOADED_FILE_CACHE: dict[tuple[str, str], tuple[str, str, float]] = {}
 
 
@@ -73742,7 +76496,9 @@ async def _robin_call_process_file(
     for attempt in range(4):
         if session is not None and _robin_session_post_is_custom(session):
             resp = await session.post(
-                GEMINI_ROBIN_PROCESS_FILE_URL, data=payload, headers=headers
+                GEMINI_ROBIN_PROCESS_FILE_URL,
+                data=payload,
+                headers=headers,
             )
             try:
                 raw = await resp.read() if hasattr(resp, "read") else b""
@@ -73858,7 +76614,9 @@ async def _robin_upload_and_process_single_file(
             "Accept-Language": "en-US;q=0.9",
         }
         async with session.post(
-            GEMINI_ROBIN_UPLOAD_URL, data=b"", headers=start_headers
+            GEMINI_ROBIN_UPLOAD_URL,
+            data=b"",
+            headers=start_headers,
         ) as start_resp:
             start_body = await start_resp.read()
             start_status = int(getattr(start_resp, "status", 200) or 0)
@@ -74067,7 +76825,9 @@ async def _robin_resolve_bard_mode_id(
         try:
             if is_custom_session and session is not None:
                 resp = await session.post(
-                    GEMINI_ROBIN_USER_STATUS_URL, data=payload, headers=headers
+                    GEMINI_ROBIN_USER_STATUS_URL,
+                    data=payload,
+                    headers=headers,
                 )
                 try:
                     raw = await resp.read() if hasattr(resp, "read") else b""
@@ -74099,7 +76859,8 @@ async def _robin_resolve_bard_mode_id(
                     if m_cat > 0 and m_id and m_cat not in modes_by_cat:
                         modes_by_cat[m_cat] = m_id
                 resolved_default = _robin_select_bard_mode(
-                    parsed["modes"], category=GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
+                    parsed["modes"],
+                    category=GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
                 )
                 resolved = (
                     _robin_select_bard_mode(parsed["modes"], category=target_cat)
@@ -74161,7 +76922,7 @@ async def _robin_resolve_bard_mode_id(
                 _ROBIN_MODE_POLICY_BY_ACCOUNT[account_key] = list(pol_cfgs)
             if resolved_limits:
                 _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT[account_key] = resolved_limits
-        _GEMINI_DSH_STORE.save_account_modes(
+        get_dsh_store().save_account_modes(
             scope_keys=scope_keys,
             default_mode_id=resolved_default or resolved,
             modes_by_category=modes_by_cat,
@@ -74178,7 +76939,7 @@ async def _robin_resolve_bard_mode_id(
     else:
         server_modes_list = parsed.get("modes") or []
         if not server_modes_list:
-            persisted = _GEMINI_DSH_STORE.load_account_modes(scope_keys=scope_keys)
+            persisted = get_dsh_store().load_account_modes(scope_keys=scope_keys)
             if persisted:
                 p_modes = dict(persisted.get("modes_by_category") or {})
                 p_default = str(persisted.get("default_mode_id") or "").strip()
@@ -74356,7 +77117,9 @@ async def _robin_ensure_device_registered(
     try:
         if _robin_session_post_is_custom(session):
             resp = await session.post(
-                GEMINI_ROBIN_REGISTER_DEVICE_URL, data=payload, headers=headers
+                GEMINI_ROBIN_REGISTER_DEVICE_URL,
+                data=payload,
+                headers=headers,
             )
             status = getattr(resp, "status", 200)
             if hasattr(resp, "release"):
@@ -74507,7 +77270,11 @@ def _robin_parse_remy_goal_titles(raw: bytes) -> dict[str, str]:
                 elif sfno == 3 and swtype == 2 and isinstance(sval, (bytes, bytearray)):
                     title = bytes(sval).decode("utf-8", errors="replace").strip()
                 elif sfno == 8 and swtype == 2 and isinstance(sval, (bytes, bytearray)):
-                    for gfno, gwtype, gval in _pb_iter_fields(bytes(sval)):
+                    for (
+                        gfno,
+                        gwtype,
+                        gval,
+                    ) in _pb_iter_fields(bytes(sval)):
                         if (
                             gfno == 2
                             and gwtype == 2
@@ -74639,7 +77406,9 @@ async def _robin_reconcile_via_list_turns(
                 rem = max(0.02, deadline - time.monotonic())
                 resp = await asyncio.wait_for(
                     session.post(
-                        GEMINI_ROBIN_LIST_TURNS_URL, data=payload, headers=headers
+                        GEMINI_ROBIN_LIST_TURNS_URL,
+                        data=payload,
+                        headers=headers,
                     ),
                     timeout=rem,
                 )
@@ -74815,7 +77584,9 @@ async def _robin_resolve_response_id_via_list_turns(
                 rem = max(0.02, deadline - time.monotonic())
                 resp = await asyncio.wait_for(
                     session.post(
-                        GEMINI_ROBIN_LIST_TURNS_URL, data=payload, headers=headers
+                        GEMINI_ROBIN_LIST_TURNS_URL,
+                        data=payload,
+                        headers=headers,
                     ),
                     timeout=rem,
                 )
@@ -74872,6 +77643,9 @@ async def _robin_open_execute_remote_tools_stream(
     *,
     server_token: str = "",
     mux: _RobinHTTP2Mux | None = None,
+    timeout_s: float | None = None,
+    avoid_mux: object | None = None,
+    err_out: dict[str, object] | None = None,
 ) -> tuple[Any, Any]:
     """Open the bidirectional `ExecuteRemoteTools` stream on the same HTTP/2 connection."""
     connect_pb = _robin_build_execute_remote_tools_connect_frame(conversation_id)
@@ -74895,13 +77669,30 @@ async def _robin_open_execute_remote_tools_stream(
         )
         resp.keep_open = True
         return resp, resp.content.iter_any()
-    resp = await _robin_post_http2_grpc(
-        GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
-        headers,
-        payload,
-        end_stream=False,
-        mux=mux,
-    )
+    post_err_out: dict[str, object] = {}
+    if timeout_s is not None:
+        resp = await _robin_post_http2_grpc(
+            GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+            headers,
+            payload,
+            end_stream=False,
+            mux=mux,
+            timeout_s=timeout_s,
+            avoid_mux=avoid_mux,
+            err_out=post_err_out,
+        )
+    else:
+        resp = await _robin_post_http2_grpc(
+            GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+            headers,
+            payload,
+            end_stream=False,
+            mux=mux,
+            avoid_mux=avoid_mux,
+            err_out=post_err_out,
+        )
+    if err_out is not None and "attempted_mux" in post_err_out:
+        err_out["attempted_mux"] = post_err_out["attempted_mux"]
     _gemini_debug_log_event(
         conversation_id,
         "ert_connect",
@@ -74912,6 +77703,45 @@ async def _robin_open_execute_remote_tools_stream(
         },
     )
     if resp.status >= 400:
+        if err_out is not None:
+            detail = urllib.parse.unquote(str(resp.headers.get("grpc-message") or ""))
+            if not detail and getattr(resp, "_pending", None):
+                try:
+                    raw_body = (
+                        b"".join(resp._pending).decode("utf-8", "replace").strip()
+                    )
+                    try:
+                        parsed_body = json.loads(raw_body)
+                        detail = str(
+                            (parsed_body.get("error") or {}).get("message") or raw_body
+                        )
+                    except Exception:
+                        detail = raw_body
+                except Exception:
+                    detail = ""
+            if not detail:
+                detail = f"RobinService ExecuteRemoteTools returned HTTP {resp.status}"
+            synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
+            if resp.status == 401:
+                err_kind = "auth_401"
+            elif synth_kind:
+                err_kind = synth_kind
+            elif resp.status == 504:
+                err_kind = "open_timeout"
+            else:
+                err_kind = "http_error"
+            failed_mux = getattr(resp, "_mux", None)
+            if failed_mux is None and err_kind != "get_mux_timeout":
+                failed_mux = post_err_out.get("attempted_mux")
+            err_out.update(
+                {
+                    "status": resp.status,
+                    "error_kind": err_kind,
+                    "detail": detail,
+                    "mux": failed_mux,
+                    "attempted_mux": post_err_out.get("attempted_mux"),
+                }
+            )
         resp.release()
         return None, None
     resp.keep_open = True
@@ -74967,7 +77797,9 @@ async def _robin_send_report_presence(
     try:
         if _robin_session_post_is_custom(session):
             resp = await session.post(
-                GEMINI_ROBIN_REPORT_PRESENCE_URL, data=payload, headers=headers
+                GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                data=payload,
+                headers=headers,
             )
             if hasattr(resp, "release"):
                 resp.release()
@@ -74996,7 +77828,7 @@ async def _robin_send_abort_generation(
     *,
     device_id: str = "",
     server_token: str = "",
-    run: _RobinRunState | None = None,
+    run: RobinRunStateProtocol | None = None,
 ) -> bool:
     """Send unary `RobinService/AbortGeneration` for an exact `(conversation_id, request_id)` target.
 
@@ -75006,7 +77838,7 @@ async def _robin_send_abort_generation(
         return False
     if run is not None:
         run.cancellation_state = "SENT"
-        _GEMINI_DSH_STORE.record_outbound_action(
+        get_dsh_store().record_outbound_action(
             run_id=run.run_id,
             action_type="AbortGeneration",
             target_conv_id=conversation_id,
@@ -75046,7 +77878,10 @@ async def _robin_send_abort_generation(
                     run.cancellation_state = "CONFIRMED"
                 return getattr(resp, "status", 200) < 400
         resp = await _robin_post_http2_grpc(
-            GEMINI_ROBIN_ABORT_GENERATION_URL, headers, payload, end_stream=True
+            GEMINI_ROBIN_ABORT_GENERATION_URL,
+            headers,
+            payload,
+            end_stream=True,
         )
         try:
             await resp.read()
@@ -75460,7 +78295,11 @@ def _gemini_parse_argo_keystore(
             key_id = 0
             version = 0
             payload = b""
-            for kfnum, kwtype, kval in _gemini_pb_iter_fields(val):
+            for (
+                kfnum,
+                kwtype,
+                kval,
+            ) in _gemini_pb_iter_fields(val):
                 if kfnum == 1 and kwtype == 0 and isinstance(kval, int):
                     key_id = kval & 0xFFFFFFFF
                 elif kfnum == 2 and kwtype == 0 and isinstance(kval, int):
@@ -75528,7 +78367,11 @@ def _gemini_parse_argo_account_config(buf: bytes) -> tuple[str, list[str]]:
             if decoded and (fnum == 4 or not active_alias):
                 active_alias = decoded
         elif fnum in (2, 6) and wtype == 2 and isinstance(val, bytes):
-            for afnum, awtype, aval in _gemini_pb_iter_fields(val):
+            for (
+                afnum,
+                awtype,
+                aval,
+            ) in _gemini_pb_iter_fields(val):
                 if afnum == 1 and awtype == 2 and isinstance(aval, bytes):
                     alias = aval.decode("utf-8", errors="replace").strip()
                     if alias and alias not in aliases:
@@ -75557,8 +78400,11 @@ def _gemini_parse_argo_stored_credential(
 
 
 _GEMINI_APP_CRED_CACHE: tuple[float, list[GeminiOAuthCredential]] = (0.0, [])
+
 _GEMINI_APP_CRED_FILES_SIG: tuple[tuple[str, int, int], ...] = ()
+
 _GEMINI_APP_KEYSTORE_CACHE: bytes | None = None
+
 _GEMINI_APP_CRED_LOCK = threading.Lock()
 
 
@@ -75603,6 +78449,7 @@ def _gemini_read_gemini_app_credentials(
         _GEMINI_APP_CRED_CACHE, \
         _GEMINI_APP_CRED_FILES_SIG, \
         _GEMINI_APP_KEYSTORE_CACHE
+    pass
     use_cache = data_dir is None and keystore_bytes is None
     now = time.monotonic()
 
@@ -75773,7 +78620,10 @@ def _gemini_read_gemini_app_credentials(
 
     if use_cache and discovered:
         with _GEMINI_APP_CRED_LOCK:
-            _GEMINI_APP_CRED_CACHE = (now, [replace(c) for c in discovered])
+            _GEMINI_APP_CRED_CACHE = (
+                now,
+                [replace(c) for c in discovered],
+            )
             _GEMINI_APP_CRED_FILES_SIG = current_files_sig
     return discovered
 
@@ -75890,6 +78740,7 @@ def _gemini_env_project_id() -> str:
 
 
 _GEMINI_KEYCHAIN_CACHE: tuple[float, list[GeminiOAuthCredential]] = (0.0, [])
+
 _GEMINI_KEYCHAIN_LOCK = threading.Lock()
 
 
@@ -76062,6 +78913,7 @@ class _GeminiStreamConverter(_OpenCodeGoogleConverter):
 def _gemini_derive_session_id(
     body: dict[str, Any], messages: Sequence[Any]
 ) -> tuple[str, int]:
+
     client_sid, _ = _gemini_derive_session_identity(body, messages)
     return client_sid, len(messages)
 
@@ -76430,6 +79282,7 @@ def _gemini_classify_robin_turn_kind(
     uncompact_flag: bool = False,
 ) -> str:
     """Single authoritative priority order for classifying a Robin turn into `TurnRequestKind`."""
+
     if transcript.is_uncompact_req or uncompact_flag:
         return TurnRequestKind.AUX_UNCOMPACT
     if transcript.is_title_req:
@@ -76472,7 +79325,7 @@ def _gemini_refresh_robin_turn_plan(
         base_payload.get("_ve_post_turn_job_notice_only")
         or transcript.is_post_turn_notice_only
     )
-    matched_actor, actor_kind, lookup_keys = _robin_resolve_parked_actor_for_turn(
+    _matched_proto, actor_kind, lookup_keys = _robin_resolve_parked_actor_for_turn(
         transcript,
         session_id=session_id,
         session_key=session_key,
@@ -76482,6 +79335,9 @@ def _gemini_refresh_robin_turn_plan(
         fork_cancelled=fork_cancelled,
         post_notice_only=post_notice_only,
         pop_matched=True,
+    )
+    matched_actor = (
+        _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
     )
     req_kind = _gemini_classify_robin_turn_kind(
         transcript,
@@ -76629,16 +79485,21 @@ def _gemini_base_payload(
     ):
         _robin_mark_session_compacted(messages, credential_id=credential_id, body=body)
 
-    matched_actor, actor_kind, lookup_actor_keys = _robin_resolve_parked_actor_for_turn(
-        transcript,
-        session_id=client_sid,
-        session_key=session_key,
-        boot_key=boot_key,
-        full_key=full_key,
-        fork_prompt_needed=False,
-        fork_cancelled=bool(base.get("_ve_fork_cancelled")),
-        post_notice_only=transcript.is_post_turn_notice_only,
-        pop_matched=False,
+    _matched_proto, actor_kind, lookup_actor_keys = (
+        _robin_resolve_parked_actor_for_turn(
+            transcript,
+            session_id=client_sid,
+            session_key=session_key,
+            boot_key=boot_key,
+            full_key=full_key,
+            fork_prompt_needed=False,
+            fork_cancelled=bool(base.get("_ve_fork_cancelled")),
+            post_notice_only=transcript.is_post_turn_notice_only,
+            pop_matched=False,
+        )
+    )
+    matched_actor = (
+        _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
     )
     in_flight_actor = (
         matched_actor
@@ -76993,6 +79854,7 @@ def _gemini_aicode_payload(
 
 
 _GEMINI_RUNTIME_TOKEN_LOCK = threading.Lock()
+
 _GEMINI_RUNTIME_TOKEN_CACHE: dict[str, tuple[str, float, str, str]] = {}
 
 
@@ -77026,26 +79888,34 @@ class _GeminiOpenedStream:
 # and whole responses (`http_response`). OAuth, MCP routing, `job_id`s, the tool catalog
 # and every tool timeout live here on the Mac; the relay is a transport tunnel only.
 # =============================================================================
-
 VE_RELAY_PROTOCOL_VERSION = 1
+
 VE_RELAY_MCP_SERVER_VERSION = "1.0.0"
+
 VE_RELAY_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
     "2025-06-18",
     "2025-03-26",
     "2024-11-05",
 )
+
 # Unknown-but-well-formed revisions are accepted with a warning instead of a 400: the
 # tool subset implemented here is stable across these revisions, and refusing a handshake
 # over a date string only turns every upstream revision bump into an outage.
 VE_RELAY_MCP_PROTOCOL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
 VE_RELAY_READY_TIMEOUT_SECONDS = 10.0
+
 VE_RELAY_RECONNECT_MAX_SECONDS = 30.0
+
 VE_RELAY_PING_INTERVAL_SECONDS = 20.0
+
 VE_RELAY_DEAD_AFTER_SECONDS = 60.0
+
 # DSH needs the tool catalog before `ProcessQuery` starts, and the catalog is served from
 # the tool ledger, so long polling windows must never be confused with a dead edge.
 VE_RELAY_WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
 VE_RELAY_HOP_BY_HOP_HEADERS: frozenset[str] = frozenset(
     {
         "connection",
@@ -77059,6 +79929,7 @@ VE_RELAY_HOP_BY_HOP_HEADERS: frozenset[str] = frozenset(
         "content-length",
     }
 )
+
 VE_RELAY_MCP_INSTRUCTIONS = (
     "These tools are the DSH tools of the machine that is talking to you. Call them "
     "directly by the names returned from tools/list; there is no list_mcp or execute_mcp "
@@ -77513,17 +80384,23 @@ class _RelayPqAnnouncement:
 
 
 _RELAY_PQ_ANNOUNCE_TTL_SECONDS = 15.0
+
 _RELAY_PQ_CONFLICT_BARRIER_SECONDS = 2.5
+
 _RELAY_PQ_WAIT_SECONDS = max(0.05, float(os.getenv("VE_RELAY_PQ_WAIT_SECONDS", "1.5")))
+
 VE_RELAY_TOOL_WAIT_MAX_SECONDS = max(
     1.0, float(os.getenv("VE_RELAY_TOOL_WAIT_MAX_SECONDS", "180.0"))
 )
+
 _RELAY_ACTOR_CALL_TIMEOUT_SECONDS = 15.0
+
 _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 def _relay_is_run_live(
-    run: _RobinRunState | None, actor: _RobinRunActor | None = None
+    run: RobinRunStateProtocol | None,
+    actor: RobinRunActorProtocol | None = None,
 ) -> bool:
     if run is None:
         return False
@@ -77551,7 +80428,7 @@ def _relay_is_run_live(
     return True
 
 
-def _relay_active_run() -> _RobinRunState | None:
+def _relay_active_run() -> RobinRunStateProtocol | None:
     with _RELAY_REGISTRY_LOCK:
         run_id = _RELAY_ACTIVE_RUN_ID
         if run_id:
@@ -77569,7 +80446,7 @@ def _relay_active_run() -> _RobinRunState | None:
     return None
 
 
-def _relay_active_actor() -> _RobinRunActor | None:
+def _relay_active_actor() -> RobinRunActorProtocol | None:
     with _RELAY_REGISTRY_LOCK:
         run_id = _RELAY_ACTIVE_RUN_ID
         if run_id:
@@ -77591,9 +80468,19 @@ def _relay_active_actor() -> _RobinRunActor | None:
     return None
 
 
-def _relay_live_actors() -> list[tuple[_RobinRunState, _RobinRunActor]]:
+def _relay_live_actors() -> list[
+    tuple[
+        _RobinRunState,
+        RobinRunActorProtocol,
+    ]
+]:
     """Return all live `(run, actor)` pairs registered for Relay MCP, oldest-to-newest."""
-    out: list[tuple[_RobinRunState, _RobinRunActor]] = []
+    out: list[
+        tuple[
+            _RobinRunState,
+            RobinRunActorProtocol,
+        ]
+    ] = []
     with _RELAY_REGISTRY_LOCK:
         for rid in list(_RELAY_ACTIVE_RUNS.keys()):
             run = _RELAY_ACTIVE_RUNS.get(rid)
@@ -77608,7 +80495,8 @@ def _relay_live_actors() -> list[tuple[_RobinRunState, _RobinRunActor]]:
 
 
 def _relay_bind_active_run(
-    run: _RobinRunState, actor: _RobinRunActor | None = None
+    run: _RobinRunState,
+    actor: RobinRunActorProtocol | None = None,
 ) -> None:
     """Register a live turn in the Relay MCP routing table and mark it most-recent."""
     global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
@@ -77628,7 +80516,9 @@ def _relay_bind_active_run(
             _RELAY_ACTIVE_ACTOR = actor
 
 
-def _relay_clear_active_run(run: _RobinRunState | None = None) -> None:
+def _relay_clear_active_run(
+    run: RobinRunStateProtocol | None = None,
+) -> None:
     global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
     waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]
     with _RELAY_REGISTRY_LOCK:
@@ -77851,17 +80741,25 @@ async def _relay_resolve_target(
     tool_args: dict[str, Any],
     wire_call_id: str,
     abort_evt: asyncio.Event | None,
-) -> tuple[_RobinRunState | None, _RobinRunActor | None, str]:
+) -> tuple[
+    _RobinRunState | None,
+    RobinRunActorProtocol | None,
+    str,
+]:
     """Resolve which live `(run, actor)` owns an incoming Relay MCP `tools/call`."""
     route_t0 = time.monotonic()
 
     def _emit_route_done(
         r_obj: _RobinRunState | None,
-        a_obj: _RobinRunActor | None,
+        a_obj: RobinRunActorProtocol | None,
         reason: str,
         *,
         cand_ids_snap: list[str] | None = None,
-    ) -> tuple[_RobinRunState | None, _RobinRunActor | None, str]:
+    ) -> tuple[
+        _RobinRunState | None,
+        RobinRunActorProtocol | None,
+        str,
+    ]:
         elapsed = (time.monotonic() - route_t0) * 1000.0
         if r_obj is not None and a_obj is not None:
             _emit_tool_call_event(
@@ -78076,7 +80974,9 @@ async def _relay_resolve_target(
     )
 
 
-def _relay_mcp_tool_catalog(ledger: _RobinToolLedger) -> list[dict[str, Any]]:
+def _relay_mcp_tool_catalog(
+    ledger: RobinToolLedgerProtocol,
+) -> list[dict[str, Any]]:
     """Project the current DSH tool table into a standard MCP tool list."""
     raw_schemas: dict[str, dict[str, Any]] = {}
     for item in ledger.dsh_tools:
@@ -78370,7 +81270,7 @@ async def _relay_wait_with_abort(
 
 
 async def _relay_call_on_actor(
-    actor: _RobinRunActor,
+    actor: RobinRunActorProtocol,
     coro: Any,
     *,
     timeout_s: float | None = _RELAY_ACTOR_CALL_TIMEOUT_SECONDS,
@@ -78744,7 +81644,10 @@ async def _relay_mcp_tools_call(
     )
     if GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS > 0 and not client_native_bg:
         elapsed = time.monotonic() - inv.dispatched_monotonic
-        handoff_rem = max(0.0, GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS - elapsed)
+        handoff_rem = max(
+            0.0,
+            GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS - elapsed,
+        )
         first_wait = min(handoff_rem, max(0.0, overall_deadline - time.monotonic()))
         state, payload = await _relay_wait_with_abort(fut, abort_evt, first_wait)
         if state == "result" and payload is not None:
@@ -79452,13 +82355,20 @@ class _RelayAuthFailed(RuntimeError):
 
 
 _RELAY_CLIENT = _VoiceEdgeRelayClient()
+
 _RELAY_REGISTRY_LOCK = threading.Lock()
+
 _RELAY_ACTIVE_RUNS: dict[str, _RobinRunState] = {}
-_RELAY_ACTIVE_ACTORS: dict[str, _RobinRunActor] = {}
+
+_RELAY_ACTIVE_ACTORS: dict[str, RobinRunActorProtocol] = {}
+
 _RELAY_PQ_ANNOUNCEMENTS: list[_RelayPqAnnouncement] = []
+
 _RELAY_PQ_NOTIFY_WAITERS: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+
 _RELAY_ACTIVE_RUN_ID = ""
-_RELAY_ACTIVE_ACTOR: _RobinRunActor | None = None
+
+_RELAY_ACTIVE_ACTOR: RobinRunActorProtocol | None = None
 
 
 def _relay_client() -> _VoiceEdgeRelayClient:
@@ -79466,6 +82376,7 @@ def _relay_client() -> _VoiceEdgeRelayClient:
 
 
 _RELAY_VEH_INJECTED_KEYS: set[str] = set()
+
 _RELAY_VEH_INJECT_LOCK = threading.Lock()
 
 
@@ -79515,6 +82426,7 @@ class GeminiHTTPClient:
         )
         self._cursor = 0
         self._lock = asyncio.Lock()
+        self.stream_coordinator = GeminiClientStreamCoordinator()
 
     def _persist_refreshed_token(self, cred: GeminiOAuthCredential) -> None:
         with _GEMINI_RUNTIME_TOKEN_LOCK:
@@ -79569,6 +82481,7 @@ class GeminiHTTPClient:
         force_refresh: bool = False,
     ) -> str:
         global _GEMINI_APP_CRED_CACHE
+        pass
         if cred.is_api_key:
             return ""
         if force_refresh:
@@ -79596,7 +82509,7 @@ class GeminiHTTPClient:
         if cred.auth_method == "gemini_app":
             with _GEMINI_APP_CRED_LOCK:
                 _GEMINI_APP_CRED_CACHE = (0.0, [])
-            for fresh in _gemini_read_gemini_app_credentials():
+            for fresh in await asyncio.to_thread(_gemini_read_gemini_app_credentials):
                 # `email` is not part of the credential model; the fresh capture may
                 # carry one in the future, so read it defensively instead of assuming
                 # the attribute exists on either side.
@@ -79676,7 +82589,12 @@ class GeminiHTTPClient:
                             )
                             self._persist_refreshed_token(cred)
                             return access_token
-                    last_err = _opencode_error_fields(raw, resp.status)[1]
+                    last_err = _parse_http_error_fields(
+                        raw,
+                        resp.status,
+                        default_type="gemini_upstream_error",
+                        provider_label="Gemini",
+                    )[1]
                     if (
                         resp.status in (400, 401)
                         and attempt_idx == 0
@@ -80180,14 +83098,24 @@ class GeminiHTTPClient:
                             )
                     else:
                         last_status = 401
-                        _, last_msg = _opencode_error_fields(raw_401, 401)
+                        _, last_msg = _parse_http_error_fields(
+                            raw_401,
+                            401,
+                            default_type="gemini_upstream_error",
+                            provider_label="Gemini",
+                        )
                         continue
 
                 if resp.status >= 400:
                     raw_err = await resp.read()
                     resp.release()
                     last_status = resp.status
-                    _, last_msg = _opencode_error_fields(raw_err, resp.status)
+                    _, last_msg = _parse_http_error_fields(
+                        raw_err,
+                        resp.status,
+                        default_type="gemini_upstream_error",
+                        provider_label="Gemini",
+                    )
                     continue
 
                 return (
@@ -80480,7 +83408,7 @@ class GeminiHTTPClient:
             full_key=full_key,
         )
         if prior_lookup_keys:
-            dead_prior_actors: list[_RobinRunActor] = []
+            dead_prior_actors: list[RobinRunActorProtocol] = []
             for pk in prior_lookup_keys:
                 cand_dead = _robin_peek_parked_stream(pk)
                 if cand_dead is not None and _robin_is_dead_parked_actor(cand_dead):
@@ -80839,6 +83767,7 @@ class GeminiHTTPClient:
                 and actor.run.dsh_tools
                 and not is_auxiliary_req
                 and not flush_cached_actor_only
+                and not actor._is_ert_closing()
             ):
                 _relay_bind_active_run(actor.run, actor)
             if not _dsh_messages_has_explicit_policy(messages):
@@ -80857,6 +83786,18 @@ class GeminiHTTPClient:
                 )
             if flush_cached_actor_only:
                 submit_status = "ok"
+            elif actor._is_ert_closing():
+                try:
+                    await actor.aclose_ert_resources()
+                except asyncio.CancelledError:
+                    _robin_release_parked_stream_sync(actor)
+                    raise
+                except Exception as exc:
+                    _llm_log.warning(
+                        "Robin aclose_ert_resources raised on closing continuation: %s",
+                        exc,
+                    )
+                submit_status = "send_failed"
             else:
                 try:
                     submit_status = await actor.submit_tool_results(
@@ -80874,6 +83815,7 @@ class GeminiHTTPClient:
                 if (
                     not actor.http_session.closed
                     and actor.run.execution_state != "TERMINAL"
+                    and not actor._is_ert_closing()
                 ):
                     _robin_park_stream(
                         actor.session_id or session_id,
@@ -80905,6 +83847,7 @@ class GeminiHTTPClient:
                 if (
                     not actor.http_session.closed
                     and actor.run.execution_state != "TERMINAL"
+                    and not actor._is_ert_closing()
                 ):
                     _robin_park_stream(
                         actor.session_id or session_id,
@@ -81381,7 +84324,7 @@ class GeminiHTTPClient:
                     pre_run.submission_state = "SENT"
                     pre_run.execution_state = "RUNNING"
                     opened.run = pre_run
-                    _GEMINI_DSH_STORE.save_run(pre_run)
+                    get_dsh_store().save_run(pre_run)
                 else:
                     _ROBIN_ACTIVE_RUNS.pop(pre_run.run_id, None)
                     _relay_clear_active_run(pre_run)
@@ -81467,7 +84410,7 @@ class GeminiHTTPClient:
             )
             opened.run = run
             _ROBIN_ACTIVE_RUNS[run.run_id] = run
-            _GEMINI_DSH_STORE.save_run(run)
+            get_dsh_store().save_run(run)
 
         est_msgs_for_tok = (
             list(run.initial_messages)
@@ -81553,7 +84496,7 @@ class GeminiHTTPClient:
                     or run.parent_conv_id
                     or ""
                 ).strip()
-                stale_actors_to_release: list[_RobinRunActor] = []
+                stale_actors_to_release: list[RobinRunActorProtocol] = []
                 with _ROBIN_PARKED_STREAMS_LOCK:
                     seen_cleanup_ids: set[int] = set()
                     for k in pop_keys:
@@ -81655,6 +84598,7 @@ class GeminiHTTPClient:
                 attempt = cur_attempt
                 cur_attempt = None
                 actor = attempt.actor
+                assert actor is not None
                 decoder = attempt.decoder
                 run = attempt.run
                 session_id = attempt.session_id
@@ -82143,7 +85087,7 @@ class GeminiHTTPClient:
                     _run.outcome_state = "FAILED"
                     _run.attachment_state = "CLOSED"
                     _run.finalization_state = "CLOSED"
-                    _GEMINI_DSH_STORE.save_run(_run)
+                    get_dsh_store().save_run(_run)
 
                 async def _handle_pq_decode_error(
                     pq_exc: GeminiStreamError,
@@ -82207,7 +85151,7 @@ class GeminiHTTPClient:
                         _run.outcome_state = "FAILED"
                         _run.attachment_state = "CLOSED"
                         _run.finalization_state = "CLOSED"
-                        _GEMINI_DSH_STORE.save_run(_run)
+                        get_dsh_store().save_run(_run)
                         return "fail", rec_d
                     if (
                         plan_d.action == "RECONCILE_THEN_FAIL"
@@ -82249,7 +85193,7 @@ class GeminiHTTPClient:
                         _run.outcome_state = "FAILED"
                         _run.attachment_state = "CLOSED"
                         _run.finalization_state = "CLOSED"
-                        _GEMINI_DSH_STORE.save_run(_run)
+                        get_dsh_store().save_run(_run)
                         return "fail", rec_d
                     _actor._log_pq_recovery_decision(
                         fault_d,
@@ -82263,7 +85207,7 @@ class GeminiHTTPClient:
                     _run.outcome_state = "FAILED"
                     _run.attachment_state = "CLOSED"
                     _run.finalization_state = "CLOSED"
-                    _GEMINI_DSH_STORE.save_run(_run)
+                    get_dsh_store().save_run(_run)
                     return "fail", []
 
                 try:
@@ -82422,13 +85366,18 @@ class GeminiHTTPClient:
                             ):
                                 run.identity_ready_event.set()
                             _store_attempt_provisional()
-                            if decoder.conversation_id and not flush_cached_actor_only:
+                            if (
+                                decoder.conversation_id
+                                and not flush_cached_actor_only
+                                and not actor._is_ert_closing()
+                            ):
                                 await actor.ensure_ert_and_presence(
                                     decoder.conversation_id
                                 )
                             if (
                                 decoder.pending_ert_outbound_frames
                                 and not flush_cached_actor_only
+                                and not actor._is_ert_closing()
                             ):
                                 await actor.flush_pending_ert_outbound()
                             if attempt.leading_sep_chunk is not None:
@@ -82724,6 +85673,7 @@ class GeminiHTTPClient:
                                         if (
                                             decoder.conversation_id
                                             and not flush_cached_actor_only
+                                            and not actor._is_ert_closing()
                                         ):
                                             await actor.ensure_ert_and_presence(
                                                 decoder.conversation_id
@@ -82731,6 +85681,7 @@ class GeminiHTTPClient:
                                         if (
                                             decoder.pending_ert_outbound_frames
                                             and not flush_cached_actor_only
+                                            and not actor._is_ert_closing()
                                         ):
                                             await actor.flush_pending_ert_outbound()
                                         if attempt.leading_sep_chunk is not None:
@@ -83000,7 +85951,7 @@ class GeminiHTTPClient:
                             run.outcome_state = "FAILED"
                             run.attachment_state = "CLOSED"
                             run.finalization_state = "CLOSED"
-                            _GEMINI_DSH_STORE.save_run(run)
+                            get_dsh_store().save_run(run)
                             break
                         elif kind == "pq_eof":
                             pending_eof_fault = actor.pending_recovery_fault
@@ -83104,7 +86055,7 @@ class GeminiHTTPClient:
                                 run.outcome_state = "FAILED"
                                 run.attachment_state = "CLOSED"
                                 run.finalization_state = "CLOSED"
-                                _GEMINI_DSH_STORE.save_run(run)
+                                get_dsh_store().save_run(run)
                                 break
                             if actor.unplanned_no_progress_failed:
                                 attempt.incomplete_remote_turn = True
@@ -83492,7 +86443,7 @@ class GeminiHTTPClient:
                                         _ROBIN_ACTIVE_RUNS[next_run_card.run_id] = (
                                             next_run_card
                                         )
-                                        _GEMINI_DSH_STORE.save_run(next_run_card)
+                                        get_dsh_store().save_run(next_run_card)
                                         next_decoder_card = _RobinStreamDecoder(
                                             completion_id,
                                             created_ts,
@@ -83859,7 +86810,7 @@ class GeminiHTTPClient:
                                     )
                                 else:
                                     attempt.needs_snapshot_restore = False
-                        _GEMINI_DSH_STORE.save_run(run)
+                        get_dsh_store().save_run(run)
                         chain_followup_texts = list(
                             run.pending_chained_followup_texts
                             or (
@@ -84236,7 +87187,7 @@ class GeminiHTTPClient:
                                             identity_ready_event=asyncio.Event(),
                                         )
                                     _ROBIN_ACTIVE_RUNS[next_run.run_id] = next_run
-                                    _GEMINI_DSH_STORE.save_run(next_run)
+                                    get_dsh_store().save_run(next_run)
                                     next_decoder = _RobinStreamDecoder(
                                         completion_id,
                                         created_ts,
@@ -84366,7 +87317,7 @@ class GeminiHTTPClient:
                             if (stopped_remotely or stopped_empty)
                             else "FAILED"
                         )
-                        _GEMINI_DSH_STORE.save_run(run)
+                        get_dsh_store().save_run(run)
                         _gemini_debug_log_event(
                             session_id,
                             "remote_turn_incomplete",
@@ -84630,7 +87581,7 @@ class GeminiHTTPClient:
                                             run.response_id = resolved_rc
                                             decoder.response_id = resolved_rc
                                             actor.response_id = resolved_rc
-                                _GEMINI_DSH_STORE.save_run(run)
+                                get_dsh_store().save_run(run)
                         _robin_rollback_attempt_continuation(
                             attempt,
                             session_id=session_id,
@@ -84784,41 +87735,56 @@ class GeminiHTTPClient:
         )
 
 
-# ==================== AI Studio Playground (MakerSuiteService) Backend ====================
-
 AISTUDIO_DEFAULT_ENTRY_URL = (
     "https://aistudio.google.com/prompts/new_chat?model=gemini-4-argon"
 )
+
 AISTUDIO_MAKERSUITE_RPC_BASE = (
     "https://alkalimakersuite-pa.clients6.google.com"
     "/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService"
 )
+
 AISTUDIO_GENERATE_CONTENT_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/GenerateContent"
+
 AISTUDIO_GENERATE_TITLE_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/GenerateTitle"
+
 AISTUDIO_CREATE_PROMPT_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/CreatePrompt"
+
 AISTUDIO_UPDATE_PROMPT_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/UpdatePrompt"
+
 AISTUDIO_LIST_PROMPTS_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/ListPrompts"
+
 AISTUDIO_LIST_MODELS_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/ListModels"
+
 AISTUDIO_CREATE_APPLET_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/CreateApplet"
+
 AISTUDIO_GET_APPLET_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/GetApplet"
+
 AISTUDIO_LIST_APPLETS_URL = f"{AISTUDIO_MAKERSUITE_RPC_BASE}/ListApplets"
+
 AISTUDIO_CODE_ASSISTANT_OFFLINE_URL = (
     f"{AISTUDIO_MAKERSUITE_RPC_BASE}/CodeAssistantOffline"
 )
+
 AISTUDIO_STREAM_CODE_ASSISTANT_URL = (
     f"{AISTUDIO_MAKERSUITE_RPC_BASE}/StreamCodeAssistantOfflineGeneration"
 )
+
 AISTUDIO_CANCEL_CODE_ASSISTANT_URL = (
     f"{AISTUDIO_MAKERSUITE_RPC_BASE}/CancelCodeAssistantOfflineGeneration"
 )
+
 AISTUDIO_DELETE_APPLET_URL = (
     "https://alkalimakersuiteapplets.pa.clients6.google.com"
     "/$rpc/google.internal.alkali.applications.makersuite.v1.applets.AppletService/DeleteApplet"
 )
+
 AISTUDIO_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator"
+
 AISTUDIO_FIRST_BYTE_TIMEOUT = float(
     os.environ.get("VE_AISTUDIO_FIRST_BYTE_TIMEOUT", "240.0")
 )
+
 AISTUDIO_STREAM_IDLE_TIMEOUT = float(
     os.environ.get("VE_AISTUDIO_STREAM_IDLE_TIMEOUT", "240.0")
 )
@@ -84838,6 +87804,7 @@ _AIS_THINKING_LEVEL_CODES: dict[str, int] = {
     "HIGH": 3,
     "MINIMAL": 4,
 }
+
 _AIS_THINKING_INTENSITY_ORDER: tuple[int, ...] = (4, 1, 2, 3)
 
 
@@ -84925,8 +87892,8 @@ _AIS_BUILTIN_MODELS: dict[str, _AisModelInfo] = {
     ),
 }
 
-
 _AIS_DYNAMIC_MODELS: dict[str, _AisModelInfo] = {}
+
 _AIS_DYNAMIC_MODELS_LOCK = threading.RLock()
 
 
@@ -85023,10 +87990,12 @@ _GEMINI_ATTRIBUTION_BANNER_RE = re.compile(
     r"^\s*(?:>\s*⏳[^\n]*\n+\s*)*(?:使用了\s+[^\n]+\s*模型|[Uu]sed\s+[^\n]+\s+[Mm]odel)\s*\n+(?:\s*>\s*⏳[^\n]*\n+)*",
     re.UNICODE,
 )
+
 _GEMINI_ANY_ATTRIBUTION_BANNER_RE = re.compile(
     r"(?:^|\n)\s*(?:使用了\s+[^\n]+\s*模型|[Uu]sed\s+[^\n]+\s+[Mm]odel)\s*\n+",
     re.UNICODE,
 )
+
 _GEMINI_PROGRESS_REMINDER_RE = re.compile(
     r"(?:^|\n+)\s*>\s*⏳[^\n]*(?:\n+|$)", re.UNICODE
 )
@@ -85128,7 +88097,9 @@ def _robin_is_progress_reminder_chunk(chunk_obj: dict[str, Any]) -> bool:
 _VE_CHAINED_TURN_SEP = "\u2063\n\n---\n\n"
 
 
-def _ais_model_attribution_banner(spec_or_id: GeminiModelSpec | str) -> str:
+def _ais_model_attribution_banner(
+    spec_or_id: GeminiModelSpec | str,
+) -> str:
     """Format the standalone model attribution line displayed at the top of the first DSH reasoning block of a user turn."""
     if isinstance(spec_or_id, GeminiModelSpec):
         raw_slug = (
@@ -85190,11 +88161,11 @@ _IMAGE_PATH_EXT_RE = re.compile(
     r"\.(?:png|jpe?g|webp|gif|heic|heif|bmp|svg|tiff?)\s*$", flags=re.IGNORECASE
 )
 
-
 _DSH_TOOL_INJECTED_IMAGE_CAPTION_RE = re.compile(
     r"\A\s*attached\s+images?(?:\(s\))?\s+from\s+tool\s+results?:?\s*\Z",
     flags=re.IGNORECASE,
 )
+
 _DSH_PTC_RENDERED_IMAGE_CAPTION_RE = re.compile(
     r"\A(?:\s*(?:"
     r"rendered\s+\d+\s+images?(?:\(s\))?\s+of\s+[^\r\n]+"
@@ -85334,6 +88305,7 @@ def _ais_find_existing_session(
 
 
 _ROBIN_TOOL_HOP_USER_COUNTS: OrderedDict[str, int] = OrderedDict()
+
 _AIS_TOOL_HOP_USER_COUNTS: OrderedDict[str, int] = OrderedDict()
 
 
@@ -85346,7 +88318,7 @@ def _robin_record_tool_hop_user_count(hop_key: str, count: int) -> None:
     while len(_ROBIN_TOOL_HOP_USER_COUNTS) > 4096:
         _ROBIN_TOOL_HOP_USER_COUNTS.popitem(last=False)
     try:
-        _GEMINI_DSH_STORE.upsert_tool_hop_user_count(hop_key, count)
+        get_dsh_store().upsert_tool_hop_user_count(hop_key, count)
     except Exception:
         pass
 
@@ -85359,7 +88331,7 @@ def _robin_get_tool_hop_user_count(hop_key: str) -> int | None:
     if cached is not None:
         return cached
     try:
-        persisted = _GEMINI_DSH_STORE.get_tool_hop_user_count(hop_key)
+        persisted = get_dsh_store().get_tool_hop_user_count(hop_key)
     except Exception:
         persisted = None
     if persisted is not None:
@@ -85373,7 +88345,7 @@ def _robin_get_tool_hop_user_count(hop_key: str) -> int | None:
 def _ais_record_tool_hop_user_count(
     hop_key: str,
     count: int,
-    sess_state: "_AisSessionState | _AisBuildSession | None" = None,
+    sess_state: AisToolHopSessionProtocol | None = None,
 ) -> None:
     """Record the mid-turn `user` message count for `hop_key` in an AI Studio session."""
     if not hop_key:
@@ -85388,7 +88360,7 @@ def _ais_record_tool_hop_user_count(
 
 def _ais_get_tool_hop_user_count(
     hop_key: str,
-    sess_state: "_AisSessionState | _AisBuildSession | None" = None,
+    sess_state: AisToolHopSessionProtocol | None = None,
 ) -> int | None:
     """Look up a previously recorded mid-turn `user` message count for `hop_key` in an AI Studio session."""
     if not hop_key:
@@ -85412,7 +88384,9 @@ def _robin_tool_hop_has_live_run(
     if not tc_ids:
         return True
     finished_parked_run_ids: set[str] = set()
-    for parked in list(_ROBIN_PARKED_STREAMS.values()):
+
+    _parked_fn = get_port_hook("robin_parked_streams_snapshot")
+    for parked in _parked_fn() if _parked_fn is not None else []:
         has_live_relay_pending = bool(
             parked.decoder._relay_pending_tool_calls()
             and not getattr(parked.decoder, "is_completed", False)
@@ -85747,7 +88721,7 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
 
 def _ais_identify_mid_turn_user_indices(
     messages: Sequence[Any],
-    sess_state: "_AisSessionState | _AisBuildSession | None" = None,
+    sess_state: AisToolHopSessionProtocol | None = None,
 ) -> set[int]:
     """Structurally identify `role == "user"` message indices inside an AI Studio `assistant(tool_calls)` tool hop.
 
@@ -85758,7 +88732,8 @@ def _ais_identify_mid_turn_user_indices(
     if not msg_list:
         return set()
     if sess_state is None:
-        sess_state = _ais_find_existing_session(msg_list)
+        _find_ais_fn = get_port_hook("ais_find_existing_session")
+        sess_state = _find_ais_fn(msg_list) if _find_ais_fn is not None else None
 
     mid_turn: set[int] = set()
     n = len(msg_list)
@@ -85903,7 +88878,7 @@ def _ais_identify_mid_turn_user_indices(
 
 def _ais_is_tool_continuation_step(
     messages: Sequence[Any],
-    sess_state: "_AisSessionState | _AisBuildSession | None" = None,
+    sess_state: AisToolHopSessionProtocol | None = None,
 ) -> bool:
     """Return True when the current `/v1/chat/completions` call is a tool-result continuation step within an active user turn."""
     view = _gemini_parse_transcript(
@@ -86034,7 +89009,6 @@ class _AisThoughtSignatureStore:
 _AIS_THOUGHT_SIG_STORE = _AisThoughtSignatureStore()
 
 
-# ---- Protobuf Struct / Value Wire Codec --------------------------------------
 def _ais_encode_value(val: Any) -> list[Any]:
     if val is None:
         return [0]
@@ -86902,15 +89876,19 @@ _GEMINI_DATA_URI_RE = re.compile(
     r"^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+
 _DSH_FILE_HANDLE_RE = re.compile(
     r'\[File\s+"([^"]*)"\s+\((\d+)\s+bytes,\s+sha256:([0-9a-fA-F]+)\):\s+verbatim\s+read-only\s+copy\s+saved\s+at\s+"([^"]+)"\.[^\]]*\]',
     re.DOTALL,
 )
+
 _DSH_IMAGE_HANDLE_RE = re.compile(
     r'Image\s+"([^"]*)"\s+\(sha256:([0-9a-fA-F]+)\);[^\n]*?Normalized\s+copy[^\n]*?:\s+"([^"]+)"[^\n]*?before\s+editing\.',
     re.DOTALL,
 )
+
 _AIS_INLINE_FILE_MAX_BYTES = 20 * 1024 * 1024
+
 _AIS_ATTACHMENT_FILENAMES: dict[str, str] = {}
 
 
@@ -87270,7 +90248,7 @@ def _ais_normalize_tool_result_parts(
 
 def _ais_extract_stale_edit_retries(
     messages: Sequence[Any],
-    sess_state: "_AisSessionState | _AisBuildSession | None",
+    sess_state: AisToolHopSessionProtocol | None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Inspect the trailing tool results of `messages` for DSH `file changed since it was read` (`FS_STALE_VERSION`) errors on `edit` calls that have not yet been auto-healed."""
     if sess_state is None or not messages:
@@ -87420,7 +90398,7 @@ def _ais_build_contents_and_system(
     messages: Sequence[Any],
     system_suffix: str = "",
     *,
-    sess_state: "_AisSessionState | _AisBuildSession | None" = None,
+    sess_state: AisToolHopSessionProtocol | None = None,
 ) -> tuple[list[list[Any]], list[Any] | None]:
     msg_list = list(messages or [])
     mid_turn_user_indices = _ais_identify_mid_turn_user_indices(msg_list, sess_state)
@@ -87945,7 +90923,6 @@ def _ais_encode_playground_request(
     return req_wire, contract, digest, page_prompt, (sys_wire is not None)
 
 
-# ---- Sparse JSON+Protobuf Stream Decoder & StopSequenceMatcher ---------------
 def _ais_sparse_json_normalize(raw: str) -> str:
     """Normalize protobuf-JSON sparse arrays (`[,`, `,,`, `,]`) outside string literals."""
     out: list[str] = []
@@ -88642,10 +91619,12 @@ class AisBrowserRuntime:
 
     async def _send_on_bridge_loop(self, payload: dict[str, Any]) -> None:
         _gemini_log_ais_bridge_frame("ve->ext", payload)
-        M365_BROWSER_RUNTIME._ensure_loop()
+        require_port_hook("m365_browser_runtime")()._ensure_loop()
         with self._lock:
             ws = self._ext_ws
-            bridge_loop = self._loop or M365_BROWSER_RUNTIME._loop
+            bridge_loop = (
+                self._loop or require_port_hook("m365_browser_runtime")()._loop
+            )
         if ws is None or getattr(ws, "closed", True) or bridge_loop is None:
             raise RuntimeError(
                 "AI Studio browser extension is not connected to ws://127.0.0.1:5003/ws"
@@ -89011,6 +91990,7 @@ class _AisSessionState:
 
 
 _AIS_SESSIONS_BY_KEY: dict[str, _AisSessionState] = {}
+
 _AIS_SESSIONS_LOCK = threading.RLock()
 
 
@@ -89022,7 +92002,7 @@ def _ais_persist_session_state(sess: _AisSessionState) -> None:
     try:
         if sess.auth_key and sess.prompt_id:
             sess.prompt_ids_by_auth[sess.auth_key] = sess.prompt_id
-        _GEMINI_DSH_STORE.upsert_session(
+        get_dsh_store().upsert_session(
             session_key=base_key,
             client_session_id=sess.session_id,
             principal_id=sess.auth_key or "aistudio",
@@ -89033,7 +92013,7 @@ def _ais_persist_session_state(sess: _AisSessionState) -> None:
         )
         for a_key, p_id in list(sess.prompt_ids_by_auth.items()):
             if a_key and p_id:
-                _GEMINI_DSH_STORE.upsert_session(
+                get_dsh_store().upsert_session(
                     session_key=f"{base_key}::auth::{a_key}",
                     client_session_id=sess.session_id,
                     principal_id=a_key,
@@ -89057,7 +92037,7 @@ def _ais_lookup_persisted_prompt_id_for_auth(
         return cached
     base_key = sess.full_key or sess.boot_key or sess.session_id
     try:
-        row = _GEMINI_DSH_STORE.find_session(
+        row = get_dsh_store().find_session(
             full_key=sess.full_key,
             boot_key=sess.boot_key,
             session_key=f"{base_key}::auth::{auth_key}" if base_key else "",
@@ -89082,12 +92062,12 @@ def _ais_clear_playground_sessions() -> None:
         Path("~/.voice-edge/gemini_dsh_state.sqlite3").expanduser().resolve()
     )
     try:
-        if _GEMINI_DSH_STORE.db_path.resolve() == default_live_db and not _ve_env_flag(
+        if get_dsh_store().db_path.resolve() == default_live_db and not _ve_env_flag(
             "VE_ALLOW_STATE_DB_RESET"
         ):
             return
-        with _GEMINI_DSH_STORE._lock:
-            conn = _GEMINI_DSH_STORE._ensure_conn()
+        with get_dsh_store()._lock:
+            conn = get_dsh_store()._ensure_conn()
             conn.execute(
                 "DELETE FROM sessions WHERE conversation_id LIKE 'prompts/%' OR principal_id = 'aistudio' OR principal_id LIKE 'u:%'"
             )
@@ -89133,7 +92113,7 @@ def _ais_resolve_or_create_session(
                     return existing, existing.session_id, boot_key, full_key
 
             # Recover persisted Playground History session across process restarts
-            row = _GEMINI_DSH_STORE.find_session(
+            row = get_dsh_store().find_session(
                 full_key=full_key,
                 boot_key=boot_key,
                 session_key=full_key or boot_key,
@@ -89223,7 +92203,8 @@ def _ais_find_session_by_boot_key(
 
 
 def _ais_build_prompt_run_settings(
-    spec: GeminiModelSpec, model_info: _AisModelInfo
+    spec: GeminiModelSpec,
+    model_info: _AisModelInfo,
 ) -> list[Any]:
     """Encode the 48-slot model run settings array (`prompt[3]`) for `CreatePrompt` / `UpdatePrompt`."""
     arr: list[Any] = [None] * 48
@@ -89935,8 +92916,6 @@ def _ais_extract_user_query_and_prompt_context(
     return query_txt, "\n\n".join(prompt_blocks).strip()
 
 
-# ==================== AI Studio Build (`B2` CodeAssistantOffline) ====================
-
 _AIS_BUILD_WORKSPACE_TOOLS: tuple[str, ...] = (
     "run_command",
     "manage_task",
@@ -89966,6 +92945,7 @@ _AIS_BUILD_WORKSPACE_TOOLS: tuple[str, ...] = (
 )
 
 _AIS_BUILD_CALL_QUESTION = "Run these function calls and send me their results."
+
 _AIS_BUILD_HISTORY_RULE = (
     "The conversation before the first user message of this chat is transcribed at the "
     "end of these instructions between <conversation_history> and </conversation_history>: "
@@ -89975,12 +92955,17 @@ _AIS_BUILD_HISTORY_RULE = (
     "at the start of the first user message of this chat. Continue the conversation from "
     "the latest message and never write these tags yourself."
 )
+
 _AIS_BUILD_CONTINUE_HISTORY_PROMPT = "Continue the conversation from the last turn of the conversation history at the end of your instructions."
+
 _AIS_BUILD_EMPTY_REPLY_PROMPT = (
     "Your last turn ended without any visible reply. Continue now and give your reply."
 )
+
 _AIS_BUILD_TURN_TOKEN_LIMIT = 24576
+
 _AIS_BUILD_PARTIAL_REPLY_MAX_CHARS = 20000
+
 _AIS_BUILD_FENCE_CANDIDATES: frozenset[str] = frozenset(
     {
         "function_calls",
@@ -90234,7 +93219,7 @@ class _AisBuildSessionStore:
                             boot_key,
                             full_key,
                         )
-                row = _GEMINI_DSH_STORE.find_session(
+                row = get_dsh_store().find_session(
                     full_key=full_key,
                     boot_key=boot_key,
                     session_key=f"build::{full_key or boot_key}",
@@ -90447,7 +93432,7 @@ class _AisBuildSessionStore:
                 self.tips[(eff_auth, tip_digest)] = sess
         if sess.applet_id and (boot_key or full_key):
             try:
-                _GEMINI_DSH_STORE.upsert_session(
+                get_dsh_store().upsert_session(
                     session_key=f"build::{full_key or boot_key}",
                     client_session_id=boot_key or full_key,
                     principal_id=f"aistudio_build::{eff_auth}",
@@ -90632,7 +93617,7 @@ async def _ais_resolve_build_history_title(
             next_poll_at = now + poll_interval
             poll_interval = min(2.0, poll_interval * 1.6)
             try:
-                get_resp = await AIS_BROWSER_RUNTIME.call_rpc(
+                get_resp = await require_port_hook("ais_browser_runtime")().call_rpc(
                     url=AISTUDIO_GET_APPLET_URL,
                     body_wire=[target_aid],
                     proof_field=0,
@@ -90656,7 +93641,7 @@ async def _ais_resolve_build_history_title(
                     ):
                         try:
                             eff_auth = build_sess.auth_key or "default"
-                            _GEMINI_DSH_STORE.upsert_session(
+                            get_dsh_store().upsert_session(
                                 session_key=f"build::{build_sess.full_key or build_sess.boot_key}",
                                 client_session_id=build_sess.boot_key
                                 or build_sess.full_key,
@@ -90711,12 +93696,12 @@ def _ais_clear_build_sessions() -> None:
         Path("~/.voice-edge/gemini_dsh_state.sqlite3").expanduser().resolve()
     )
     try:
-        if _GEMINI_DSH_STORE.db_path.resolve() == default_live_db and not _ve_env_flag(
+        if get_dsh_store().db_path.resolve() == default_live_db and not _ve_env_flag(
             "VE_ALLOW_STATE_DB_RESET"
         ):
             return
-        with _GEMINI_DSH_STORE._lock:
-            conn = _GEMINI_DSH_STORE._ensure_conn()
+        with get_dsh_store()._lock:
+            conn = get_dsh_store()._ensure_conn()
             conn.execute(
                 "DELETE FROM sessions WHERE conversation_id LIKE 'applets/%' OR principal_id LIKE 'aistudio_build%'"
             )
@@ -90733,7 +93718,7 @@ async def _ais_build_delete_applet(applet_id: str) -> bool:
     _AIS_BUILD_SESSION_STORE.discard_applet(clean_id)
     for attempt in range(5):
         try:
-            await AIS_BROWSER_RUNTIME.call_rpc(
+            await require_port_hook("ais_browser_runtime")().call_rpc(
                 url=AISTUDIO_DELETE_APPLET_URL,
                 body_wire=[clean_id],
                 proof_field=0,
@@ -91050,7 +94035,9 @@ async def _ais_build_upload_submit_attachments(
                         cache_key, ""
                     )
                 if not cached_path:
-                    cached_path = await AIS_BROWSER_RUNTIME.upload_attachment(
+                    cached_path = await require_port_hook(
+                        "ais_browser_runtime"
+                    )().upload_attachment(
                         data_b64=b64_data,
                         mime_type=mime_type,
                         file_name=file_name,
@@ -91370,7 +94357,9 @@ def _ais_repair_json_strings(raw: str) -> str:
 
 
 _AIS_BUILD_CLOSING_FENCE_RE = re.compile(r"\n[ \t]*```(?:[ \t]*(?:\r?\n|$))")
+
 _AIS_BUILD_TRAILING_PARTIAL_FENCE_RE = re.compile(r"\n[ \t]*`{0,2}$")
+
 _AIS_BUILD_TOOL_CALL_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"name", "function", "tool", "arguments", "args", "parameters", "id", "type"}
 )
@@ -92161,7 +95150,7 @@ async def _ais_bg_cancel_code_assistant(generation_id: str, applet_id: str) -> N
     if not generation_id or not applet_id:
         return
     try:
-        await AIS_BROWSER_RUNTIME.call_rpc(
+        await require_port_hook("ais_browser_runtime")().call_rpc(
             url=AISTUDIO_CANCEL_CODE_ASSISTANT_URL,
             body_wire=[generation_id, applet_id],
             proof_field=0,
@@ -92247,6 +95236,7 @@ async def _direct_aistudio_build_chat_response(
 ) -> Response:
     """Execute an OpenAI `/v1/chat/completions` request via AI Studio Build (`CodeAssistantOffline`)."""
     global _GEMINI_ACTIVE_AIS_SESSION_ID
+    pass
     completion_id = f"chatcmpl-aisb-{uuid.uuid4().hex[:24]}"
     created_ts = int(time.time())
 
@@ -93724,6 +96714,7 @@ async def _direct_aistudio_chat_response(
 ) -> Response:
     """Execute an OpenAI `/v1/chat/completions` request via AI Studio (`Playground` or `Build`)."""
     global _GEMINI_ACTIVE_AIS_SESSION_ID
+    pass
     if spec.aistudio_mode == "build":
         return await _direct_aistudio_build_chat_response(
             spec, body, messages, stream_mode, request=request
@@ -95313,6 +98304,9 @@ async def _direct_gemini_chat_response(
     )
 
 
+# === DOMAIN: ve.gateway ===
+
+
 async def chat_api(request):
     """
     OpenAI-compatible /v1/chat/completions endpoint.
@@ -96171,6 +99165,7 @@ async def systemone_api(request):
 
 
 async def embeddings_api(request):
+
     try:
         body = await request.json()
 
@@ -96314,6 +99309,7 @@ async def embeddings_api(request):
 
 
 async def rerank_api(request):
+
     try:
         body = await request.json()
 
@@ -96398,6 +99394,9 @@ async def rerank_api(request):
     except Exception as e:
         _rerank_log.error(f"Rerank API error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+# === DOMAIN: ve.providers ===
 
 
 def search_web_sync(
@@ -96557,6 +99556,9 @@ def search_web_sync(
     del response
 
     return context_items
+
+
+# === DOMAIN: ve.gateway ===
 
 
 async def web_search_api(request):
@@ -96868,6 +99870,9 @@ async def models_retrieve(request):
     )
 
 
+# === DOMAIN: ve.core ===
+
+
 def _safe_unlink(
     path: Optional[str],
 ):
@@ -96893,6 +99898,9 @@ def _safe_unlink(
             "Failed to remove temporary file: %s",
             path,
         )
+
+
+# === DOMAIN: ve.lifecycle ===
 
 
 def _force_close_uvicorn_connections(server, *, cancel_tasks: bool = False):
@@ -96954,6 +99962,9 @@ def _force_close_uvicorn_connections(server, *, cancel_tasks: bool = False):
         _http_log.debug(f"_force_close_uvicorn_connections ignored error: {e}")
 
 
+# === DOMAIN: ve.gateway ===
+
+
 def _build_mcp_asgi_app():
     """
     Build FastMCP ASGI app for Streamable HTTP.
@@ -96982,12 +99993,18 @@ def _build_mcp_asgi_app():
     )
 
 
+# === DOMAIN: ve.core ===
+
+
 async def _wait_for_server_shutdown():
     # SERVER_SHUTTING_DOWN is a cross-thread threading.Event.
     # asyncio.to_thread(Event.wait) is intentionally avoided because
     # cancelling the coroutine cannot stop the underlying blocking thread.
     while not SERVER_SHUTTING_DOWN.is_set():  # noqa: ASYNC110
         await asyncio.sleep(0.1)
+
+
+# === DOMAIN: ve.gateway ===
 
 
 class ShutdownSafeASGI:
@@ -97036,6 +100053,7 @@ class ShutdownSafeASGI:
                 raise
 
     async def __call__(self, scope, receive, send):
+
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -97123,6 +100141,9 @@ class ShutdownSafeASGI:
                 await self._settle(app_task, "wrapped application")
 
 
+# === DOMAIN: ve.providers ===
+
+
 def _get_tavily_client() -> TavilyClient:
     global _tavily_client
 
@@ -97137,6 +100158,9 @@ def _get_tavily_client() -> TavilyClient:
             _tavily_client = TavilyClient(api_key=TAVILY_API_KEY)
 
     return _tavily_client
+
+
+# === DOMAIN: ve.core ===
 
 
 def log_memory_state(label: str):
@@ -97245,6 +100269,9 @@ def _fix_env_registry_line_numbers(source_path: Path) -> int:
         temporary.unlink(missing_ok=True)
     print(f"ENV REGISTRY updated: {len(registered_names)} entries in {source_path}")
     return 0
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_reasoning_and_channel_do_not_leak():
@@ -97586,6 +100613,9 @@ def test_does_not_repair_unterminated_string():
     assert not any(event.kind == "content" for event in events)
 
 
+# === DOMAIN: ve.audio ===
+
+
 def test_chunk_text():
     samples = [
         "短文本",
@@ -97608,6 +100638,9 @@ def test_chunk_text():
         assert all(len(chunk) <= 100 for chunk in result), [
             len(chunk) for chunk in result
         ]
+
+
+# === DOMAIN: ve.speech ===
 
 
 def test_question_recording_single_escape_skips():
@@ -97659,6 +100692,9 @@ def test_question_recording_enter_stops():
 
     finally:
         _end_question_recording_session(generation)
+
+
+# === DOMAIN: ve.audio ===
 
 
 def test_old_operation_cleanup_cannot_clear_new_cancel():
@@ -98070,6 +101106,9 @@ def test_audio_shutdown_requires_all_resources_closed():
     )
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def test_prequeue_partial_downgrades_only_completed():
     completed = LocalPlaybackResult(
         status=TTSPlaybackStatus.COMPLETED,
@@ -98096,6 +101135,9 @@ def test_prequeue_partial_downgrades_only_completed():
     assert failed.status is TTSPlaybackStatus.FAILED
 
 
+# === DOMAIN: ve.audio ===
+
+
 def test_xiaoai_segmenter_streaming_boundaries():
     coalescer = SpeechChunkCoalescer(
         first_chars=4,
@@ -98118,6 +101160,9 @@ def test_xiaoai_segmenter_is_bounded_without_punctuation():
     assert coalescer.finish() == ["九十"]
 
 
+# === DOMAIN: ve.xiaoai ===
+
+
 def test_xiaoai_defaults_to_doubao():
     old = os.environ.pop("XIAOAI_MODEL", None)
     try:
@@ -98125,6 +101170,9 @@ def test_xiaoai_defaults_to_doubao():
     finally:
         if old is not None:
             os.environ["XIAOAI_MODEL"] = old
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_browser_model_is_not_a_local_mlx_alias():
@@ -98137,8 +101185,14 @@ def test_browser_model_is_not_a_local_mlx_alias():
     } <= BROWSER_MODEL_ALIASES
 
 
+# === DOMAIN: ve.browser ===
+
+
 def test_doubao_bot_id_environment_default():
     assert isinstance(DOUBAO_DEFAULT_BOT_ID, str) and DOUBAO_DEFAULT_BOT_ID
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_browser_alias_fails_closed_in_local_resolver():
@@ -98160,6 +101214,9 @@ def test_browser_registry_has_only_canonical_models():
     assert "doubao" not in BROWSER_MODEL_ALIASES
     assert "doubao-pro" not in BROWSER_MODEL_ALIASES
     assert "deepseek" not in BROWSER_MODEL_ALIASES
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_doubao_session_reuse_preserves_cursor_and_account():
@@ -98232,11 +101289,17 @@ def test_doubao_cursor_updates_are_monotonic():
     assert session.last_message_index == 7
 
 
+# === DOMAIN: ve.xiaoai ===
+
+
 def test_xiaoai_poll_recovery_methods_belong_to_bridge():
     assert hasattr(XiaoGPTBridge, "_replace_poll_session")
     assert hasattr(XiaoGPTBridge, "_recover_poll_auth")
     assert not hasattr(DoubaoRuntime, "_replace_poll_session")
     assert not hasattr(DoubaoRuntime, "_recover_poll_auth")
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_browser_model_metadata_is_defined_and_consistent():
@@ -98261,6 +101324,9 @@ def test_browser_model_metadata_is_defined_and_consistent():
     assert "search" in metadata["LLM:deepseek"]["capabilities"]
     assert "vision" in metadata["LLM:deepseek-vision"]["capabilities"]
     assert "files" not in metadata["LLM:deepseek-expert"]["capabilities"]
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_doubao_tool_fields_are_ignored_for_plain_chat():
@@ -98355,6 +101421,9 @@ def test_doubao_passport_security_cookies_are_supported():
     )
 
 
+# === DOMAIN: ve.gateway ===
+
+
 def test_chat_max_completion_tokens_precedence_and_validation():
     assert _resolve_chat_completion_max_tokens({}) == 500
     assert _resolve_chat_completion_max_tokens({"max_tokens": 700}) == 700
@@ -98383,6 +101452,9 @@ def test_chat_max_completion_tokens_precedence_and_validation():
     # Completions alias. Until that endpoint exists, it must not affect this
     # route's output budget.
     assert _resolve_chat_completion_max_tokens({"max_output_tokens": 1234}) == 500
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_doubao_stream_does_not_retry_after_commit():
@@ -98757,10 +101829,16 @@ def test_doubao_terminal_queue_replaces_oldest_when_full():
     }
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def test_sse_done_frame_uses_real_newlines():
     assert _SSE_DONE_FRAME == "data: [DONE]\n\n"
     assert _SSE_DONE_FRAME.endswith("\n\n")
     assert "\\n" not in _SSE_DONE_FRAME
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_qwen_emit_binding_name_is_stable_per_page():
@@ -98817,8 +101895,12 @@ def test_stale_recovery_is_limited_to_automatic_restore():
     assert allowed("old", "", False, False, True) is False
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def test_browser_state_remove_conversation_values():
     global VOICE_EDGE_BROWSER_STATE_PATH
+    pass
     old_path = VOICE_EDGE_BROWSER_STATE_PATH
     with tempfile.TemporaryDirectory() as directory:
         VOICE_EDGE_BROWSER_STATE_PATH = Path(directory) / "state.json"
@@ -98832,6 +101914,9 @@ def test_browser_state_remove_conversation_values():
             assert value["keep"] == "yes"
         finally:
             VOICE_EDGE_BROWSER_STATE_PATH = old_path
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_doubao_stale_conversation_is_classified_and_recoverable():
@@ -99098,7 +102183,7 @@ def test_m365_strip_cite_keeps_markdown_links_and_code_literal():
 
 def test_m365_markdown_fixture_snapshots_are_monotonic():
     """The regression fixtures must never make the relay reject a snapshot."""
-    fixture_dir = Path(__file__).with_name("tests")
+    fixture_dir = project_root() / "tests"
     for fixture in sorted(fixture_dir.glob("*.md")):
         source = fixture.read_text(encoding="utf-8")
         best = ""
@@ -99288,6 +102373,7 @@ def test_m365_inline_files_survive_all_line_boundary_splits():
 
 def test_m365_offload_large_tool_result_replaces_body_with_pointer():
     global M365_TOOL_RESULT_INLINE_MAX_BYTES
+    pass
     saved = M365_TOOL_RESULT_INLINE_MAX_BYTES
     M365_TOOL_RESULT_INLINE_MAX_BYTES = 1024
     try:
@@ -99338,6 +102424,7 @@ def test_m365_offload_large_tool_result_replaces_body_with_pointer():
 
 def test_m365_offload_disabled_and_scoped_to_pending_results():
     global M365_TOOL_RESULT_INLINE_MAX_BYTES
+    pass
     saved = M365_TOOL_RESULT_INLINE_MAX_BYTES
     big = "Y" * 20000
     try:
@@ -99364,6 +102451,9 @@ def test_m365_offload_disabled_and_scoped_to_pending_results():
         assert new_pending is pending
     finally:
         M365_TOOL_RESULT_INLINE_MAX_BYTES = saved
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_continue_attachment_notice_deleted_when_glued():
@@ -99428,6 +102518,9 @@ def test_continue_attachment_notice_deleted_multi_files():
     assert "Files attached by the user:" not in result, result
 
 
+# === DOMAIN: ve.browser ===
+
+
 def test_m365_inline_large_payload_random_fragment_harness():
     import random
 
@@ -99453,6 +102546,9 @@ def test_m365_inline_final_attachment_without_trailing_newline_fragmented():
     files = _client_collect_inline_files(_m365_harness_message_from_cuts(wire, cuts))
     assert len(files) == 1
     assert base64.b64decode(files[0]["data"]).decode() == payload + "\n"
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_parse_json_tool_block_recovers_truncated_missing_closers_safely():
@@ -99594,6 +102690,9 @@ def test_cline_envelope_strips_model_emitted_envelope_stream_and_nonstream():
         ), cut
 
 
+# === DOMAIN: ve.browser ===
+
+
 def test_m365_stream_classic_cline_self_wrap_yields_single_envelope():
     # END-TO-END (streaming) regression. Scenario: a CLASSIC Cline VSCode
     # client (client_kind == "cline") makes m365 relay a system prompt that
@@ -99654,6 +102753,9 @@ def test_m365_stream_classic_cline_self_wrap_yields_single_envelope():
     # dropped) and still ends up inside the single transport envelope.
     around = "pre <attempt_completion><result>mid</result></attempt_completion> post"
     assert run_stream([around]) == opening + "pre mid post" + closing
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_compose_turn_text_no_wrap_instruction_only_for_relayed_cline():
@@ -99742,6 +102844,9 @@ def test_browser_inline_files_reappended_for_no_egress_families():
     )
     # empty prompt + files -> just the file block
     assert _browser_append_inline_files("", messages).startswith("<file_content")
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_m365_conversation_key_ignores_file_body_and_whitespace():
@@ -99965,6 +103070,9 @@ def test_m365_conversation_key_strips_inline_data_images():
     dangling = "![x](data:image/png;base64,AAAA"
     normalized = _m365_identity_normalize("pre\n" + dangling)
     assert "data:image/png;base64,AAAA" in normalized
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_browser_relay() -> None:
@@ -100196,6 +103304,7 @@ def test_browser_relay() -> None:
     assert len(cb_calls) == 1 and cb_calls[0]["function"]["name"] == "read_file"
 
     # ---- XiaoAI bypass: no prompt, no tools, just the user turn ----------
+    register_default_browser_relay_policy()
     xiao_body = {"source": "xiaoai", "tools": tool_body["tools"]}
     xiao_msgs = [
         {"role": "system", "content": "请简洁回答，只输出适合语音朗读的文字。"},
@@ -100326,6 +103435,9 @@ def test_browser_relay() -> None:
     print("browser relay: ALL SELF-TESTS PASSED")
 
 
+# === DOMAIN: ve.browser ===
+
+
 def test_harness_metadata_opt_in_is_m365_only():
     for model in M365_BROWSER_MODEL_TONES:
         assert BROWSER_MODEL_METADATA[model]["deepseek_harness"] is True
@@ -100343,8 +103455,10 @@ def test_harness_enabled_requires_flag_and_endpoint():
     old_url = VOICE_EDGE_HARNESS_URL
     old_token = VOICE_EDGE_HARNESS_TOKEN
     try:
-        globals()["VOICE_EDGE_HARNESS_URL"] = "http://127.0.0.1:3080/api/voice-edge"
-        globals()["VOICE_EDGE_HARNESS_TOKEN"] = "t"
+        _ve_patch_global(
+            "VOICE_EDGE_HARNESS_URL", "http://127.0.0.1:3080/api/voice-edge"
+        )
+        _ve_patch_global("VOICE_EDGE_HARNESS_TOKEN", "t")
         assert _harness_enabled("LLM:m365-claude-opus") is True
         assert _harness_enabled("LLM:m365-chatgpt-6.1") is True
         assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is True
@@ -100354,12 +103468,12 @@ def test_harness_enabled_requires_flag_and_endpoint():
         assert _harness_enabled("LLM:doubao") is False
         assert _harness_enabled("LLM:deepseek") is False
         # Token missing -> off even with a URL.
-        globals()["VOICE_EDGE_HARNESS_TOKEN"] = ""
+        _ve_patch_global("VOICE_EDGE_HARNESS_TOKEN", "")
         assert _harness_enabled("LLM:m365-claude-opus") is False
         assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is False
     finally:
-        globals()["VOICE_EDGE_HARNESS_URL"] = old_url
-        globals()["VOICE_EDGE_HARNESS_TOKEN"] = old_token
+        _ve_patch_global("VOICE_EDGE_HARNESS_URL", old_url)
+        _ve_patch_global("VOICE_EDGE_HARNESS_TOKEN", old_token)
 
 
 def test_harness_tools_to_openai_conversion_and_collision():
@@ -100405,6 +103519,7 @@ def test_harness_split_calls_partitions_by_name():
 
 
 def test_harness_user_message_mirrors_user_turn_text_verbatim():
+    global _harness_post
     import asyncio
 
     captured: list = []
@@ -100413,7 +103528,7 @@ def test_harness_user_message_mirrors_user_turn_text_verbatim():
         captured.append((path, payload))
         return {"synced": True}
 
-    global _harness_post
+    pass
     original = _harness_post
     _harness_post = fake_post
     try:
@@ -100433,6 +103548,9 @@ def test_harness_user_message_mirrors_user_turn_text_verbatim():
     assert payload["boot_key"] == "boot-1"
     assert payload["full_key"] == "full-1"
     assert bridge["sequence"] == 1
+
+
+# === DOMAIN: ve.protocol ===
 
 
 def test_prepared_user_text_excludes_framing_and_continuations():
@@ -100479,6 +103597,9 @@ def test_prepared_user_text_excludes_framing_and_continuations():
     cont = relay.prepare("LLM:m365-x", tool_body, msgs)
     assert cont.user_text == ""
     assert cont.fresh_user_turn is False
+
+
+# === DOMAIN: ve.browser ===
 
 
 def test_harness_inline_image_markdown_rebuilds_user_images():
@@ -100551,6 +103672,9 @@ def test_harness_client_refusal_marks_the_call():
     assert "separate step" in refusal.content
 
 
+# === DOMAIN: ve.protocol ===
+
+
 def test_harness_tool_results_block_matches_relay_wire_format():
     # The follow-up prompt for the internal tool loop must be byte-identical
     # to what compose_turn_text sends for client tool continuations — the
@@ -100566,6 +103690,9 @@ def test_harness_tool_results_block_matches_relay_wire_format():
     assert 'name="bash" call_id="c1"' in block
     assert 'name="read_file" call_id="c2"' in block
     assert block.endswith("</tool_results>")
+
+
+# === DOMAIN: ve.audio ===
 
 
 def test_edge_tts_endpoint_patch():
@@ -100606,6 +103733,9 @@ def test_edge_tts_endpoint_patch():
     timestamp2 = edge_tts.drm.DRM.parse_rfc2616_date("Mon, 12 Oct 2026 03:16:09 +0000")
     assert timestamp2 == timestamp1
     assert edge_tts.drm.DRM.parse_rfc2616_date("invalid-date") is None
+
+
+# === DOMAIN: ve.providers ===
 
 
 def test_opencode_catalog_protocol_resolution():
@@ -100763,6 +103893,8 @@ def test_opencode_catalog_protocol_resolution():
         _rebuild_opencode_derived_catalogs()
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
+
+# === DOMAIN: ve.gemini ===
 
 _GOLDEN_TURN1_ZLIB_B64 = (
     "eNrtnWlQVFcWx99tEMmdOMGeJGOoqakuKlPRnsGWw+6kegbikokzGcv5kEylUqRpWsQCmurGJfNh"
@@ -101018,7 +104150,9 @@ def test_gemini_stored_token_and_keyring_decoding():
 # Self-test fixtures never point at a real home directory: a fictional absolute
 # workspace keeps the suite portable and leaks nothing about the developer's machine.
 _SELFTEST_WORKSPACE = "/w/workspace"
+
 _SELFTEST_WORKSPACE_FILE = f"{_SELFTEST_WORKSPACE}/voice_edge.py"
+
 _SELFTEST_DSH_CHECKOUT = "/w/deepseek-harness"
 
 
@@ -102110,7 +105244,7 @@ def test_robin_ert_dispatch_and_tool_result_resume():
         ert_response=ert,
     )
     actor.pending_tool_calls = list(actor.decoder.pending_tool_calls)
-    orig_save_run = _GEMINI_DSH_STORE.save_run
+    orig_save_run = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda run: None
     try:
         asyncio.run(
@@ -102415,11 +105549,11 @@ def test_robin_title_wait_yields_event_loop():
         return ""
 
     orig_token = GeminiHTTPClient.ensure_access_token
-    orig_fetch = globals()["_robin_fetch_conversation_title"]
-    orig_wait = globals()["GEMINI_TITLE_WAIT_SECONDS"]
+    orig_fetch = _ve_get_global("_robin_fetch_conversation_title")
+    orig_wait = _ve_get_global("GEMINI_TITLE_WAIT_SECONDS")
     cast(Any, GeminiHTTPClient).ensure_access_token = fake_ensure_token
-    globals()["_robin_fetch_conversation_title"] = fake_fetch
-    globals()["GEMINI_TITLE_WAIT_SECONDS"] = 1.0
+    _ve_patch_global("_robin_fetch_conversation_title", fake_fetch)
+    _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", 1.0)
     try:
 
         async def scenario():
@@ -102432,20 +105566,27 @@ def test_robin_title_wait_yields_event_loop():
                     await asyncio.sleep(0.02)
 
             tick_task = asyncio.create_task(ticker())
-            started = time.monotonic()
-            resolved = await client._resolve_server_session_title(
-                messages, principal_id=principal
-            )
-            elapsed = time.monotonic() - started
-            stop.set()
-            await tick_task
+            try:
+                started = time.monotonic()
+                resolved = await client._resolve_server_session_title(
+                    messages, principal_id=principal
+                )
+                elapsed = time.monotonic() - started
+            finally:
+                stop.set()
+                if not tick_task.done():
+                    tick_task.cancel()
+                try:
+                    await tick_task
+                except asyncio.CancelledError:
+                    pass
             return resolved, elapsed, len(ticks)
 
         resolved, elapsed, tick_count = asyncio.run(scenario())
     finally:
         cast(Any, GeminiHTTPClient).ensure_access_token = orig_token
-        globals()["_robin_fetch_conversation_title"] = orig_fetch
-        globals()["GEMINI_TITLE_WAIT_SECONDS"] = orig_wait
+        _ve_patch_global("_robin_fetch_conversation_title", orig_fetch)
+        _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", orig_wait)
 
     assert elapsed < 4.0, f"title wait overran its budget: {elapsed:.2f}s"
     assert tick_count > 20, (
@@ -102502,16 +105643,16 @@ def test_robin_title_wait_yields_event_loop():
             messages, principal_id=principal
         )
 
-    orig_server_fetch = globals()["_robin_fetch_server_title"]
+    orig_server_fetch = _ve_get_global("_robin_fetch_server_title")
     cast(Any, GeminiHTTPClient).ensure_access_token = fake_ensure_token
-    globals()["_robin_fetch_server_title"] = fake_fetch_server_title
-    globals()["GEMINI_TITLE_WAIT_SECONDS"] = 2.0
+    _ve_patch_global("_robin_fetch_server_title", fake_fetch_server_title)
+    _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", 2.0)
     try:
         resolved_race = asyncio.run(run_title_race_check())
     finally:
         cast(Any, GeminiHTTPClient).ensure_access_token = orig_token
-        globals()["_robin_fetch_server_title"] = orig_server_fetch
-        globals()["GEMINI_TITLE_WAIT_SECONDS"] = orig_wait
+        _ve_patch_global("_robin_fetch_server_title", orig_server_fetch)
+        _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", orig_wait)
 
     assert session.active_run is coalesced_run
     assert resolved_race == "Git Commit Amendment and Review"
@@ -102534,7 +105675,7 @@ def test_robin_session_resume_after_cache_clear():
         principal, turn1, body={"model": "gemini:gemini-4-argon"}
     )
     session_key = full_key or boot_key
-    _GEMINI_DSH_STORE.upsert_session(
+    get_dsh_store().upsert_session(
         session_key=session_key,
         client_session_id=session_key,
         principal_id=principal,
@@ -102963,7 +106104,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
                     _ROBIN_BARD_MODE_BY_ACCOUNT.pop(selftest_acct, None)
                     _ROBIN_BARD_MODES_BY_ACCOUNT.pop(selftest_acct, None)
                     _ROBIN_BARD_MODES_FROM_FALLBACK.discard(selftest_acct)
-                _GEMINI_DSH_STORE.delete_account_modes(
+                get_dsh_store().delete_account_modes(
                     scope_keys=_robin_mode_store_scope_keys(
                         selftest_tok, "device-under-test"
                     )
@@ -103023,7 +106164,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
                     _ROBIN_BARD_MODES_FROM_FALLBACK.discard(rotated_acct)
                     _ROBIN_MODE_POLICY_BY_ACCOUNT.pop(rotated_acct, None)
                     _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT.pop(rotated_acct, None)
-                _GEMINI_DSH_STORE.delete_account_modes(
+                get_dsh_store().delete_account_modes(
                     scope_keys=_robin_mode_store_scope_keys(
                         rotated_tok, "device-under-test"
                     )
@@ -103035,7 +106176,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
                 _ROBIN_BARD_MODES_FROM_FALLBACK.discard(selftest_acct)
                 _ROBIN_MODE_POLICY_BY_ACCOUNT.pop(selftest_acct, None)
                 _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT.pop(selftest_acct, None)
-            _GEMINI_DSH_STORE.delete_account_modes(
+            get_dsh_store().delete_account_modes(
                 scope_keys=_robin_mode_store_scope_keys(
                     selftest_tok, "device-under-test"
                 )
@@ -103172,7 +106313,7 @@ def test_robin_mid_turn_continuation_never_forks_a_new_pq():
         )
 
     cast(Any, client)._open_stream = _must_not_open
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         messages = [
@@ -103342,7 +106483,7 @@ def test_robin_background_output_accumulates_across_polls():
         assert immediate is None and inv is not None
         return inv.public_tool_call_id
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         # 1. Normal incremental read must extend, not replace, the pre-handoff capture.
@@ -103510,7 +106651,7 @@ def test_relay_channel_isolation_and_relay_only_submit():
     assert decoder.ert_seen_wire_call_ids == set()
     assert decoder.pending_ert_outbound_frames == []
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
 
@@ -103768,7 +106909,7 @@ def test_relay_mixed_batch_keeps_ert_and_relay_answers_separate():
     assert relay_local is None and relay_inv is not None
     decoder._robin_ingest_dsh_tool_calls([relay_inv])
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
 
@@ -103876,6 +107017,7 @@ def test_relay_carrier_never_binds_ert_invocation():
 
 def test_relay_oauth_mcp_endpoints():
     """OAuth + MCP are served by the edge itself; the relay only carries bytes."""
+    global _RELAY_OAUTH_STORE
     _RELAY_HTTP_WAITERS.clear()
     _relay_clear_active_run()
     tmp_dir = Path(tempfile.mkdtemp(prefix="ve_relay_oauth_"))
@@ -103888,7 +107030,7 @@ def test_relay_oauth_mcp_endpoints():
         "VE_RELAY_PUBLIC_BASE_URL",
     )
     saved = {key: os.environ.get(key) for key in env_keys}
-    global _RELAY_OAUTH_STORE
+    pass
     saved_store = _RELAY_OAUTH_STORE
     os.environ["VE_RELAY_OAUTH_DB"] = str(tmp_dir / "relay_oauth.sqlite3")
     os.environ["VE_RELAY_OAUTH_CLIENT_ID"] = "veh-selftest-client"
@@ -104474,7 +107616,7 @@ def test_relay_catalog_handoff_and_veh_injection():
             assert cs_next_res["status"] == "running"
 
             # Backgrounded Relay completion without an active carrier still reconciles as `ok`.
-            orig_save_fn = _GEMINI_DSH_STORE.save_run
+            orig_save_fn = get_dsh_store().save_run
             cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
             try:
                 bg_st = await actor.submit_tool_results(
@@ -105142,7 +108284,7 @@ def test_robin_long_running_tool_background_and_command_status():
         ert_response=ert,
         pending_tool_calls=list(decoder.pending_tool_calls),
     )
-    orig_save_run = _GEMINI_DSH_STORE.save_run
+    orig_save_run = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         asyncio.run(
@@ -105238,7 +108380,7 @@ def test_robin_long_running_tool_background_and_command_status():
             ert_response=mux_resp,
             ert_iterator=mux_iter,
         )
-        orig_save = _GEMINI_DSH_STORE.save_run
+        orig_save = get_dsh_store().save_run
         cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
         driver_task = asyncio.create_task(poll_actor._ert_driver_loop(mux_iter))
         try:
@@ -105285,7 +108427,7 @@ def test_robin_long_running_tool_background_and_command_status():
     ]
     actor.pending_tool_calls = list(decoder.pending_tool_calls)
     ert.sent.clear()
-    orig_save_run2 = _GEMINI_DSH_STORE.save_run
+    orig_save_run2 = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         # 1) Cutover output in DISPATCHED state immediately sends status="background" to ERT
@@ -105393,6 +108535,8 @@ def test_robin_long_running_tool_background_and_command_status():
     # 2b) When the post-tool PQ segment closes with `cur_progress == progress_at_tool_submit`,
     # `_pq_driver_loop` must NOT prematurely roll over ERT or resend duplicate tool responses.
     async def _verify_post_tool_ert_resend_and_timeout() -> None:
+        global GEMINI_TOTAL_TIMEOUT_SECONDS
+
         class _DummyMuxEOF:
             conn = None
 
@@ -105468,7 +108612,7 @@ def test_robin_long_running_tool_background_and_command_status():
             return False
 
         actor._rollover_pq_stream = _fake_rollover_pq_after_notice  # type: ignore[method-assign]
-        global GEMINI_TOTAL_TIMEOUT_SECONDS
+        pass
         orig_total_to = GEMINI_TOTAL_TIMEOUT_SECONDS
         GEMINI_TOTAL_TIMEOUT_SECONDS = 0.02
         try:
@@ -106493,14 +109637,14 @@ def test_robin_long_running_tool_background_and_command_status():
         )
         actor_a.ert_opened_monotonic = time.monotonic() - 10.0
         reopen_a = 0
-        orig_open_ert = globals()["_robin_open_execute_remote_tools_stream"]
+        orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
 
         async def _fail_if_reopen_a(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
             nonlocal reopen_a
             reopen_a += 1
             return None, None
 
-        globals()["_robin_open_execute_remote_tools_stream"] = _fail_if_reopen_a
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fail_if_reopen_a)
         big_frame_a = _make_big_write_ert_frame("call_big_write_a")
         assert len(big_frame_a) > 16384
         try:
@@ -106525,7 +109669,7 @@ def test_robin_long_running_tool_background_and_command_status():
             except asyncio.CancelledError:
                 pass
         finally:
-            globals()["_robin_open_execute_remote_tools_stream"] = orig_open_ert
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
         # Case B: Stalled partial 16 KB frame times out past bounded grace -> reconnect
         # MUST clear `_ert_buf` so the fresh stream's connect ACK + resent >16 KB frame
@@ -106599,7 +109743,7 @@ def test_robin_long_running_tool_background_and_command_status():
             reopen_b += 1
             return ert_resp_b2, ert_resp_b2.content.iter_any()
 
-        globals()["_robin_open_execute_remote_tools_stream"] = _reopen_b
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _reopen_b)
         try:
             task_b = asyncio.create_task(actor_b._ert_driver_loop(actor_b.ert_iterator))
             st_b1.queue.put_nowait(big_frame_b[:16384])
@@ -106622,7 +109766,7 @@ def test_robin_long_running_tool_background_and_command_status():
             except asyncio.CancelledError:
                 pass
         finally:
-            globals()["_robin_open_execute_remote_tools_stream"] = orig_open_ert
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
         # Case C: Bounded partial-frame grace upper cap (10s max even if trickling)
         now_c = time.monotonic()
@@ -106701,7 +109845,7 @@ def test_robin_long_running_tool_background_and_command_status():
             reopen_d += 1
             return ert_resp_d2, ert_resp_d2.content.iter_any()
 
-        globals()["_robin_open_execute_remote_tools_stream"] = _reopen_d
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _reopen_d)
         try:
             task_d = asyncio.create_task(actor_d._ert_driver_loop(actor_d.ert_iterator))
             k_d, v_d = await asyncio.wait_for(actor_d.mux_queue.get(), timeout=2.5)
@@ -106717,9 +109861,9 @@ def test_robin_long_running_tool_background_and_command_status():
             except asyncio.CancelledError:
                 pass
         finally:
-            globals()["_robin_open_execute_remote_tools_stream"] = orig_open_ert
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
-    orig_save_wk = _GEMINI_DSH_STORE.save_run
+    orig_save_wk = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         asyncio.run(_verify_ert_wakeup_reconnect_on_pq_tool_deficit())
@@ -106763,9 +109907,9 @@ def test_robin_long_running_tool_background_and_command_status():
                     self.chunks.append(chunk)
                     return True
 
-            _orig_ff = globals()["FFMPEG_BIN"]
+            _orig_ff = _ve_get_global("FFMPEG_BIN")
             try:
-                globals()["FFMPEG_BIN"] = _ff_link
+                _ve_patch_global("FFMPEG_BIN", _ff_link)
                 # Upgrade symlink from v1 -> v2 and remove v1 while process is running
                 os.unlink(_ff_link)
                 os.symlink(_ff_v2, _ff_link)
@@ -106790,7 +109934,7 @@ def test_robin_long_running_tool_background_and_command_status():
                 # `_create_ffmpeg_subprocess_async` retries, and verify `v2` runs.
                 os.unlink(_ff_link)
                 _orig_which = shutil.which
-                _orig_cands = globals()["_FFMPEG_FALLBACK_CANDIDATES"]
+                _orig_cands = _ve_get_global("_FFMPEG_FALLBACK_CANDIDATES")
 
                 async def _recreate_link() -> None:
                     await asyncio.sleep(0.02)
@@ -106799,7 +109943,7 @@ def test_robin_long_running_tool_background_and_command_status():
                 recreate_task = asyncio.create_task(_recreate_link())
                 try:
                     shutil.which = cast(Any, lambda _cmd: None)
-                    globals()["_FFMPEG_FALLBACK_CANDIDATES"] = ()
+                    _ve_patch_global("_FFMPEG_FALLBACK_CANDIDATES", ())
                     proc = await _create_ffmpeg_subprocess_async(
                         "-version",
                         retries=3,
@@ -106811,10 +109955,10 @@ def test_robin_long_running_tool_background_and_command_status():
                     assert out_b == b"FFMPEG_V2"
                 finally:
                     shutil.which = _orig_which
-                    globals()["_FFMPEG_FALLBACK_CANDIDATES"] = _orig_cands
+                    _ve_patch_global("_FFMPEG_FALLBACK_CANDIDATES", _orig_cands)
                     await recreate_task
             finally:
-                globals()["FFMPEG_BIN"] = _orig_ff
+                _ve_patch_global("FFMPEG_BIN", _orig_ff)
 
         asyncio.run(_verify_ffmpeg_production_upgrade_and_retry())
 
@@ -107271,7 +110415,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 _GEMINI_RUNTIME_TOKEN_CACHE.clear()
             with _ROBIN_SESSION_STATE_LOCK:
                 _ROBIN_SESSION_STATE_CACHE.clear()
-            _GEMINI_DSH_STORE.reset_for_tests()
+            get_dsh_store().reset_for_tests()
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = "1//mock-refresh-token"
             os.environ.pop("VE_GEMINI_PROJECT_ID", None)
 
@@ -107722,13 +110866,13 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
         connected_folders=[_SELFTEST_WORKSPACE],
         binding_state="provisional",
     )
-    row_check = _GEMINI_DSH_STORE.find_session(
+    row_check = get_dsh_store().find_session(
         full_key=comm_state.full_key, boot_key=expected_boot
     )
     assert row_check is not None
     assert row_check["parent_req_id"] == "r_comp_1"
     assert row_check["binding_state"] == "committed"
-    conn = _GEMINI_DSH_STORE._conn
+    conn = get_dsh_store()._conn
     assert conn is not None
     cnt = conn.execute(
         "SELECT COUNT(*) FROM sessions WHERE conversation_id = ?",
@@ -107912,7 +111056,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
     )
     spliced_actor.last_submitted_ert_frames = [b"stale_frame"]
     spliced_actor.awaiting_post_tool_progress = True
-    orig_save_spliced = _GEMINI_DSH_STORE.save_run
+    orig_save_spliced = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         # Unmatched call_id -> returns "unmatched", clears stale last_submitted_ert_frames, keeps pending_tool_calls intact
@@ -108721,7 +111865,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
                 _ROBIN_UPLOADED_FILE_CACHE.clear()
             with _ROBIN_SESSION_STATE_LOCK:
                 _ROBIN_SESSION_STATE_CACHE.clear()
-            _GEMINI_DSH_STORE.reset_for_tests()
+            get_dsh_store().reset_for_tests()
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = json.dumps(
                 {
                     "access_token": "ya29.file-upload-test-token",
@@ -111159,7 +114303,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     #    after an unplanned 180s segment EOF, `_pq_driver_loop` and `_robin_gen` reconcile via
     #    `ListConversationTurns`, commit the turn parent, and never send `AbortGeneration`.
     abort_calls: list[tuple[str, str]] = []
-    orig_abort = globals()["_robin_send_abort_generation"]
+    orig_abort = _ve_get_global("_robin_send_abort_generation")
 
     async def _spy_abort(
         session: Any,
@@ -111230,7 +114374,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         def release(self) -> None:
             pass
 
-    _GEMINI_DSH_STORE.reset_for_tests()
+    get_dsh_store().reset_for_tests()
     with _ROBIN_SESSION_STATE_LOCK:
         _ROBIN_SESSION_STATE_CACHE.clear()
     with _ROBIN_PARKED_STREAMS_LOCK:
@@ -111282,7 +114426,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         )
 
     client._open_stream = _fake_open_stream  # type: ignore[method-assign]
-    globals()["_robin_send_abort_generation"] = _spy_abort
+    _ve_patch_global("_robin_send_abort_generation", _spy_abort)
     try:
 
         async def _consume_t1() -> list[dict[str, Any]]:
@@ -111297,7 +114441,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
 
         t1_chunks = asyncio.run(_consume_t1())
     finally:
-        globals()["_robin_send_abort_generation"] = orig_abort
+        _ve_patch_global("_robin_send_abort_generation", orig_abort)
 
     assert abort_calls == [], f"unexpected AbortGeneration calls: {abort_calls}"
     full_content = "".join(
@@ -111573,7 +114717,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         {"role": "assistant", "content": "最终完整答复内容。"},
         {"role": "user", "content": "在账号 B 上继续第二轮开发"},
     ]
-    _GEMINI_DSH_STORE.reset_for_tests()
+    get_dsh_store().reset_for_tests()
     with _ROBIN_SESSION_STATE_LOCK:
         _ROBIN_SESSION_STATE_CACHE.clear()
     _robin_store_continuation(
@@ -112713,7 +115857,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     pre_comp_state.context_tokens = 140000
     pre_comp_state.compacted = False
     _robin_bind_session_in_cache(pre_comp_state)
-    _GEMINI_DSH_STORE.upsert_session(
+    get_dsh_store().upsert_session(
         session_key=pre_comp_state.session_key,
         client_session_id=pre_comp_state.client_session_id,
         principal_id=pre_comp_state.principal_id,
@@ -115630,7 +118774,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         )
 
     cast(Any, client)._open_stream = _fake_open_sep_stop_chained_stream
-    orig_send_abort_gen = globals()["_robin_send_abort_generation"]
+    orig_send_abort_gen = _ve_get_global("_robin_send_abort_generation")
 
     async def _spy_send_abort_gen(
         http_session: Any,
@@ -115647,7 +118791,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             run.cancellation_state = "CONFIRMED"
         return True
 
-    globals()["_robin_send_abort_generation"] = _spy_send_abort_gen
+    _ve_patch_global("_robin_send_abort_generation", _spy_send_abort_gen)
     try:
 
         async def _run_stop_exactly_on_sep_chunk() -> tuple[bool, list[str]]:
@@ -115672,7 +118816,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             "第二轮尚未携带request_id的首帧内容" in c_s for c_s in chunks_until_sep
         )
     finally:
-        globals()["_robin_send_abort_generation"] = orig_send_abort_gen
+        _ve_patch_global("_robin_send_abort_generation", orig_send_abort_gen)
 
     assert len(sep_t2_sessions) == 1
     assert sep_t2_sessions[0].closed is True
@@ -115924,7 +119068,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         and looked_up_after_stale_a.parent_request_id == "r_prov_B"
     )
     assert (
-        _GEMINI_DSH_STORE.find_session(
+        get_dsh_store().find_session(
             boot_key=prov_t1_bk, principal_id=fake_cred_a.credential_id
         )
         is not None
@@ -115964,7 +119108,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     assert looked_up_prov is None
     assert _ROBIN_SESSION_STATE_CACHE.get(prov_t1_bk) is None
     assert (
-        _GEMINI_DSH_STORE.find_session(
+        get_dsh_store().find_session(
             boot_key=prov_t1_bk, principal_id=fake_cred_a.credential_id
         )
         is None
@@ -116142,7 +119286,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             run.cancellation_state = "CONFIRMED"
         return True
 
-    globals()["_robin_send_abort_generation"] = _spy_stale_snap_abort
+    _ve_patch_global("_robin_send_abort_generation", _spy_stale_snap_abort)
     try:
 
         async def _run_stale_snapshot_cas_protection() -> None:
@@ -116207,7 +119351,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 and cached_after_prov_cas.parent_request_id == "r_attempt_B_prov"
                 and cached_after_prov_cas.binding_state == "provisional"
             )
-            db_after_prov_cas = _GEMINI_DSH_STORE.find_session(
+            db_after_prov_cas = get_dsh_store().find_session(
                 boot_key=inf_boot_key, principal_id=fake_cred_a.credential_id
             )
             assert (
@@ -116237,7 +119381,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
 
         asyncio.run(_run_stale_snapshot_cas_protection())
     finally:
-        globals()["_robin_send_abort_generation"] = orig_send_abort_gen
+        _ve_patch_global("_robin_send_abort_generation", orig_send_abort_gen)
 
     # Attempt A's `finally:` still aborted its own Turn 2 request (`r_stale_snap_2`) and closed its HTTP session,
     # while CAS blocked Attempt A's `prior_committed_snapshot` (`r_stale_snap_1`) from overwriting Attempt B (`r_attempt_B_comm`):
@@ -116250,7 +119394,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         and cached_after_stale_close.parent_response_id == "rc_attempt_B_comm"
         and cached_after_stale_close.binding_state == "committed"
     )
-    db_after_stale_close = _GEMINI_DSH_STORE.find_session(
+    db_after_stale_close = get_dsh_store().find_session(
         boot_key=inf_boot_key, principal_id=fake_cred_a.credential_id
     )
     assert (
@@ -116423,8 +119567,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         )
 
     cast(Any, client)._open_stream = _fake_open_steer_att_t2_stream
-    orig_idle_reminder_sec = globals()["GEMINI_STREAM_IDLE_REMINDER_SECONDS"]
-    globals()["GEMINI_STREAM_IDLE_REMINDER_SECONDS"] = 0.05
+    orig_idle_reminder_sec = _ve_get_global("GEMINI_STREAM_IDLE_REMINDER_SECONDS")
+    _ve_patch_global("GEMINI_STREAM_IDLE_REMINDER_SECONDS", 0.05)
     raw_sa_events: list[tuple[str, str]] = []
     try:
 
@@ -116457,7 +119601,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
 
         msg_sa, finish_sa, done_sa = asyncio.run(_run_steer_att_chained_stream())
     finally:
-        globals()["GEMINI_STREAM_IDLE_REMINDER_SECONDS"] = orig_idle_reminder_sec
+        _ve_patch_global("GEMINI_STREAM_IDLE_REMINDER_SECONDS", orig_idle_reminder_sec)
 
     assert done_sa is True and finish_sa == "stop"
     assert len(chained_open_payloads) == 1
@@ -116725,7 +119869,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 run.cancellation_state = "CONFIRMED"
             return True
 
-        globals()["_robin_send_abort_generation"] = _spy_coal_abort
+        _ve_patch_global("_robin_send_abort_generation", _spy_coal_abort)
         try:
             if run_Pass_idx == 1:
                 # Pass 1: consume the full stream and verify exact FIFO ordering after `_VE_CHAINED_TURN_SEP`
@@ -116797,19 +119941,19 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                     and restored_coal.binding_state == "committed"
                 )
         finally:
-            globals()["_robin_send_abort_generation"] = orig_send_abort_gen
+            _ve_patch_global("_robin_send_abort_generation", orig_send_abort_gen)
 
     # (6) `@VEH MCP Server` injection lifecycle across account-switch rebuilds, same-account forks,
     #     failed `_open_stream` retries, and existing-`conv_id` continuations — driving the REAL
     #     `GeminiHTTPClient._open_stream` method and asserting the actual outbound gRPC wire bytes
     #     passed to `_robin_post_http2_grpc`:
-    orig_relay_enabled = globals()["_relay_enabled"]
-    orig_relay_wait_ready = globals()["_relay_wait_ready"]
-    orig_post_h2_grpc = globals()["_robin_post_http2_grpc"]
-    orig_resolve_bard_mode = globals()["_robin_resolve_bard_mode_id"]
-    orig_ensure_dev_reg = globals()["_robin_ensure_device_registered"]
-    globals()["_relay_enabled"] = lambda: True
-    globals()["_relay_wait_ready"] = lambda _timeout=0.0: True
+    orig_relay_enabled = _ve_get_global("_relay_enabled")
+    orig_relay_wait_ready = _ve_get_global("_relay_wait_ready")
+    orig_post_h2_grpc = _ve_get_global("_robin_post_http2_grpc")
+    orig_resolve_bard_mode = _ve_get_global("_robin_resolve_bard_mode_id")
+    orig_ensure_dev_reg = _ve_get_global("_robin_ensure_device_registered")
+    _ve_patch_global("_relay_enabled", lambda: True)
+    _ve_patch_global("_relay_wait_ready", lambda _timeout=0.0: True)
     veh_captured_wire_bodies: list[bytes] = []
     veh_captured_urls: list[str] = []
     veh_fail_first = False
@@ -116870,9 +120014,9 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             [],
         )
 
-    globals()["_robin_resolve_bard_mode_id"] = _fake_resolve_bard_mode
-    globals()["_robin_ensure_device_registered"] = _fake_ensure_dev_reg
-    globals()["_robin_post_http2_grpc"] = _spy_post_h2_grpc
+    _ve_patch_global("_robin_resolve_bard_mode_id", _fake_resolve_bard_mode)
+    _ve_patch_global("_robin_ensure_device_registered", _fake_ensure_dev_reg)
+    _ve_patch_global("_robin_post_http2_grpc", _spy_post_h2_grpc)
     cast(Any, client)._open_stream = GeminiHTTPClient._open_stream.__get__(
         client, GeminiHTTPClient
     )
@@ -117254,11 +120398,11 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             _ROBIN_ACTIVE_RUNS.pop(plan_check_run.run_id, None)
             _relay_clear_active_run(plan_check_run)
     finally:
-        globals()["_relay_enabled"] = orig_relay_enabled
-        globals()["_relay_wait_ready"] = orig_relay_wait_ready
-        globals()["_robin_post_http2_grpc"] = orig_post_h2_grpc
-        globals()["_robin_resolve_bard_mode_id"] = orig_resolve_bard_mode
-        globals()["_robin_ensure_device_registered"] = orig_ensure_dev_reg
+        _ve_patch_global("_relay_enabled", orig_relay_enabled)
+        _ve_patch_global("_relay_wait_ready", orig_relay_wait_ready)
+        _ve_patch_global("_robin_post_http2_grpc", orig_post_h2_grpc)
+        _ve_patch_global("_robin_resolve_bard_mode_id", orig_resolve_bard_mode)
+        _ve_patch_global("_robin_ensure_device_registered", orig_ensure_dev_reg)
 
     # (6g) Streaming `[...[invalid URL]...](<path>)` restoration in `_RobinAnswerProjector` + `_RobinActionCardFilter`:
     #      verify full link restoration (plain path, `#L..` range, `file://` URI, label prefix/suffix
@@ -117329,8 +120473,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     # (7) Pre-identity timeout (`GEMINI_FIRST_EVENT_TIMEOUT_SECONDS`) across BOTH the main loop
     #     and the ERT coalesce loop, verifying fast failure, snapshot restoration, pending pre-id
     #     chunk discard, Relay pending cancellation, and HTTP session cleanup:
-    orig_first_ev_timeout = globals()["GEMINI_FIRST_EVENT_TIMEOUT_SECONDS"]
-    globals()["GEMINI_FIRST_EVENT_TIMEOUT_SECONDS"] = 0.08
+    orig_first_ev_timeout = _ve_get_global("GEMINI_FIRST_EVENT_TIMEOUT_SECONDS")
+    _ve_patch_global("GEMINI_FIRST_EVENT_TIMEOUT_SECONDS", 0.08)
     try:
         for mode_idx in (1, 2):
             pre_to_t1_run = _RobinRunState(
@@ -117517,7 +120661,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 and restored_pt.binding_state == "committed"
             )
     finally:
-        globals()["GEMINI_FIRST_EVENT_TIMEOUT_SECONDS"] = orig_first_ev_timeout
+        _ve_patch_global("GEMINI_FIRST_EVENT_TIMEOUT_SECONDS", orig_first_ev_timeout)
 
     # (8) Interrupted/aborted turn continuation alignment:
     #     8a. `_robin_parse_conversation_turns` extracts `response_id` from both `f1.f4.f1.f1`
@@ -117646,9 +120790,11 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         ab_t1_list_turns_calls.append((str(conversation_id), str(request_id)))
         return "rc_selftest_stop_01"
 
-    orig_resolve_rc_fn = globals()["_robin_resolve_response_id_via_list_turns"]
-    globals()["_robin_send_abort_generation"] = _spy_ab_t1_abort
-    globals()["_robin_resolve_response_id_via_list_turns"] = _spy_resolve_rc_list_turns
+    orig_resolve_rc_fn = _ve_get_global("_robin_resolve_response_id_via_list_turns")
+    _ve_patch_global("_robin_send_abort_generation", _spy_ab_t1_abort)
+    _ve_patch_global(
+        "_robin_resolve_response_id_via_list_turns", _spy_resolve_rc_list_turns
+    )
     try:
 
         async def _run_ab_t1_stop() -> None:
@@ -117663,8 +120809,10 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
 
         asyncio.run(_run_ab_t1_stop())
     finally:
-        globals()["_robin_send_abort_generation"] = orig_send_abort_gen
-        globals()["_robin_resolve_response_id_via_list_turns"] = orig_resolve_rc_fn
+        _ve_patch_global("_robin_send_abort_generation", orig_send_abort_gen)
+        _ve_patch_global(
+            "_robin_resolve_response_id_via_list_turns", orig_resolve_rc_fn
+        )
 
     assert ab_t1_abort_calls == [("c_selftest_stop_01", "r_selftest_stop_01")]
     assert ab_t1_list_turns_calls == [("c_selftest_stop_01", "r_selftest_stop_01")]
@@ -118036,7 +121184,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         compacted=True,
     )
     _robin_bind_session_in_cache(fork_int_root)
-    _GEMINI_DSH_STORE.upsert_session(
+    get_dsh_store().upsert_session(
         session_key=fork_int_root.session_key,
         client_session_id=fork_int_root.client_session_id,
         principal_id=fork_int_root.principal_id,
@@ -118261,7 +121409,8 @@ async def _selftest_drive_aistudio_turn(
 
 def test_gemini_multi_client_refactor_and_stream_driver():
     """Verify `GeminiTranscriptView`, `GeminiTurnPlan`, Continue `mergeSplitReplies` + `toolCalls`, full Robin/AIS stream matrix, and side-effect-free debug API."""
-    _GEMINI_DSH_STORE.reset_for_tests()
+    global _GEMINI_DEBUG_DIR_PATH
+    get_dsh_store().reset_for_tests()
     with _ROBIN_SESSION_STATE_LOCK:
         _ROBIN_SESSION_STATE_CACHE.clear()
     with _ROBIN_PARKED_STREAMS_LOCK:
@@ -120341,7 +123490,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         AIS_BROWSER_RUNTIME._custom_rpc_handler = prev_ais_rpc_handler
 
     # 6. Verify flight recorder gating, side-effect-free `/v1/internal/debug/recent`, loopback check, CORS rejection, redaction, and `latest_sessions.json`
-    global _GEMINI_DEBUG_DIR_PATH
+    pass
     prev_dbg_env = os.environ.get("VE_GEMINI_LOG_DEBUG")
     prev_dbg_dir = _GEMINI_DEBUG_DIR_PATH
     selftest_dbg_dir = Path(tempfile.mkdtemp(prefix="ve_selftest_dbg_"))
@@ -120573,7 +123722,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         #     (`/session/bind`, `voice-edge/sync`, `voice-edge/model-event`, `voice-edge/finish`), while
         #     `veh`-initiated requests never mirror back into `voiceedge-harness`.
         harness_calls: list[tuple[str, dict[str, Any]]] = []
-        orig_harness_post = globals()["_harness_post"]
+        orig_harness_post = _ve_get_global("_harness_post")
         orig_url = VOICE_EDGE_HARNESS_URL
         orig_tok = VOICE_EDGE_HARNESS_TOKEN
         orig_ais_rpc = AIS_BROWSER_RUNTIME._custom_rpc_handler
@@ -120626,9 +123775,11 @@ def test_gemini_multi_client_refactor_and_stream_driver():
                 return [[]]
             raise AssertionError(f"Unexpected AIS RPC: {kind} {rpc_name}")
 
-        globals()["VOICE_EDGE_HARNESS_URL"] = "http://127.0.0.1:3080/api/voice-edge"
-        globals()["VOICE_EDGE_HARNESS_TOKEN"] = "tok_selftest_harness"
-        globals()["_harness_post"] = _spy_harness_post
+        _ve_patch_global(
+            "VOICE_EDGE_HARNESS_URL", "http://127.0.0.1:3080/api/voice-edge"
+        )
+        _ve_patch_global("VOICE_EDGE_HARNESS_TOKEN", "tok_selftest_harness")
+        _ve_patch_global("_harness_post", _spy_harness_post)
         AIS_BROWSER_RUNTIME._custom_rpc_handler = _mock_ais_mirror_rpc
         try:
             # (i) Continue Turn 1 on `gemini:aistudio/gemini-4-argon-high` (streaming)
@@ -120738,9 +123889,9 @@ def test_gemini_multi_client_refactor_and_stream_driver():
                 f"VEH-originated gemini request must not mirror back to harness, got {harness_calls}"
             )
         finally:
-            globals()["VOICE_EDGE_HARNESS_URL"] = orig_url
-            globals()["VOICE_EDGE_HARNESS_TOKEN"] = orig_tok
-            globals()["_harness_post"] = orig_harness_post
+            _ve_patch_global("VOICE_EDGE_HARNESS_URL", orig_url)
+            _ve_patch_global("VOICE_EDGE_HARNESS_TOKEN", orig_tok)
+            _ve_patch_global("_harness_post", orig_harness_post)
             AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_ais_rpc
     finally:
         _GEMINI_DEBUG_DIR_PATH = prev_dbg_dir
@@ -120749,7 +123900,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
             os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
         else:
             os.environ["VE_GEMINI_LOG_DEBUG"] = prev_dbg_env
-        _GEMINI_DSH_STORE.reset_for_tests()
+        get_dsh_store().reset_for_tests()
         with _ROBIN_SESSION_STATE_LOCK:
             _ROBIN_SESSION_STATE_CACHE.clear()
         with _ROBIN_PARKED_STREAMS_LOCK:
@@ -121750,7 +124901,12 @@ def test_relay_liveness_contract():
                     "read", {"file_path": "test.pdf"}, "", None
                 )
             finally:
-                await ann_task
+                if not ann_task.done():
+                    ann_task.cancel()
+                try:
+                    await ann_task
+                except asyncio.CancelledError:
+                    pass
             assert hit_run is run_r1 and hit_actor is actor_r1
             assert routed_by == "pq_tool_name"
 
@@ -122449,7 +125605,7 @@ def test_relay_liveness_contract():
         _ROBIN_ACTIVE_RUNS[run_4log.run_id] = run_4log
         _relay_bind_active_run(run_4log, actor_4log)
         captured_log_sids: list[str] = []
-        orig_debug_log = globals()["_gemini_debug_log_event"]
+        orig_debug_log = _ve_get_global("_gemini_debug_log_event")
 
         def _capture_debug_log(
             sid: str, event: str, payload: dict[str, Any] | None = None
@@ -122458,7 +125614,7 @@ def test_relay_liveness_contract():
                 captured_log_sids.append(sid)
             return orig_debug_log(sid, event, payload)
 
-        globals()["_gemini_debug_log_event"] = _capture_debug_log
+        _ve_patch_global("_gemini_debug_log_event", _capture_debug_log)
         try:
             relay_client_4log = _VoiceEdgeRelayClient()
             await relay_client_4log._serve_http_request(
@@ -122473,7 +125629,7 @@ def test_relay_liveness_contract():
             )
             assert captured_log_sids == ["relay"]
         finally:
-            globals()["_gemini_debug_log_event"] = orig_debug_log
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
             _relay_clear_active_run(run_4log)
             _ROBIN_ACTIVE_RUNS.pop(run_4log.run_id, None)
 
@@ -123190,7 +126346,7 @@ def test_continuation_lifecycle_and_closure_contract() -> None:
         act = _RobinRunActor(**kwargs)
         return run, dec, act, ert
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         # 1. BUG_REPRO: Single Source of Truth + @dataclass kwarg compatibility + decoder=None fallback
@@ -123537,7 +126693,7 @@ def test_relay_routing_liveness_and_barrier_contract() -> None:
         _relay_bind_active_run(run, act)
         return run, dec, act
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     created_ids: list[str] = []
     try:
@@ -123779,7 +126935,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
         def release(self) -> None:
             pass
 
-    orig_save = _GEMINI_DSH_STORE.save_run
+    orig_save = get_dsh_store().save_run
     cast(Any, _GEMINI_DSH_STORE).save_run = lambda r: None
     try:
         # Large-frame scenarios 1-6: >16 KiB frame interleaved with small call, dedupe, rollover, mixed Relay, B2 + late, terminal cleanup
@@ -123883,7 +127039,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             pres_calls: list[str] = []
             pres_tick_gate = asyncio.Event()
             pres_second_done = asyncio.Event()
-            orig_send_pres = globals()["_robin_send_report_presence"]
+            orig_send_pres = _ve_get_global("_robin_send_report_presence")
             orig_sleep = asyncio.sleep
 
             async def _fake_send_presence(
@@ -123904,7 +127060,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                     return None
                 return await orig_sleep(delay, *args, **kwargs)
 
-            globals()["_robin_send_report_presence"] = _fake_send_presence
+            _ve_patch_global("_robin_send_report_presence", _fake_send_presence)
             cast(Any, asyncio).sleep = _virt_sleep
             try:
                 act.has_robin_tools = False
@@ -123922,7 +127078,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 await asyncio.wait_for(pres_second_done.wait(), timeout=1.0)
                 assert len(pres_calls) >= 2
             finally:
-                globals()["_robin_send_report_presence"] = orig_send_pres
+                _ve_patch_global("_robin_send_report_presence", orig_send_pres)
                 cast(Any, asyncio).sleep = orig_sleep
 
             # Point 3 & 4: ERT keepalive frames serialize under ert_flush_lock and never pollute delivered_tool_call_ids
@@ -124228,15 +127384,16 @@ def test_tool_call_event_observability_contract() -> None:
     orig_log_ev = _gemini_debug_log_event
     try:
         # 1. Debug disabled -> fast no-op
-        globals()["_gemini_debug_enabled"] = lambda: False
-        globals()["_gemini_debug_log_event"] = lambda sid, et, pl: (
-            captured.append((sid, et, dict(pl))) or None
+        _ve_patch_global("_gemini_debug_enabled", lambda: False)
+        _ve_patch_global(
+            "_gemini_debug_log_event",
+            lambda sid, et, pl: captured.append((sid, et, dict(pl))) or None,
         )
         assert _emit_tool_call_event("sid_off", phase="staged") is None
         assert captured == []
 
         # 2. Debug enabled -> verify 25 fields, strict monotonic seq, 9 wait_owners, redaction
-        globals()["_gemini_debug_enabled"] = lambda: True
+        _ve_patch_global("_gemini_debug_enabled", lambda: True)
         secret_token = "SECRET_TOKEN_XYZ_999"
         digest = _tool_call_args_digest(
             {"token": secret_token, "path": "/w/workspace/a.txt"}
@@ -124293,7 +127450,7 @@ def test_tool_call_event_observability_contract() -> None:
 
         # 4. End-to-end production path: route failure -> staged/reconcile -> ERT write timeout -> terminal cleanup
         captured.clear()
-        orig_save_obs = _GEMINI_DSH_STORE.save_run
+        orig_save_obs = get_dsh_store().save_run
         cast(Any, _GEMINI_DSH_STORE).save_run = lambda _r: None
         _relay_clear_active_run(None)
         _RELAY_HTTP_WAITERS.clear()
@@ -124479,11 +127636,11 @@ def test_tool_call_event_observability_contract() -> None:
         def _boom(_sid: str, _et: str, _pl: dict[str, Any]) -> Path | None:
             raise OSError("disk full")
 
-        globals()["_gemini_debug_log_event"] = _boom
+        _ve_patch_global("_gemini_debug_log_event", _boom)
         assert _emit_tool_call_event("sid_err", phase="retired") is None
     finally:
-        globals()["_gemini_debug_enabled"] = orig_enabled
-        globals()["_gemini_debug_log_event"] = orig_log_ev
+        _ve_patch_global("_gemini_debug_enabled", orig_enabled)
+        _ve_patch_global("_gemini_debug_log_event", orig_log_ev)
 
 
 def test_robin_thought_segmentation_bug_repro_contract():
@@ -127417,9 +130574,13 @@ def test_robin_ask_user_question_chained_followup_repro_and_preservation():
     asyncio.run(_run_all())
 
 
+# === DOMAIN: ve.xiaoai ===
+
+
 def _self_test_xiaoai_bridge_auto_recovery() -> None:
     """Verify XiaoAIBridgeThread auto-recovers from transient network failures and stops cleanly."""
     global XiaoGPTBridge
+    pass
     orig_bridge_cls = XiaoGPTBridge
 
     dns_err_cls = getattr(
@@ -127562,7 +130723,9 @@ def _self_test_xiaoai_bridge_auto_recovery() -> None:
 
     # Case E: Real XiaoGPTBridge.run() monitors watcher_task unexpected exception vs clean return / stop
     async def _test_real_bridge_run_watcher_monitoring() -> None:
-        def _make_real_bridge(watch_fn: Any) -> tuple[XiaoGPTBridge, list[int]]:
+        def _make_real_bridge(
+            watch_fn: Any,
+        ) -> tuple[XiaoGPTBridge, list[int]]:
             bridge = XiaoGPTBridge.__new__(XiaoGPTBridge)
             bridge.stop_event = asyncio.Event()
             bridge.local_miio = None
@@ -127619,22 +130782,40 @@ def _self_test_xiaoai_bridge_auto_recovery() -> None:
     asyncio.run(_test_real_bridge_run_watcher_monitoring())
 
 
+# === DOMAIN: ve.lifecycle ===
+
+
 def _self_test_background_services_auto_recovery() -> None:
     """Verify BLE scanner, Relay client, AudioRouteMonitor reader, and AuthSyncServer auto-recover."""
-    global BleakScanner
-    global AUDIO_ROUTE_MONITOR_SWIFT
-    global AUDIO_ROUTE_MONITOR_PROCESS
-    global AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT
-    global AUDIO_ROUTE_LAST_OUTPUT_ID
-    global AUDIO_ROUTE_LAST_OUTPUT_NAME
-    global AUDIO_ROUTE_LAST_INPUT_ID
-    global AUDIO_ROUTE_LAST_INPUT_NAME
-    global _AUDIO_DEFAULT_INPUT_ID
-    global _AUDIO_INPUT_DEVICE_IDS
-    global _ensure_audio_route_monitor_binary
-    global _terminate_and_reap_process
-    global _relay_url
-    global _relay_transport_token
+    global \
+        AUDIO_ROUTE_LAST_INPUT_ID, \
+        AUDIO_ROUTE_LAST_INPUT_NAME, \
+        AUDIO_ROUTE_LAST_OUTPUT_ID, \
+        AUDIO_ROUTE_LAST_OUTPUT_NAME, \
+        AUDIO_ROUTE_LAST_SWIFT_SNAPSHOT, \
+        AUDIO_ROUTE_MONITOR_PROCESS, \
+        AUDIO_ROUTE_MONITOR_SWIFT, \
+        BleakScanner, \
+        _AUDIO_DEFAULT_INPUT_ID, \
+        _AUDIO_INPUT_DEVICE_IDS, \
+        _ensure_audio_route_monitor_binary, \
+        _relay_transport_token, \
+        _relay_url, \
+        _terminate_and_reap_process
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
+    pass
 
     # 1. BLE remote scanner thread auto-recovery + zero stop_forwarder thread leak
     orig_bleak = BleakScanner
@@ -127924,6 +131105,9 @@ def _self_test_background_services_auto_recovery() -> None:
                 pass
 
 
+# === DOMAIN: ve.browser ===
+
+
 def _self_test_playwright_future_exception_guard() -> None:
     """Verify Playwright TargetClosedError Futures are suppressed without swallowing real errors."""
     import gc
@@ -128026,6 +131210,7 @@ def _self_test_playwright_future_exception_guard() -> None:
         # 3. Source cleanup: DoubaoBrowserEngine.fetch_chat_stream + DeepSeek/Qwen _close
         async def _test_source_cleanups() -> None:
             global DOUBAO_LIVE_STREAM_ENABLED
+            pass
             orig_live = DOUBAO_LIVE_STREAM_ENABLED
             refresh_calls = 0
 
@@ -128256,6 +131441,10 @@ def _self_test_playwright_future_exception_guard() -> None:
         for rt in runtimes:
             _stop_runtime(rt)
         asyncio_logger.removeHandler(cap_handler)
+        gc.collect()
+
+
+# === DOMAIN: ve.gemini ===
 
 
 def _self_test_robin_progress_reminder_unified() -> None:
@@ -128329,10 +131518,15 @@ def _self_test_robin_progress_reminder_unified() -> None:
 
 def _self_test_robin_desktop_identity_hot_sync() -> None:
     """Verify runtime hot-refresh of Gemini desktop identity, transient fault tolerance, and RegisterDevice sync."""
-    global GEMINI_ROBIN_APP_BUNDLE_CANDIDATES
-    global _ROBIN_DESKTOP_IDENTITY
-    global _ROBIN_DESKTOP_IDENTITY_SIG
-    global _robin_read_app_bundle_identity
+    global \
+        GEMINI_ROBIN_APP_BUNDLE_CANDIDATES, \
+        _ROBIN_DESKTOP_IDENTITY, \
+        _ROBIN_DESKTOP_IDENTITY_SIG, \
+        _robin_read_app_bundle_identity
+    pass
+    pass
+    pass
+    pass
 
     orig_candidates = GEMINI_ROBIN_APP_BUNDLE_CANDIDATES
     orig_identity = _ROBIN_DESKTOP_IDENTITY
@@ -128483,76 +131677,10 @@ def _self_test_robin_desktop_identity_hot_sync() -> None:
         _ROBIN_REGISTERED_DEVICES.update(orig_registered)
 
 
-def run_self_tests():
-    """Run built-in self-tests to verify core functionality."""
-    tests = [
-        test_harness_metadata_opt_in_is_m365_only,
-        test_harness_enabled_requires_flag_and_endpoint,
-        test_harness_tools_to_openai_conversion_and_collision,
-        test_harness_split_calls_partitions_by_name,
-        test_harness_user_message_mirrors_user_turn_text_verbatim,
-        test_prepared_user_text_excludes_framing_and_continuations,
-        test_harness_inline_image_markdown_rebuilds_user_images,
-        test_harness_ordered_user_content_preserves_image_positions,
-        test_harness_client_refusal_marks_the_call,
-        test_harness_tool_results_block_matches_relay_wire_format,
-        test_m365_done_requires_authoritative_completion_signal,
-        test_m365_conversation_key_ignores_file_body_and_whitespace,
-        test_m365_conversation_key_strips_inline_data_images,
-        test_m365_inline_file_survives_every_single_split_boundary,
-        test_m365_inline_files_survive_all_line_boundary_splits,
-        test_continue_attachment_notice_deleted_when_glued,
-        test_continue_attachment_notice_deleted_with_leading_newline,
-        test_continue_attachment_notice_literal_mention_not_overstripped,
-        test_continue_attachment_notice_deleted_multi_files,
-        test_m365_inline_large_payload_random_fragment_harness,
-        test_m365_inline_final_attachment_without_trailing_newline_fragmented,
-        test_m365_inline_files_match_standalone_literal_markers,
-        test_m365_inline_files_match_consecutive_attachments,
-        test_m365_inline_files_ignore_non_standalone_and_html_entity_markers,
-        test_m365_inline_file_without_standalone_closing_marker_fails_closed,
-        test_stale_conversation_detector_is_conservative,
-        test_stale_recovery_is_limited_to_automatic_restore,
-        test_browser_state_remove_conversation_values,
-        test_doubao_stale_conversation_is_classified_and_recoverable,
-        test_doubao_engine_stale_error_survives_to_recovery_flag,
-        test_browser_nav_landed_on_root_is_reliable,
-        test_browser_stale_conversation_error_carries_context,
-        test_qwen_stale_redirect_probe_detects_root_landing,
-        test_doubao_runtime_exception_emits_only_error_terminal,
-        test_doubao_retry_closes_previous_stream_before_retry,
-        test_doubao_committed_stream_end_returns_partial_error,
-        test_doubao_terminal_queue_replaces_oldest_when_full,
-        test_doubao_stream_does_not_retry_after_commit,
-        test_doubao_stream_respects_explicit_non_retryable_error,
-        test_doubao_stream_retry_is_bounded,
-        test_doubao_runtime_forwards_retrying_stream_events,
-        test_doubao_runtime_emits_bridge_done_without_terminal_event,
-        test_sse_done_frame_uses_real_newlines,
-        test_qwen_emit_binding_name_is_stable_per_page,
-        test_qwen_only_content_events_reset_idle_deadline,
-        test_chat_max_completion_tokens_precedence_and_validation,
-        test_doubao_prepare_target_urls_include_chat_path,
-        test_doubao_passport_security_cookies_are_supported,
-        test_doubao_completion_request_shape_exposes_only_query_names,
-        test_doubao_result_models_and_new_cursor_match_web_shape,
-        test_doubao_sse_event_is_constructible_and_parser_emits_events,
-        test_doubao_tool_fields_are_ignored_for_plain_chat,
-        test_browser_model_metadata_is_defined_and_consistent,
-        test_xiaoai_poll_recovery_methods_belong_to_bridge,
-        test_deepseek_minus_one_fragment_targets_current_last_fragment,
-        test_doubao_text_merge_accepts_mixed_event_sources,
-        test_doubao_text_merge_preserves_repeated_boundary_characters,
-        test_doubao_cursor_updates_are_monotonic,
-        test_doubao_session_reuse_preserves_cursor_and_account,
-        test_doubao_new_payload_matches_web_shape,
-        test_browser_registry_has_only_canonical_models,
-        test_browser_model_is_not_a_local_mlx_alias,
-        test_browser_alias_fails_closed_in_local_resolver,
-        test_doubao_bot_id_environment_default,
-        test_xiaoai_defaults_to_doubao,
-        test_xiaoai_segmenter_streaming_boundaries,
-        test_xiaoai_segmenter_is_bounded_without_punctuation,
+def run_self_tests() -> None:
+    """Run all built-in offline self-tests in an isolated temporary state directory."""
+    global _GEMINI_DSH_STORE
+    tests: list[Any] = [
         test_reasoning_and_channel_do_not_leak,
         test_channel_name_split_across_chunks_does_not_leak,
         test_channel_name_split_emits_reasoning_when_enabled,
@@ -128586,20 +131714,87 @@ def run_self_tests():
         test_end_item_requires_playback_fence,
         test_audio_shutdown_requires_all_resources_closed,
         test_prequeue_partial_downgrades_only_completed,
-        test_browser_relay,
-        test_extract_balanced_json_handles_nesting_strings_and_escapes,
-        test_parse_json_tool_block_recovers_truncated_missing_closers_safely,
-        test_m365_strip_cite_keeps_markdown_links_and_code_literal,
+        test_xiaoai_segmenter_streaming_boundaries,
+        test_xiaoai_segmenter_is_bounded_without_punctuation,
+        test_xiaoai_defaults_to_doubao,
+        test_browser_model_is_not_a_local_mlx_alias,
+        test_doubao_bot_id_environment_default,
+        test_browser_alias_fails_closed_in_local_resolver,
+        test_browser_registry_has_only_canonical_models,
+        test_doubao_session_reuse_preserves_cursor_and_account,
+        test_doubao_new_payload_matches_web_shape,
+        test_deepseek_minus_one_fragment_targets_current_last_fragment,
+        test_doubao_text_merge_accepts_mixed_event_sources,
+        test_doubao_text_merge_preserves_repeated_boundary_characters,
+        test_doubao_cursor_updates_are_monotonic,
+        test_xiaoai_poll_recovery_methods_belong_to_bridge,
+        test_browser_model_metadata_is_defined_and_consistent,
+        test_doubao_tool_fields_are_ignored_for_plain_chat,
+        test_doubao_sse_event_is_constructible_and_parser_emits_events,
+        test_doubao_result_models_and_new_cursor_match_web_shape,
+        test_doubao_completion_request_shape_exposes_only_query_names,
+        test_doubao_prepare_target_urls_include_chat_path,
+        test_doubao_passport_security_cookies_are_supported,
+        test_chat_max_completion_tokens_precedence_and_validation,
+        test_doubao_stream_does_not_retry_after_commit,
+        test_doubao_stream_respects_explicit_non_retryable_error,
+        test_doubao_stream_retry_is_bounded,
+        test_doubao_runtime_forwards_retrying_stream_events,
+        test_doubao_runtime_emits_bridge_done_without_terminal_event,
+        test_doubao_runtime_exception_emits_only_error_terminal,
+        test_doubao_retry_closes_previous_stream_before_retry,
+        test_doubao_committed_stream_end_returns_partial_error,
+        test_doubao_terminal_queue_replaces_oldest_when_full,
+        test_sse_done_frame_uses_real_newlines,
+        test_qwen_emit_binding_name_is_stable_per_page,
+        test_qwen_only_content_events_reset_idle_deadline,
+        test_stale_conversation_detector_is_conservative,
+        test_stale_recovery_is_limited_to_automatic_restore,
+        test_browser_state_remove_conversation_values,
+        test_doubao_stale_conversation_is_classified_and_recoverable,
+        test_browser_nav_landed_on_root_is_reliable,
+        test_browser_stale_conversation_error_carries_context,
+        test_doubao_engine_stale_error_survives_to_recovery_flag,
+        test_qwen_stale_redirect_probe_detects_root_landing,
         test_m365_strip_cite_final_strips_truncated_refid_cite_only,
+        test_m365_strip_cite_keeps_markdown_links_and_code_literal,
         test_m365_markdown_fixture_snapshots_are_monotonic,
         test_m365_stream_pinned_rewrite_frames_stay_monotonic,
-        test_cline_envelope_suppress_returns_close_when_opened,
+        test_m365_done_requires_authoritative_completion_signal,
+        test_m365_inline_files_match_standalone_literal_markers,
+        test_m365_inline_files_match_consecutive_attachments,
+        test_m365_inline_files_ignore_non_standalone_and_html_entity_markers,
+        test_m365_inline_file_without_standalone_closing_marker_fails_closed,
+        test_m365_inline_file_survives_every_single_split_boundary,
+        test_m365_inline_files_survive_all_line_boundary_splits,
+        test_m365_offload_large_tool_result_replaces_body_with_pointer,
+        test_m365_offload_disabled_and_scoped_to_pending_results,
+        test_continue_attachment_notice_deleted_when_glued,
+        test_continue_attachment_notice_deleted_with_leading_newline,
+        test_continue_attachment_notice_literal_mention_not_overstripped,
+        test_continue_attachment_notice_deleted_multi_files,
+        test_m365_inline_large_payload_random_fragment_harness,
+        test_m365_inline_final_attachment_without_trailing_newline_fragmented,
+        test_parse_json_tool_block_recovers_truncated_missing_closers_safely,
+        test_extract_balanced_json_handles_nesting_strings_and_escapes,
         test_cline_envelope_strips_model_emitted_envelope_stream_and_nonstream,
         test_m365_stream_classic_cline_self_wrap_yields_single_envelope,
         test_compose_turn_text_no_wrap_instruction_only_for_relayed_cline,
+        test_cline_envelope_suppress_returns_close_when_opened,
         test_browser_inline_files_reappended_for_no_egress_families,
-        test_m365_offload_large_tool_result_replaces_body_with_pointer,
-        test_m365_offload_disabled_and_scoped_to_pending_results,
+        test_m365_conversation_key_ignores_file_body_and_whitespace,
+        test_m365_conversation_key_strips_inline_data_images,
+        test_browser_relay,
+        test_harness_metadata_opt_in_is_m365_only,
+        test_harness_enabled_requires_flag_and_endpoint,
+        test_harness_tools_to_openai_conversion_and_collision,
+        test_harness_split_calls_partitions_by_name,
+        test_harness_user_message_mirrors_user_turn_text_verbatim,
+        test_prepared_user_text_excludes_framing_and_continuations,
+        test_harness_inline_image_markdown_rebuilds_user_images,
+        test_harness_ordered_user_content_preserves_image_positions,
+        test_harness_client_refusal_marks_the_call,
+        test_harness_tool_results_block_matches_relay_wire_format,
         test_edge_tts_endpoint_patch,
         test_opencode_catalog_protocol_resolution,
         test_gemini_stored_token_and_keyring_decoding,
@@ -128610,6 +131805,9 @@ def run_self_tests():
         test_robin_session_title_ignores_provisional_query_echo,
         test_robin_title_wait_yields_event_loop,
         test_robin_session_resume_after_cache_clear,
+        test_robin_remy_goals_titles_map_recent_task_conversations,
+        test_robin_boot_key_matches_between_title_and_chat_requests,
+        test_robin_title_lookup_uses_creation_window,
         test_robin_desktop_identity_reads_installed_bundle,
         test_robin_bard_mode_id_is_resolved_from_user_status,
         test_robin_tool_handoff_never_emits_empty_tool_use,
@@ -128621,20 +131819,17 @@ def run_self_tests():
         test_relay_oauth_mcp_endpoints,
         test_relay_catalog_handoff_and_veh_injection,
         test_robin_long_running_tool_background_and_command_status,
-        test_robin_remy_goals_titles_map_recent_task_conversations,
-        test_robin_boot_key_matches_between_title_and_chat_requests,
-        test_robin_title_lookup_uses_creation_window,
-        test_robin_state_seq_rollover_and_compaction_provisional_binding,
         test_gemini_stream_converter_unwraps_ccpa_and_aicode,
         test_gemini_end_to_end_oauth_refresh_and_ccpa_relay,
+        test_robin_state_seq_rollover_and_compaction_provisional_binding,
         test_aistudio_playground_protocol_and_routing,
         test_robin_unplanned_eof_resume_fork_account_and_cache_usage,
         test_gemini_multi_client_refactor_and_stream_driver,
         test_pq_recovery_contract,
         test_relay_liveness_contract,
         test_robin_protocol_alignment_contract,
-        test_robin_invalid_url_cross_path_consistency_contract,
         test_robin_invalid_url_boundary_and_negative_matrix,
+        test_robin_invalid_url_cross_path_consistency_contract,
         test_continuation_lifecycle_and_closure_contract,
         test_relay_routing_liveness_and_barrier_contract,
         test_large_frame_keepalive_and_combo_matrix_contract,
@@ -128656,53 +131851,45 @@ def run_self_tests():
         _self_test_robin_progress_reminder_unified,
         _self_test_robin_desktop_identity_hot_sync,
     ]
-
     passed = 0
-
     # Self-tests must never touch the developer's live session store: point the store at
     # a temp database so `reset_for_tests()` cannot wipe real `parent` triples.
-    global _GEMINI_DSH_STORE
     self_test_dir = Path(tempfile.mkdtemp(prefix="ve_selftest_state_"))
     self_test_db = self_test_dir / "gemini_dsh_state.sqlite3"
     old_db_env = os.environ.get("VE_GEMINI_STATE_DB")
     old_store = _GEMINI_DSH_STORE
+    old_rt_store = _DEFAULT_RUNTIME.dsh_store if _DEFAULT_RUNTIME is not None else None
     os.environ["VE_GEMINI_STATE_DB"] = str(self_test_db)
-    _GEMINI_DSH_STORE = _GeminiDshStore(self_test_db)
+    isolated_store = _GeminiDshStore(self_test_db)
+    set_dsh_store(isolated_store)
+    if _DEFAULT_RUNTIME is not None:
+        _DEFAULT_RUNTIME.dsh_store = isolated_store
     try:
         for test_function in tests:
             name = test_function.__name__
-
             try:
-                test_function()
-
+                res = test_function()
+                if inspect.iscoroutine(res):
+                    asyncio.run(res)
             except Exception:
-                _app_log.exception(
-                    "❌ Self-test failed: %s",
-                    name,
-                )
-
+                _app_log.exception("❌ Self-test failed: %s", name)
                 raise
-
             else:
                 passed += 1
-
-                _app_log.info(
-                    "✅ Self-test passed: %s",
-                    name,
-                )
+                _app_log.info("✅ Self-test passed: %s", name)
     finally:
-        _GEMINI_DSH_STORE = old_store
+        set_dsh_store(old_store)
+        if _DEFAULT_RUNTIME is not None and old_rt_store is not None:
+            _DEFAULT_RUNTIME.dsh_store = old_rt_store
         if old_db_env is None:
             os.environ.pop("VE_GEMINI_STATE_DB", None)
         else:
             os.environ["VE_GEMINI_STATE_DB"] = old_db_env
         shutil.rmtree(self_test_dir, ignore_errors=True)
+    _app_log.info("Self-tests complete: %d/%d passed", passed, len(tests))
 
-    _app_log.info(
-        "Self-tests complete: %d/%d passed",
-        passed,
-        len(tests),
-    )
+
+# === DOMAIN: ve.cli ===
 
 
 def _parse_mi_list_cli(argv: list[str]) -> Optional[tuple[str, bool, int]]:
@@ -129092,6 +132279,7 @@ def _initialize_main_runtime() -> None:
 
 def main():
     global _main_event_loop
+    pass
 
     # Validate and lock before any command initializes BLE, audio, models,
     # logging, browser runtimes, workers, or other process-wide resources.
@@ -129103,7 +132291,7 @@ def main():
         return
 
     if sys.argv[1:] == ["--fix-env-registry"]:
-        raise SystemExit(_fix_env_registry_line_numbers(Path(__file__)))
+        raise SystemExit(_fix_env_registry_line_numbers(entry_script_path()))
 
     _run_ble_cli_from_argv(argv)
     _run_mi_login_from_argv(argv)
@@ -129151,6 +132339,9 @@ def main():
             M365_BRIDGE_HOST,
             M365_BRIDGE_PORT,
         )
+
+    # Register upper-layer browser relay routing/passthrough policies before serving HTTP.
+    register_default_browser_relay_policy()
 
     # 1. OpenAI-compatible HTTP gateway
     config = uvicorn.Config(
@@ -129420,6 +132611,9 @@ def main():
         _app_log.info("✨ 服务器已完全关闭，所有资源均已释放。")
 
 
+# === DOMAIN: ve.gemini ===
+
+
 def _redact_debug_event_for_api(
     entry: dict[str, Any], *, include_sensitive: bool = False
 ) -> dict[str, Any]:
@@ -129451,6 +132645,9 @@ def _redact_ais_frame_for_api(
     if isinstance(prev, str) and prev:
         out["preview"] = f"<redacted len={len(prev)}>"
     return out
+
+
+# === DOMAIN: ve.gateway ===
 
 
 async def gemini_internal_debug_recent_api(request: Any) -> JSONResponse:
@@ -129565,6 +132762,9 @@ async def gemini_internal_debug_recent_api(request: Any) -> JSONResponse:
     )
 
 
+# === DOMAIN: ve.lifecycle ===
+
+
 class _VoiceEdgeAppLifespan:
     def __init__(self, _app: Any) -> None:
         self._app = _app
@@ -129575,6 +132775,113 @@ class _VoiceEdgeAppLifespan:
     async def __aexit__(self, *_exc: Any) -> None:
         await _robin_shutdown_close_all_async()
 
+
+@dataclass
+class ChatOrchestrator:
+    """Coordinates chat/completion dispatch across local, browser, and cloud providers."""
+
+    dispatchers: dict[str, Callable[..., Any]] = field(default_factory=dict)
+
+    def register_dispatcher(self, name: str, fn: Callable[..., Any]) -> None:
+        """Register a named provider dispatcher."""
+        self.dispatchers[name] = fn
+
+    def get_dispatcher(self, name: str) -> Callable[..., Any] | None:
+        """Look up a registered provider dispatcher by name."""
+        return self.dispatchers.get(name)
+
+    def list_dispatchers(self) -> tuple[str, ...]:
+        """Return sorted names of registered dispatchers."""
+        return tuple(sorted(self.dispatchers))
+
+
+@dataclass
+class RelayCoordinator:
+    """Owns in-flight Relay HTTP waiter futures."""
+
+    _waiters: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+
+
+@dataclass
+class StreamRegistry:
+    """Owns the Robin parked-stream registry and its re-entrant lock."""
+
+    lock: threading.RLock = field(default_factory=threading.RLock)
+    streams: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class AppRuntime:
+    """Central runtime container created explicitly at process or ASGI bootstrap."""
+
+    dsh_store: _GeminiDshStore = field(default_factory=_GeminiDshStore)
+    relay_coordinator: RelayCoordinator = field(default_factory=RelayCoordinator)
+    stream_registry: StreamRegistry = field(default_factory=StreamRegistry)
+    chat_orchestrator: ChatOrchestrator = field(default_factory=ChatOrchestrator)
+
+
+_DEFAULT_RUNTIME: AppRuntime | None = None
+
+
+def create_runtime(*, dsh_store: _GeminiDshStore | None = None) -> AppRuntime:
+    """Construct a fresh AppRuntime instance without mutating module globals."""
+    store = dsh_store if dsh_store is not None else _GeminiDshStore()
+    return AppRuntime(
+        dsh_store=store,
+        relay_coordinator=RelayCoordinator(),
+        stream_registry=StreamRegistry(),
+    )
+
+
+def get_default_runtime() -> AppRuntime | None:
+    """Return the active process-level AppRuntime, or None if not bootstrapped."""
+    return _DEFAULT_RUNTIME
+
+
+def set_default_runtime(runtime: AppRuntime | None) -> AppRuntime | None:
+    """Replace the active process-level AppRuntime and return the previous one."""
+    global _DEFAULT_RUNTIME
+    prev = _DEFAULT_RUNTIME
+    _DEFAULT_RUNTIME = runtime
+    if runtime is not None:
+        set_dsh_store(runtime.dsh_store)
+    return prev
+
+
+def bootstrap_singlefile_compat(*, force_new: bool = False) -> AppRuntime:
+    """Initialize the process-level AppRuntime and bind shared compatibility references."""
+    rt = None if force_new else get_default_runtime()
+    if rt is None:
+        rt = create_runtime()
+    set_default_runtime(rt)
+    if not is_singlefile_mode():
+        rc_mod = sys.modules.get("ve.gemini.robin.relay_client")
+        if rc_mod is not None:
+            rc_mod.__dict__["_RELAY_HTTP_WAITERS"] = rt.relay_coordinator._waiters
+        rs_mod = sys.modules.get("ve.gemini.robin.state")
+        if rs_mod is not None:
+            rs_mod.__dict__["_ROBIN_PARKED_STREAMS_LOCK"] = rt.stream_registry.lock
+            rs_mod.__dict__["_ROBIN_PARKED_STREAMS"] = rt.stream_registry.streams
+    register_default_browser_relay_policy()
+    return rt
+
+
+_DEFAULT_RUNTIME = bootstrap_singlefile_compat()
+_GEMINI_DSH_STORE = _DEFAULT_RUNTIME.dsh_store
+_RELAY_HTTP_WAITERS = _DEFAULT_RUNTIME.relay_coordinator._waiters
+_ROBIN_PARKED_STREAMS_LOCK = _DEFAULT_RUNTIME.stream_registry.lock
+_ROBIN_PARKED_STREAMS = _DEFAULT_RUNTIME.stream_registry.streams
+register_port_hook("apple_speech_process_is_running", _apple_speech_process_is_running)
+register_port_hook(
+    "robin_parked_streams_snapshot", lambda: list(_ROBIN_PARKED_STREAMS.values())
+)
+register_port_hook("ais_find_existing_session", _ais_find_existing_session)
+register_port_hook("ais_browser_runtime", lambda: AIS_BROWSER_RUNTIME)
+register_port_hook("m365_browser_runtime", lambda: M365_BROWSER_RUNTIME)
+register_port_hook("deepseek_download_attachment", _deepseek_download_attachment)
+register_port_hook(
+    "local_llm_eos_token", lambda: getattr(mlx_llm_tokenizer, "eos_token", None)
+)
 
 app = Starlette(
     routes=[
@@ -129591,17 +132898,61 @@ app = Starlette(
             endpoint=gemini_internal_debug_recent_api,
             methods=["GET"],
         ),
-        Route("/v1/models", endpoint=models_list, methods=["GET"]),
-        Route("/v1/models/{model_id:path}", endpoint=models_retrieve, methods=["GET"]),
-        Route("/v1/audio/speech", endpoint=speech_api, methods=["POST"]),
-        Route("/v1/audio/transcriptions", endpoint=transcribe_api, methods=["POST"]),
-        Route("/v1/chat/completions", endpoint=chat_api, methods=["POST"]),
-        Route("/v1/systemone", endpoint=systemone_api, methods=["POST"]),
-        Route("/v1/embeddings", endpoint=embeddings_api, methods=["POST"]),
-        Route("/v1/rerank", endpoint=rerank_api, methods=["POST"]),
-        Route("/v1/completions", endpoint=completions_api, methods=["POST"]),
-        Route("/v1/fim/completions", endpoint=completions_api, methods=["POST"]),
-        Route("/web", endpoint=web_search_api, methods=["POST"]),
+        Route(
+            "/v1/models",
+            endpoint=models_list,
+            methods=["GET"],
+        ),
+        Route(
+            "/v1/models/{model_id:path}",
+            endpoint=models_retrieve,
+            methods=["GET"],
+        ),
+        Route(
+            "/v1/audio/speech",
+            endpoint=speech_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/audio/transcriptions",
+            endpoint=transcribe_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/chat/completions",
+            endpoint=chat_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/systemone",
+            endpoint=systemone_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/embeddings",
+            endpoint=embeddings_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/rerank",
+            endpoint=rerank_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/completions",
+            endpoint=completions_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/v1/fim/completions",
+            endpoint=completions_api,
+            methods=["POST"],
+        ),
+        Route(
+            "/web",
+            endpoint=web_search_api,
+            methods=["POST"],
+        ),
     ],
     middleware=[
         Middleware(
@@ -129616,7 +132967,7 @@ app = Starlette(
 )
 
 
-# ==================== Main Entry ====================
+# === DOMAIN: ve.cli ===
 
 if __name__ == "__main__":
     main()
