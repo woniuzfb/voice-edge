@@ -2547,6 +2547,9 @@ class _RobinToolOutputReconcile:
     pending_step_flags: tuple[bool, bool, bool, bool] | None = None
     relay_step_flags: tuple[bool, bool, bool, bool] | None = None
     notice_attached_channel: str = ""
+    consumed_spliced_notices_by_frame_idx: dict[int, list[str]] = field(
+        default_factory=dict
+    )
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:

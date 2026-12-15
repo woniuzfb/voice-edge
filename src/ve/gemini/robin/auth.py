@@ -63,6 +63,7 @@ async def _robin_get_http2_mux(
     headers: dict[str, str],
     *,
     avoid_mux: object | None = None,
+    timeout_s: float | None = None,
 ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux:
     key = (host, headers.get("Authorization") or "")
     cur_loop = asyncio.get_running_loop()
@@ -70,6 +71,12 @@ async def _robin_get_http2_mux(
     if mux_lock is None:
         mux_lock = asyncio.Lock()
         _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUX_LOCKS[cur_loop] = mux_lock
+    eff_dial_timeout = (
+        min(GEMINI_CONNECT_TIMEOUT_SECONDS, max(0.02, float(timeout_s)))
+        if timeout_s is not None
+        else GEMINI_CONNECT_TIMEOUT_SECONDS
+    )
+    dial_deadline = time.monotonic() + eff_dial_timeout
     async with mux_lock:
         existing = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
         if existing is not None:
@@ -82,17 +89,23 @@ async def _robin_get_http2_mux(
                 and not existing._reader_task.done()
             ):
                 return existing
-            if not existing.streams or existing._loop is not cur_loop:
+            if existing._loop is not cur_loop or (
+                (existing.closed or existing._reader_task.done())
+                and not existing.streams
+            ):
                 existing.close_nowait()
-        context = ssl.create_default_context()
-        context.set_alpn_protocols(["h2"])
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
-            GEMINI_CONNECT_TIMEOUT_SECONDS,
-        )
+
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["h2"])
+    rem = max(0.02, dial_deadline - time.monotonic())
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
+        timeout=rem,
+    )
+    writer_owned = True
+    try:
         ssl_object = writer.get_extra_info("ssl_object")
         if ssl_object is None or ssl_object.selected_alpn_protocol() != "h2":
-            writer.close()
             raise _m_ve_gemini_common_models.GeminiStreamError(
                 "RobinService requires HTTP/2 but ALPN negotiated something else"
             )
@@ -101,18 +114,37 @@ async def _robin_get_http2_mux(
         outbound = conn.data_to_send()
         if outbound:
             writer.write(outbound)
-            await writer.drain()
-        mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
-            host, reader, writer, conn, pool_key=key
-        )
-        prev = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
-        _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[key] = mux
-        for displaced in (prev, avoid_mux):
-            if displaced is not None and displaced is not mux:
-                enter_draining_fn = getattr(displaced, "enter_draining", None)
-                if callable(enter_draining_fn):
-                    enter_draining_fn()
-        return mux
+            rem = max(0.02, dial_deadline - time.monotonic())
+            await asyncio.wait_for(writer.drain(), timeout=rem)
+        async with mux_lock:
+            prev = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
+            if (
+                prev is not None
+                and prev is not avoid_mux
+                and not prev.closed
+                and not bool(getattr(prev, "draining", False))
+                and prev._loop is cur_loop
+                and not prev._reader_task.done()
+            ):
+                if avoid_mux is not None and avoid_mux is not prev:
+                    enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+                    if callable(enter_draining_fn):
+                        enter_draining_fn()
+                return prev
+            mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
+                host, reader, writer, conn, pool_key=key
+            )
+            writer_owned = False
+            _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[key] = mux
+            for displaced in (prev, avoid_mux):
+                if displaced is not None and displaced is not mux:
+                    enter_draining_fn = getattr(displaced, "enter_draining", None)
+                    if callable(enter_draining_fn):
+                        enter_draining_fn()
+            return mux
+    finally:
+        if writer_owned:
+            writer.close()
 
 
 async def _robin_post_http2_grpc(
@@ -142,20 +174,25 @@ async def _robin_post_http2_grpc(
             or (avoid_mux is not None and mux is avoid_mux)
         )
         if mux_unusable:
+            if err_out is not None:
+                err_out["phase"] = "get_mux"
             rem = max(0.02, deadline - time.monotonic())
             if avoid_mux is not None:
                 mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers, avoid_mux=avoid_mux),
+                    _robin_get_http2_mux(
+                        host, headers, avoid_mux=avoid_mux, timeout_s=rem
+                    ),
                     timeout=rem,
                 )
             else:
                 mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers),
+                    _robin_get_http2_mux(host, headers, timeout_s=rem),
                     timeout=rem,
                 )
         assert mux is not None
         attempted_mux = mux
         if err_out is not None:
+            err_out["phase"] = "open_stream"
             err_out["attempted_mux"] = mux
         rem = max(0.02, deadline - time.monotonic())
         resp = await asyncio.wait_for(
@@ -165,6 +202,14 @@ async def _robin_post_http2_grpc(
         if resp.status >= 400 and getattr(resp, "_mux", None) is None:
             resp._mux = mux
         return resp
+    except asyncio.CancelledError:
+        if err_out is not None:
+            if "error_kind" not in err_out:
+                err_out["error_kind"] = "cancelled"
+            if "phase" not in err_out:
+                err_out["phase"] = "get_mux" if attempted_mux is None else "open_stream"
+            err_out["attempted_mux"] = attempted_mux
+        raise
     except asyncio.TimeoutError:
         err_kind = "get_mux_timeout" if attempted_mux is None else "open_timeout"
         if err_out is not None:

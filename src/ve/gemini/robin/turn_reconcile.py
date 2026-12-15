@@ -343,29 +343,33 @@ async def _robin_open_execute_remote_tools_stream(
         resp.keep_open = True
         return resp, resp.content.iter_any()
     post_err_out: dict[str, object] = {}
-    if timeout_s is not None:
-        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
-            _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
-            headers,
-            payload,
-            end_stream=False,
-            mux=mux,
-            timeout_s=timeout_s,
-            avoid_mux=avoid_mux,
-            err_out=post_err_out,
-        )
-    else:
-        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
-            _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
-            headers,
-            payload,
-            end_stream=False,
-            mux=mux,
-            avoid_mux=avoid_mux,
-            err_out=post_err_out,
-        )
-    if err_out is not None and "attempted_mux" in post_err_out:
-        err_out["attempted_mux"] = post_err_out["attempted_mux"]
+    try:
+        if timeout_s is not None:
+            resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+                headers,
+                payload,
+                end_stream=False,
+                mux=mux,
+                timeout_s=timeout_s,
+                avoid_mux=avoid_mux,
+                err_out=post_err_out,
+            )
+        else:
+            resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+                headers,
+                payload,
+                end_stream=False,
+                mux=mux,
+                avoid_mux=avoid_mux,
+                err_out=post_err_out,
+            )
+    finally:
+        if err_out is not None:
+            for _k in ("phase", "error_kind", "attempted_mux"):
+                if _k in post_err_out:
+                    err_out[_k] = post_err_out[_k]
     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
         conversation_id,
         "ert_connect",
@@ -431,64 +435,111 @@ async def _robin_send_report_presence(
     mux: _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux | None = None,
     is_active: bool = True,
     bard_mode_id: str | None = None,
+    timeout_s: float | None = None,
 ) -> bool:
     """Send unary `ReportClientPresence` heartbeat for an active task conversation."""
     if not conversation_id or not access_token:
         return False
-    resolved_mode_id = (
-        bard_mode_id
-        if bard_mode_id is not None
-        else _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+    deadline = (
+        time.monotonic() + max(0.02, float(timeout_s))
+        if timeout_s is not None
+        else None
     )
-    if not resolved_mode_id and device_id:
-        resolved_mode_id = await _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
-            session,
-            access_token,
-            device_id,
-            server_token=server_token,
-            session_id=conversation_id,
-        )
-    frame_pb = _m_ve_gemini_robin_payload._robin_build_report_presence_frame(
-        conversation_id=conversation_id,
-        device_id=device_id,
-        is_active=is_active,
-        bard_mode_id=resolved_mode_id,
-    )
-    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([frame_pb])
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/grpc",
-        "TE": "trailers",
-        "grpc-accept-encoding": "identity,deflate,gzip",
-        "grpc-timeout": "59999998u",
-        "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
-        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
-        "accept-language": "en",
-    }
-    if server_token:
-        headers["X-Server-Token"] = server_token
+
+    def _rem_budget() -> float | None:
+        if deadline is None:
+            return None
+        return max(0.02, deadline - time.monotonic())
+
     try:
+        resolved_mode_id = (
+            bard_mode_id
+            if bard_mode_id is not None
+            else _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
+        )
+        if not resolved_mode_id and device_id:
+            resolve_coro = _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
+                session,
+                access_token,
+                device_id,
+                server_token=server_token,
+                session_id=conversation_id,
+            )
+            rem = _rem_budget()
+            resolved_mode_id = (
+                await asyncio.wait_for(resolve_coro, timeout=rem)
+                if rem is not None
+                else await resolve_coro
+            )
+        frame_pb = _m_ve_gemini_robin_payload._robin_build_report_presence_frame(
+            conversation_id=conversation_id,
+            device_id=device_id,
+            is_active=is_active,
+            bard_mode_id=resolved_mode_id,
+        )
+        payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([frame_pb])
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/grpc",
+            "TE": "trailers",
+            "grpc-accept-encoding": "identity,deflate,gzip",
+            "grpc-timeout": "59999998u",
+            "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+            "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+            "accept-language": "en",
+        }
+        if server_token:
+            headers["X-Server-Token"] = server_token
         if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
-            resp = await session.post(
+            post_coro = session.post(
                 _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
                 data=payload,
                 headers=headers,
             )
+            rem = _rem_budget()
+            resp = (
+                await asyncio.wait_for(post_coro, timeout=rem)
+                if rem is not None
+                else await post_coro
+            )
             if hasattr(resp, "release"):
                 resp.release()
             return getattr(resp, "status", 200) < 400
-        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
-            _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
-            headers,
-            payload,
-            end_stream=True,
-            mux=mux,
-        )
+        rem = _rem_budget()
+        if rem is not None:
+            resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                headers,
+                payload,
+                end_stream=True,
+                mux=mux,
+                timeout_s=rem,
+            )
+        else:
+            resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                headers,
+                payload,
+                end_stream=True,
+                mux=mux,
+            )
+        if getattr(resp, "_synthetic_error_kind", "") in (
+            "get_mux_timeout",
+            "open_timeout",
+        ):
+            resp.release()
+            raise asyncio.TimeoutError("Robin ReportClientPresence timed out")
         try:
-            await resp.read()
+            rem = _rem_budget()
+            if rem is not None:
+                await asyncio.wait_for(resp.read(), timeout=rem)
+            else:
+                await resp.read()
         finally:
             resp.release()
         return resp.status < 400
+    except asyncio.TimeoutError:
+        raise
     except Exception:
         return False
 

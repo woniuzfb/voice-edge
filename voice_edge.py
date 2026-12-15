@@ -379,10 +379,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L51287
 #    VE_OPENCODE_FREE                       "1"                                          L51325
 #    VE_OPENCODE_GO                         "0"                                          L51330
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L78709
-#    VE_GEMINI_API_KEYS                     ""                                           L78713
-#    VE_GEMINI_BACKEND                      "auto"                                       L78732
-#    VE_GEMINI_PROJECT_ID                   ""                                           L78739
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L79042
+#    VE_GEMINI_API_KEYS                     ""                                           L79046
+#    VE_GEMINI_BACKEND                      "auto"                                       L79065
+#    VE_GEMINI_PROJECT_ID                   ""                                           L79072
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59029
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2655
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2656
@@ -403,17 +403,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L79996
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L80000
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L80004
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L80026
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L80390
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L79992
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L80393
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L79982
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L79970
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L79978
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L79974
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L80335
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L80339
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L80343
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L80365
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L80729
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L80331
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L80732
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L80321
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L80309
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L80317
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L80313
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -60164,25 +60164,98 @@ def _dsh_extract_message_plain_text(msg: Any) -> str:
     return ""
 
 
-def _dsh_split_user_text_and_context(raw_text: str) -> tuple[str, list[str]]:
+def _dsh_split_user_text_and_context(
+    raw_text: str,
+    *,
+    preserve_dynamic_reminders: bool = False,
+) -> tuple[str, list[str]]:
     """Split a raw user message into `(clean_user_text, extracted_context_blocks)`."""
     if not raw_text:
         return "", []
     text = str(raw_text)
     extracted: list[str] = []
+    kept_dynamic: list[tuple[str, str]] = []
 
-    for m in _DSH_SYSTEM_REMINDER_BLOCK_RE.finditer(text):
-        blk = m.group(0).strip()
-        if blk:
-            extracted.append(blk)
-    text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub("\n\n", text)
+    def _is_static_or_runtime_reminder_block(blk: str) -> bool:
+        if _dsh_is_runtime_policy_or_context_block(blk):
+            return True
+        inner = re.sub(
+            r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
+            "",
+            blk,
+            flags=re.DOTALL | re.IGNORECASE,
+        ).strip()
+        if not inner:
+            return True
+        low = inner.lower()
+        first_line = inner.splitlines()[0].strip().lower()
+        if "time sampled while preparing turn" in low:
+            return True
+        if (
+            "the following workspace instructions may be relevant to your work" in low
+            or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
+            in low
+            or "workspace instructions were omitted or truncated to fit the configured byte budget"
+            in low
+            or first_line.startswith(
+                ("instructions from:", "additional instructions from:", "# agents.md")
+            )
+        ):
+            return True
+        if (
+            "<available_skills>" in low
+            or "</available_skills>" in low
+            or "a skill is a reusable set of task-specific instructions" in low
+            or "the available skill catalog changed" in low
+            or "skill discovery is incomplete" in low
+            or "no skills could be confirmed in this discovery attempt" in low
+            or "no skills are currently available through the" in low
+            or low == "available skills"
+        ):
+            return True
+        return False
+
+    if preserve_dynamic_reminders:
+
+        def _replace_reminder(m: re.Match[str]) -> str:
+            blk = m.group(0).strip()
+            if not blk:
+                return "\n\n"
+            if _is_static_or_runtime_reminder_block(blk):
+                extracted.append(blk)
+                return "\n\n"
+            placeholder = f"\x00VE_DYN_REM_{len(kept_dynamic)}\x00"
+            kept_dynamic.append((placeholder, blk))
+            return placeholder
+
+        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub(_replace_reminder, text)
+    else:
+        for m in _DSH_SYSTEM_REMINDER_BLOCK_RE.finditer(text):
+            blk = m.group(0).strip()
+            if blk:
+                extracted.append(blk)
+        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub("\n\n", text)
 
     m_rt = _DSH_RUNTIME_CONTEXT_HEADER_RE.search(text)
     if m_rt is not None:
-        rt_blk = text[m_rt.start() :].strip()
+        rt_raw = text[m_rt.start() :]
+        rescued_placeholders = (
+            re.findall(r"\x00VE_DYN_REM_\d+\x00", rt_raw) if kept_dynamic else []
+        )
+        rt_blk = (
+            re.sub(r"\x00VE_DYN_REM_\d+\x00", "", rt_raw).strip()
+            if kept_dynamic
+            else rt_raw.strip()
+        )
         if rt_blk:
             extracted.append(rt_blk)
         text = text[: m_rt.start()]
+        if rescued_placeholders:
+            text = (
+                f"{text}\n\n" + "\n\n".join(rescued_placeholders)
+                if text.strip()
+                else "\n\n".join(rescued_placeholders)
+            )
 
     for m_tc in _DSH_TIME_CONTEXT_BLOCK_RE.finditer(text):
         tc_blk = m_tc.group(0).strip()
@@ -60196,6 +60269,10 @@ def _dsh_split_user_text_and_context(raw_text: str) -> tuple[str, list[str]]:
     if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(text):
         extracted.append(text.strip())
         text = ""
+    if kept_dynamic:
+        for placeholder, blk in kept_dynamic:
+            text = text.replace(placeholder, blk)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text, extracted
 
 
@@ -60226,6 +60303,7 @@ def _dsh_is_runtime_policy_or_context_block(ctx_block: str) -> bool:
         or "the following information describes your current session" in low
         or "current dsh file policy:" in low
         or "current veh file policy:" in low
+        or "current sandbox mode:" in low
         or "approval policy:" in low
         or "approval prompts are disabled" in low
         or "approval prompts are enabled" in low
@@ -61165,7 +61243,9 @@ def _dsh_partition_messages(
             clean_turns.append(("user", u_txt))
         can_merge_user = True
 
-    def _record_context_blocks(ctx_items: Sequence[str]) -> None:
+    def _record_context_blocks(
+        ctx_items: Sequence[str], *, skip_dynamic_reminders: bool = False
+    ) -> None:
         nonlocal latest_runtime_context, latest_time_context
         for c_blk in ctx_items:
             low = c_blk.lower()
@@ -61173,11 +61253,21 @@ def _dsh_partition_messages(
                 latest_runtime_context = c_blk
             elif "time sampled while preparing turn" in low:
                 latest_time_context = c_blk
+            elif (
+                skip_dynamic_reminders
+                and _dsh_split_user_text_and_context(
+                    c_blk, preserve_dynamic_reminders=True
+                )[0].strip()
+                != ""
+            ):
+                continue
             elif c_blk not in reminder_blocks:
                 reminder_blocks.append(c_blk)
 
+    has_mid_turn_indices = mid_turn_user_indices is not None
     if mid_turn_user_indices is None:
         mid_turn_user_indices = set()
+    in_tool_hop: bool = False
     for msg_idx, msg in enumerate(messages):
         if not isinstance(msg, dict):
             continue
@@ -61185,6 +61275,7 @@ def _dsh_partition_messages(
         if role == "tool":
             if not _dsh_extract_ve_fork_choice_from_tool_msg(msg)[0]:
                 can_merge_user = False
+                in_tool_hop = True
                 _flush_assistant_group()
             continue
         if role == "assistant" and _dsh_is_ve_fork_assistant_msg(msg):
@@ -61193,6 +61284,8 @@ def _dsh_partition_messages(
         # non-empty `thinking`, empty `assistant`, and compaction-duplicate `assistant`
         # messages advance `in_assistant_group` / `seen_first_assistant_turn` identically to Continue `sessionHistory.ts`.
         if role in ("assistant", "thinking"):
+            if role == "assistant" and not _dsh_is_empty_assistant_stub(msg):
+                in_tool_hop = False
             in_assistant_group = True
             if msg.get("tool_calls") or msg.get("reasoning_content"):
                 can_merge_user = False
@@ -61212,14 +61305,28 @@ def _dsh_partition_messages(
             continue
         if role == "user":
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
-            if any(
+            is_turn_boundary = any(
                 _dsh_is_turn_boundary_context_block(
                     c, allow_turn1_step1=bool(clean_turns)
                 )
                 for c in ctx_list
-            ):
+            )
+            if is_turn_boundary:
                 can_merge_user = False
-            _record_context_blocks(ctx_list)
+            if in_tool_hop:
+                has_human_or_media = bool(
+                    clean_u and not _dsh_is_job_notice_text(clean_u)
+                ) or _dsh_user_msg_has_media_blocks(msg)
+                if is_turn_boundary or (
+                    has_mid_turn_indices
+                    and msg_idx not in mid_turn_user_indices
+                    and has_human_or_media
+                ):
+                    in_tool_hop = False
+            skip_dyn = in_tool_hop or (
+                has_mid_turn_indices and msg_idx in mid_turn_user_indices
+            )
+            _record_context_blocks(ctx_list, skip_dynamic_reminders=skip_dyn)
             if (
                 not clean_u
                 and msg_idx not in mid_turn_user_indices
@@ -61244,7 +61351,7 @@ def _dsh_partition_messages(
                     clean_trailing, extra_ctx = _dsh_split_user_text_and_context(
                         trailing_u
                     )
-                    _record_context_blocks(extra_ctx)
+                    _record_context_blocks(extra_ctx, skip_dynamic_reminders=skip_dyn)
                     if _dsh_is_job_notice_text(clean_trailing):
                         clean_trailing = ""
                     else:
@@ -65264,6 +65371,9 @@ class _RobinToolOutputReconcile:
     pending_step_flags: tuple[bool, bool, bool, bool] | None = None
     relay_step_flags: tuple[bool, bool, bool, bool] | None = None
     notice_attached_channel: str = ""
+    consumed_spliced_notices_by_frame_idx: dict[int, list[str]] = field(
+        default_factory=dict
+    )
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:
@@ -68611,6 +68721,7 @@ class _RobinRunActor:
     progress_at_tool_submit: tuple[int, int] = (0, 0)
     last_tool_submit_monotonic: float = 0.0
     last_ert_wakeup_monotonic: float = 0.0
+    last_ert_outbound_monotonic: float = 0.0
     state_updates_at_tool_submit: int = 0
     last_submitted_ert_frames: list[bytes] = field(default_factory=list)
     ert_flush_lock: Any = None
@@ -69427,7 +69538,7 @@ class _RobinRunActor:
                         try:
                             ert_resp, ert_iter = await asyncio.wait_for(
                                 open_task,
-                                timeout=ert_io_timeout,
+                                timeout=ert_io_timeout + 0.25,
                             )
                         except asyncio.CancelledError:
                             cur_task = asyncio.current_task()
@@ -69443,9 +69554,15 @@ class _RobinRunActor:
                             last_err = (
                                 f"ert stream open timed out after {ert_io_timeout:.1f}s"
                             )
-                            if open_err_out.get("error_kind") != "get_mux_timeout":
-                                avoid_mux = (
-                                    open_err_out.get("attempted_mux") or shared_mux
+                            is_get_mux_timeout = open_err_out.get(
+                                "error_kind"
+                            ) == "get_mux_timeout" or (
+                                open_err_out.get("phase") == "get_mux"
+                                and open_err_out.get("attempted_mux") is None
+                            )
+                            if not is_get_mux_timeout:
+                                avoid_mux = open_err_out.get("attempted_mux") or (
+                                    None if avoid_mux is not None else shared_mux
                                 )
                             else:
                                 avoid_mux = None
@@ -69463,7 +69580,7 @@ class _RobinRunActor:
                             break
                         if ert_resp is None or ert_iter is None:
                             err_kind = str(open_err_out.get("error_kind") or "")
-                            timed_out = err_kind == "open_timeout"
+                            timed_out = err_kind in ("open_timeout", "get_mux_timeout")
                             last_err = (
                                 str(open_err_out.get("detail") or "").strip()
                                 or "ert stream open failed"
@@ -69600,6 +69717,7 @@ class _RobinRunActor:
                     payload_len=len(frame_to_send),
                 )
                 if sent_ok:
+                    self.last_ert_outbound_monotonic = time.monotonic()
                     if (
                         self.decoder.pending_ert_outbound_frames
                         and self.decoder.pending_ert_outbound_frames[0] is frame_to_send
@@ -69678,14 +69796,15 @@ class _RobinRunActor:
             if n_s and n_s not in self.run.pending_spliced_user_notices:
                 self.run.pending_spliced_user_notices.append(n_s)
 
-        def _take_spliced_notice(notice: str) -> str:
+        def _take_spliced_notice(notice: str) -> tuple[str, list[str]]:
+            consumed_pending = list(self.run.pending_spliced_user_notices)
             parts: list[str] = []
-            for p in (*self.run.pending_spliced_user_notices, notice):
+            for p in (*consumed_pending, notice):
                 p_s = p.strip()
                 if p_s and p_s not in parts:
                     parts.append(p_s)
             self.run.pending_spliced_user_notices.clear()
-            return "\n\n".join(parts)
+            return "\n\n".join(parts), consumed_pending
 
         for out_item in outputs:
             tc_id = str(
@@ -69874,7 +69993,9 @@ class _RobinRunActor:
                         or out_str
                     )
                     if inv.carrier_call_name:
-                        effective_notice = _take_spliced_notice(spliced_notice)
+                        effective_notice, consumed_pending = _take_spliced_notice(
+                            spliced_notice
+                        )
                         running_extra = (
                             (
                                 "Command is still running in the background. Use command_status with this "
@@ -69946,10 +70067,16 @@ class _RobinRunActor:
                                     running_frame,
                                 )
                             )
+                            if consumed_pending:
+                                rec.consumed_spliced_notices_by_frame_idx[
+                                    len(rec.frame_records) - 1
+                                ] = consumed_pending
                             rec.ert_touched = True
                     elif inv.status == "DISPATCHED":
                         inv.status = "BACKGROUNDED"
-                        effective_notice = _take_spliced_notice(spliced_notice)
+                        effective_notice, consumed_pending = _take_spliced_notice(
+                            spliced_notice
+                        )
                         handoff_extra = (
                             f"--- [Harness Notice] ---\n{effective_notice}"
                             if effective_notice
@@ -69983,6 +70110,10 @@ class _RobinRunActor:
                             rec.frame_records.append(
                                 (tc_id, inv, prev_status, prev_result_str, bg_frame)
                             )
+                            if consumed_pending:
+                                rec.consumed_spliced_notices_by_frame_idx[
+                                    len(rec.frame_records) - 1
+                                ] = consumed_pending
                             rec.ert_touched = True
                     else:
                         _queue_spliced_notice(spliced_notice)
@@ -70012,7 +70143,9 @@ class _RobinRunActor:
                 merged_out = _robin_merge_incremental_tool_output(
                     prev_result_str, out_str
                 )
-                effective_notice = _take_spliced_notice(spliced_notice)
+                effective_notice, consumed_pending = _take_spliced_notice(
+                    spliced_notice
+                )
                 if effective_notice:
                     notice_block = f"--- [Harness Notice] ---\n{effective_notice}"
                     merged_out = (
@@ -70078,12 +70211,18 @@ class _RobinRunActor:
                         rec.frame_records.append(
                             (tc_id, inv, prev_status, prev_result_str, done_frame)
                         )
+                        if consumed_pending:
+                            rec.consumed_spliced_notices_by_frame_idx[
+                                len(rec.frame_records) - 1
+                            ] = consumed_pending
                 inv.status = "REPORTED"
                 bg_state_inv.status = "REPORTED"
             else:
                 prev_status = inv.status if inv is not None else ""
                 prev_result_str = inv.result_str if inv is not None else ""
-                effective_notice = _take_spliced_notice(spliced_notice)
+                effective_notice, consumed_pending = _take_spliced_notice(
+                    spliced_notice
+                )
                 if effective_notice != spliced_notice:
                     out_item = dict(out_item)
                     if effective_notice:
@@ -70179,11 +70318,19 @@ class _RobinRunActor:
                             inv.carrier_dispatched_monotonic = 0.0
                             inv.carrier_wait_duration_seconds = 0.0
                             inv.status = "REPORTED"
+                        first_frame_idx = len(rec.frame_records)
                         for f_bytes in item_frames:
                             rec.frames.append(f_bytes)
                             rec.frame_records.append(
                                 (tc_id, inv, prev_status, prev_result_str, f_bytes)
                             )
+                        if (
+                            consumed_pending
+                            and len(rec.frame_records) > first_frame_idx
+                        ):
+                            rec.consumed_spliced_notices_by_frame_idx[
+                                first_frame_idx
+                            ] = consumed_pending
                         regular_targets.append(
                             (
                                 "ert",
@@ -70200,6 +70347,11 @@ class _RobinRunActor:
                         else:
                             batch_had_other_tool = True
                         rec.ert_touched = True
+                    else:
+                        for n_prev in consumed_pending:
+                            _queue_spliced_notice(n_prev)
+                        if spliced_notice:
+                            _queue_spliced_notice(spliced_notice)
         if (
             not rec.frames
             and not rec.synth_pending_calls
@@ -70635,6 +70787,17 @@ class _RobinRunActor:
         Only runs when the batch carried ERT output, so a Relay-only submission can never
         reset ERT step counters, post-tool snapshots or the outbound ERT frame queue.
         """
+
+        def _restore_consumed_notices(notices_to_restore: list[str]) -> None:
+            if not notices_to_restore:
+                return
+            merged: list[str] = []
+            for n in (*notices_to_restore, *self.run.pending_spliced_user_notices):
+                n_s = n.strip()
+                if n_s and n_s not in merged:
+                    merged.append(n_s)
+            self.run.pending_spliced_user_notices = merged
+
         if self._is_ert_closing():
             self.last_submitted_ert_frames = []
             self.awaiting_post_tool_progress = False
@@ -70642,6 +70805,12 @@ class _RobinRunActor:
                 if rec_inv is not None and prev_st:
                     rec_inv.status = prev_st
                     rec_inv.result_str = prev_res
+                    if rec_inv.bg_parent_inv is not None:
+                        rec_inv.bg_parent_inv.result_str = prev_res
+            all_consumed: list[str] = []
+            for f_idx in sorted(rec.consumed_spliced_notices_by_frame_idx):
+                all_consumed.extend(rec.consumed_spliced_notices_by_frame_idx[f_idx])
+            _restore_consumed_notices(all_consumed)
             return "send_failed"
         if not rec.remaining_ert:
             step_ann = int(getattr(self.decoder, "step_announced_count", 0) or 0)
@@ -70712,6 +70881,18 @@ class _RobinRunActor:
                     if rec_inv is not None and prev_st:
                         rec_inv.status = prev_st
                         rec_inv.result_str = prev_res
+                        if rec_inv.bg_parent_inv is not None:
+                            rec_inv.bg_parent_inv.result_str = prev_res
+                unsent_consumed: list[str] = []
+                for f_idx in sorted(rec.consumed_spliced_notices_by_frame_idx):
+                    if (
+                        0 <= f_idx < len(rec.frame_records)
+                        and id(rec.frame_records[f_idx][4]) in unsent_frame_ids
+                    ):
+                        unsent_consumed.extend(
+                            rec.consumed_spliced_notices_by_frame_idx[f_idx]
+                        )
+                _restore_consumed_notices(unsent_consumed)
                 if not self._is_ert_closing():
                     restored_pending = [
                         tc
@@ -71214,7 +71395,7 @@ class _RobinRunActor:
             open_task.add_done_callback(self._ert_inflight_tasks.discard)
             ert_resp, ert_iter = await asyncio.wait_for(
                 open_task,
-                timeout=eff_timeout,
+                timeout=eff_timeout + 0.25,
             )
         except asyncio.CancelledError:
             cur_task = asyncio.current_task()
@@ -72112,7 +72293,7 @@ class _RobinRunActor:
                     err_out=post_err_out,
                     timeout_s=rem,
                 ),
-                timeout=rem,
+                timeout=rem + 0.25,
             )
             in_h2_post_phase = False
             if (
@@ -72144,7 +72325,7 @@ class _RobinRunActor:
                             err_out=post_err_out,
                             timeout_s=rem,
                         ),
-                        timeout=rem,
+                        timeout=rem + 0.25,
                     )
                     in_h2_post_phase = False
             if new_resp is None:
@@ -72211,9 +72392,20 @@ class _RobinRunActor:
             return True
         except asyncio.TimeoutError:
             if in_h2_post_phase:
-                failed_mux = post_err_out.get("attempted_mux") or shared_mux
-                if failed_mux is not None:
-                    self._last_pq_rollover_failed_mux = failed_mux
+                is_get_mux_timeout = post_err_out.get(
+                    "error_kind"
+                ) == "get_mux_timeout" or (
+                    post_err_out.get("phase") == "get_mux"
+                    and post_err_out.get("attempted_mux") is None
+                )
+                if not is_get_mux_timeout:
+                    failed_mux = post_err_out.get("attempted_mux") or (
+                        None if avoid_mux is not None else shared_mux
+                    )
+                    if failed_mux is not None:
+                        self._last_pq_rollover_failed_mux = failed_mux
+                else:
+                    self._last_pq_rollover_failed_mux = None
             _llm_log.warning(
                 "Robin PQ resumeTurn rollover timed out after %.1fs (run=%s)",
                 eff_timeout,
@@ -72268,15 +72460,15 @@ class _RobinRunActor:
             self.ert_opened_monotonic = time.monotonic()
         ert_connect_failures: int = 0
         ert_avoid_mux: object | None = None
+        ert_force_token_refresh: bool = False
         try:
             while not self._is_ert_closing():
                 if cur_iter is None:
                     if not self.decoder.conversation_id:
                         await asyncio.sleep(0.1)
                         continue
-                    await self._ensure_fresh_access_token(
-                        force=(ert_connect_failures > 0)
-                    )
+                    await self._ensure_fresh_access_token(force=ert_force_token_refresh)
+                    ert_force_token_refresh = False
                     if self._is_ert_closing():
                         break
                     shared_mux = getattr(self.response, "_mux", None)
@@ -72296,7 +72488,7 @@ class _RobinRunActor:
                                     avoid_mux=ert_avoid_mux,
                                     err_out=open_err_out,
                                 ),
-                                timeout=ert_open_timeout,
+                                timeout=ert_open_timeout + 0.25,
                             )
                         else:
                             ert_resp, ert_iter = await asyncio.wait_for(
@@ -72309,13 +72501,19 @@ class _RobinRunActor:
                                     timeout_s=ert_open_timeout,
                                     err_out=open_err_out,
                                 ),
-                                timeout=ert_open_timeout,
+                                timeout=ert_open_timeout + 0.25,
                             )
                     except asyncio.TimeoutError:
                         open_timed_out = True
-                        if open_err_out.get("error_kind") != "get_mux_timeout":
-                            ert_avoid_mux = (
-                                open_err_out.get("attempted_mux") or shared_mux
+                        is_get_mux_timeout = open_err_out.get(
+                            "error_kind"
+                        ) == "get_mux_timeout" or (
+                            open_err_out.get("phase") == "get_mux"
+                            and open_err_out.get("attempted_mux") is None
+                        )
+                        if not is_get_mux_timeout:
+                            ert_avoid_mux = open_err_out.get("attempted_mux") or (
+                                None if ert_avoid_mux is not None else shared_mux
                             )
                         else:
                             ert_avoid_mux = None
@@ -72332,6 +72530,8 @@ class _RobinRunActor:
                     if ert_resp is None or ert_iter is None:
                         if not open_timed_out:
                             err_kind = str(open_err_out.get("error_kind") or "")
+                            if err_kind == "auth_401":
+                                ert_force_token_refresh = True
                             if err_kind in ("open_timeout", "transport_error"):
                                 ert_avoid_mux = open_err_out.get(
                                     "mux"
@@ -72345,6 +72545,7 @@ class _RobinRunActor:
                         continue
                     ert_connect_failures = 0
                     ert_avoid_mux = None
+                    ert_force_token_refresh = False
                     self._attach_ert_write_guard(ert_resp)
                     self.ert_response = ert_resp
                     self.ert_iterator = ert_iter
@@ -72402,6 +72603,7 @@ class _RobinRunActor:
                                 self.ert_opened_monotonic,
                                 self.decoder.last_ert_inbound_monotonic,
                                 self.last_ert_wakeup_monotonic,
+                                self.last_ert_outbound_monotonic,
                             )
                             partial_grace_active = (
                                 self.decoder.has_active_ert_partial_frame(now_mono)
@@ -72409,8 +72611,13 @@ class _RobinRunActor:
                             partial_timed_out = (
                                 bool(self.decoder._ert_buf) and not partial_grace_active
                             )
+                            outbound_ready = (
+                                self.last_ert_outbound_monotonic <= 0.0
+                                or (now_mono - self.last_ert_outbound_monotonic) >= 6.0
+                            )
                             if (now_mono - unmatched_since) >= 2.0 and (
-                                partial_timed_out or (now_mono - last_ert_act) >= 2.0
+                                partial_timed_out
+                                or ((now_mono - last_ert_act) >= 2.0 and outbound_ready)
                             ):
                                 self.last_ert_wakeup_monotonic = now_mono
                                 prev_step_ann = self.decoder.step_announced_count
@@ -72589,9 +72796,28 @@ class _RobinRunActor:
                     self.ert_iterator = None
                     try:
                         old_ert_resp.keep_open = False
-                        old_ert_resp.release()
-                    except Exception:
-                        pass
+                        rel_timeout = min(2.0, self._effective_pq_resume_timeout())
+                        await asyncio.wait_for(
+                            self._release_ert_response_async(old_ert_resp, reset=True),
+                            timeout=rel_timeout,
+                        )
+                    except asyncio.TimeoutError:
+                        _llm_log.debug(
+                            "Robin ERT old stream async release timed out after %.1fs (run=%s)",
+                            min(2.0, self._effective_pq_resume_timeout()),
+                            self.run.run_id,
+                        )
+                    except Exception as rel_exc:
+                        _llm_log.debug(
+                            "Robin ERT old stream async release failed (run=%s): %s",
+                            self.run.run_id,
+                            rel_exc,
+                        )
+                    finally:
+                        try:
+                            old_ert_resp.release()
+                        except Exception:
+                            pass
                 cur_iter = None
                 premature_session_complete = bool(
                     getattr(self.decoder, "ert_session_complete", False)
@@ -72622,26 +72848,58 @@ class _RobinRunActor:
         except asyncio.CancelledError:
             pass
 
-    async def _presence_driver_loop(self, conv_id: str) -> None:
+    async def _presence_driver_loop(
+        self, conv_id: str, *, send_initial: bool = False
+    ) -> None:
         """Background `ReportClientPresence` heartbeat loop (every 30s while Run is active)."""
+
+        async def _send_one_presence(*, is_initial: bool) -> None:
+            if self._is_ert_closing():
+                return
+            pres_timeout = self._effective_ert_io_timeout()
+            try:
+                await self._ensure_fresh_access_token()
+                if self._is_ert_closing():
+                    return
+                await asyncio.wait_for(
+                    _robin_send_report_presence(
+                        self.http_session,
+                        self.access_token,
+                        conv_id,
+                        device_id=self.device_id,
+                        bard_mode_id=self.bard_mode_id or None,
+                        server_token=self.server_token,
+                        mux=getattr(self.response, "_mux", None),
+                        is_active=True,
+                        timeout_s=pres_timeout,
+                    ),
+                    timeout=pres_timeout + 0.25,
+                )
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError:
+                _llm_log.warning(
+                    "Robin %s presence timed out after %.1fs (run=%s)",
+                    "initial" if is_initial else "periodic",
+                    pres_timeout,
+                    self.run.run_id,
+                )
+            except Exception as pres_exc:
+                _llm_log.debug(
+                    "Robin %s presence failed (run=%s): %s",
+                    "initial" if is_initial else "periodic",
+                    self.run.run_id,
+                    pres_exc,
+                )
+
         try:
+            if send_initial and not self._is_ert_closing():
+                await _send_one_presence(is_initial=True)
             while not self._is_ert_closing():
                 await asyncio.sleep(GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS)
                 if self._is_ert_closing():
                     break
-                await self._ensure_fresh_access_token()
-                if self._is_ert_closing():
-                    break
-                await _robin_send_report_presence(
-                    self.http_session,
-                    self.access_token,
-                    conv_id,
-                    device_id=self.device_id,
-                    bard_mode_id=self.bard_mode_id or None,
-                    server_token=self.server_token,
-                    mux=getattr(self.response, "_mux", None),
-                    is_active=True,
-                )
+                await _send_one_presence(is_initial=False)
         except asyncio.CancelledError:
             pass
 
@@ -72693,7 +72951,7 @@ class _RobinRunActor:
                 try:
                     ert_resp, ert_iter = await asyncio.wait_for(
                         io_task,
-                        timeout=ert_io_timeout,
+                        timeout=ert_io_timeout + 0.25,
                     )
                 except asyncio.TimeoutError:
                     _llm_log.warning(
@@ -72730,30 +72988,9 @@ class _RobinRunActor:
             and not turn_remotely_ended
             and not self._is_ert_closing()
         ):
-            try:
-                await asyncio.wait_for(
-                    _robin_send_report_presence(
-                        self.http_session,
-                        self.access_token,
-                        conv_id,
-                        device_id=self.device_id,
-                        bard_mode_id=self.bard_mode_id or None,
-                        server_token=self.server_token,
-                        mux=getattr(self.response, "_mux", None),
-                        is_active=True,
-                    ),
-                    timeout=ert_io_timeout,
-                )
-            except asyncio.TimeoutError:
-                _llm_log.warning(
-                    "Robin initial presence timed out after %.1fs (run=%s)",
-                    ert_io_timeout,
-                    self.run.run_id,
-                )
-            if not self._is_ert_closing():
-                self.presence_task = asyncio.create_task(
-                    self._presence_driver_loop(conv_id)
-                )
+            self.presence_task = asyncio.create_task(
+                self._presence_driver_loop(conv_id, send_initial=True)
+            )
 
     def start_pq_driver(self) -> None:
         """Start the background `_pq_driver_loop` task if not already running."""
@@ -76234,6 +76471,7 @@ async def _robin_get_http2_mux(
     headers: dict[str, str],
     *,
     avoid_mux: object | None = None,
+    timeout_s: float | None = None,
 ) -> _RobinHTTP2Mux:
     key = (host, headers.get("Authorization") or "")
     cur_loop = asyncio.get_running_loop()
@@ -76241,6 +76479,12 @@ async def _robin_get_http2_mux(
     if mux_lock is None:
         mux_lock = asyncio.Lock()
         _ROBIN_HTTP2_MUX_LOCKS[cur_loop] = mux_lock
+    eff_dial_timeout = (
+        min(GEMINI_CONNECT_TIMEOUT_SECONDS, max(0.02, float(timeout_s)))
+        if timeout_s is not None
+        else GEMINI_CONNECT_TIMEOUT_SECONDS
+    )
+    dial_deadline = time.monotonic() + eff_dial_timeout
     async with mux_lock:
         existing = _ROBIN_HTTP2_MUXES.get(key)
         if existing is not None:
@@ -76253,17 +76497,23 @@ async def _robin_get_http2_mux(
                 and not existing._reader_task.done()
             ):
                 return existing
-            if not existing.streams or existing._loop is not cur_loop:
+            if existing._loop is not cur_loop or (
+                (existing.closed or existing._reader_task.done())
+                and not existing.streams
+            ):
                 existing.close_nowait()
-        context = ssl.create_default_context()
-        context.set_alpn_protocols(["h2"])
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
-            GEMINI_CONNECT_TIMEOUT_SECONDS,
-        )
+
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["h2"])
+    rem = max(0.02, dial_deadline - time.monotonic())
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
+        timeout=rem,
+    )
+    writer_owned = True
+    try:
         ssl_object = writer.get_extra_info("ssl_object")
         if ssl_object is None or ssl_object.selected_alpn_protocol() != "h2":
-            writer.close()
             raise GeminiStreamError(
                 "RobinService requires HTTP/2 but ALPN negotiated something else"
             )
@@ -76272,16 +76522,35 @@ async def _robin_get_http2_mux(
         outbound = conn.data_to_send()
         if outbound:
             writer.write(outbound)
-            await writer.drain()
-        mux = _RobinHTTP2Mux(host, reader, writer, conn, pool_key=key)
-        prev = _ROBIN_HTTP2_MUXES.get(key)
-        _ROBIN_HTTP2_MUXES[key] = mux
-        for displaced in (prev, avoid_mux):
-            if displaced is not None and displaced is not mux:
-                enter_draining_fn = getattr(displaced, "enter_draining", None)
-                if callable(enter_draining_fn):
-                    enter_draining_fn()
-        return mux
+            rem = max(0.02, dial_deadline - time.monotonic())
+            await asyncio.wait_for(writer.drain(), timeout=rem)
+        async with mux_lock:
+            prev = _ROBIN_HTTP2_MUXES.get(key)
+            if (
+                prev is not None
+                and prev is not avoid_mux
+                and not prev.closed
+                and not bool(getattr(prev, "draining", False))
+                and prev._loop is cur_loop
+                and not prev._reader_task.done()
+            ):
+                if avoid_mux is not None and avoid_mux is not prev:
+                    enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+                    if callable(enter_draining_fn):
+                        enter_draining_fn()
+                return prev
+            mux = _RobinHTTP2Mux(host, reader, writer, conn, pool_key=key)
+            writer_owned = False
+            _ROBIN_HTTP2_MUXES[key] = mux
+            for displaced in (prev, avoid_mux):
+                if displaced is not None and displaced is not mux:
+                    enter_draining_fn = getattr(displaced, "enter_draining", None)
+                    if callable(enter_draining_fn):
+                        enter_draining_fn()
+            return mux
+    finally:
+        if writer_owned:
+            writer.close()
 
 
 async def _robin_post_http2_grpc(
@@ -76311,20 +76580,25 @@ async def _robin_post_http2_grpc(
             or (avoid_mux is not None and mux is avoid_mux)
         )
         if mux_unusable:
+            if err_out is not None:
+                err_out["phase"] = "get_mux"
             rem = max(0.02, deadline - time.monotonic())
             if avoid_mux is not None:
                 mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers, avoid_mux=avoid_mux),
+                    _robin_get_http2_mux(
+                        host, headers, avoid_mux=avoid_mux, timeout_s=rem
+                    ),
                     timeout=rem,
                 )
             else:
                 mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers),
+                    _robin_get_http2_mux(host, headers, timeout_s=rem),
                     timeout=rem,
                 )
         assert mux is not None
         attempted_mux = mux
         if err_out is not None:
+            err_out["phase"] = "open_stream"
             err_out["attempted_mux"] = mux
         rem = max(0.02, deadline - time.monotonic())
         resp = await asyncio.wait_for(
@@ -76334,6 +76608,14 @@ async def _robin_post_http2_grpc(
         if resp.status >= 400 and getattr(resp, "_mux", None) is None:
             resp._mux = mux
         return resp
+    except asyncio.CancelledError:
+        if err_out is not None:
+            if "error_kind" not in err_out:
+                err_out["error_kind"] = "cancelled"
+            if "phase" not in err_out:
+                err_out["phase"] = "get_mux" if attempted_mux is None else "open_stream"
+            err_out["attempted_mux"] = attempted_mux
+        raise
     except asyncio.TimeoutError:
         err_kind = "get_mux_timeout" if attempted_mux is None else "open_timeout"
         if err_out is not None:
@@ -77670,29 +77952,33 @@ async def _robin_open_execute_remote_tools_stream(
         resp.keep_open = True
         return resp, resp.content.iter_any()
     post_err_out: dict[str, object] = {}
-    if timeout_s is not None:
-        resp = await _robin_post_http2_grpc(
-            GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
-            headers,
-            payload,
-            end_stream=False,
-            mux=mux,
-            timeout_s=timeout_s,
-            avoid_mux=avoid_mux,
-            err_out=post_err_out,
-        )
-    else:
-        resp = await _robin_post_http2_grpc(
-            GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
-            headers,
-            payload,
-            end_stream=False,
-            mux=mux,
-            avoid_mux=avoid_mux,
-            err_out=post_err_out,
-        )
-    if err_out is not None and "attempted_mux" in post_err_out:
-        err_out["attempted_mux"] = post_err_out["attempted_mux"]
+    try:
+        if timeout_s is not None:
+            resp = await _robin_post_http2_grpc(
+                GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+                headers,
+                payload,
+                end_stream=False,
+                mux=mux,
+                timeout_s=timeout_s,
+                avoid_mux=avoid_mux,
+                err_out=post_err_out,
+            )
+        else:
+            resp = await _robin_post_http2_grpc(
+                GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
+                headers,
+                payload,
+                end_stream=False,
+                mux=mux,
+                avoid_mux=avoid_mux,
+                err_out=post_err_out,
+            )
+    finally:
+        if err_out is not None:
+            for _k in ("phase", "error_kind", "attempted_mux"):
+                if _k in post_err_out:
+                    err_out[_k] = post_err_out[_k]
     _gemini_debug_log_event(
         conversation_id,
         "ert_connect",
@@ -77758,64 +78044,111 @@ async def _robin_send_report_presence(
     mux: _RobinHTTP2Mux | None = None,
     is_active: bool = True,
     bard_mode_id: str | None = None,
+    timeout_s: float | None = None,
 ) -> bool:
     """Send unary `ReportClientPresence` heartbeat for an active task conversation."""
     if not conversation_id or not access_token:
         return False
-    resolved_mode_id = (
-        bard_mode_id
-        if bard_mode_id is not None
-        else _robin_account_bard_mode_id(access_token)
+    deadline = (
+        time.monotonic() + max(0.02, float(timeout_s))
+        if timeout_s is not None
+        else None
     )
-    if not resolved_mode_id and device_id:
-        resolved_mode_id = await _robin_resolve_bard_mode_id(
-            session,
-            access_token,
-            device_id,
-            server_token=server_token,
-            session_id=conversation_id,
-        )
-    frame_pb = _robin_build_report_presence_frame(
-        conversation_id=conversation_id,
-        device_id=device_id,
-        is_active=is_active,
-        bard_mode_id=resolved_mode_id,
-    )
-    payload = _robin_pack_grpc_frames([frame_pb])
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/grpc",
-        "TE": "trailers",
-        "grpc-accept-encoding": "identity,deflate,gzip",
-        "grpc-timeout": "59999998u",
-        "User-Agent": GEMINI_ROBIN_GRPC_USER_AGENT,
-        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
-        "accept-language": "en",
-    }
-    if server_token:
-        headers["X-Server-Token"] = server_token
+
+    def _rem_budget() -> float | None:
+        if deadline is None:
+            return None
+        return max(0.02, deadline - time.monotonic())
+
     try:
+        resolved_mode_id = (
+            bard_mode_id
+            if bard_mode_id is not None
+            else _robin_account_bard_mode_id(access_token)
+        )
+        if not resolved_mode_id and device_id:
+            resolve_coro = _robin_resolve_bard_mode_id(
+                session,
+                access_token,
+                device_id,
+                server_token=server_token,
+                session_id=conversation_id,
+            )
+            rem = _rem_budget()
+            resolved_mode_id = (
+                await asyncio.wait_for(resolve_coro, timeout=rem)
+                if rem is not None
+                else await resolve_coro
+            )
+        frame_pb = _robin_build_report_presence_frame(
+            conversation_id=conversation_id,
+            device_id=device_id,
+            is_active=is_active,
+            bard_mode_id=resolved_mode_id,
+        )
+        payload = _robin_pack_grpc_frames([frame_pb])
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/grpc",
+            "TE": "trailers",
+            "grpc-accept-encoding": "identity,deflate,gzip",
+            "grpc-timeout": "59999998u",
+            "User-Agent": GEMINI_ROBIN_GRPC_USER_AGENT,
+            "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+            "accept-language": "en",
+        }
+        if server_token:
+            headers["X-Server-Token"] = server_token
         if _robin_session_post_is_custom(session):
-            resp = await session.post(
+            post_coro = session.post(
                 GEMINI_ROBIN_REPORT_PRESENCE_URL,
                 data=payload,
                 headers=headers,
             )
+            rem = _rem_budget()
+            resp = (
+                await asyncio.wait_for(post_coro, timeout=rem)
+                if rem is not None
+                else await post_coro
+            )
             if hasattr(resp, "release"):
                 resp.release()
             return getattr(resp, "status", 200) < 400
-        resp = await _robin_post_http2_grpc(
-            GEMINI_ROBIN_REPORT_PRESENCE_URL,
-            headers,
-            payload,
-            end_stream=True,
-            mux=mux,
-        )
+        rem = _rem_budget()
+        if rem is not None:
+            resp = await _robin_post_http2_grpc(
+                GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                headers,
+                payload,
+                end_stream=True,
+                mux=mux,
+                timeout_s=rem,
+            )
+        else:
+            resp = await _robin_post_http2_grpc(
+                GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                headers,
+                payload,
+                end_stream=True,
+                mux=mux,
+            )
+        if getattr(resp, "_synthetic_error_kind", "") in (
+            "get_mux_timeout",
+            "open_timeout",
+        ):
+            resp.release()
+            raise asyncio.TimeoutError("Robin ReportClientPresence timed out")
         try:
-            await resp.read()
+            rem = _rem_budget()
+            if rem is not None:
+                await asyncio.wait_for(resp.read(), timeout=rem)
+            else:
+                await resp.read()
         finally:
             resp.release()
         return resp.status < 400
+    except asyncio.TimeoutError:
+        raise
     except Exception:
         return False
 
@@ -78960,20 +79293,26 @@ def _robin_extract_delta_tool_outputs(
     spliced_user_notices: list[str] = []
     for u_msg in tail_user_msgs_after_asst:
         raw_u = _dsh_extract_message_plain_text(u_msg)
-        clean_u, u_ctx = _dsh_split_user_text_and_context(raw_u)
+        clean_u, u_ctx = _dsh_split_user_text_and_context(
+            raw_u, preserve_dynamic_reminders=True
+        )
         if any(
             _dsh_is_turn_boundary_context_block(c, allow_turn1_step1=True)
             for c in u_ctx
         ):
             seen_turn_boundary = True
-        clean_u_s = clean_u.strip()
-        if not clean_u_s:
-            continue
         if seen_turn_boundary or has_crashed_or_aborted_tool:
-            if _dsh_is_job_notice_text(clean_u_s):
-                spliced_user_notices.append(clean_u_s)
+            plain_u_s = _dsh_split_user_text_and_context(raw_u)[0].strip()
+            if (
+                plain_u_s
+                and _dsh_is_job_notice_text(plain_u_s)
+                and plain_u_s not in spliced_user_notices
+            ):
+                spliced_user_notices.append(plain_u_s)
             continue
-        spliced_user_notices.append(clean_u_s)
+        clean_u_s = clean_u.strip()
+        if clean_u_s and clean_u_s not in spliced_user_notices:
+            spliced_user_notices.append(clean_u_s)
     reconciled = (
         _robin_reconcile_tool_outputs(pending_tool_calls, trailing)
         if pending_tool_calls
@@ -127037,6 +127376,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             # Point 1 & 2: real ensure_ert_and_presence never spawns duplicate presence_task,
             # and _presence_driver_loop fires periodic presence on virtual-clock gate during WAITING_TOOLS
             pres_calls: list[str] = []
+            pres_first_done = asyncio.Event()
             pres_tick_gate = asyncio.Event()
             pres_second_done = asyncio.Event()
             orig_send_pres = _ve_get_global("_robin_send_report_presence")
@@ -127049,6 +127389,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 **_kw: Any,
             ) -> bool:
                 pres_calls.append(cid)
+                pres_first_done.set()
                 if len(pres_calls) >= 2:
                     pres_second_done.set()
                 return True
@@ -127068,6 +127409,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 await act.ensure_ert_and_presence(run.conversation_id)
                 first_pt = act.presence_task
                 assert first_pt is not None and not first_pt.done()
+                await asyncio.wait_for(pres_first_done.wait(), timeout=1.0)
                 assert len(pres_calls) == 1
                 # Calling ensure_ert_and_presence a second time MUST NOT spawn a duplicate task
                 await act.ensure_ert_and_presence(run.conversation_id)

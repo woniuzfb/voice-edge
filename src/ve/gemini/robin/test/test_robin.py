@@ -19241,6 +19241,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             # Point 1 & 2: real ensure_ert_and_presence never spawns duplicate presence_task,
             # and _presence_driver_loop fires periodic presence on virtual-clock gate during WAITING_TOOLS
             pres_calls: list[str] = []
+            pres_first_done = asyncio.Event()
             pres_tick_gate = asyncio.Event()
             pres_second_done = asyncio.Event()
             orig_send_pres = _ve_get_global("_robin_send_report_presence")
@@ -19253,6 +19254,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 **_kw: Any,
             ) -> bool:
                 pres_calls.append(cid)
+                pres_first_done.set()
                 if len(pres_calls) >= 2:
                     pres_second_done.set()
                 return True
@@ -19272,6 +19274,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 await act.ensure_ert_and_presence(run.conversation_id)
                 first_pt = act.presence_task
                 assert first_pt is not None and not first_pt.done()
+                await asyncio.wait_for(pres_first_done.wait(), timeout=1.0)
                 assert len(pres_calls) == 1
                 # Calling ensure_ert_and_presence a second time MUST NOT spawn a duplicate task
                 await act.ensure_ert_and_presence(run.conversation_id)

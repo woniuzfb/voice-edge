@@ -1175,25 +1175,98 @@ def _dsh_extract_message_plain_text(msg: Any) -> str:
     return ""
 
 
-def _dsh_split_user_text_and_context(raw_text: str) -> tuple[str, list[str]]:
+def _dsh_split_user_text_and_context(
+    raw_text: str,
+    *,
+    preserve_dynamic_reminders: bool = False,
+) -> tuple[str, list[str]]:
     """Split a raw user message into `(clean_user_text, extracted_context_blocks)`."""
     if not raw_text:
         return "", []
     text = str(raw_text)
     extracted: list[str] = []
+    kept_dynamic: list[tuple[str, str]] = []
 
-    for m in _DSH_SYSTEM_REMINDER_BLOCK_RE.finditer(text):
-        blk = m.group(0).strip()
-        if blk:
-            extracted.append(blk)
-    text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub("\n\n", text)
+    def _is_static_or_runtime_reminder_block(blk: str) -> bool:
+        if _dsh_is_runtime_policy_or_context_block(blk):
+            return True
+        inner = re.sub(
+            r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
+            "",
+            blk,
+            flags=re.DOTALL | re.IGNORECASE,
+        ).strip()
+        if not inner:
+            return True
+        low = inner.lower()
+        first_line = inner.splitlines()[0].strip().lower()
+        if "time sampled while preparing turn" in low:
+            return True
+        if (
+            "the following workspace instructions may be relevant to your work" in low
+            or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
+            in low
+            or "workspace instructions were omitted or truncated to fit the configured byte budget"
+            in low
+            or first_line.startswith(
+                ("instructions from:", "additional instructions from:", "# agents.md")
+            )
+        ):
+            return True
+        if (
+            "<available_skills>" in low
+            or "</available_skills>" in low
+            or "a skill is a reusable set of task-specific instructions" in low
+            or "the available skill catalog changed" in low
+            or "skill discovery is incomplete" in low
+            or "no skills could be confirmed in this discovery attempt" in low
+            or "no skills are currently available through the" in low
+            or low == "available skills"
+        ):
+            return True
+        return False
+
+    if preserve_dynamic_reminders:
+
+        def _replace_reminder(m: re.Match[str]) -> str:
+            blk = m.group(0).strip()
+            if not blk:
+                return "\n\n"
+            if _is_static_or_runtime_reminder_block(blk):
+                extracted.append(blk)
+                return "\n\n"
+            placeholder = f"\x00VE_DYN_REM_{len(kept_dynamic)}\x00"
+            kept_dynamic.append((placeholder, blk))
+            return placeholder
+
+        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub(_replace_reminder, text)
+    else:
+        for m in _DSH_SYSTEM_REMINDER_BLOCK_RE.finditer(text):
+            blk = m.group(0).strip()
+            if blk:
+                extracted.append(blk)
+        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub("\n\n", text)
 
     m_rt = _DSH_RUNTIME_CONTEXT_HEADER_RE.search(text)
     if m_rt is not None:
-        rt_blk = text[m_rt.start() :].strip()
+        rt_raw = text[m_rt.start() :]
+        rescued_placeholders = (
+            re.findall(r"\x00VE_DYN_REM_\d+\x00", rt_raw) if kept_dynamic else []
+        )
+        rt_blk = (
+            re.sub(r"\x00VE_DYN_REM_\d+\x00", "", rt_raw).strip()
+            if kept_dynamic
+            else rt_raw.strip()
+        )
         if rt_blk:
             extracted.append(rt_blk)
         text = text[: m_rt.start()]
+        if rescued_placeholders:
+            text = (
+                f"{text}\n\n" + "\n\n".join(rescued_placeholders)
+                if text.strip()
+                else "\n\n".join(rescued_placeholders)
+            )
 
     for m_tc in _DSH_TIME_CONTEXT_BLOCK_RE.finditer(text):
         tc_blk = m_tc.group(0).strip()
@@ -1207,6 +1280,10 @@ def _dsh_split_user_text_and_context(raw_text: str) -> tuple[str, list[str]]:
     if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(text):
         extracted.append(text.strip())
         text = ""
+    if kept_dynamic:
+        for placeholder, blk in kept_dynamic:
+            text = text.replace(placeholder, blk)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text, extracted
 
 
@@ -1237,6 +1314,7 @@ def _dsh_is_runtime_policy_or_context_block(ctx_block: str) -> bool:
         or "the following information describes your current session" in low
         or "current dsh file policy:" in low
         or "current veh file policy:" in low
+        or "current sandbox mode:" in low
         or "approval policy:" in low
         or "approval prompts are disabled" in low
         or "approval prompts are enabled" in low
@@ -2180,7 +2258,9 @@ def _dsh_partition_messages(
             clean_turns.append(("user", u_txt))
         can_merge_user = True
 
-    def _record_context_blocks(ctx_items: Sequence[str]) -> None:
+    def _record_context_blocks(
+        ctx_items: Sequence[str], *, skip_dynamic_reminders: bool = False
+    ) -> None:
         nonlocal latest_runtime_context, latest_time_context
         for c_blk in ctx_items:
             low = c_blk.lower()
@@ -2188,11 +2268,21 @@ def _dsh_partition_messages(
                 latest_runtime_context = c_blk
             elif "time sampled while preparing turn" in low:
                 latest_time_context = c_blk
+            elif (
+                skip_dynamic_reminders
+                and _dsh_split_user_text_and_context(
+                    c_blk, preserve_dynamic_reminders=True
+                )[0].strip()
+                != ""
+            ):
+                continue
             elif c_blk not in reminder_blocks:
                 reminder_blocks.append(c_blk)
 
+    has_mid_turn_indices = mid_turn_user_indices is not None
     if mid_turn_user_indices is None:
         mid_turn_user_indices = set()
+    in_tool_hop: bool = False
     for msg_idx, msg in enumerate(messages):
         if not isinstance(msg, dict):
             continue
@@ -2200,6 +2290,7 @@ def _dsh_partition_messages(
         if role == "tool":
             if not _dsh_extract_ve_fork_choice_from_tool_msg(msg)[0]:
                 can_merge_user = False
+                in_tool_hop = True
                 _flush_assistant_group()
             continue
         if role == "assistant" and _dsh_is_ve_fork_assistant_msg(msg):
@@ -2208,6 +2299,8 @@ def _dsh_partition_messages(
         # non-empty `thinking`, empty `assistant`, and compaction-duplicate `assistant`
         # messages advance `in_assistant_group` / `seen_first_assistant_turn` identically to Continue `sessionHistory.ts`.
         if role in ("assistant", "thinking"):
+            if role == "assistant" and not _dsh_is_empty_assistant_stub(msg):
+                in_tool_hop = False
             in_assistant_group = True
             if msg.get("tool_calls") or msg.get("reasoning_content"):
                 can_merge_user = False
@@ -2227,14 +2320,28 @@ def _dsh_partition_messages(
             continue
         if role == "user":
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
-            if any(
+            is_turn_boundary = any(
                 _dsh_is_turn_boundary_context_block(
                     c, allow_turn1_step1=bool(clean_turns)
                 )
                 for c in ctx_list
-            ):
+            )
+            if is_turn_boundary:
                 can_merge_user = False
-            _record_context_blocks(ctx_list)
+            if in_tool_hop:
+                has_human_or_media = bool(
+                    clean_u and not _dsh_is_job_notice_text(clean_u)
+                ) or _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(msg)
+                if is_turn_boundary or (
+                    has_mid_turn_indices
+                    and msg_idx not in mid_turn_user_indices
+                    and has_human_or_media
+                ):
+                    in_tool_hop = False
+            skip_dyn = in_tool_hop or (
+                has_mid_turn_indices and msg_idx in mid_turn_user_indices
+            )
+            _record_context_blocks(ctx_list, skip_dynamic_reminders=skip_dyn)
             if (
                 not clean_u
                 and msg_idx not in mid_turn_user_indices
@@ -2259,7 +2366,7 @@ def _dsh_partition_messages(
                     clean_trailing, extra_ctx = _dsh_split_user_text_and_context(
                         trailing_u
                     )
-                    _record_context_blocks(extra_ctx)
+                    _record_context_blocks(extra_ctx, skip_dynamic_reminders=skip_dyn)
                     if _dsh_is_job_notice_text(clean_trailing):
                         clean_trailing = ""
                     else:
