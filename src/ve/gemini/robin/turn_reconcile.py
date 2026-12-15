@@ -6,6 +6,7 @@ from typing import (
 )
 import aiohttp
 import asyncio
+import inspect
 import json
 import time
 import urllib.parse
@@ -436,10 +437,14 @@ async def _robin_send_report_presence(
     is_active: bool = True,
     bard_mode_id: str | None = None,
     timeout_s: float | None = None,
+    avoid_mux: object | None = None,
+    err_out: dict[str, object] | None = None,
 ) -> bool:
     """Send unary `ReportClientPresence` heartbeat for an active task conversation."""
     if not conversation_id or not access_token:
         return False
+    if avoid_mux is not None and mux is avoid_mux:
+        mux = None
     deadline = (
         time.monotonic() + max(0.02, float(timeout_s))
         if timeout_s is not None
@@ -458,19 +463,26 @@ async def _robin_send_report_presence(
             else _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
         )
         if not resolved_mode_id and device_id:
-            resolve_coro = _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
-                session,
-                access_token,
-                device_id,
-                server_token=server_token,
-                session_id=conversation_id,
-            )
-            rem = _rem_budget()
-            resolved_mode_id = (
-                await asyncio.wait_for(resolve_coro, timeout=rem)
-                if rem is not None
-                else await resolve_coro
-            )
+            if err_out is not None:
+                err_out["phase"] = "resolve_mode"
+            try:
+                resolve_coro = _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
+                    session,
+                    access_token,
+                    device_id,
+                    server_token=server_token,
+                    session_id=conversation_id,
+                )
+                rem = _rem_budget()
+                resolved_mode_id = (
+                    await asyncio.wait_for(resolve_coro, timeout=rem)
+                    if rem is not None
+                    else await resolve_coro
+                )
+            except asyncio.TimeoutError:
+                if err_out is not None:
+                    err_out["error_kind"] = "resolve_mode_timeout"
+                raise
         frame_pb = _m_ve_gemini_robin_payload._robin_build_report_presence_frame(
             conversation_id=conversation_id,
             device_id=device_id,
@@ -491,17 +503,24 @@ async def _robin_send_report_presence(
         if server_token:
             headers["X-Server-Token"] = server_token
         if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
-            post_coro = session.post(
-                _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
-                data=payload,
-                headers=headers,
-            )
-            rem = _rem_budget()
-            resp = (
-                await asyncio.wait_for(post_coro, timeout=rem)
-                if rem is not None
-                else await post_coro
-            )
+            if err_out is not None:
+                err_out["phase"] = "custom_post"
+            try:
+                post_coro = session.post(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_REPORT_PRESENCE_URL,
+                    data=payload,
+                    headers=headers,
+                )
+                rem = _rem_budget()
+                resp = (
+                    await asyncio.wait_for(post_coro, timeout=rem)
+                    if rem is not None
+                    else await post_coro
+                )
+            except asyncio.TimeoutError:
+                if err_out is not None:
+                    err_out["error_kind"] = "custom_post_timeout"
+                raise
             if hasattr(resp, "release"):
                 resp.release()
             return getattr(resp, "status", 200) < 400
@@ -514,6 +533,8 @@ async def _robin_send_report_presence(
                 end_stream=True,
                 mux=mux,
                 timeout_s=rem,
+                avoid_mux=avoid_mux,
+                err_out=err_out,
             )
         else:
             resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
@@ -522,11 +543,19 @@ async def _robin_send_report_presence(
                 payload,
                 end_stream=True,
                 mux=mux,
+                avoid_mux=avoid_mux,
+                err_out=err_out,
             )
-        if getattr(resp, "_synthetic_error_kind", "") in (
+        synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
+        if synth_kind in (
             "get_mux_timeout",
             "open_timeout",
         ):
+            if err_out is not None:
+                err_out["error_kind"] = synth_kind
+                err_out["attempted_mux"] = (
+                    getattr(resp, "_mux", None) or err_out.get("attempted_mux") or mux
+                )
             resp.release()
             raise asyncio.TimeoutError("Robin ReportClientPresence timed out")
         try:
@@ -535,8 +564,40 @@ async def _robin_send_report_presence(
                 await asyncio.wait_for(resp.read(), timeout=rem)
             else:
                 await resp.read()
+        except asyncio.TimeoutError:
+            if err_out is not None:
+                err_out["phase"] = "read_body"
+                err_out["error_kind"] = "read_timeout"
+                err_out["attempted_mux"] = (
+                    getattr(resp, "_mux", None) or err_out.get("attempted_mux") or mux
+                )
+            raise
         finally:
-            resp.release()
+            arelease_fn = getattr(resp, "arelease", None)
+            release_fn = getattr(resp, "release", None)
+            if callable(arelease_fn):
+                try:
+                    rel_res = arelease_fn(reset=True)
+                    if inspect.isawaitable(rel_res):
+                        await asyncio.wait_for(rel_res, timeout=0.15)
+                except asyncio.CancelledError:
+                    if callable(release_fn):
+                        try:
+                            release_fn()
+                        except Exception:
+                            pass
+                    raise
+                except Exception:
+                    if callable(release_fn):
+                        try:
+                            release_fn()
+                        except Exception:
+                            pass
+            elif callable(release_fn):
+                try:
+                    release_fn()
+                except Exception:
+                    pass
         return resp.status < 400
     except asyncio.TimeoutError:
         raise

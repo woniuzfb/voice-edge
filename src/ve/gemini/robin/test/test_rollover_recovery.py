@@ -3386,3 +3386,598 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
         _run(),
         test_id="test_ert_wakeup_deficit_respects_recent_ert_outbound_activity",
     )
+
+
+# ---------------------------------------------------------------------------
+# Case 24 [BUG_REPRO] Presence escapes stalled shared mux via avoid_mux & drains old mux
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=False)
+def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() -> None:
+    """Presence escapes stalled shared mux on open_timeout/read_timeout via single avoid_mux retry."""
+
+    async def _run() -> None:
+        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_sleep = asyncio.sleep
+
+        class _OkResp:
+            status = 200
+
+            def __init__(self, mux: object) -> None:
+                self._mux = mux
+                self.released = False
+
+            async def read(self) -> bytes:
+                return b""
+
+            def release(self) -> None:
+                self.released = True
+
+        class _HangReadResp:
+            status = 200
+
+            def __init__(self, mux: object, gate: asyncio.Event) -> None:
+                self._mux = mux
+                self._gate = gate
+                self.released = False
+
+            async def read(self) -> bytes:
+                await self._gate.wait()
+                return b""
+
+            def release(self) -> None:
+                self.released = True
+
+        class _StallMux:
+            def __init__(
+                self,
+                name: str,
+                *,
+                stall_mode: str,
+                gate: asyncio.Event,
+            ) -> None:
+                self.name = name
+                self.stall_mode = stall_mode
+                self.gate = gate
+                self.closed = False
+                self.draining = False
+                self.pool_key = ("robin.example", "Bearer tok_pres_esc")
+                self.open_calls = 0
+
+            def enter_draining(self) -> None:
+                self.draining = True
+
+            async def open_stream(
+                self,
+                path: str,
+                headers: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> object:
+                _ = (path, headers, payload, end_stream, timeout_s)
+                self.open_calls += 1
+                if self.stall_mode == "open_hang":
+                    await self.gate.wait()
+                    return _OkResp(self)
+                if self.stall_mode == "read_hang":
+                    return _HangReadResp(self, self.gate)
+                return _OkResp(self)
+
+        # Sub-cases A (open_timeout) and B (read_timeout)
+        for mode in ("open_hang", "read_hang"):
+            stall_gate = asyncio.Event()
+            m1 = _StallMux(f"m1_{mode}", stall_mode=mode, gate=stall_gate)
+            m2 = _StallMux(f"m2_{mode}", stall_mode="ok", gate=stall_gate)
+            m2_hit = asyncio.Event()
+            seen_avoid: list[object] = []
+
+            async def _fake_get_mux(
+                host: str,
+                headers: dict[str, str],
+                *,
+                avoid_mux: object | None = None,
+                timeout_s: float | None = None,
+                _m1: _StallMux = m1,
+                _m2: _StallMux = m2,
+                _hit: asyncio.Event = m2_hit,
+                _seen: list[object] = seen_avoid,
+            ) -> object:
+                _ = (host, headers, timeout_s)
+                _seen.append(avoid_mux)
+                if avoid_mux is _m1:
+                    _m1.enter_draining()
+                    _hit.set()
+                    return _m2
+                return _m1
+
+            _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux)
+            try:
+                actor = _make_actor(run_id=f"run_pres_esc_{mode}")
+                actor.access_token = "tok_pres_esc"
+                actor.bard_mode_id = "mode_fixed"
+                actor._ert_io_timeout_seconds = 0.05
+                actor.response = cast(Any, _OkResp(m1))
+                actor.ert_response = None
+                actor.has_robin_tools = False
+                await actor.ensure_ert_and_presence("conv_pres_esc")
+                try:
+                    try:
+                        await asyncio.wait_for(m2_hit.wait(), timeout=0.6)
+                    except asyncio.TimeoutError:
+                        raise AssertionError(
+                            f"Presence failed to escape stalled mux via avoid_mux under {mode}"
+                        ) from None
+                    assert m1.draining is True, (
+                        f"Old stalled mux must be drained after escape ({mode})"
+                    )
+                    assert m1 in seen_avoid
+                    assert m2.open_calls >= 1
+                finally:
+                    stall_gate.set()
+                    await actor.aclose_ert_resources()
+            finally:
+                _m_auth._robin_get_http2_mux = orig_get_mux
+
+        # Sub-case C: escape hits get_mux_timeout on round 1 -> round 2 first hop still passes avoid_mux=m1
+        stall_gate_c = asyncio.Event()
+        m1_c = _StallMux("m1_c", stall_mode="open_hang", gate=stall_gate_c)
+        m2_c = _StallMux("m2_c", stall_mode="ok", gate=stall_gate_c)
+        tick_gate = asyncio.Event()
+        round1_dial_done = asyncio.Event()
+        round2_ok = asyncio.Event()
+        get_mux_calls = 0
+        seen_avoid_c: list[object] = []
+
+        async def _fake_get_mux_c(
+            host: str,
+            headers: dict[str, str],
+            *,
+            avoid_mux: object | None = None,
+            timeout_s: float | None = None,
+        ) -> object:
+            nonlocal get_mux_calls
+            _ = (host, headers, timeout_s)
+            get_mux_calls += 1
+            seen_avoid_c.append(avoid_mux)
+            if get_mux_calls == 1:
+                # Escape retry on round 1 fails with get_mux_timeout; m1 stays active.
+                round1_dial_done.set()
+                raise asyncio.TimeoutError("simulated dial timeout")
+            if avoid_mux is m1_c:
+                m1_c.enter_draining()
+                round2_ok.set()
+                return m2_c
+            return m1_c
+
+        async def _virt_sleep(delay: float, *args: object, **kwargs: object) -> object:
+            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+                await tick_gate.wait()
+                tick_gate.clear()
+                return None
+            return await orig_sleep(delay, *args, **kwargs)
+
+        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux_c)
+        cast(Any, asyncio).sleep = _virt_sleep
+        try:
+            actor_c = _make_actor(run_id="run_pres_esc_carry")
+            actor_c.access_token = "tok_pres_esc"
+            actor_c.bard_mode_id = "mode_fixed"
+            actor_c._ert_io_timeout_seconds = 0.05
+            actor_c.response = cast(Any, _OkResp(m1_c))
+            actor_c.ert_response = None
+            task_c = asyncio.create_task(
+                actor_c._presence_driver_loop("conv_pres_carry", send_initial=True)
+            )
+            try:
+                await asyncio.wait_for(round1_dial_done.wait(), timeout=0.6)
+                assert get_mux_calls == 1
+                assert m1_c.draining is False
+                # Trigger round 2 heartbeat -> must carry avoid_mux=m1_c on first hop
+                tick_gate.set()
+                await asyncio.wait_for(round2_ok.wait(), timeout=0.6)
+                assert m1_c.draining is True
+                assert seen_avoid_c[-1] is m1_c
+            finally:
+                stall_gate_c.set()
+                actor_c._ert_closing = True
+                tick_gate.set()
+                if not task_c.done():
+                    task_c.cancel()
+                    try:
+                        await task_c
+                    except BaseException:
+                        pass
+        finally:
+            _m_auth._robin_get_http2_mux = orig_get_mux
+            cast(Any, asyncio).sleep = orig_sleep
+            _cleanup_global_robin_state()
+
+    run_async_with_task_guard(
+        _run(),
+        test_id="test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 25 [BUG_REPRO] open_stream inner timeout, 504 err_out backfill, token rotation & completion guard
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=False)
+def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
+    """open_stream bounds all 4 blocking points, backfills 504 err_out, rejects stale token mux, and exits on completion."""
+
+    async def _run() -> None:
+        orig_send_pres = _m_turn_reconcile._robin_send_report_presence
+
+        class _SimpleWriter:
+            def __init__(self) -> None:
+                self.buf = bytearray()
+                self.closed = False
+
+            def write(self, data: bytes) -> None:
+                self.buf.extend(data)
+
+            async def drain(self) -> None:
+                return None
+
+            def close(self) -> None:
+                self.closed = True
+
+            def is_closing(self) -> bool:
+                return self.closed
+
+            async def wait_closed(self) -> None:
+                return None
+
+        def _make_real_mux() -> tuple[_RobinHTTP2Mux, _BlockingReader, _SimpleWriter]:
+            reader = _BlockingReader()
+            writer = _SimpleWriter()
+            mux = _RobinHTTP2Mux(
+                "robin.example",
+                cast(Any, reader),
+                cast(Any, writer),
+                h2.connection.H2Connection(),
+            )
+            mux.conn.initiate_connection()
+            mux.conn.data_to_send()
+            return mux, reader, writer
+
+        # Sub-case A1: lock acquire hang returns 504 open_timeout without closing healthy mux
+        mux_lock, _r1, _w1 = _make_real_mux()
+        await mux_lock._lock.acquire()
+        try:
+            err_lock: dict[str, object] = {}
+            try:
+                resp_lock = await asyncio.wait_for(
+                    _m_auth._robin_post_http2_grpc(
+                        "https://robin.example/ReportClientPresence",
+                        {"Authorization": "Bearer tok_a"},
+                        b"\x00\x00\x00\x00\x00",
+                        mux=mux_lock,
+                        timeout_s=0.06,
+                        err_out=err_lock,
+                    ),
+                    timeout=0.2,
+                )
+            except asyncio.TimeoutError:
+                raise AssertionError(
+                    "open_stream lock hang was not bounded by inner timeout_s"
+                ) from None
+            assert resp_lock.status == 504
+            assert err_lock.get("error_kind") == "open_timeout"
+            assert mux_lock.closed is False, (
+                "Lock contention timeout must NOT kill a healthy shared mux"
+            )
+        finally:
+            mux_lock._lock.release()
+            mux_lock.close_nowait()
+            if mux_lock._reader_task is not None:
+                await asyncio.gather(mux_lock._reader_task, return_exceptions=True)
+
+        # Sub-case A2: headers_ready hang returns 504 open_timeout within inner budget (not 90s)
+        mux_hdr, _r2, _w2 = _make_real_mux()
+        try:
+            err_hdr: dict[str, object] = {}
+            try:
+                resp_hdr = await asyncio.wait_for(
+                    _m_auth._robin_post_http2_grpc(
+                        "https://robin.example/ReportClientPresence",
+                        {"Authorization": "Bearer tok_a"},
+                        b"\x00\x00\x00\x00\x00",
+                        mux=mux_hdr,
+                        timeout_s=0.06,
+                        err_out=err_hdr,
+                    ),
+                    timeout=0.2,
+                )
+            except asyncio.TimeoutError:
+                raise AssertionError(
+                    "open_stream headers_ready hang was not bounded by inner timeout_s"
+                ) from None
+            assert resp_hdr.status == 504
+            assert err_hdr.get("error_kind") == "open_timeout"
+            assert len(mux_hdr.streams) == 0
+            assert mux_hdr.closed is False
+        finally:
+            mux_hdr.close_nowait()
+            if mux_hdr._reader_task is not None:
+                await asyncio.gather(mux_hdr._reader_task, return_exceptions=True)
+
+        # Sub-case A3: send_data hang with hung release_stream closes stalled mux and returns 504
+        mux_sd, _r3, _w3 = _make_real_mux()
+        sd_gate = asyncio.Event()
+
+        async def _hang_send_data(*_a: object, **_kw: object) -> None:
+            await sd_gate.wait()
+
+        async def _hang_release(*_a: object, **_kw: object) -> None:
+            await sd_gate.wait()
+
+        cast(Any, mux_sd).send_data = _hang_send_data
+        cast(Any, mux_sd).release_stream = _hang_release
+        try:
+            err_sd: dict[str, object] = {}
+            resp_sd = await asyncio.wait_for(
+                _m_auth._robin_post_http2_grpc(
+                    "https://robin.example/ReportClientPresence",
+                    {"Authorization": "Bearer tok_a"},
+                    b"\x00\x00\x00\x00\x01x",
+                    mux=mux_sd,
+                    timeout_s=0.5,
+                    err_out=err_sd,
+                ),
+                timeout=1.0,
+            )
+            assert resp_sd.status == 504
+            assert err_sd.get("error_kind") == "open_timeout"
+            assert mux_sd.closed is True, (
+                "Stalled send_data + release_stream timeout must close unhealthy mux"
+            )
+        finally:
+            sd_gate.set()
+            mux_sd.close_nowait()
+            if mux_sd._reader_task is not None:
+                await asyncio.gather(mux_sd._reader_task, return_exceptions=True)
+
+        # Sub-case B: direct synthetic 504 returned by open_stream backfills err_out["error_kind"]
+        class _Direct504Mux:
+            closed = False
+            draining = False
+
+            async def open_stream(
+                self,
+                path: str,
+                headers: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+            ) -> object:
+                _ = (path, headers, payload, end_stream)
+                return _robin_synthetic_response(
+                    504, "synthetic open timeout", error_kind="open_timeout", mux=self
+                )
+
+        stub_504_mux = _Direct504Mux()
+        err_504: dict[str, object] = {}
+        resp_504 = await _m_auth._robin_post_http2_grpc(
+            "https://robin.example/ReportClientPresence",
+            {"Authorization": "Bearer tok_b"},
+            b"\x00\x00\x00\x00\x00",
+            mux=cast(Any, stub_504_mux),
+            timeout_s=0.2,
+            err_out=err_504,
+        )
+        assert resp_504.status == 504
+        assert err_504.get("error_kind") == "open_timeout", (
+            "Synthetic 504 returned by open_stream must backfill err_out['error_kind']"
+        )
+        assert err_504.get("attempted_mux") is stub_504_mux
+
+        # Sub-case C & D: token rotation rejects stale pool_key mux & decoder.is_completed exits loop
+        seen_muxes: list[object] = []
+        orig_sleep = asyncio.sleep
+
+        async def _capture_pres_then_complete(
+            *_args: object, mux: object | None = None, **_kwargs: object
+        ) -> bool:
+            seen_muxes.append(mux)
+            return True
+
+        _m_turn_reconcile._robin_send_report_presence = cast(
+            Any, _capture_pres_then_complete
+        )
+        try:
+
+            class _StaleTokenMux2:
+                closed = False
+                draining = False
+                pool_key = ("robin.example", "Bearer old_tok")
+
+            class _RespHolder2:
+                def __init__(self, m: object) -> None:
+                    self._mux = m
+
+            actor2 = _make_actor(run_id="run_pres_tok_rot2")
+            actor2.access_token = "new_tok"
+            actor2.response = cast(Any, _RespHolder2(_StaleTokenMux2()))
+            actor2.ert_response = None
+
+            async def _virt_sleep_complete(
+                delay: float, *args: object, **kwargs: object
+            ) -> object:
+                if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+                    actor2.decoder.is_completed = True
+                    return None
+                return await orig_sleep(delay, *args, **kwargs)
+
+            cast(Any, asyncio).sleep = _virt_sleep_complete
+            await asyncio.wait_for(
+                actor2._presence_driver_loop("conv_tok_rot2", send_initial=True),
+                timeout=0.5,
+            )
+            assert len(seen_muxes) == 1, (
+                "Loop must exit once decoder.is_completed is True without sending another heartbeat"
+            )
+            assert seen_muxes[0] is None, (
+                "Presence must reject mux whose pool_key token mismatches rotated access_token"
+            )
+        finally:
+            cast(Any, asyncio).sleep = orig_sleep
+            _m_turn_reconcile._robin_send_report_presence = orig_send_pres
+            _cleanup_global_robin_state()
+
+    run_async_with_task_guard(
+        _run(),
+        test_id="test_presence_open_stream_timeout_and_token_rotation_repro",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 26 [PRESERVATION] Non-escapable get_mux_timeout & pool_key=None reuse
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=False)
+def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None:
+    """get_mux_timeout preserves healthy mux & WARNING loop survival; pool_key=None mux is reused."""
+
+    async def _run() -> None:
+        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_sleep = asyncio.sleep
+        orig_warn = _m_actor._llm_log.warning
+
+        class _NullPoolKeyMux:
+            def __init__(self) -> None:
+                self.closed = False
+                self.draining = False
+                self.pool_key = None
+                self.open_calls = 0
+
+            def enter_draining(self) -> None:
+                self.draining = True
+
+            async def open_stream(
+                self,
+                path: str,
+                headers: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> object:
+                _ = (path, headers, payload, end_stream, timeout_s)
+                self.open_calls += 1
+
+                class _Ok:
+                    status = 200
+
+                    async def read(self) -> bytes:
+                        return b""
+
+                    def release(self) -> None:
+                        return None
+
+                return _Ok()
+
+        class _RespWrap:
+            def __init__(self, m: object) -> None:
+                self._mux = m
+
+        # Part A: pool_key=None mux is reused directly without calling _robin_get_http2_mux
+        null_pk_mux = _NullPoolKeyMux()
+        get_mux_called = 0
+
+        async def _unexpected_get_mux(*_a: object, **_kw: object) -> object:
+            nonlocal get_mux_called
+            get_mux_called += 1
+            return null_pk_mux
+
+        tick_ev = asyncio.Event()
+        tick_count = 0
+
+        async def _virt_sleep_a(
+            delay: float, *args: object, **kwargs: object
+        ) -> object:
+            nonlocal tick_count
+            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+                tick_count += 1
+                if tick_count >= 1:
+                    actor_a._ert_closing = True
+                return None
+            return await orig_sleep(delay, *args, **kwargs)
+
+        _m_auth._robin_get_http2_mux = cast(Any, _unexpected_get_mux)
+        cast(Any, asyncio).sleep = _virt_sleep_a
+        try:
+            actor_a = _make_actor(run_id="run_pres_pk_none")
+            actor_a.access_token = "tok_pk_none"
+            actor_a.bard_mode_id = "mode_fixed"
+            actor_a.response = cast(Any, _RespWrap(null_pk_mux))
+            actor_a.ert_response = None
+            await asyncio.wait_for(
+                actor_a._presence_driver_loop("conv_pk_none", send_initial=True),
+                timeout=0.5,
+            )
+            assert null_pk_mux.open_calls == 1
+            assert get_mux_called == 0
+        finally:
+            _m_auth._robin_get_http2_mux = orig_get_mux
+            cast(Any, asyncio).sleep = orig_sleep
+
+        # Part B: get_mux_timeout does NOT evict healthy mux, logs WARNING, and keeps loop alive
+        warnings_seen: list[str] = []
+
+        def _cap_warn(msg: str, *args: object, **_kw: object) -> None:
+            warnings_seen.append(msg % args if args else msg)
+
+        dial_calls = 0
+
+        async def _get_mux_timeout_then_ok(*_a: object, **_kw: object) -> object:
+            nonlocal dial_calls
+            dial_calls += 1
+            if dial_calls == 1:
+                raise asyncio.TimeoutError("dial timeout")
+            return null_pk_mux
+
+        ticks_b = 0
+
+        async def _virt_sleep_b(
+            delay: float, *args: object, **kwargs: object
+        ) -> object:
+            nonlocal ticks_b
+            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+                ticks_b += 1
+                if ticks_b >= 2:
+                    actor_b._ert_closing = True
+                return None
+            return await orig_sleep(delay, *args, **kwargs)
+
+        _m_auth._robin_get_http2_mux = cast(Any, _get_mux_timeout_then_ok)
+        cast(Any, asyncio).sleep = _virt_sleep_b
+        cast(Any, _m_actor._llm_log).warning = _cap_warn
+        try:
+            actor_b = _make_actor(run_id="run_pres_get_mux_to")
+            actor_b.access_token = "tok_gm_to"
+            actor_b.bard_mode_id = "mode_fixed"
+            actor_b._ert_io_timeout_seconds = 0.05
+            actor_b.response = None
+            actor_b.ert_response = None
+            await asyncio.wait_for(
+                actor_b._presence_driver_loop("conv_gm_to", send_initial=True),
+                timeout=0.5,
+            )
+            assert dial_calls == 2, (
+                f"get_mux_timeout must not trigger avoid_mux retry in round 1, "
+                f"and loop must survive to tick 2 (got dial_calls={dial_calls})"
+            )
+            assert null_pk_mux.draining is False
+            assert any("presence timed out" in w for w in warnings_seen)
+        finally:
+            _ = tick_ev
+            _m_auth._robin_get_http2_mux = orig_get_mux
+            cast(Any, asyncio).sleep = orig_sleep
+            cast(Any, _m_actor._llm_log).warning = orig_warn
+            _cleanup_global_robin_state()
+
+    run_async_with_task_guard(
+        _run(),
+        test_id="test_presence_non_escapable_timeout_and_pool_key_none_preservation",
+    )

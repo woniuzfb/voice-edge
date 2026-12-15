@@ -14,6 +14,7 @@ import concurrent.futures
 from dataclasses import dataclass
 import h2.connection
 import h2.events
+import inspect
 import json
 import threading
 import time
@@ -859,14 +860,22 @@ class _RobinHTTP2Mux:
         elif isinstance(event, h2.events.ConnectionTerminated):
             self.closed = True
 
-    async def _flush_locked(self) -> None:
+    async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()
         if outbound:
             self.writer.write(outbound)
+            eff_timeout = (
+                self.DEFAULT_WRITE_TIMEOUT_SECONDS
+                if timeout_s is None
+                else min(
+                    self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                    max(0.02, float(timeout_s)),
+                )
+            )
             try:
                 await asyncio.wait_for(
                     self.writer.drain(),
-                    timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                    timeout=eff_timeout,
                 )
             except (asyncio.TimeoutError, OSError):
                 self._write_failed = True
@@ -890,6 +899,7 @@ class _RobinHTTP2Mux:
         payload: bytes,
         *,
         end_stream: bool = True,
+        timeout_s: float | None = None,
     ) -> _RobinHTTP2Response:
         if self.closed or self.draining:
             return _robin_synthetic_response(
@@ -902,6 +912,11 @@ class _RobinHTTP2Mux:
                 error_kind="transport_error",
                 mux=self,
             )
+        open_deadline = (
+            time.monotonic() + max(0.02, float(timeout_s))
+            if timeout_s is not None
+            else None
+        )
         state = _RobinHTTP2StreamState(
             stream_id=0,
             queue=asyncio.Queue(),
@@ -953,9 +968,27 @@ class _RobinHTTP2Mux:
             if extra_value:
                 request_headers.append((extra_name, str(extra_value)))
         try:
+            lock_acquired = False
+            if open_deadline is not None:
+                try:
+                    await asyncio.wait_for(
+                        self._lock.acquire(),
+                        timeout=max(0.02, open_deadline - time.monotonic()),
+                    )
+                    lock_acquired = True
+                except asyncio.TimeoutError:
+                    return _robin_synthetic_response(
+                        504,
+                        "RobinService HTTP/2 lock acquire timed out",
+                        error_kind="open_timeout",
+                        mux=self,
+                    )
+            else:
+                await self._lock.acquire()
+                lock_acquired = True
             try:
                 try:
-                    async with self._lock:
+                    try:
                         if self.closed or self.draining:
                             return _robin_synthetic_response(
                                 502,
@@ -975,7 +1008,34 @@ class _RobinHTTP2Mux:
                             stream_id, request_headers, end_stream=header_only_end
                         )
                         state.client_ended = header_only_end
-                        await self._flush_locked()
+                        if open_deadline is None:
+                            await self._flush_locked()
+                        else:
+                            flush_rem = max(0.02, open_deadline - time.monotonic())
+                            flush_params = inspect.signature(
+                                self._flush_locked
+                            ).parameters
+                            if "timeout_s" in flush_params or any(
+                                p.kind == inspect.Parameter.VAR_KEYWORD
+                                for p in flush_params.values()
+                            ):
+                                await self._flush_locked(timeout_s=flush_rem)
+                            else:
+                                try:
+                                    await asyncio.wait_for(
+                                        self._flush_locked(),
+                                        timeout=min(
+                                            self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                                            flush_rem,
+                                        ),
+                                    )
+                                except asyncio.TimeoutError:
+                                    self._write_failed = True
+                                    raise
+                    finally:
+                        if lock_acquired:
+                            self._lock.release()
+                            lock_acquired = False
                 finally:
                     if self._write_failed and not self.closed:
                         self.close_nowait()
@@ -997,11 +1057,31 @@ class _RobinHTTP2Mux:
                 )
             if payload:
                 try:
-                    await self.send_data(
-                        state.stream_id, payload, end_stream=end_stream
-                    )
+                    if open_deadline is not None:
+                        await asyncio.wait_for(
+                            self.send_data(
+                                state.stream_id, payload, end_stream=end_stream
+                            ),
+                            timeout=max(0.02, open_deadline - time.monotonic()),
+                        )
+                    else:
+                        await self.send_data(
+                            state.stream_id, payload, end_stream=end_stream
+                        )
                 except asyncio.TimeoutError:
-                    self._drop_state_and_maybe_close_sync(state.stream_id)
+                    if self.closed:
+                        self._drop_state_and_maybe_close_sync(state.stream_id)
+                    else:
+                        try:
+                            await asyncio.wait_for(
+                                self.release_stream(state.stream_id, reset=True),
+                                timeout=0.05,
+                            )
+                        except (asyncio.TimeoutError, Exception):
+                            self._write_failed = True
+                            if not self.closed:
+                                self.close_nowait()
+                            self._drop_state_and_maybe_close_sync(state.stream_id)
                     return _robin_synthetic_response(
                         504,
                         "RobinService HTTP/2 payload flush timed out",
@@ -1022,11 +1102,26 @@ class _RobinHTTP2Mux:
                     )
             try:
                 assert state.headers_ready is not None
-                await asyncio.wait_for(
-                    state.headers_ready, GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+                hdr_timeout = (
+                    min(
+                        GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
+                        max(0.02, open_deadline - time.monotonic()),
+                    )
+                    if open_deadline is not None
+                    else GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
                 )
+                await asyncio.wait_for(state.headers_ready, hdr_timeout)
             except asyncio.TimeoutError:
-                await self.release_stream(state.stream_id, reset=True)
+                if open_deadline is not None:
+                    try:
+                        await asyncio.wait_for(
+                            self.release_stream(state.stream_id, reset=True),
+                            timeout=0.05,
+                        )
+                    except (asyncio.TimeoutError, Exception):
+                        self._drop_state_and_maybe_close_sync(state.stream_id)
+                else:
+                    await self.release_stream(state.stream_id, reset=True)
                 return _robin_synthetic_response(
                     504,
                     "RobinService HTTP/2 response headers timed out",
@@ -1073,7 +1168,7 @@ class _RobinHTTP2Mux:
                 )
             return _RobinMuxResponse(self, state)
         except asyncio.CancelledError:
-            if state.stream_id > 0:
+            if state.stream_id > 0 and state.stream_id in self.streams:
                 self._schedule_release_stream(state.stream_id, reset=True)
             raise
 

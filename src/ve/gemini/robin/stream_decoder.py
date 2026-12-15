@@ -72,9 +72,11 @@ class _RobinStreamDecoder:
         self.relay_announced_call_ids: set[str] = set()
         self.relay_pq_announced_keys: set[str] = set()
         self.step_announced_count = 0
+        self.step_wakeup_announced_count = 0
         self.step_ert_received_count = 0
         self.step_unmatched_pq_tool_monotonic = 0.0
         self.step_ert_wakeup_done = False
+        self.step_ert_wakeup_attempts = 0
         self.step_ert_received_any = False
         self.last_pq_activity_monotonic = time.monotonic()
         self.last_ert_inbound_monotonic = 0.0
@@ -306,11 +308,20 @@ class _RobinStreamDecoder:
                                 self.step_announced_count += 1
                                 # A brand-new unmatched client tool announced in
                                 # ProcessQuery after a prior wakeup (when that prior
-                                # wakeup did not yield a tool result to reset the flag)
-                                # must re-arm the ERT wakeup watchdog; the 2.0s cooldown
-                                # on `last_ert_wakeup_monotonic` prevents thrashing.
-                                if self.step_ert_wakeup_done:
+                                # wakeup yielded zero tools so far) starts a new step
+                                # and re-arms the ERT wakeup watchdog. When the current
+                                # step already received partial tools after wakeup,
+                                # keep `step_ert_wakeup_done` intact and mirror the new
+                                # announcement into `step_wakeup_announced_count`.
+                                if (
+                                    self.step_ert_wakeup_done
+                                    and self.step_ert_received_count == 0
+                                ):
                                     self.step_ert_wakeup_done = False
+                                    self.step_wakeup_announced_count = 0
+                                    self.step_ert_wakeup_attempts = 0
+                                elif self.step_wakeup_announced_count > 0:
+                                    self.step_wakeup_announced_count += 1
                                 if (
                                     self.step_announced_count
                                     > self.step_ert_received_count

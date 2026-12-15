@@ -575,12 +575,11 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     mcp_tool = str(item.get("_mcp_tool") or "").strip()
 
     if orig_name == "execute_mcp" or mcp_tool:
+        is_shell_mcp = mcp_tool in ("bash", "pwsh", "run_command", "command_status")
         mcp_out_str = (
-            _robin_truncate_command_output(out_str)
-            if mcp_tool in ("bash", "pwsh", "run_command", "command_status")
-            else out_str
+            _robin_truncate_command_output(out_str) if is_shell_mcp else out_str
         )
-        if notice_suffix:
+        if notice_suffix and not is_shell_mcp:
             mcp_out_str = f"{mcp_out_str}{notice_suffix}"
         struct_dict: dict[str, Any] = {
             "server": mcp_server
@@ -589,7 +588,7 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
             "output": mcp_out_str,
         }
         if is_err:
-            struct_dict["error"] = mcp_out_str
+            struct_dict["error"] = mcp_out_str if is_shell_mcp else out_str
     elif orig_name == "list_mcp":
         if isinstance(raw_out, dict):
             struct_dict = dict(raw_out)
@@ -602,15 +601,11 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
         elif orig_name == "view_file":
             if is_err:
                 struct_dict["status"] = "error"
-                struct_dict["error"] = (
-                    f"{out_str}{notice_suffix}" if notice_suffix else out_str
-                )
+                struct_dict["error"] = out_str
                 struct_dict["content"] = ""
             else:
                 struct_dict["status"] = "success"
-                struct_dict["content"] = (
-                    f"{out_str}{notice_suffix}" if notice_suffix else out_str
-                )
+                struct_dict["content"] = out_str
         elif orig_name == "list_dir":
             dir_path = str(
                 orig_args.get("DirectoryPath") or orig_args.get("path") or "."
@@ -709,8 +704,6 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
                 exit_code_m if exit_code_m is not None else ("1" if is_err else "0")
             )
             cmd_stdout = _robin_truncate_command_output(out_str)
-            if notice_suffix:
-                cmd_stdout = f"{cmd_stdout}{notice_suffix}"
             struct_dict = {
                 "command": cmd_str,
                 "working_directory": cwd_str,
@@ -721,17 +714,13 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
             if exit_code_str != "0" or is_err:
                 struct_dict["stderr"] = cmd_stdout
         else:
-            out_with_notice = f"{out_str}{notice_suffix}" if notice_suffix else out_str
-            struct_dict["output"] = out_with_notice
+            struct_dict["output"] = out_str
             if is_err:
-                struct_dict["error"] = out_with_notice
-        if spliced_notice and not any(
-            isinstance(v, str) and "--- [Harness Notice] ---" in v
-            for v in struct_dict.values()
-        ):
-            struct_dict["message"] = f"--- [Harness Notice] ---\n{spliced_notice}"
-            if isinstance(struct_dict.get("error"), str):
-                struct_dict["error"] = f"{struct_dict['error']}{notice_suffix}"
+                struct_dict["error"] = out_str
+    if spliced_notice and orig_name != "list_mcp":
+        struct_dict["harness_user_notice"] = (
+            f"--- [Harness Notice] ---\n{spliced_notice}"
+        )
     harness_notice = str(item.get("_robin_harness_notice") or "").strip()
     if harness_notice:
         struct_dict["harness_notice"] = harness_notice
@@ -744,7 +733,7 @@ _ROBIN_WAIT_AGENT_TOOL_DESC_SUFFIX = (
 )
 
 _ROBIN_WAIT_AGENT_RUNTIME_RULE = (
-    "(4) `wait_agent` blocks local tool execution while waiting; other local tool "
+    "(5) `wait_agent` blocks local tool execution while waiting; other local tool "
     "calls issued while it is waiting will be delayed until it finishes, so please "
     "wait patiently for `wait_agent` to return rather than treating tools as "
     "unresponsive."

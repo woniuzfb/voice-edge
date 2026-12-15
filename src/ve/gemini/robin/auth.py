@@ -17,6 +17,7 @@ import binascii
 import h2.connection
 import h2.events
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -195,12 +196,29 @@ async def _robin_post_http2_grpc(
             err_out["phase"] = "open_stream"
             err_out["attempted_mux"] = mux
         rem = max(0.02, deadline - time.monotonic())
-        resp = await asyncio.wait_for(
-            mux.open_stream(path, headers, payload, end_stream=end_stream),
-            timeout=rem,
+        open_params = inspect.signature(mux.open_stream).parameters
+        supports_timeout_s = "timeout_s" in open_params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in open_params.values()
         )
+        if supports_timeout_s:
+            inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
+            open_coro = mux.open_stream(
+                path,
+                headers,
+                payload,
+                end_stream=end_stream,
+                timeout_s=inner_timeout,
+            )
+        else:
+            open_coro = mux.open_stream(path, headers, payload, end_stream=end_stream)
+        resp = await asyncio.wait_for(open_coro, timeout=rem)
         if resp.status >= 400 and getattr(resp, "_mux", None) is None:
             resp._mux = mux
+        if err_out is not None and resp.status >= 400:
+            synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
+            if synth_kind:
+                err_out["error_kind"] = synth_kind
+            err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
         return resp
     except asyncio.CancelledError:
         if err_out is not None:
