@@ -8,11 +8,13 @@ from typing import (
 )
 import asyncio
 import json
+import os
 import queue
 
 from ve.testing.registry import selftest
 from ve.core.paths import _ve_patch_global
 import ve.browser.doubao.client as _m_ve_browser_doubao_client
+import ve.browser.doubao.engine as _m_ve_browser_doubao_engine
 from ve.browser.doubao.client import (
     DoubaoClient,
     DoubaoRuntime,
@@ -24,19 +26,12 @@ from ve.browser.doubao.client import (
 )
 from ve.browser.doubao.engine import DoubaoStaleConversationError
 from ve.browser.doubao.db import (
-    DOUBAO_BASE_URL,
     DOUBAO_DEFAULT_BOT_ID,
-    DOUBAO_OPTIONAL_COOKIE_ENV,
     DOUBAO_STREAM_MAX_RETRIES,
     DoubaoConversationStore,
 )
 from ve.browser.doubao.engine import DoubaoBrowserEngine
 from ve.browser.router import _sanitize_browser_chat_request
-
-
-@selftest(domain="browser.doubao", inline=True)
-def test_doubao_bot_id_environment_default():
-    assert isinstance(DOUBAO_DEFAULT_BOT_ID, str) and DOUBAO_DEFAULT_BOT_ID
 
 
 @selftest(domain="browser.doubao", inline=True)
@@ -176,29 +171,50 @@ def test_doubao_completion_request_shape_exposes_only_query_names():
 
 
 @selftest(domain="browser.doubao", inline=True)
-def test_doubao_prepare_target_urls_include_chat_path():
-    base = DOUBAO_BASE_URL.rstrip("/")
-    chat_root = f"{base}/chat/"
-    conversation_id = "38435697768969218"
-    assert chat_root == "https://www.doubao.com/chat/"
-    assert f"{chat_root}{conversation_id}" == (
-        "https://www.doubao.com/chat/38435697768969218"
-    )
-
-
-@selftest(domain="browser.doubao", inline=True)
 def test_doubao_passport_security_cookies_are_supported():
-    assert (
-        DOUBAO_OPTIONAL_COOKIE_ENV["passport_csrf_token"]
-        == "DOUBAO_PASSPORT_CSRF_TOKEN"
+    orig_live_snap = _m_ve_browser_doubao_engine._doubao_live_cookie_snapshot
+    orig_header_loader = _m_ve_browser_doubao_engine._load_doubao_cookie_header
+    env_keys = (
+        "DOUBAO_PASSPORT_CSRF_TOKEN",
+        "DOUBAO_PASSPORT_CSRF_TOKEN_DEFAULT",
+        "DOUBAO_PASSPORT_MFA_TOKEN",
     )
-    assert (
-        DOUBAO_OPTIONAL_COOKIE_ENV["passport_csrf_token_default"]
-        == "DOUBAO_PASSPORT_CSRF_TOKEN_DEFAULT"
-    )
-    assert (
-        DOUBAO_OPTIONAL_COOKIE_ENV["passport_mfa_token"] == "DOUBAO_PASSPORT_MFA_TOKEN"
-    )
+    saved_env = {k: os.environ.get(k) for k in env_keys}
+    added_cookies: list[dict[str, object]] = []
+
+    class _FakeContext:
+        async def add_cookies(self, cookies: list[dict[str, object]]) -> None:
+            added_cookies.extend(cookies)
+
+    def _no_live_cookies() -> list[dict[str, object]]:
+        return []
+
+    def _no_header_cookies() -> dict[str, str]:
+        return {}
+
+    try:
+        os.environ["DOUBAO_PASSPORT_CSRF_TOKEN"] = "csrf-tok-val"
+        os.environ["DOUBAO_PASSPORT_CSRF_TOKEN_DEFAULT"] = "csrf-def-val"
+        os.environ["DOUBAO_PASSPORT_MFA_TOKEN"] = "mfa-tok-val"
+        _ve_patch_global("_doubao_live_cookie_snapshot", _no_live_cookies)
+        _ve_patch_global("_load_doubao_cookie_header", _no_header_cookies)
+        engine = DoubaoBrowserEngine()
+        asyncio.run(engine.inject_session(_FakeContext(), "selftest-sid"))
+    finally:
+        _ve_patch_global("_doubao_live_cookie_snapshot", orig_live_snap)
+        _ve_patch_global("_load_doubao_cookie_header", orig_header_loader)
+        for k, prev in saved_env.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+    by_name = {
+        str(c.get("name") or ""): str(c.get("value") or "") for c in added_cookies
+    }
+    assert by_name.get("passport_csrf_token") == "csrf-tok-val"
+    assert by_name.get("passport_csrf_token_default") == "csrf-def-val"
+    assert by_name.get("passport_mfa_token") == "mfa-tok-val"
 
 
 @selftest(domain="browser.doubao", inline=True)

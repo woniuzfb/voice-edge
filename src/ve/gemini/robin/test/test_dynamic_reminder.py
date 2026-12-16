@@ -3,25 +3,27 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, cast
+from typing import Awaitable, cast
 
-import ve.gemini.common.models as _m_models
-import ve.gemini.common.store as _m_store
-import ve.gemini.robin.actor as _m_actor
-import ve.gemini.robin.payload as _m_payload
-import ve.gemini.robin.projectors as _m_projectors
-import ve.gemini.robin.stream_decoder as _m_stream_decoder
-import ve.gemini.robin.tool_ledger as _m_tool_ledger
+import aiohttp
+
+import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.store as _m_ve_gemini_common_store
+import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
+import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
+import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
+from ve.core.paths import _ve_patch_global
 from ve.gemini.robin.actor import (
     _RobinRunActor,
     _gemini_base_payload,
     _robin_extract_delta_tool_outputs,
 )
-from ve.testing.harness.guards import run_async_with_task_guard
 from ve.testing.registry import selftest
 
 
-class _DummyHttpSession:
+class _dr_DummyHttpSession:
     def __init__(self) -> None:
         self.closed = False
 
@@ -29,30 +31,77 @@ class _DummyHttpSession:
         self.closed = True
 
 
-class _DummyEmptyIter:
-    def __aiter__(self) -> _DummyEmptyIter:
+class _dr_DummyEmptyIter:
+    def __aiter__(self) -> _dr_DummyEmptyIter:
         return self
 
     async def __anext__(self) -> bytes:
         raise StopAsyncIteration
 
 
-class _DummyResp:
+class _dr_DummyResp:
     def __init__(self) -> None:
         self.status = 200
         self.headers: dict[str, str] = {}
         self.keep_open = True
         self.content = self
 
-    def iter_any(self) -> _DummyEmptyIter:
-        return _DummyEmptyIter()
+    def iter_any(self) -> _dr_DummyEmptyIter:
+        return _dr_DummyEmptyIter()
 
     def release(self) -> None:
         pass
 
 
-def _make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
-    run = _m_projectors._RobinRunState(
+def _dr_setattr(obj: object, name: str, value: object) -> None:
+    setattr(obj, name, value)
+
+
+def _dr_run_async_with_task_guard(
+    coro: Awaitable[object],
+    *,
+    test_id: str = "run_async_with_task_guard",
+    cancel_timeout: float = 0.5,
+) -> object:
+    """Run an awaitable on a fresh event loop and assert zero leaked asyncio tasks."""
+
+    async def _runner() -> object:
+        loop = asyncio.get_running_loop()
+        current = asyncio.current_task(loop)
+        baseline_tasks = {t for t in asyncio.all_tasks(loop) if not t.done()}
+        body_exc: BaseException | None = None
+        try:
+            return await coro
+        except BaseException as exc:
+            body_exc = exc
+            raise
+        finally:
+            leaked = [
+                t
+                for t in asyncio.all_tasks(loop)
+                if not t.done() and t is not current and t not in baseline_tasks
+            ]
+            if leaked:
+                names = ", ".join(t.get_name() for t in leaked)
+                for t in leaked:
+                    t.cancel()
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*leaked, return_exceptions=True),
+                        timeout=cancel_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                if body_exc is None:
+                    raise AssertionError(
+                        f"{test_id}: leaked {len(leaked)} pending asyncio task(s): {names}"
+                    )
+
+    return asyncio.run(_runner())
+
+
+def _dr_make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
+    run = _m_ve_gemini_robin_projectors._RobinRunState(
         run_id=run_id,
         session_key=f"boot_{run_id}",
         client_session_id=f"boot_{run_id}",
@@ -62,7 +111,7 @@ def _make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
         conversation_id=f"c_{run_id}",
         request_id=f"r_{run_id}",
     )
-    dec = _m_stream_decoder._RobinStreamDecoder(
+    dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
         f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
     )
     dec.conversation_id = run.conversation_id
@@ -72,9 +121,9 @@ def _make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
         session_key=f"boot_{run_id}",
         boot_key=f"boot_{run_id}",
         full_key="",
-        http_session=cast(Any, _DummyHttpSession()),
-        response=_DummyResp(),
-        iterator=_DummyEmptyIter(),
+        http_session=cast(aiohttp.ClientSession, _dr_DummyHttpSession()),
+        response=_dr_DummyResp(),
+        iterator=_dr_DummyEmptyIter(),
         decoder=dec,
         run=run,
         conversation_id=run.conversation_id,
@@ -89,7 +138,7 @@ def _make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
 # ---------------------------------------------------------------------------
 # Oracle 1a [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_dynamic_reminder_delivered_in_multi_step_tool_loop() -> None:
     """Multi-step tool loop delivers subagent-settled + dynamic <system-reminder> in order via Harness Notice."""
     settled_txt = '<subagent-settled name="worker-a">Worker A finished analysis.</subagent-settled>'
@@ -98,7 +147,7 @@ def test_dynamic_reminder_delivered_in_multi_step_tool_loop() -> None:
         "Redline rule: do not touch order_manifest.json in this step.\n"
         "</system-reminder>"
     )
-    pending = [
+    pending: list[dict[str, object]] = [
         {
             "id": "call_read_1",
             "type": "function",
@@ -107,7 +156,7 @@ def test_dynamic_reminder_delivered_in_multi_step_tool_loop() -> None:
             "_robin_call_name": "client:view_file",
         }
     ]
-    messages: list[dict[str, Any]] = [
+    messages: list[dict[str, object]] = [
         {"role": "user", "content": "Start working."},
         {
             "role": "assistant",
@@ -139,13 +188,17 @@ def test_dynamic_reminder_delivered_in_multi_step_tool_loop() -> None:
     assert notice.count(settled_txt) == 1
     assert notice.count(dyn_rem) == 1
 
-    projected = _m_payload._robin_project_tool_result_dict(reconciled[0])
+    projected = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+        reconciled[0]
+    )
     proj_str = str(projected)
     assert "--- [Harness Notice] ---" in proj_str
     assert "Redline rule: do not touch order_manifest.json" in proj_str
     assert proj_str.count("Redline rule: do not touch order_manifest.json") == 1
 
-    frames = _m_payload._robin_build_execute_remote_tools_result_frames(reconciled)
+    frames = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+        reconciled
+    )
     assert len(frames) == 1
     frame_text = frames[0].decode("utf-8", "replace")
     assert "--- [Harness Notice] ---" in frame_text
@@ -156,7 +209,7 @@ def test_dynamic_reminder_delivered_in_multi_step_tool_loop() -> None:
 # ---------------------------------------------------------------------------
 # Oracle 1b [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_dynamic_reminder_mixed_order_dedup_and_bare_runtime_immunity() -> None:
     """Preserves mixed order, deduplicates repeats, protects bare runtime & newline # AGENTS.md quotes."""
     dyn_before = "<system-reminder>Dyn-Before: check budget</system-reminder>"
@@ -177,7 +230,7 @@ def test_dynamic_reminder_mixed_order_dedup_and_bare_runtime_immunity() -> None:
         f"{dyn_after_bare_rt}"
     )
 
-    messages: list[dict[str, Any]] = [
+    messages: list[dict[str, object]] = [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "tc1"}]},
         {"role": "tool", "tool_call_id": "tc1", "name": "bash", "content": "ok"},
         {"role": "user", "content": f"{dyn_before}\n\nNormal mid-turn note 1"},
@@ -208,7 +261,7 @@ def test_dynamic_reminder_mixed_order_dedup_and_bare_runtime_immunity() -> None:
     assert "\x00VE_DYN_REM_" not in notice
 
     # Verify extracted context from bare_runtime_msg does not leak placeholder tokens either
-    clean_rt, extracted_rt = _m_store._dsh_split_user_text_and_context(
+    clean_rt, extracted_rt = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
         bare_runtime_msg, preserve_dynamic_reminders=True
     )
     assert extracted_rt, "expected bare runtime context to be extracted"
@@ -221,18 +274,18 @@ def test_dynamic_reminder_mixed_order_dedup_and_bare_runtime_immunity() -> None:
 # ---------------------------------------------------------------------------
 # Oracle 1c [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> None:
     """ERT send_failed restores consumed pending notices accurately and rolls back bg_parent_inv without duplicating sent frames."""
 
     async def _run() -> None:
         # Part 1: Full batch send_failed restores both pre-existing and same-batch absorbed notices
-        actor1 = _make_submit_actor("run_dyn_rb_1")
+        actor1 = _dr_make_submit_actor("run_dyn_rb_1")
         pre_notice = "<system-reminder>Pre-existing queued notice</system-reminder>"
         abs_notice = "<system-reminder>Same-batch absorbed notice</system-reminder>"
         actor1.run.pending_spliced_user_notices = [pre_notice]
 
-        inv1 = _m_tool_ledger._RobinToolInvocation(
+        inv1 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_ert_1",
             run_id=actor1.run.run_id,
             wire_call_id="rc_ert_1",
@@ -245,7 +298,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             source="ert",
             status="DISPATCHED",
         )
-        inv_bg = _m_tool_ledger._RobinToolInvocation(
+        inv_bg = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_bg_1",
             run_id=actor1.run.run_id,
             wire_call_id="rc_bg_1",
@@ -284,15 +337,15 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             },
         ]
         actor1.pending_tool_calls = list(actor1.decoder.pending_tool_calls)
-        actor1.ert_response = _DummyResp()
+        actor1.ert_response = _dr_DummyResp()
 
         async def _fail_flush() -> None:
             # Leave frames unsent in pending_ert_outbound_frames
             return None
 
-        actor1.flush_pending_ert_outbound = cast(Any, _fail_flush)
+        _dr_setattr(actor1, "flush_pending_ert_outbound", _fail_flush)
         # Step 1a: background-absorbed batch queues abs_notice behind pre_notice
-        messages1_bg: list[dict[str, Any]] = [
+        messages1_bg: list[dict[str, object]] = [
             {
                 "role": "assistant",
                 "content": "",
@@ -313,7 +366,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
         )
 
         # Step 1b: ERT batch consumes both pre_notice and abs_notice, then send_failed restores both
-        messages1_ert: list[dict[str, Any]] = [
+        messages1_ert: list[dict[str, object]] = [
             {
                 "role": "assistant",
                 "content": "",
@@ -337,14 +390,14 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
 
         # Part 2: Partial send success (Frame 0 sent, Frame 1 & Frame 2 unsent) + bg_parent_inv rollback
         # + step-level notice replacement of frame_records[idx][4]
-        actor2 = _make_submit_actor("run_dyn_rb_2")
+        actor2 = _dr_make_submit_actor("run_dyn_rb_2")
         notice_a = "<system-reminder>Notice A for Frame 0</system-reminder>"
         notice_mid = "<system-reminder>Notice Mid for Frame 1</system-reminder>"
         notice_c = "<system-reminder>Notice C for Frame 2</system-reminder>"
         actor2.run.pending_spliced_user_notices = [notice_a]
         actor2.run.robin_step_count = 110
 
-        inv_a = _m_tool_ledger._RobinToolInvocation(
+        inv_a = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_a",
             run_id=actor2.run.run_id,
             wire_call_id="rc_a",
@@ -357,7 +410,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             source="ert",
             status="DISPATCHED",
         )
-        inv_bg_mid = _m_tool_ledger._RobinToolInvocation(
+        inv_bg_mid = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_bg_mid",
             run_id=actor2.run.run_id,
             wire_call_id="rc_bg_mid",
@@ -373,7 +426,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             bg_job_id="job_mid_2",
             result_str="mid running",
         )
-        bg_parent = _m_tool_ledger._RobinToolInvocation(
+        bg_parent = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_bg_parent",
             run_id=actor2.run.run_id,
             wire_call_id="rc_bg_parent",
@@ -388,7 +441,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             bg_command_id="cmd_parent_2",
             result_str="prev_parent_out",
         )
-        inv_b = _m_tool_ledger._RobinToolInvocation(
+        inv_b = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_b",
             run_id=actor2.run.run_id,
             wire_call_id="rc_b",
@@ -404,7 +457,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             carrier_call_id="rc_carrier_b",
             carrier_call_name="client:command_status",
         )
-        inv_bg_mid2 = _m_tool_ledger._RobinToolInvocation(
+        inv_bg_mid2 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_bg_mid2",
             run_id=actor2.run.run_id,
             wire_call_id="rc_bg_mid2",
@@ -420,7 +473,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             bg_job_id="job_mid2_2",
             result_str="mid2 running",
         )
-        inv_c = _m_tool_ledger._RobinToolInvocation(
+        inv_c = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
             invocation_id="inv_c",
             run_id=actor2.run.run_id,
             wire_call_id="rc_c",
@@ -476,7 +529,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             },
         ]
         actor2.pending_tool_calls = list(actor2.decoder.pending_tool_calls)
-        actor2.ert_response = _DummyResp()
+        actor2.ert_response = _dr_DummyResp()
 
         popped_first = False
 
@@ -489,8 +542,8 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
                 actor2.decoder.pending_ert_outbound_frames.pop(0)
                 popped_first = True
 
-        actor2.flush_pending_ert_outbound = cast(Any, _partial_flush)
-        outputs2: list[dict[str, Any]] = [
+        _dr_setattr(actor2, "flush_pending_ert_outbound", _partial_flush)
+        outputs2: list[dict[str, object]] = [
             {
                 "tool_call_id": "tc_a",
                 "id": "tc_a",
@@ -534,14 +587,19 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
                 "_robin_call_name": "client:view_file",
             },
         ]
-        orig_extract = _m_actor._robin_extract_delta_tool_outputs
-        _m_actor._robin_extract_delta_tool_outputs = cast(
-            Any, lambda _msgs, pending_tool_calls=None: list(outputs2)
-        )
+
+        def _fake_extract(
+            _msgs: object, pending_tool_calls: object = None
+        ) -> list[dict[str, object]]:
+            _ = (_msgs, pending_tool_calls)
+            return list(outputs2)
+
+        orig_extract = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs
+        _ve_patch_global("_robin_extract_delta_tool_outputs", _fake_extract)
         try:
             rec2 = actor2._robin_reconcile_dsh_tool_outputs([])
         finally:
-            _m_actor._robin_extract_delta_tool_outputs = orig_extract
+            _ve_patch_global("_robin_extract_delta_tool_outputs", orig_extract)
         assert rec2.notice_attached_channel == "ert", (
             "expected step-level notice to patch Frame 2 in frame_records"
         )
@@ -563,7 +621,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             f"bg_parent_inv.result_str not rolled back: {bg_parent.result_str!r}"
         )
 
-    run_async_with_task_guard(
+    _dr_run_async_with_task_guard(
         _run(),
         test_id="test_dynamic_reminder_background_and_ert_send_failed_partial_rollback",
     )
@@ -572,7 +630,7 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
 # ---------------------------------------------------------------------------
 # Oracle 3 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() -> None:
     """Turn 2 <workspace_instructions> excludes Turn 1 tool-hop dynamic reminders while preserving static blocks."""
     static_agents = (
@@ -606,7 +664,7 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
         "</system-reminder>"
     )
 
-    messages: list[dict[str, Any]] = [
+    messages: list[dict[str, object]] = [
         {
             "role": "user",
             "content": f"{static_agents}\n\n{static_skills}\n\n{turn1_rt}\n\nTurn 1 task",
@@ -635,7 +693,7 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
     ]
 
     # Direct call without mid_turn_user_indices (exercises has_mid_turn_indices protection)
-    prompt_ctx = _m_store._robin_extract_dsh_prompt_context(messages)
+    prompt_ctx = _m_ve_gemini_common_store._robin_extract_dsh_prompt_context(messages)
     assert "Turn-1 ephemeral tool-hop redline" not in prompt_ctx, (
         f"dynamic reminder leaked into next turn prompt_ctx: {prompt_ctx!r}"
     )
@@ -643,7 +701,7 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
     assert "<available_skills>" in prompt_ctx
     assert "Current VEH file policy: danger-full-access." in prompt_ctx
 
-    spec = _m_models.GeminiModelSpec(
+    spec = _m_ve_gemini_common_models.GeminiModelSpec(
         public_id="gemini:gemini-4-argon",
         model_slug="gemini-4-argon",
         upstream_id="gemini-4-argon",
@@ -654,7 +712,9 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
     assert "Always keep order_manifest.json untouched." in robin_prompt_ctx
     assert "<available_skills>" in robin_prompt_ctx
 
-    mcp_desc = _m_tool_ledger._robin_build_dsh_mcp_description(robin_prompt_ctx)
+    mcp_desc = _m_ve_gemini_robin_tool_ledger._robin_build_dsh_mcp_description(
+        robin_prompt_ctx
+    )
     assert "Turn-1 ephemeral tool-hop redline" not in mcp_desc
     assert "Always keep order_manifest.json untouched." in mcp_desc
 
@@ -662,7 +722,7 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
 # ---------------------------------------------------------------------------
 # Oracle 2 [PRESERVATION]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
     """Static/runtime/time/sandbox blocks never leak; turn boundary and aborted tool guards block dynamic reminders."""
     static_blocks_msg = (
@@ -683,7 +743,7 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
         "<available_skills>\n- `office`: Office files\n</available_skills>\n"
         "</system-reminder>"
     )
-    messages_static: list[dict[str, Any]] = [
+    messages_static: list[dict[str, object]] = [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "tc_s1"}]},
         {"role": "tool", "tool_call_id": "tc_s1", "name": "read", "content": "ok"},
         {"role": "user", "content": static_blocks_msg},
@@ -702,7 +762,7 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
         "Background job job_123 finished [status: completed]. "
         "Read its output with job_output."
     )
-    messages_aborted: list[dict[str, Any]] = [
+    messages_aborted: list[dict[str, object]] = [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "tc_ab1"}]},
         {
             "role": "tool",
@@ -719,7 +779,7 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
     assert "Secret dynamic hint must not leak on abort" not in aborted_notice
 
     # Turn-boundary guard blocks dynamic <system-reminder>
-    messages_boundary: list[dict[str, Any]] = [
+    messages_boundary: list[dict[str, object]] = [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "tc_tb1"}]},
         {"role": "tool", "tool_call_id": "tc_tb1", "name": "read", "content": "ok"},
         {
@@ -736,7 +796,7 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
     assert not rec_boundary[0].get("_spliced_user_notice")
 
     # Continuation classification remains IN_FLIGHT_TOOL_CONTINUATION for pure dynamic reminder after tool
-    messages_cont: list[dict[str, Any]] = [
+    messages_cont: list[dict[str, object]] = [
         {"role": "user", "content": "Run tool"},
         {
             "role": "assistant",
@@ -755,7 +815,7 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
             "content": "<system-reminder>Step reminder only</system-reminder>",
         },
     ]
-    transcript = _m_payload._gemini_parse_transcript(messages_cont)
+    transcript = _m_ve_gemini_robin_payload._gemini_parse_transcript(messages_cont)
     assert transcript.tail_tool_outputs and not transcript.tail_human_user_texts, (
         f"pure dynamic reminder after tool misclassified as human turn: "
         f"tail_tool={len(transcript.tail_tool_outputs)}, tail_human={transcript.tail_human_user_texts!r}"

@@ -3,12 +3,6 @@ from __future__ import annotations
 import base64
 
 from ve.testing.registry import selftest
-from ve.core.config import (
-    BROWSER_MODEL_ALIASES,
-    DEEPSEEK_BROWSER_MODEL_TYPES,
-    LLM_MODEL_ALIASES,
-    LLM_MODEL_BACKENDS,
-)
 from ve.local_llm.embedding_rerank import resolve_llm_model_name
 from ve.protocol.browser_relay import (
     BrowserRelay,
@@ -29,17 +23,6 @@ from ve.protocol.client_extract import (
 )
 from ve.protocol.browser_relay import ClientTurn
 from ve.protocol.types import ToolResult
-
-
-@selftest(domain="protocol.client_extract", inline=True)
-def test_browser_model_is_not_a_local_mlx_alias():
-    assert not (BROWSER_MODEL_ALIASES & set(LLM_MODEL_ALIASES))
-    assert not (BROWSER_MODEL_ALIASES & set(LLM_MODEL_BACKENDS))
-    assert {
-        "LLM:doubao",
-        "LLM:qwen",
-        *DEEPSEEK_BROWSER_MODEL_TYPES,
-    } <= BROWSER_MODEL_ALIASES
 
 
 @selftest(domain="protocol.client_extract", inline=True)

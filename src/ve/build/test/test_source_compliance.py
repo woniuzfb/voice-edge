@@ -86,21 +86,27 @@ def test_venv_editable_sync_and_gitignore_compliance() -> None:
         f"pyproject.toml dev-mode-dirs must contain '.' and 'src', got {dev_mode_dirs!r}"
     )
 
-    # 2. Clean subprocess without PYTHONPATH can import both ve (src/ve/) and voice_edge (root)
+    # 2. Clean subprocess without PYTHONPATH can resolve both ve (src/ve/) and voice_edge (root)
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
     probe_code = (
-        "import ve, voice_edge\nprint(ve.__file__)\nprint(voice_edge.__file__)\n"
+        "import importlib.util\n"
+        "ve_spec = importlib.util.find_spec('ve')\n"
+        "voice_spec = importlib.util.find_spec('voice_edge')\n"
+        "assert ve_spec and ve_spec.origin\n"
+        "assert voice_spec and voice_spec.origin\n"
+        "print(ve_spec.origin)\n"
+        "print(voice_spec.origin)\n"
     )
     proc = subprocess.run(
-        [sys.executable, "-P", "-c", probe_code],
+        [sys.executable, "-B", "-P", "-c", probe_code],
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
     assert proc.returncode == 0, (
-        f"Clean python -P import failed (run `uv sync` to refresh .venv): "
+        f"Clean python -P find_spec failed (run `uv sync` to refresh .venv): "
         f"rc={proc.returncode}\nstdout={proc.stdout}\nstderr={proc.stderr}"
     )
     out_lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
@@ -147,66 +153,43 @@ def test_venv_editable_sync_and_gitignore_compliance() -> None:
         ".gitignore must not contain removed '/build/' or 'build/' entries"
     )
 
-    # Verify via git check-ignore when inside a git worktree
+    # Verify via a single git check-ignore call when inside a git worktree
     if (repo_root / ".git").exists():
-        ign_cand = subprocess.run(
-            ["git", "check-ignore", "test/voice_edge.py"],
+        ign_proc = subprocess.run(
+            [
+                "git",
+                "check-ignore",
+                "test/voice_edge.py",
+                "test/robin_step_and_wait_agent_test.py",
+                "src/ve/build/bundle.py",
+            ],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
             check=False,
         )
-        assert ign_cand.returncode == 0, (
+        assert ign_proc.returncode == 0, (
             f"Expected test/voice_edge.py to be ignored by git: "
-            f"rc={ign_cand.returncode} stdout={ign_cand.stdout!r} stderr={ign_cand.stderr!r}"
+            f"rc={ign_proc.returncode} stdout={ign_proc.stdout!r} stderr={ign_proc.stderr!r}"
         )
-        ign_tracked_test = subprocess.run(
-            ["git", "check-ignore", "test/robin_step_and_wait_agent_test.py"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert ign_tracked_test.returncode == 1, (
-            f"Expected tracked test/robin_step_and_wait_agent_test.py NOT to be ignored: "
-            f"rc={ign_tracked_test.returncode} stdout={ign_tracked_test.stdout!r} stderr={ign_tracked_test.stderr!r}"
-        )
-        ign_src = subprocess.run(
-            ["git", "check-ignore", "src/ve/build/bundle.py"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert ign_src.returncode == 1, (
-            f"Expected src/ve/build/bundle.py NOT to be ignored by git: "
-            f"rc={ign_src.returncode} stdout={ign_src.stdout!r} stderr={ign_src.stderr!r}"
+        ignored_list = [ln.strip() for ln in ign_proc.stdout.splitlines() if ln.strip()]
+        assert ignored_list == ["test/voice_edge.py"], (
+            f"Expected ONLY test/voice_edge.py to be ignored, got {ignored_list!r}"
         )
 
 
 @selftest(domain="build", inline=False)
 def test_testing_cli_capability_and_keyword_filters() -> None:
     """Verify --capability/--capabilities aliases, -k module_name matching, and removed --target rejection."""
+    import contextlib
+    import io
+    import ve.testing.cli as testing_cli
+
     repo_root = resolve_repo_root()
     test_script = Path(sys.executable).parent / "test"
     assert test_script.is_file(), f"Missing synced entry point script: {test_script}"
 
-    for flag in ("--capabilities", "--capability"):
-        proc = subprocess.run(
-            [str(test_script), "--list", flag, "network"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, (
-            f"`test --list {flag} network` failed: rc={proc.returncode}\n"
-            f"stdout={proc.stdout}\nstderr={proc.stderr}"
-        )
-        assert "Total:" in proc.stdout, (
-            f"Expected Total summary for {flag}: {proc.stdout!r}"
-        )
-
+    # Keep 1 real console-script subprocess probe
     proc_kw = subprocess.run(
         [str(test_script), "--list", "-k", "test_source_compliance"],
         cwd=str(repo_root),
@@ -222,14 +205,101 @@ def test_testing_cli_capability_and_keyword_filters() -> None:
         f"Expected -k test_source_compliance to match module tests: {proc_kw.stdout!r}"
     )
 
-    proc_target = subprocess.run(
-        [str(test_script), "--target", "source"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
+    for flag in ("--capabilities", "--capability"):
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out_buf),
+            contextlib.redirect_stderr(err_buf),
+        ):
+            rc = testing_cli.main(["--list", flag, "network"])
+        assert rc == 0, (
+            f"`test --list {flag} network` failed: rc={rc}\n"
+            f"stdout={out_buf.getvalue()}\nstderr={err_buf.getvalue()}"
+        )
+        assert "Total:" in out_buf.getvalue(), (
+            f"Expected Total summary for {flag}: {out_buf.getvalue()!r}"
+        )
+
+    err_target = io.StringIO()
+    with contextlib.redirect_stderr(err_target):
+        rc_target = testing_cli.main(["--target", "source"])
+    assert rc_target == 2, (
+        f"Expected `--target source` to fail closed with rc=2, got rc={rc_target}\n"
+        f"stderr={err_target.getvalue()}"
     )
-    assert proc_target.returncode == 2, (
-        f"Expected `--target source` to fail closed with rc=2, got rc={proc_target.returncode}\n"
-        f"stdout={proc_target.stdout}\nstderr={proc_target.stderr}"
+
+
+_FORBIDDEN_IO_MODULES: frozenset[str] = frozenset(
+    {
+        "aiohttp",
+        "h2",
+        "http",
+        "httpx",
+        "socket",
+        "sqlite3",
+        "ssl",
+        "urllib",
+        "websockets",
+        "ve.gemini.common.store",
+        "ve.gemini.robin.auth",
+        "ve.gemini.robin.h2_mux",
+        "ve.gemini.robin.relay_client",
+    }
+)
+
+
+def _expand_transitive_imports(src_root: Path, root_module: str) -> set[str]:
+    """Return full transitive import closure (expanding wildcard imports) for `root_module`."""
+    import ast
+
+    visited: set[str] = set()
+    closure: set[str] = set()
+    queue = [root_module]
+    while queue:
+        mod = queue.pop()
+        if mod in visited:
+            continue
+        visited.add(mod)
+        mod_path = src_root.joinpath(*mod.split(".")).with_suffix(".py")
+        if not mod_path.is_file():
+            continue
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    name = alias.name
+                    closure.add(name)
+                    closure.add(name.split(".", 1)[0])
+                    if name.startswith("ve.") and name not in visited:
+                        queue.append(name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                target = node.module
+                closure.add(target)
+                closure.add(target.split(".", 1)[0])
+                if target.startswith("ve.") and target not in visited:
+                    queue.append(target)
+                for alias in node.names:
+                    if alias.name == "*":
+                        pkg_dir = src_root.joinpath(*target.split("."))
+                        if pkg_dir.is_dir():
+                            for child in sorted(pkg_dir.glob("*.py")):
+                                if child.stem != "__init__":
+                                    sub = f"{target}.{child.stem}"
+                                    closure.add(sub)
+                                    if sub not in visited:
+                                        queue.append(sub)
+    return closure
+
+
+@selftest("build", inline=False)
+def test_actor_state_machine_transitive_closure_zero_io() -> None:
+    src_root = resolve_repo_root() / "src"
+    closure = _expand_transitive_imports(
+        src_root, "ve.gemini.robin.actor_state_machine"
     )
+    overlap = closure & _FORBIDDEN_IO_MODULES
+    assert overlap == set(), (
+        f"Pure actor_state_machine leaked forbidden I/O modules: {sorted(overlap)}"
+    )
+    assert "ve.core.ports" in closure

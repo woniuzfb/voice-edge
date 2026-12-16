@@ -82,14 +82,15 @@ def _gemini_get_debug_dir() -> Path | None:
                     shutil.copy2(src_script, _GEMINI_DEBUG_DIR_PATH / src_script.name)
             except Exception:
                 pass
-            try:
-                tmp_link = Path(f"/tmp/.ve_gemini_debug_latest_{os.getpid()}")
-                if tmp_link.is_symlink() or tmp_link.exists():
-                    tmp_link.unlink()
-                tmp_link.symlink_to(_GEMINI_DEBUG_DIR_PATH)
-                tmp_link.replace(_GEMINI_DEBUG_LATEST_SYMLINK)
-            except OSError:
-                pass
+            if os.environ.get("_VE_TESTING_DISABLE_DEBUG_SYMLINK") != "1":
+                try:
+                    tmp_link = Path(f"/tmp/.ve_gemini_debug_latest_{os.getpid()}")
+                    if tmp_link.is_symlink() or tmp_link.exists():
+                        tmp_link.unlink()
+                    tmp_link.symlink_to(_GEMINI_DEBUG_DIR_PATH)
+                    tmp_link.replace(_GEMINI_DEBUG_LATEST_SYMLINK)
+                except OSError:
+                    pass
             _GEMINI_DEBUG_DIR_LOGGED = False
         if not _GEMINI_DEBUG_DIR_LOGGED:
             _GEMINI_DEBUG_DIR_LOGGED = True

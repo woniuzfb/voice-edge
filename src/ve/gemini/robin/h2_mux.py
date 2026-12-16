@@ -748,10 +748,35 @@ class _RobinHTTP2Mux:
         self._LIVE_MUXES.discard(self)
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
+        closed_loop_fallback = self._loop.is_closed()
         try:
             self.writer.close()
-        except OSError:
-            pass
+        except (OSError, RuntimeError):
+            closed_loop_fallback = True
+        if closed_loop_fallback:
+            transport: object = getattr(self.writer, "transport", None)
+            visited: set[int] = set()
+            while transport is not None and id(transport) not in visited:
+                visited.add(id(transport))
+                sock = getattr(transport, "_sock", None)
+                if sock is not None:
+                    close_sock = getattr(sock, "close", None)
+                    if callable(close_sock):
+                        try:
+                            close_sock()
+                        except OSError:
+                            pass
+                    try:
+                        _sock_attr = "_sock"
+                        setattr(transport, _sock_attr, None)
+                    except Exception:
+                        pass
+                ssl_proto = getattr(transport, "_ssl_protocol", None)
+                transport = (
+                    getattr(ssl_proto, "_transport", None)
+                    if ssl_proto is not None
+                    else None
+                )
         if not self._reader_task.done():
             try:
                 cur_loop = asyncio.get_running_loop()

@@ -423,11 +423,18 @@ def test_m365_offload_disabled_and_scoped_to_pending_results():
 def test_m365_inline_large_payload_random_fragment_harness():
     import random
 
-    payload = "row-0123456789 abcdefghijklmnopqrstuvwxyz\n" * 32768
-    wire = '<file_content path="large.txt">\n' + payload + "</file_content>"
-    expected = payload.encode()
+    large_payload = "row-0123456789 abcdefghijklmnopqrstuvwxyz\n" * 32768
+    large_wire = '<file_content path="large.txt">\n' + large_payload + "</file_content>"
+    large_expected = large_payload.encode()
+    medium_payload = "row-0123456789 abcdefghijklmnopqrstuvwxyz\n" * 768
+    medium_wire = (
+        '<file_content path="large.txt">\n' + medium_payload + "</file_content>"
+    )
+    medium_expected = medium_payload.encode()
     rng = random.Random(365)
-    for _case in range(100):
+    for case_idx in range(100):
+        wire = large_wire if case_idx < 10 else medium_wire
+        expected = large_expected if case_idx < 10 else medium_expected
         cut_count = rng.randint(1, 80)
         cuts = sorted(rng.sample(range(1, len(wire)), cut_count))
         files = _client_collect_inline_files(

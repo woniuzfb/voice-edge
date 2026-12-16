@@ -17,6 +17,7 @@ import threading
 import time
 
 from ve.testing.registry import selftest
+from ve.core.paths import _ve_patch_global
 import ve.audio.route_monitor as _m_ve_audio_route_monitor
 import ve.audio.utils as _m_ve_audio_utils
 import ve.core.config as _m_ve_core_config
@@ -120,6 +121,10 @@ def _self_test_background_services_auto_recovery() -> None:
         )
 
         # 2a: unexpected RuntimeError -> recover on attempt 2, stop() interrupts quickly
+        orig_relay_init = (
+            _m_ve_gemini_robin_relay_client._VE_RELAY_RECONNECT_INITIAL_SECONDS
+        )
+        _ve_patch_global("_VE_RELAY_RECONNECT_INITIAL_SECONDS", 0.02)
         relay_attempts = 0
         relay_recovered = threading.Event()
         client = _VoiceEdgeRelayClient()
@@ -147,6 +152,7 @@ def _self_test_background_services_auto_recovery() -> None:
         finally:
             client.stop()
             relay_thread.join(timeout=1.0)
+            _ve_patch_global("_VE_RELAY_RECONNECT_INITIAL_SECONDS", orig_relay_init)
 
         # 2b: stop() during backoff exits in < 0.5s
         backoff_entered = threading.Event()

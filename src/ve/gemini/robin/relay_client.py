@@ -116,6 +116,8 @@ VE_RELAY_MCP_PROTOCOL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 VE_RELAY_READY_TIMEOUT_SECONDS = 10.0
 
+_VE_RELAY_RECONNECT_INITIAL_SECONDS: float = 1.0
+
 VE_RELAY_RECONNECT_MAX_SECONDS = 30.0
 
 VE_RELAY_PING_INTERVAL_SECONDS = 20.0
@@ -2309,7 +2311,7 @@ class _VoiceEdgeRelayClient:
 
     # -- connection --------------------------------------------------------
     async def _run_forever(self) -> None:
-        backoff = 1.0
+        backoff = _VE_RELAY_RECONNECT_INITIAL_SECONDS
         conn_failed_logged = False
         url = _relay_url()
         if not url or not _relay_transport_token():
@@ -2332,7 +2334,7 @@ class _VoiceEdgeRelayClient:
                     session_task.cancel()
                 try:
                     await session_task
-                    backoff = 1.0
+                    backoff = _VE_RELAY_RECONNECT_INITIAL_SECONDS
                     conn_failed_logged = False
                 except asyncio.CancelledError:
                     if self._stop.is_set():

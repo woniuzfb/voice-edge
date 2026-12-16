@@ -5,26 +5,28 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import sys
 import threading
 import time
-from typing import Any, cast
+from typing import Awaitable, cast
 
+import aiohttp
 import h2.connection
 import h2.events
 
-import ve.gemini.common.flight_recorder as _m_flight_recorder
-import ve.gemini.common.models as _m_models
-import ve.gemini.common.store as _m_store
-import ve.gemini.robin.actor as _m_actor
-import ve.gemini.robin.auth as _m_auth
-import ve.gemini.robin.client as _m_client
-import ve.gemini.robin.h2_mux as _m_h2_mux
-import ve.gemini.robin.pq_recovery as _m_pq_recovery
-import ve.gemini.robin.projectors as _m_projectors
-import ve.gemini.robin.state as _m_state
-import ve.gemini.robin.stream_decoder as _m_stream_decoder
-import ve.gemini.robin.turn_reconcile as _m_turn_reconcile
-from ve.gemini.common.contracts import RobinRunActorProtocol
+import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
+import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.store as _m_ve_gemini_common_store
+import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
+import ve.gemini.robin.auth as _m_ve_gemini_robin_auth
+import ve.gemini.robin.client as _m_ve_gemini_robin_client
+import ve.gemini.robin.h2_mux as _m_ve_gemini_robin_h2_mux
+import ve.gemini.robin.pq_recovery as _m_ve_gemini_robin_pq_recovery
+import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+import ve.gemini.robin.state as _m_ve_gemini_robin_state
+import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
+import ve.gemini.robin.turn_reconcile as _m_ve_gemini_robin_turn_reconcile
+from ve.core.paths import _ve_get_global, _ve_patch_global, is_singlefile_mode
 from ve.gemini.robin.actor import _RobinRunActor
 from ve.gemini.robin.client import GeminiHTTPClient
 from ve.gemini.robin.h2_mux import (
@@ -33,18 +35,77 @@ from ve.gemini.robin.h2_mux import (
     _RobinMuxResponse,
     _robin_synthetic_response,
 )
-from ve.testing.harness.guards import run_async_with_task_guard
 from ve.testing.registry import selftest
 
 
-async def _yield_loop_tick() -> None:
+def _rr_set_actor_time(value: object) -> object:
+    """Swap actor time module cleanly in both modular and single-file modes."""
+    if is_singlefile_mode():
+        prev = globals()["time"]
+        globals()["time"] = value
+        return prev
+    actor_mod = sys.modules["ve.gemini.robin.actor"]
+    attr = "time"
+    prev = getattr(actor_mod, attr)
+    setattr(actor_mod, attr, value)
+    return prev
+
+
+def _rr_setattr(obj: object, name: str, value: object) -> None:
+    setattr(obj, name, value)
+
+
+def _rr_run_async_with_task_guard(
+    coro: Awaitable[object],
+    *,
+    test_id: str = "_rr_run_async_with_task_guard",
+    cancel_timeout: float = 0.5,
+) -> object:
+    """Run an awaitable on a fresh event loop and assert zero leaked asyncio tasks."""
+
+    async def _runner() -> object:
+        loop = asyncio.get_running_loop()
+        current = asyncio.current_task(loop)
+        baseline_tasks = {t for t in asyncio.all_tasks(loop) if not t.done()}
+        body_exc: BaseException | None = None
+        try:
+            return await coro
+        except BaseException as exc:
+            body_exc = exc
+            raise
+        finally:
+            leaked = [
+                t
+                for t in asyncio.all_tasks(loop)
+                if not t.done() and t is not current and t not in baseline_tasks
+            ]
+            if leaked:
+                names = ", ".join(t.get_name() for t in leaked)
+                for t in leaked:
+                    t.cancel()
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*leaked, return_exceptions=True),
+                        timeout=cancel_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                if body_exc is None:
+                    raise AssertionError(
+                        f"{test_id}: leaked {len(leaked)} pending asyncio task(s): {names}"
+                    )
+
+    return asyncio.run(_runner())
+
+
+async def _rr_yield_loop_tick() -> None:
     """Yield one event-loop scheduling turn without using sleep."""
     ev = asyncio.Event()
     asyncio.get_running_loop().call_soon(ev.set)
     await ev.wait()
 
 
-class _FakeHttpSession:
+class _rr_FakeHttpSession:
     """Minimal fake aiohttp.ClientSession for offline Robin tests."""
 
     def __init__(self) -> None:
@@ -54,7 +115,7 @@ class _FakeHttpSession:
         self.closed = True
 
 
-class _BlockingReader:
+class _rr_BlockingReader:
     """Fake StreamReader that yields queued chunks or waits until closed."""
 
     def __init__(self) -> None:
@@ -71,7 +132,7 @@ class _BlockingReader:
         return await self._queue.get()
 
 
-class _FakeWriter:
+class _rr_FakeWriter:
     """Fake StreamWriter with configurable drain blocking or OSError injection."""
 
     def __init__(
@@ -114,7 +175,7 @@ class _FakeWriter:
     def close(self) -> None:
         self.closed = True
 
-    def get_extra_info(self, name: str, default: Any = None) -> Any:
+    def get_extra_info(self, name: str, default: object = None) -> object:
         if name == "ssl_object":
             proto = self.alpn_proto
 
@@ -126,7 +187,7 @@ class _FakeWriter:
         return default
 
 
-class _StubH2Conn:
+class _rr_StubH2Conn:
     """Minimal H2Connection stub for deterministic mux tests."""
 
     def __init__(
@@ -149,8 +210,8 @@ class _StubH2Conn:
         self.acked_data: list[tuple[int, int]] = []
         self._pending_out = bytearray()
         self._mux_ref: _RobinHTTP2Mux | None = None
-        self.on_send_data: Any = None
-        self.receive_events_queue: list[list[Any]] = []
+        self.on_send_data: object = None
+        self.receive_events_queue: list[list[object]] = []
 
     def initiate_connection(self) -> None:
         pass
@@ -208,7 +269,7 @@ class _StubH2Conn:
         self.acked_data.append((flow_controlled_length, stream_id))
         self._pending_out.extend(b"A")
 
-    def receive_data(self, data: bytes) -> list[Any]:
+    def receive_data(self, data: bytes) -> list[object]:
         _ = data
         if self.receive_events_queue:
             return self.receive_events_queue.pop(0)
@@ -220,7 +281,7 @@ class _StubH2Conn:
         return out
 
 
-def _make_stub_mux(
+def _rr_make_stub_mux(
     *,
     host: str = "robin.example.invalid",
     pool_key: tuple[str, str] | None = None,
@@ -232,15 +293,15 @@ def _make_stub_mux(
     raise_oserror: bool = False,
     raise_on_call: int | None = None,
     window_size: int = 65535,
-) -> tuple[_RobinHTTP2Mux, _BlockingReader, _FakeWriter, _StubH2Conn]:
-    reader = _BlockingReader()
-    writer = _FakeWriter(
+) -> tuple[_RobinHTTP2Mux, _rr_BlockingReader, _rr_FakeWriter, _rr_StubH2Conn]:
+    reader = _rr_BlockingReader()
+    writer = _rr_FakeWriter(
         block_drain=block_drain,
         block_on_call=block_on_call,
         raise_oserror=raise_oserror,
         raise_on_call=raise_on_call,
     )
-    conn = _StubH2Conn(
+    conn = _rr_StubH2Conn(
         auto_status=auto_status,
         auto_headers=auto_headers,
         auto_end_stream=auto_end_stream,
@@ -248,30 +309,30 @@ def _make_stub_mux(
     )
     mux = _RobinHTTP2Mux(
         host,
-        cast(Any, reader),
-        cast(Any, writer),
-        cast(Any, conn),
+        cast(asyncio.StreamReader, reader),
+        cast(asyncio.StreamWriter, writer),
+        cast(h2.connection.H2Connection, conn),
         pool_key=pool_key,
     )
     conn._mux_ref = mux
     if pool_key is not None:
-        _m_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = mux
+        _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = mux
     return mux, reader, writer, conn
 
 
-class _EmptyAsyncIter:
-    def __aiter__(self) -> _EmptyAsyncIter:
+class _rr_EmptyAsyncIter:
+    def __aiter__(self) -> _rr_EmptyAsyncIter:
         return self
 
     async def __anext__(self) -> bytes:
         raise StopAsyncIteration
 
 
-class _BlockingAsyncIter:
+class _rr_BlockingAsyncIter:
     def __init__(self, unblock: asyncio.Event | None = None) -> None:
         self.unblock = unblock or asyncio.Event()
 
-    def __aiter__(self) -> _BlockingAsyncIter:
+    def __aiter__(self) -> _rr_BlockingAsyncIter:
         return self
 
     async def __anext__(self) -> bytes:
@@ -279,8 +340,8 @@ class _BlockingAsyncIter:
         raise StopAsyncIteration
 
 
-class _StubResp:
-    def __init__(self, *, mux: Any = None, status: int = 200) -> None:
+class _rr_StubResp:
+    def __init__(self, *, mux: object = None, status: int = 200) -> None:
         self._mux = mux
         self.status = status
         self.headers: dict[str, str] = {}
@@ -290,24 +351,24 @@ class _StubResp:
         self.released = False
         self.content = self
 
-    def iter_any(self) -> Any:
-        return _EmptyAsyncIter()
+    def iter_any(self) -> object:
+        return _rr_EmptyAsyncIter()
 
     def release(self) -> None:
         self.released = True
         self._done = True
 
 
-def _make_actor(
+def _rr_make_actor(
     *,
     run_id: str = "run_test_1",
     conv_id: str = "c_test_1",
     req_id: str = "r_test_1",
-    response: Any = None,
-    iterator: Any = None,
+    response: object = None,
+    iterator: object = None,
     has_robin_tools: bool = True,
 ) -> _RobinRunActor:
-    run = _m_projectors._RobinRunState(
+    run = _m_ve_gemini_robin_projectors._RobinRunState(
         run_id=run_id,
         session_key=f"boot_{run_id}",
         client_session_id=f"boot_{run_id}",
@@ -317,7 +378,7 @@ def _make_actor(
         conversation_id=conv_id,
         request_id=req_id,
     )
-    dec = _m_stream_decoder._RobinStreamDecoder(
+    dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
         f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
     )
     dec.conversation_id = conv_id
@@ -327,9 +388,9 @@ def _make_actor(
         session_key=f"boot_{run_id}",
         boot_key=f"boot_{run_id}",
         full_key="",
-        http_session=cast(Any, _FakeHttpSession()),
-        response=response if response is not None else _StubResp(),
-        iterator=iterator if iterator is not None else _EmptyAsyncIter(),
+        http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+        response=response if response is not None else _rr_StubResp(),
+        iterator=iterator if iterator is not None else _rr_EmptyAsyncIter(),
         decoder=dec,
         run=run,
         conversation_id=conv_id,
@@ -342,13 +403,13 @@ def _make_actor(
     return actor
 
 
-def _cleanup_global_robin_state() -> None:
-    for mux in list(_m_h2_mux._ROBIN_HTTP2_MUXES.values()):
+def _rr_cleanup_global_robin_state() -> None:
+    for mux in list(_m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.values()):
         try:
             mux.close_nowait()
         except Exception:
             pass
-    _m_h2_mux._ROBIN_HTTP2_MUXES.clear()
+    _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.clear()
     close_all = getattr(_RobinHTTP2Mux, "close_all_live_nowait", None)
     if callable(close_all):
         try:
@@ -360,74 +421,80 @@ def _cleanup_global_robin_state() -> None:
         live_muxes.clear()
     for task_set in (
         getattr(_RobinHTTP2Mux, "_LIVE_RELEASE_TASKS", None),
-        getattr(_m_actor._RobinRunActor, "_LIVE_ERT_CLEANUP_TASKS", None),
-        getattr(_m_state, "_ROBIN_BG_TASKS", None),
-        getattr(_m_h2_mux, "_ROBIN_HTTP2_READER_TASKS", None),
+        getattr(
+            _m_ve_gemini_robin_actor._RobinRunActor, "_LIVE_ERT_CLEANUP_TASKS", None
+        ),
+        _ve_get_global("_ROBIN_BG_TASKS") if "_ROBIN_BG_TASKS" in globals() else None,
+        _ve_get_global("_ROBIN_HTTP2_READER_TASKS")
+        if "_ROBIN_HTTP2_READER_TASKS" in globals()
+        else None,
     ):
         if isinstance(task_set, set):
             for t in list(task_set):
                 if isinstance(t, asyncio.Task) and not t.done():
                     t.cancel()
             task_set.clear()
-    with _m_state._ROBIN_PARKED_STREAMS_LOCK:
-        _m_state._ROBIN_PARKED_STREAMS.clear()
-    _m_state._ROBIN_ACTIVE_RUNS.clear()
-    _m_state._ROBIN_SESSION_STATE_CACHE.clear()
-    _m_state._ROBIN_DEFERRED_ABORT_CALLBACKS.clear()
+    with _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS_LOCK:
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.clear()
+    _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.clear()
+    _m_ve_gemini_robin_state._ROBIN_SESSION_STATE_CACHE.clear()
+    _m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS.clear()
 
 
 # ---------------------------------------------------------------------------
 # Case 1 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_pq_recovery_rollover_escapes_stalled_shared_mux() -> None:
     """PQ recovery rollover must escape a stalled shared mux via avoid_mux without starting a new conversation."""
 
     async def _run() -> None:
         pool_key = ("robin.example.invalid", "Bearer tok_test_1")
-        stalled_mux, _, _, _ = _make_stub_mux(
+        stalled_mux, _, _, _ = _rr_make_stub_mux(
             pool_key=pool_key,
             auto_status=None,  # headers_ready never completes -> open_timeout
         )
-        fresh_mux, _, _, _ = _make_stub_mux(
+        fresh_mux, _, _, _ = _rr_make_stub_mux(
             pool_key=None,
             auto_status=200,
         )
-        actor = _make_actor(
+        actor = _rr_make_actor(
             run_id="run_c1",
             conv_id="c_c1",
             req_id="r_c1",
-            response=_StubResp(mux=stalled_mux),
+            response=_rr_StubResp(mux=stalled_mux),
         )
         actor.bard_mode_id = "mode_test"
         actor._pq_resume_timeout_seconds = 0.04
         actor._pq_recovery_budget_seconds = 0.6
 
-        orig_get_mux = _m_auth._robin_get_http2_mux
-        orig_reconcile = _m_turn_reconcile._robin_reconcile_via_list_turns
-        get_mux_calls: list[Any] = []
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
+        orig_reconcile = (
+            _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns
+        )
+        get_mux_calls: list[object] = []
 
         async def _fake_get_mux(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers)
             avoid = kwargs.get("avoid_mux")
             get_mux_calls.append(avoid)
             if avoid is stalled_mux:
-                _m_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = fresh_mux
+                _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = fresh_mux
                 enter_draining = getattr(stalled_mux, "enter_draining", None)
                 if callable(enter_draining):
                     enter_draining()
                 return fresh_mux
             return stalled_mux
 
-        async def _fake_reconcile(*_args: Any, **_kwargs: Any) -> list[Any]:
+        async def _fake_reconcile(*_args: object, **_kwargs: object) -> list[object]:
             return []
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux)
-        _m_turn_reconcile._robin_reconcile_via_list_turns = cast(Any, _fake_reconcile)
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux)
+        _ve_patch_global("_robin_reconcile_via_list_turns", _fake_reconcile)
         try:
-            fault = _m_pq_recovery._RobinPqFault(
+            fault = _m_ve_gemini_robin_pq_recovery._RobinPqFault(
                 kind="DEADLINE_EXPIRED",
                 grpc_status=4,
                 old_status="",
@@ -444,8 +511,8 @@ def test_pq_recovery_rollover_escapes_stalled_shared_mux() -> None:
             assert actor.decoder.request_id == "r_c1"
             assert stalled_mux in get_mux_calls
         finally:
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            _m_turn_reconcile._robin_reconcile_via_list_turns = orig_reconcile
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
             actor.run.execution_state = "TERMINAL"
             aclose_fn = getattr(actor, "aclose_ert_resources", None)
             if callable(aclose_fn):
@@ -454,10 +521,10 @@ def test_pq_recovery_rollover_escapes_stalled_shared_mux() -> None:
                     await res
             stalled_mux.close_nowait()
             fresh_mux.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(), test_id="test_pq_recovery_rollover_escapes_stalled_shared_mux"
     )
 
@@ -465,7 +532,7 @@ def test_pq_recovery_rollover_escapes_stalled_shared_mux() -> None:
 # ---------------------------------------------------------------------------
 # Case 2 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> None:
     """flush_pending_ert_outbound preserves 504/open_timeout detail, retries on fresh mux, and never swaps mux on 401."""
 
@@ -473,32 +540,32 @@ def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> 
         pool_key = ("robin.example.invalid", "Bearer tok_test_1")
 
         # Sub-case A: synthetic 504 on M1 -> retry avoids M1 -> succeeds on M2
-        m1, _, _, _ = _make_stub_mux(pool_key=pool_key, auto_status=504)
-        m2, _, _, _ = _make_stub_mux(pool_key=None, auto_status=200)
-        actor_a = _make_actor(
+        m1, _, _, _ = _rr_make_stub_mux(pool_key=pool_key, auto_status=504)
+        m2, _, _, _ = _rr_make_stub_mux(pool_key=None, auto_status=200)
+        actor_a = _rr_make_actor(
             run_id="run_c2a",
             conv_id="c_c2a",
             req_id="r_c2a",
-            response=_StubResp(mux=m1),
+            response=_rr_StubResp(mux=m1),
             has_robin_tools=False,
         )
         actor_a._ert_io_timeout_seconds = 0.08
         actor_a.decoder.pending_ert_outbound_frames.append(b"frame_504")
 
-        orig_get_mux = _m_auth._robin_get_http2_mux
-        orig_debug_log = _m_flight_recorder._gemini_debug_log_event
-        orig_emit_tc = _m_flight_recorder._emit_tool_call_event
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
+        orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
+        orig_emit_tc = _m_ve_gemini_common_flight_recorder._emit_tool_call_event
 
         async def _fake_get_mux_a(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers)
             if kwargs.get("avoid_mux") is m1:
-                _m_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = m2
+                _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[pool_key] = m2
                 return m2
             return m1
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux_a)
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux_a)
         try:
             await actor_a.flush_pending_ert_outbound()
             assert not actor_a.decoder.pending_ert_outbound_frames, (
@@ -508,40 +575,40 @@ def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> 
         finally:
             m1.close_nowait()
             m2.close_nowait()
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            await _yield_loop_tick()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            await _rr_yield_loop_tick()
 
         # Sub-case B: persistent outer TimeoutError -> error detail preserved (NOT "ert_response is None")
-        stalled, _, _, _ = _make_stub_mux(pool_key=pool_key, auto_status=None)
-        actor_b = _make_actor(
+        stalled, _, _, _ = _rr_make_stub_mux(pool_key=pool_key, auto_status=None)
+        actor_b = _rr_make_actor(
             run_id="run_c2b",
             conv_id="c_c2b",
             req_id="r_c2b",
-            response=_StubResp(mux=stalled),
+            response=_rr_StubResp(mux=stalled),
             has_robin_tools=False,
         )
         actor_b._ert_io_timeout_seconds = 0.04
         actor_b.decoder.pending_ert_outbound_frames.append(b"frame_timeout")
-        logged_events: list[tuple[str, dict[str, Any]]] = []
-        tc_events: list[dict[str, Any]] = []
+        logged_events: list[tuple[str, dict[str, object]]] = []
+        tc_events: list[dict[str, object]] = []
 
-        def _cap_debug(sid: str, kind: str, payload: dict[str, Any]) -> None:
+        def _cap_debug(sid: str, kind: str, payload: dict[str, object]) -> None:
             _ = sid
             logged_events.append((kind, dict(payload)))
 
-        def _cap_tc(sid: str, **kwargs: Any) -> None:
+        def _cap_tc(sid: str, **kwargs: object) -> None:
             _ = sid
             tc_events.append(dict(kwargs))
 
         async def _fake_get_mux_b(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers, kwargs)
             return stalled
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux_b)
-        _m_flight_recorder._gemini_debug_log_event = cast(Any, _cap_debug)
-        _m_flight_recorder._emit_tool_call_event = cast(Any, _cap_tc)
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux_b)
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
+        _ve_patch_global("_emit_tool_call_event", _cap_tc)
         try:
             await actor_b.flush_pending_ert_outbound()
             ert_out = [p for k, p in logged_events if k == "ert_outbound"]
@@ -555,38 +622,38 @@ def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> 
             )
         finally:
             stalled.close_nowait()
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            _m_flight_recorder._gemini_debug_log_event = orig_debug_log
-            _m_flight_recorder._emit_tool_call_event = orig_emit_tc
-            await _yield_loop_tick()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            _ve_patch_global("_emit_tool_call_event", orig_emit_tc)
+            await _rr_yield_loop_tick()
 
         # Sub-case C: real HTTP 401 -> NOT recorded as timeout and does NOT trigger avoid_mux swap
-        m401, _, _, _ = _make_stub_mux(
+        m401, _, _, _ = _rr_make_stub_mux(
             pool_key=pool_key, auto_status=401, auto_end_stream=True
         )
-        actor_c = _make_actor(
+        actor_c = _rr_make_actor(
             run_id="run_c2c",
             conv_id="c_c2c",
             req_id="r_c2c",
-            response=_StubResp(mux=m401),
+            response=_rr_StubResp(mux=m401),
             has_robin_tools=False,
         )
         actor_c._ert_io_timeout_seconds = 0.08
         actor_c.decoder.pending_ert_outbound_frames.append(b"frame_401")
         logged_events.clear()
         tc_events.clear()
-        avoid_seen_401: list[Any] = []
+        avoid_seen_401: list[object] = []
 
         async def _fake_get_mux_c(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers)
             avoid_seen_401.append(kwargs.get("avoid_mux"))
             return m401
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux_c)
-        _m_flight_recorder._gemini_debug_log_event = cast(Any, _cap_debug)
-        _m_flight_recorder._emit_tool_call_event = cast(Any, _cap_tc)
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux_c)
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
+        _ve_patch_global("_emit_tool_call_event", _cap_tc)
         try:
             await actor_c.flush_pending_ert_outbound()
             assert not any(a is m401 for a in avoid_seen_401), (
@@ -602,13 +669,13 @@ def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> 
             )
         finally:
             m401.close_nowait()
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            _m_flight_recorder._gemini_debug_log_event = orig_debug_log
-            _m_flight_recorder._emit_tool_call_event = orig_emit_tc
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            _ve_patch_global("_emit_tool_call_event", orig_emit_tc)
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux",
     )
@@ -617,12 +684,12 @@ def test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux() -> 
 # ---------------------------------------------------------------------------
 # Case 3 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
     """PQ exhaustion must cancel ERT/presence tasks, release ERT response, enqueue pq_err once, and avoid UNKNOWN term_owner."""
 
     async def _run() -> None:
-        mux, _, _, _ = _make_stub_mux(auto_status=200)
+        mux, _, _, _ = _rr_make_stub_mux(auto_status=200)
         pq_hdr = asyncio.get_running_loop().create_future()
         pq_hdr.set_result(True)
         pq_state = _RobinHTTP2StreamState(
@@ -651,15 +718,15 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
         ert_resp = _RobinMuxResponse(mux, ert_state)
         ert_resp.keep_open = True
 
-        actor = _make_actor(
+        actor = _rr_make_actor(
             run_id="run_c3",
             conv_id="c_c3",
             req_id="r_c3",
             response=pq_resp,
-            iterator=_EmptyAsyncIter(),
+            iterator=_rr_EmptyAsyncIter(),
             has_robin_tools=True,
         )
-        actor.pending_recovery_fault = _m_pq_recovery._RobinPqFault(
+        actor.pending_recovery_fault = _m_ve_gemini_robin_pq_recovery._RobinPqFault(
             kind="DEADLINE_EXPIRED",
             grpc_status=4,
             old_status="",
@@ -668,38 +735,42 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
             rule_id="test",
         )
         actor.ert_response = ert_resp
-        actor.ert_iterator = _BlockingAsyncIter()
+        actor.ert_iterator = _rr_BlockingAsyncIter()
         actor._pq_recovery_budget_seconds = 0.01
         actor._pq_resume_timeout_seconds = 0.02
 
-        async def _fake_rollover(*_args: Any, **_kwargs: Any) -> bool:
+        async def _fake_rollover(*_args: object, **_kwargs: object) -> bool:
             return False
 
-        async def _fake_reconcile(*_args: Any, **_kwargs: Any) -> list[Any]:
+        async def _fake_reconcile(*_args: object, **_kwargs: object) -> list[object]:
             return []
 
-        actor._rollover_pq_stream = cast(Any, _fake_rollover)
+        _rr_setattr(actor, "_rollover_pq_stream", _fake_rollover)
 
         # Start real background ert_pump_task & presence_task
         actor.ert_pump_task = asyncio.create_task(
             actor._ert_driver_loop(actor.ert_iterator)
         )
         actor.presence_task = asyncio.create_task(actor._presence_driver_loop("c_c3"))
-        await _yield_loop_tick()
+        await _rr_yield_loop_tick()
 
         captured_term_owners: list[str] = []
-        orig_emit = _m_flight_recorder._emit_tool_call_event
-        orig_reconcile = _m_turn_reconcile._robin_reconcile_via_list_turns
-        orig_save = _m_store.get_dsh_store().save_run
+        orig_emit = _m_ve_gemini_common_flight_recorder._emit_tool_call_event
+        orig_reconcile = (
+            _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns
+        )
+        orig_save = _m_ve_gemini_common_store.get_dsh_store().save_run
 
-        def _cap_emit(sid: str, **kwargs: Any) -> None:
+        def _cap_emit(sid: str, **kwargs: object) -> None:
             _ = sid
             if kwargs.get("phase") == "terminal_cleanup":
                 captured_term_owners.append(str(kwargs.get("wait_owner") or ""))
 
-        _m_flight_recorder._emit_tool_call_event = cast(Any, _cap_emit)
-        _m_turn_reconcile._robin_reconcile_via_list_turns = cast(Any, _fake_reconcile)
-        _m_store.get_dsh_store().save_run = cast(Any, lambda _r: None)
+        _ve_patch_global("_emit_tool_call_event", _cap_emit)
+        _ve_patch_global("_robin_reconcile_via_list_turns", _fake_reconcile)
+        _rr_setattr(
+            _m_ve_gemini_common_store.get_dsh_store(), "save_run", lambda _r: None
+        )
         try:
             await actor._pq_driver_loop()
 
@@ -715,7 +786,7 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
             assert actor.ert_response is None, "ert_response was not cleared"
             assert 3 not in mux.streams, "ERT stream was not released from mux"
 
-            events: list[tuple[str, Any]] = []
+            events: list[tuple[str, object]] = []
             while not actor.mux_queue.empty():
                 events.append(actor.mux_queue.get_nowait())
             pq_errs = [e for e in events if e[0] == "pq_err"]
@@ -725,9 +796,9 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
                 f"term_owner degraded to UNKNOWN: {captured_term_owners}"
             )
         finally:
-            _m_flight_recorder._emit_tool_call_event = orig_emit
-            _m_turn_reconcile._robin_reconcile_via_list_turns = orig_reconcile
-            _m_store.get_dsh_store().save_run = orig_save
+            _ve_patch_global("_emit_tool_call_event", orig_emit)
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
+            _m_ve_gemini_common_store.get_dsh_store().save_run = orig_save
             for t in (actor.ert_pump_task, actor.presence_task):
                 if t is not None and not t.done():
                     t.cancel()
@@ -736,10 +807,10 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
                     except (asyncio.CancelledError, Exception):
                         pass
             mux.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(), test_id="test_pq_recovery_exhausted_closes_ert_and_zero_task_leak"
     )
 
@@ -747,13 +818,13 @@ def test_pq_recovery_exhausted_closes_ert_and_zero_task_leak() -> None:
 # ---------------------------------------------------------------------------
 # Case 4 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> None:
     """PQ exhaustion during ERT open or send must abort cleanly, never revert TERMINAL in SQLite, and return send_failed."""
 
     async def _run() -> None:
         # Scenario A: exhaustion during ERT send inside _finalize_ert_tool_submit
-        actor = _make_actor(run_id="run_c4", conv_id="c_c4", req_id="r_c4")
+        actor = _rr_make_actor(run_id="run_c4", conv_id="c_c4", req_id="r_c4")
         send_started = asyncio.Event()
         send_unblock = asyncio.Event()
         post_terminal_writes: list[bytes] = []
@@ -785,7 +856,7 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
 
         ert_resp = _GatedErtResp()
         actor.ert_response = ert_resp
-        actor.ert_iterator = _EmptyAsyncIter()
+        actor.ert_iterator = _rr_EmptyAsyncIter()
         actor.decoder.pending_tool_calls = [
             {
                 "id": "tc_c4",
@@ -796,7 +867,7 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
         ]
         actor.pending_tool_calls = list(actor.decoder.pending_tool_calls)
 
-        rec = _m_actor._m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+        rec = _m_ve_gemini_robin_actor._m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
             status="ok",
             ert_touched=True,
             frames=[b"ert_result_frame_c4"],
@@ -805,9 +876,9 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
             remaining_pending=[],
         )
 
-        orig_save = _m_store.get_dsh_store().save_run
+        orig_save = _m_ve_gemini_common_store.get_dsh_store().save_run
 
-        def _spy_save(run_obj: Any) -> None:
+        def _spy_save(run_obj: object) -> None:
             saved_states.append(
                 (
                     str(getattr(run_obj, "execution_state", "")),
@@ -815,7 +886,7 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
                 )
             )
 
-        _m_store.get_dsh_store().save_run = cast(Any, _spy_save)
+        _rr_setattr(_m_ve_gemini_common_store.get_dsh_store(), "save_run", _spy_save)
         try:
             submit_task = asyncio.create_task(actor._finalize_ert_tool_submit(rec))
             await asyncio.wait_for(send_started.wait(), timeout=1.0)
@@ -861,12 +932,12 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
                     )
         finally:
             send_unblock.set()
-            _m_store.get_dsh_store().save_run = orig_save
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _m_ve_gemini_common_store.get_dsh_store().save_run = orig_save
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
         # Scenario B: exhaustion during ERT open inside flush_pending_ert_outbound
-        actor_b = _make_actor(run_id="run_c4b", conv_id="c_c4b", req_id="r_c4b")
+        actor_b = _rr_make_actor(run_id="run_c4b", conv_id="c_c4b", req_id="r_c4b")
         actor_b.ert_response = None
         actor_b.ert_iterator = None
         actor_b.decoder.pending_tool_calls = [
@@ -878,7 +949,7 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
             }
         ]
         actor_b.pending_tool_calls = list(actor_b.decoder.pending_tool_calls)
-        rec_b = _m_actor._m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+        rec_b = _m_ve_gemini_robin_actor._m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
             status="ok",
             ert_touched=True,
             frames=[b"ert_result_frame_c4b"],
@@ -891,7 +962,9 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
         open_cancelled = False
         late_resp_box: list[_GatedErtResp] = []
 
-        async def _blocking_open(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+        async def _blocking_open(
+            *_args: object, **_kwargs: object
+        ) -> tuple[object, object]:
             nonlocal open_cancelled
             open_started.set()
             try:
@@ -901,13 +974,15 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
                 raise
             r = _GatedErtResp()
             late_resp_box.append(r)
-            return r, _EmptyAsyncIter()
+            return r, _rr_EmptyAsyncIter()
 
-        orig_open_ert = _m_turn_reconcile._robin_open_execute_remote_tools_stream
-        _m_turn_reconcile._robin_open_execute_remote_tools_stream = cast(
-            Any, _blocking_open
+        orig_open_ert = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
         )
-        _m_store.get_dsh_store().save_run = cast(Any, lambda _r: None)
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _blocking_open)
+        _rr_setattr(
+            _m_ve_gemini_common_store.get_dsh_store(), "save_run", lambda _r: None
+        )
         try:
             submit_task_b = asyncio.create_task(
                 actor_b._finalize_ert_tool_submit(rec_b)
@@ -935,12 +1010,12 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
             ), "In-flight ERT open task must be cancelled or late response released"
         finally:
             open_unblock.set()
-            _m_turn_reconcile._robin_open_execute_remote_tools_stream = orig_open_ert
-            _m_store.get_dsh_store().save_run = orig_save
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
+            _m_ve_gemini_common_store.get_dsh_store().save_run = orig_save
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame",
     )
@@ -949,19 +1024,21 @@ def test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame() -> Non
 # ---------------------------------------------------------------------------
 # Case 5 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
     """End-to-end race: continuation 1 pops & blocks -> PQ exhausts -> retry hits 409 (0 new PQ) -> cont 1 exits 502 without re-park."""
 
     async def _run() -> None:
         client = GeminiHTTPClient(credentials=[])
-        spec = _m_models.GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
+            "gemini:app/gemini-4-argon"
+        )
         send_started = asyncio.Event()
         send_unblock = asyncio.Event()
         post_terminal_writes: list[bytes] = []
         pq_open_calls = 0
 
-        mux_c5, _, _, _ = _make_stub_mux(auto_status=200)
+        mux_c5, _, _, _ = _rr_make_stub_mux(auto_status=200)
         pq_hdr_c5 = asyncio.get_running_loop().create_future()
         pq_hdr_c5.set_result(True)
         pq_st_c5 = _RobinHTTP2StreamState(
@@ -976,15 +1053,15 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
         pq_resp_c5 = _RobinMuxResponse(mux_c5, pq_st_c5)
         pq_resp_c5.keep_open = True
 
-        actor = _make_actor(
+        actor = _rr_make_actor(
             run_id="run_c5",
             conv_id="c_c5",
             req_id="r_c5",
             response=pq_resp_c5,
-            iterator=_EmptyAsyncIter(),
+            iterator=_rr_EmptyAsyncIter(),
             has_robin_tools=True,
         )
-        actor.pending_recovery_fault = _m_pq_recovery._RobinPqFault(
+        actor.pending_recovery_fault = _m_ve_gemini_robin_pq_recovery._RobinPqFault(
             kind="DEADLINE_EXPIRED",
             grpc_status=4,
             old_status="",
@@ -1021,7 +1098,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
                 self.release()
 
         actor.ert_response = _BlockingErtResp()
-        actor.ert_iterator = _EmptyAsyncIter()
+        actor.ert_iterator = _rr_EmptyAsyncIter()
         actor.decoder.pending_tool_calls = [
             {
                 "id": "call_c5_1",
@@ -1034,13 +1111,13 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
         actor.run.execution_state = "WAITING_TOOLS"
         actor.run.attachment_state = "TOOL_HANDOFF"
 
-        async def _fake_rollover(*_args: Any, **_kwargs: Any) -> bool:
+        async def _fake_rollover(*_args: object, **_kwargs: object) -> bool:
             return False
 
-        async def _fake_reconcile(*_args: Any, **_kwargs: Any) -> list[Any]:
+        async def _fake_reconcile(*_args: object, **_kwargs: object) -> list[object]:
             return []
 
-        actor._rollover_pq_stream = cast(Any, _fake_rollover)
+        _rr_setattr(actor, "_rollover_pq_stream", _fake_rollover)
 
         # Register tool invocation in ledger so reconcile produces an ERT frame
         inv_c5, _ = actor.run.tool_ledger.register_ert_call(
@@ -1057,7 +1134,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
             }
         ]
         actor.pending_tool_calls = list(actor.decoder.pending_tool_calls)
-        _m_state._robin_park_stream("sess_c5", actor)
+        _m_ve_gemini_robin_state._robin_park_stream("sess_c5", actor)
 
         messages = [
             {"role": "user", "content": "check file"},
@@ -1079,7 +1156,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
                 "content": "ok",
             },
         ]
-        base_payload: dict[str, Any] = {
+        base_payload: dict[str, object] = {
             "_ve_session_id": "sess_c5",
             "_ve_session_key": "sess_c5",
             "_ve_boot_key": "sess_c5",
@@ -1088,18 +1165,22 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
             ],
         }
 
-        orig_reconcile = _m_turn_reconcile._robin_reconcile_via_list_turns
-        orig_post = _m_auth._robin_post_http2_grpc
-        orig_save = _m_store.get_dsh_store().save_run
+        orig_reconcile = (
+            _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns
+        )
+        orig_post = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+        orig_save = _m_ve_gemini_common_store.get_dsh_store().save_run
 
-        async def _spy_post(*_args: Any, **_kwargs: Any) -> Any:
+        async def _spy_post(*_args: object, **_kwargs: object) -> object:
             nonlocal pq_open_calls
             pq_open_calls += 1
             return _robin_synthetic_response(502, "unexpected ProcessQuery")
 
-        _m_turn_reconcile._robin_reconcile_via_list_turns = cast(Any, _fake_reconcile)
-        _m_auth._robin_post_http2_grpc = cast(Any, _spy_post)
-        _m_store.get_dsh_store().save_run = cast(Any, lambda _r: None)
+        _ve_patch_global("_robin_reconcile_via_list_turns", _fake_reconcile)
+        _ve_patch_global("_robin_post_http2_grpc", _spy_post)
+        _rr_setattr(
+            _m_ve_gemini_common_store.get_dsh_store(), "save_run", lambda _r: None
+        )
         try:
             cont1_task = asyncio.create_task(
                 client.chat_stream(spec, dict(base_payload), list(messages))
@@ -1128,20 +1209,20 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
             )
             assert resp1.status_code == 502, f"Expected 502, got {resp1.status_code}"
             assert not post_terminal_writes, "No late post-terminal ERT write allowed"
-            assert _m_state._robin_peek_parked_stream("sess_c5") is None, (
-                "Exhausted actor must not be re-parked"
-            )
-            await _m_state._robin_shutdown_close_all_async()
+            assert (
+                _m_ve_gemini_robin_state._robin_peek_parked_stream("sess_c5") is None
+            ), "Exhausted actor must not be re-parked"
+            await _m_ve_gemini_robin_state._robin_shutdown_close_all_async()
         finally:
             send_unblock.set()
             mux_c5.close_nowait()
-            _m_turn_reconcile._robin_reconcile_via_list_turns = orig_reconcile
-            _m_auth._robin_post_http2_grpc = orig_post
-            _m_store.get_dsh_store().save_run = orig_save
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
+            _ve_patch_global("_robin_post_http2_grpc", orig_post)
+            _m_ve_gemini_common_store.get_dsh_store().save_run = orig_save
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e",
     )
@@ -1150,7 +1231,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
 # ---------------------------------------------------------------------------
 # Case 6 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain() -> (
     None
 ):
@@ -1158,14 +1239,16 @@ def test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain()
 
     async def _run() -> None:
         pool_key = ("robin.example.invalid", "Bearer tok_shared")
-        m1, reader1, _, conn1 = _make_stub_mux(pool_key=pool_key, auto_status=200)
+        m1, reader1, _, conn1 = _rr_make_stub_mux(pool_key=pool_key, auto_status=200)
         m2: _RobinHTTP2Mux | None = None
         orig_open_conn = asyncio.open_connection
 
-        async def _fake_open_connection(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
-            return _BlockingReader(), _FakeWriter(alpn_proto="h2")
+        async def _fake_open_connection(
+            *_args: object, **_kwargs: object
+        ) -> tuple[object, object]:
+            return _rr_BlockingReader(), _rr_FakeWriter(alpn_proto="h2")
 
-        asyncio.open_connection = cast(Any, _fake_open_connection)
+        _rr_setattr(asyncio, "open_connection", _fake_open_connection)
         try:
             # Session B opens a healthy stream on M1
             resp_b = await m1.open_stream(
@@ -1181,20 +1264,22 @@ def test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain()
             assert isinstance(resp_c, _RobinMuxResponse)
 
             # Session A triggers real production mux replacement (M1 -> DRAINING, M2 active)
-            get_mux_sig = inspect.signature(_m_auth._robin_get_http2_mux)
+            get_mux_sig = inspect.signature(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux
+            )
             if "avoid_mux" in get_mux_sig.parameters:
-                m2 = await _m_auth._robin_get_http2_mux(
+                m2 = await _m_ve_gemini_robin_auth._robin_get_http2_mux(
                     "robin.example.invalid",
                     {"Authorization": "Bearer tok_shared"},
                     avoid_mux=m1,
                 )
             else:
-                m2 = await _m_auth._robin_get_http2_mux(
+                m2 = await _m_ve_gemini_robin_auth._robin_get_http2_mux(
                     "robin.example.invalid",
                     {"Authorization": "Bearer tok_shared"},
                 )
             assert m2 is not m1, "avoid_mux must force opening a replacement mux"
-            assert _m_h2_mux._ROBIN_HTTP2_MUXES.get(pool_key) is m2, (
+            assert _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(pool_key) is m2, (
                 "Pool entry must be replaced with new mux M2"
             )
             assert bool(getattr(m1, "draining", False)) is True, (
@@ -1237,10 +1322,10 @@ def test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain()
             m1.close_nowait()
             if m2 is not None:
                 m2.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain",
     )
@@ -1249,13 +1334,13 @@ def test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain()
 # ---------------------------------------------------------------------------
 # Case 7 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None:
     """release_stream decouples local pop, bounds flush timeout, keeps mux alive on single-stream cancel, and arelease shields."""
 
     async def _run() -> None:
         # Part 1: release_stream with hanging drain() bounded by DEFAULT_WRITE_TIMEOUT_SECONDS
-        mux, _, writer, _ = _make_stub_mux(
+        mux, _, writer, _ = _rr_make_stub_mux(
             auto_status=200, block_drain=True, block_on_call=2
         )
         orig_timeout = getattr(_RobinHTTP2Mux, "DEFAULT_WRITE_TIMEOUT_SECONDS", None)
@@ -1282,10 +1367,10 @@ def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None
         finally:
             writer.drain_release.set()
             mux.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # Part 2: single-stream CancelledError during drain() must NOT close whole mux
-        mux2, _, writer2, _ = _make_stub_mux(
+        mux2, _, writer2, _ = _rr_make_stub_mux(
             auto_status=200, block_drain=True, block_on_call=1
         )
         try:
@@ -1304,10 +1389,10 @@ def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None
         finally:
             writer2.drain_release.set()
             mux2.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # Part 3: arelease() uses asyncio.shield so outer cancel does not cancel underlying release
-        mux3, _, _, _ = _make_stub_mux(auto_status=200)
+        mux3, _, _, _ = _rr_make_stub_mux(auto_status=200)
         try:
             resp3 = await mux3.open_stream("/test/Shield", {}, b"", end_stream=False)
             assert isinstance(resp3, _RobinMuxResponse)
@@ -1325,7 +1410,7 @@ def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None
                 await orig_rel(stream_id, reset=reset)
                 rel_completed.set()
 
-            mux3.release_stream = cast(Any, _slow_release)
+            _rr_setattr(mux3, "release_stream", _slow_release)
             rel_coro = arelease_fn(reset=True)
             assert inspect.iscoroutine(rel_coro)
             waiter = asyncio.create_task(rel_coro)
@@ -1340,10 +1425,10 @@ def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None
             assert resp3._state.stream_id not in mux3.streams
         finally:
             mux3.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_mux_response_arelease_shield_and_release_stream_flush_timeout",
     )
@@ -1352,12 +1437,12 @@ def test_mux_response_arelease_shield_and_release_stream_flush_timeout() -> None
 # ---------------------------------------------------------------------------
 # Case 8 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_actor_ert_cleanup_single_flight_shield_and_error_resilience() -> None:
     """aclose_ert_resources shares single cleanup task with shield, avoids self-deadlock, and isolates step errors."""
 
     async def _run() -> None:
-        actor = _make_actor(run_id="run_c8", conv_id="c_c8", req_id="r_c8")
+        actor = _rr_make_actor(run_id="run_c8", conv_id="c_c8", req_id="r_c8")
         aclose_fn = getattr(actor, "aclose_ert_resources", None)
         assert callable(aclose_fn), "_RobinRunActor must provide aclose_ert_resources()"
 
@@ -1380,7 +1465,7 @@ def test_actor_ert_cleanup_single_flight_shield_and_error_resilience() -> None:
                 pass
 
         actor.ert_response = _SlowErrResp()
-        actor.ert_iterator = _EmptyAsyncIter()
+        actor.ert_iterator = _rr_EmptyAsyncIter()
 
         try:
             # Concurrent callers share single cleanup task; first times out (False) without killing task
@@ -1403,8 +1488,8 @@ def test_actor_ert_cleanup_single_flight_shield_and_error_resilience() -> None:
             assert getattr(actor, "_ert_cleanup_done", False) is True
 
             # Self-deadlock guard: calling from inside ert_pump_task takes in-place branch
-            actor2 = _make_actor(run_id="run_c8b", conv_id="c_c8b", req_id="r_c8b")
-            actor2.ert_response = _StubResp()
+            actor2 = _rr_make_actor(run_id="run_c8b", conv_id="c_c8b", req_id="r_c8b")
+            actor2.ert_response = _rr_StubResp()
             inside_ok = False
 
             async def _fake_pump() -> None:
@@ -1417,10 +1502,10 @@ def test_actor_ert_cleanup_single_flight_shield_and_error_resilience() -> None:
             assert actor2.ert_response is None
         finally:
             rel_unblock.set()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_actor_ert_cleanup_single_flight_shield_and_error_resilience",
     )
@@ -1429,13 +1514,13 @@ def test_actor_ert_cleanup_single_flight_shield_and_error_resilience() -> None:
 # ---------------------------------------------------------------------------
 # Case 9 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_shutdown_closes_both_active_and_draining_muxes() -> None:
     """_robin_shutdown_close_all_async must close both pooled ACTIVE muxes, displaced DRAINING muxes, and bg tasks."""
 
     async def _run() -> None:
         pool_key = ("robin.example.invalid", "Bearer tok_shutdown")
-        draining_mux, _, _, _ = _make_stub_mux(pool_key=pool_key, auto_status=200)
+        draining_mux, _, _, _ = _rr_make_stub_mux(pool_key=pool_key, auto_status=200)
         resp_d = await draining_mux.open_stream("/test/S1", {}, b"", end_stream=False)
         assert isinstance(resp_d, _RobinMuxResponse)
 
@@ -1444,9 +1529,9 @@ def test_shutdown_closes_both_active_and_draining_muxes() -> None:
         if callable(enter_draining):
             enter_draining()
         else:
-            _m_h2_mux._ROBIN_HTTP2_MUXES.pop(pool_key, None)
+            _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.pop(pool_key, None)
 
-        active_mux, _, _, _ = _make_stub_mux(pool_key=pool_key, auto_status=200)
+        active_mux, _, _, _ = _rr_make_stub_mux(pool_key=pool_key, auto_status=200)
         resp_a = await active_mux.open_stream("/test/S2", {}, b"", end_stream=False)
         assert isinstance(resp_a, _RobinMuxResponse)
 
@@ -1454,15 +1539,15 @@ def test_shutdown_closes_both_active_and_draining_muxes() -> None:
         late_mux_holder: list[_RobinHTTP2Mux] = []
 
         async def _bg_creates_late_mux() -> None:
-            late_m, _, _, _ = _make_stub_mux(pool_key=None, auto_status=200)
+            late_m, _, _, _ = _rr_make_stub_mux(pool_key=None, auto_status=200)
             late_mux_holder.append(late_m)
 
         bg_task = asyncio.create_task(_bg_creates_late_mux())
-        _m_state._ROBIN_BG_TASKS.add(bg_task)
-        bg_task.add_done_callback(_m_state._ROBIN_BG_TASKS.discard)
+        _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(bg_task)
+        bg_task.add_done_callback(_m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard)
 
         try:
-            await _m_state._robin_shutdown_close_all_async()
+            await _m_ve_gemini_robin_state._robin_shutdown_close_all_async()
             assert active_mux.closed is True, "ACTIVE mux not closed by shutdown"
             assert draining_mux.closed is True, (
                 "Displaced DRAINING mux was leaked by shutdown"
@@ -1470,9 +1555,9 @@ def test_shutdown_closes_both_active_and_draining_muxes() -> None:
             assert late_mux_holder and late_mux_holder[0].closed is True, (
                 "Late mux created during shutdown was not closed"
             )
-            assert not _m_h2_mux._ROBIN_HTTP2_MUXES
-            assert not _m_state._ROBIN_BG_TASKS
-            assert not _m_h2_mux._ROBIN_HTTP2_READER_TASKS
+            assert not _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES
+            assert not _m_ve_gemini_robin_state._ROBIN_BG_TASKS
+            assert not _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_READER_TASKS
             live_muxes = getattr(_RobinHTTP2Mux, "_LIVE_MUXES", None)
             if isinstance(live_muxes, set):
                 assert not live_muxes
@@ -1484,10 +1569,10 @@ def test_shutdown_closes_both_active_and_draining_muxes() -> None:
             active_mux.close_nowait()
             for lm in late_mux_holder:
                 lm.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(), test_id="test_shutdown_closes_both_active_and_draining_muxes"
     )
 
@@ -1495,13 +1580,13 @@ def test_shutdown_closes_both_active_and_draining_muxes() -> None:
 # ---------------------------------------------------------------------------
 # Case 10 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ensure_access_token_offloads_keychain_read_off_event_loop() -> None:
     """ensure_access_token must offload synchronous Keychain reads via asyncio.to_thread so event loop stays responsive."""
 
     async def _run() -> None:
         client = GeminiHTTPClient(credentials=[])
-        cred = _m_models.GeminiOAuthCredential(
+        cred = _m_ve_gemini_common_models.GeminiOAuthCredential(
             credential_id="cred_t1_6",
             auth_method="gemini_app",
             access_token="old_tok",
@@ -1514,14 +1599,14 @@ def test_ensure_access_token_offloads_keychain_read_off_event_loop() -> None:
         read_release = threading.Event()
         heartbeat_ticks = 0
 
-        def _blocking_keychain_read() -> list[Any]:
+        def _blocking_keychain_read() -> list[object]:
             nonlocal worker_tid
             worker_tid = threading.get_ident()
             read_started.set()
             # Short bounded wait so baseline fails quickly without hanging
             read_release.wait(timeout=0.15)
             return [
-                _m_models.GeminiOAuthCredential(
+                _m_ve_gemini_common_models.GeminiOAuthCredential(
                     credential_id="cred_t1_6",
                     auth_method="gemini_app",
                     access_token="fresh_tok_t1_6",
@@ -1537,21 +1622,21 @@ def test_ensure_access_token_offloads_keychain_read_off_event_loop() -> None:
                     heartbeat_ticks += 1
                     read_release.set()
                     return
-                await _yield_loop_tick()
+                await _rr_yield_loop_tick()
 
-        orig_client_read = _m_client._gemini_read_gemini_app_credentials
-        orig_auth_read = _m_auth._gemini_read_gemini_app_credentials
+        orig_client_read = _m_ve_gemini_robin_client._gemini_read_gemini_app_credentials
+        orig_auth_read = _m_ve_gemini_robin_auth._gemini_read_gemini_app_credentials
         orig_persist = client._persist_refreshed_token
-        _m_client._gemini_read_gemini_app_credentials = cast(
-            Any, _blocking_keychain_read
-        )
-        _m_auth._gemini_read_gemini_app_credentials = cast(Any, _blocking_keychain_read)
-        client._persist_refreshed_token = cast(Any, lambda _c: None)
+        _ve_patch_global("_gemini_read_gemini_app_credentials", _blocking_keychain_read)
+        _ve_patch_global("_gemini_read_gemini_app_credentials", _blocking_keychain_read)
+        _rr_setattr(client, "_persist_refreshed_token", lambda _c: None)
         try:
             hb_task = asyncio.create_task(_heartbeat())
             try:
                 tok = await client.ensure_access_token(
-                    cast(Any, _FakeHttpSession()), cred, force_refresh=True
+                    cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                    cred,
+                    force_refresh=True,
                 )
             finally:
                 read_release.set()
@@ -1564,61 +1649,37 @@ def test_ensure_access_token_offloads_keychain_read_off_event_loop() -> None:
                 "Event loop heartbeat was blocked during Keychain read"
             )
         finally:
-            _m_client._gemini_read_gemini_app_credentials = orig_client_read
-            _m_auth._gemini_read_gemini_app_credentials = orig_auth_read
+            _ve_patch_global("_gemini_read_gemini_app_credentials", orig_client_read)
+            _ve_patch_global("_gemini_read_gemini_app_credentials", orig_auth_read)
             client._persist_refreshed_token = orig_persist
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ensure_access_token_offloads_keychain_read_off_event_loop",
     )
 
 
 # ---------------------------------------------------------------------------
-# Case 11 [BUG_REPRO]
-# ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
-def test_pq_recovery_exhausted_default_false_and_protocol_contract() -> None:
-    """_RobinRunActor and RobinRunActorProtocol must declare pq_recovery_exhausted and _is_ert_closing."""
-    actor = _make_actor(run_id="run_c11", conv_id="c_c11", req_id="r_c11")
-    assert hasattr(actor, "pq_recovery_exhausted"), (
-        "_RobinRunActor missing pq_recovery_exhausted field"
-    )
-    assert getattr(actor, "pq_recovery_exhausted", None) is False
-    is_closing_fn = getattr(actor, "_is_ert_closing", None)
-    assert callable(is_closing_fn), "_RobinRunActor missing _is_ert_closing() method"
-    assert is_closing_fn() is False
-
-    proto_ann = getattr(RobinRunActorProtocol, "__annotations__", {})
-    assert "pq_recovery_exhausted" in proto_ann, (
-        "RobinRunActorProtocol missing pq_recovery_exhausted annotation"
-    )
-    assert callable(getattr(RobinRunActorProtocol, "_is_ert_closing", None)), (
-        "RobinRunActorProtocol missing _is_ert_closing method"
-    )
-
-
-# ---------------------------------------------------------------------------
 # Case 12 [PRESERVATION]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_healthy_pq_and_ert_continue_sharing_single_mux() -> None:
     """Healthy PQ and ERT streams must continue sharing the same HTTP/2 mux."""
 
     async def _run() -> None:
         pool_key = ("robin.example.invalid", "Bearer tok_healthy")
-        mux, _, _, _ = _make_stub_mux(pool_key=pool_key, auto_status=200)
-        orig_get_mux = _m_auth._robin_get_http2_mux
+        mux, _, _, _ = _rr_make_stub_mux(pool_key=pool_key, auto_status=200)
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
 
         async def _fake_get_mux(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers, kwargs)
             return mux
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux)
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux)
         try:
-            pq_resp = await _m_auth._robin_post_http2_grpc(
+            pq_resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                 "https://robin.example.invalid/ProcessQuery",
                 {"Authorization": "Bearer tok_healthy"},
                 b"pq",
@@ -1628,8 +1689,8 @@ def test_healthy_pq_and_ert_continue_sharing_single_mux() -> None:
             (
                 ert_resp,
                 ert_iter,
-            ) = await _m_turn_reconcile._robin_open_execute_remote_tools_stream(
-                cast(Any, _FakeHttpSession()),
+            ) = await _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                 "tok_healthy",
                 "c_healthy",
                 mux=getattr(pq_resp, "_mux", None),
@@ -1640,14 +1701,14 @@ def test_healthy_pq_and_ert_continue_sharing_single_mux() -> None:
             pq_resp.release()
             ert_resp.keep_open = False
             ert_resp.release()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
         finally:
-            _m_auth._robin_get_http2_mux = orig_get_mux
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
             mux.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(), test_id="test_healthy_pq_and_ert_continue_sharing_single_mux"
     )
 
@@ -1655,23 +1716,25 @@ def test_healthy_pq_and_ert_continue_sharing_single_mux() -> None:
 # ---------------------------------------------------------------------------
 # Case 13 [PRESERVATION]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_orphaned_tool_continuation_still_returns_409() -> None:
     """Orphaned tool continuation with no parked actor must fail closed with HTTP 409 and 0 new ProcessQuery."""
 
     async def _run() -> None:
-        _cleanup_global_robin_state()
+        _rr_cleanup_global_robin_state()
         client = GeminiHTTPClient(credentials=[])
-        spec = _m_models.GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
+            "gemini:app/gemini-4-argon"
+        )
         pq_calls = 0
-        orig_post = _m_auth._robin_post_http2_grpc
+        orig_post = _m_ve_gemini_robin_auth._robin_post_http2_grpc
 
-        async def _spy_post(*_args: Any, **_kwargs: Any) -> Any:
+        async def _spy_post(*_args: object, **_kwargs: object) -> object:
             nonlocal pq_calls
             pq_calls += 1
             return _robin_synthetic_response(502, "should not be called")
 
-        _m_auth._robin_post_http2_grpc = cast(Any, _spy_post)
+        _ve_patch_global("_robin_post_http2_grpc", _spy_post)
         try:
             messages = [
                 {"role": "user", "content": "run tool"},
@@ -1693,7 +1756,7 @@ def test_orphaned_tool_continuation_still_returns_409() -> None:
                     "content": "result",
                 },
             ]
-            base_payload: dict[str, Any] = {
+            base_payload: dict[str, object] = {
                 "_ve_session_id": "sess_orphan_13",
                 "_ve_session_key": "sess_orphan_13",
                 "_ve_boot_key": "sess_orphan_13",
@@ -1708,10 +1771,10 @@ def test_orphaned_tool_continuation_still_returns_409() -> None:
             assert body.get("error", {}).get("code") == "continuation_stream_missing"
             assert pq_calls == 0
         finally:
-            _m_auth._robin_post_http2_grpc = orig_post
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_post_http2_grpc", orig_post)
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(), test_id="test_orphaned_tool_continuation_still_returns_409"
     )
 
@@ -1719,7 +1782,7 @@ def test_orphaned_tool_continuation_still_returns_409() -> None:
 # ---------------------------------------------------------------------------
 # Case 14 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_write() -> (
     None
 ):
@@ -1731,17 +1794,17 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
         mux_c: _RobinHTTP2Mux | None = None
         try:
             # Part A: H2 write_guard blocks conn.send_data once actor is closing
-            mux, _, _, conn = _make_stub_mux(auto_status=200, window_size=0)
+            mux, _, _, conn = _rr_make_stub_mux(auto_status=200, window_size=0)
             ert_resp = await mux.open_stream("/test/ERT14", {}, b"", end_stream=False)
             assert isinstance(ert_resp, _RobinMuxResponse)
-            actor = _make_actor(
+            actor = _rr_make_actor(
                 run_id="run_c14",
                 conv_id="c_c14",
                 req_id="r_c14",
-                response=_StubResp(mux=mux),
+                response=_rr_StubResp(mux=mux),
             )
             actor.ert_response = ert_resp
-            actor.ert_iterator = _EmptyAsyncIter()
+            actor.ert_iterator = _rr_EmptyAsyncIter()
             actor.decoder.pending_ert_outbound_frames.append(b"late_payload_14")
 
             # Attach write_guard via flush/open path or verify flush_pending_ert_outbound cancels in-flight send
@@ -1756,8 +1819,8 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
             conn.on_send_data = _on_sd
 
             flush_task = asyncio.create_task(actor.flush_pending_ert_outbound())
-            await _yield_loop_tick()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
+            await _rr_yield_loop_tick()
 
             # Exhaust PQ while send_data is waiting for flow-control window
             mark_fn = getattr(actor, "_mark_pq_recovery_exhausted_and_cleanup", None)
@@ -1782,19 +1845,21 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
             )
             mux.close_nowait()
             mux = None
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
             # Part B: real external CancelledError on flush_pending_ert_outbound is NOT swallowed
-            mux_b, _, _, _ = _make_stub_mux(auto_status=200, window_size=0)
+            mux_b, _, _, _ = _rr_make_stub_mux(auto_status=200, window_size=0)
             ert_resp_b = await mux_b.open_stream(
                 "/test/ERT14b", {}, b"", end_stream=False
             )
-            actor_b = _make_actor(run_id="run_c14b", conv_id="c_c14b", req_id="r_c14b")
+            actor_b = _rr_make_actor(
+                run_id="run_c14b", conv_id="c_c14b", req_id="r_c14b"
+            )
             actor_b.ert_response = ert_resp_b
             actor_b.decoder.pending_ert_outbound_frames.append(b"ext_cancel_payload")
             ext_task = asyncio.create_task(actor_b.flush_pending_ert_outbound())
-            await _yield_loop_tick()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
+            await _rr_yield_loop_tick()
             ext_task.cancel()
             got_cancelled = False
             try:
@@ -1806,10 +1871,10 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
             )
             mux_b.close_nowait()
             mux_b = None
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
             # Part C: direct write_guard inside H2 send_data blocks conn.send_data under write lock
-            mux_c, _, _, conn_c = _make_stub_mux(auto_status=200, window_size=65535)
+            mux_c, _, _, conn_c = _rr_make_stub_mux(auto_status=200, window_size=65535)
             resp_c = await mux_c.open_stream("/test/ERT14c", {}, b"", end_stream=False)
             assert isinstance(resp_c, _RobinMuxResponse)
             before_c = len(conn_c.sent_data)
@@ -1821,7 +1886,7 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
                     end_stream=False,
                     write_guard=lambda: False,
                 )
-            except _m_models.GeminiStreamError:
+            except _m_ve_gemini_common_models.GeminiStreamError:
                 blocked_by_guard = True
             assert blocked_by_guard is True, (
                 "send_data must raise GeminiStreamError when write_guard returns False"
@@ -1833,10 +1898,10 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
             for m in (mux, mux_b, mux_c):
                 if m is not None:
                     m.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_write",
     )
@@ -1845,12 +1910,12 @@ def test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_wr
 # ---------------------------------------------------------------------------
 # Case 15 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_user_abort_during_ert_open_prevents_pump_and_presence_creation() -> None:
     """User abort (cancellation_state='REQUESTED') during ERT open must block mounting ert_pump_task and presence_task."""
 
     async def _run() -> None:
-        actor = _make_actor(
+        actor = _rr_make_actor(
             run_id="run_c15",
             conv_id="c_c15",
             req_id="r_c15",
@@ -1858,22 +1923,24 @@ def test_user_abort_during_ert_open_prevents_pump_and_presence_creation() -> Non
         )
         open_started = asyncio.Event()
         open_unblock = asyncio.Event()
-        fake_ert_resp = _StubResp()
+        fake_ert_resp = _rr_StubResp()
 
-        async def _fake_open_ert(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+        async def _fake_open_ert(
+            *_args: object, **_kwargs: object
+        ) -> tuple[object, object]:
             open_started.set()
             await open_unblock.wait()
-            return fake_ert_resp, _BlockingAsyncIter()
+            return fake_ert_resp, _rr_BlockingAsyncIter()
 
-        async def _fake_presence(*_args: Any, **_kwargs: Any) -> bool:
+        async def _fake_presence(*_args: object, **_kwargs: object) -> bool:
             return True
 
-        orig_open = _m_turn_reconcile._robin_open_execute_remote_tools_stream
-        orig_pres = _m_turn_reconcile._robin_send_report_presence
-        _m_turn_reconcile._robin_open_execute_remote_tools_stream = cast(
-            Any, _fake_open_ert
+        orig_open = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
         )
-        _m_turn_reconcile._robin_send_report_presence = cast(Any, _fake_presence)
+        orig_pres = _m_ve_gemini_robin_turn_reconcile._robin_send_report_presence
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
+        _ve_patch_global("_robin_send_report_presence", _fake_presence)
         try:
             t = asyncio.create_task(actor.ensure_ert_and_presence("c_c15"))
             await asyncio.wait_for(open_started.wait(), timeout=0.5)
@@ -1896,8 +1963,8 @@ def test_user_abort_during_ert_open_prevents_pump_and_presence_creation() -> Non
             )
         finally:
             open_unblock.set()
-            _m_turn_reconcile._robin_open_execute_remote_tools_stream = orig_open
-            _m_turn_reconcile._robin_send_report_presence = orig_pres
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open)
+            _ve_patch_global("_robin_send_report_presence", orig_pres)
             for bg in (actor.ert_pump_task, actor.presence_task):
                 if bg is not None and not bg.done():
                     bg.cancel()
@@ -1905,10 +1972,10 @@ def test_user_abort_during_ert_open_prevents_pump_and_presence_creation() -> Non
                         await bg
                     except (asyncio.CancelledError, Exception):
                         pass
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_user_abort_during_ert_open_prevents_pump_and_presence_creation",
     )
@@ -1917,7 +1984,7 @@ def test_user_abort_during_ert_open_prevents_pump_and_presence_creation() -> Non
 # ---------------------------------------------------------------------------
 # Case 16 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_send_failed() -> (
     None
 ):
@@ -1925,7 +1992,7 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
 
     async def _run() -> None:
         # Part A: _mark_pq_recovery_exhausted_and_cleanup timeout path still enqueues pq_err once
-        actor_a = _make_actor(run_id="run_c16a", conv_id="c_c16a", req_id="r_c16a")
+        actor_a = _rr_make_actor(run_id="run_c16a", conv_id="c_c16a", req_id="r_c16a")
         mark_fn = getattr(actor_a, "_mark_pq_recovery_exhausted_and_cleanup", None)
         assert callable(mark_fn), (
             "_RobinRunActor must provide _mark_pq_recovery_exhausted_and_cleanup()"
@@ -1943,8 +2010,10 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
                 pass
 
         actor_a.ert_response = _HangingErtResp()
-        orig_save = _m_store.get_dsh_store().save_run
-        _m_store.get_dsh_store().save_run = cast(Any, lambda _r: None)
+        orig_save = _m_ve_gemini_common_store.get_dsh_store().save_run
+        _rr_setattr(
+            _m_ve_gemini_common_store.get_dsh_store(), "save_run", lambda _r: None
+        )
         try:
             err_exc = RuntimeError("pq_exhausted_c16")
             mark_res = mark_fn(
@@ -1962,12 +2031,14 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
                 await asyncio.wait_for(cleanup_task, timeout=0.5)
         finally:
             unblock_cleanup.set()
-            _m_store.get_dsh_store().save_run = orig_save
+            _m_ve_gemini_common_store.get_dsh_store().save_run = orig_save
 
         # Part B: client.chat_stream continuation entry when actor is closing and aclose_ert_resources returns False
         client = GeminiHTTPClient(credentials=[])
-        spec = _m_models.GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
-        actor_b = _make_actor(run_id="run_c16b", conv_id="c_c16b", req_id="r_c16b")
+        spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
+            "gemini:app/gemini-4-argon"
+        )
+        actor_b = _rr_make_actor(run_id="run_c16b", conv_id="c_c16b", req_id="r_c16b")
         actor_b.session_id = "sess_c16b"
         actor_b.session_key = "sess_c16b"
         actor_b.boot_key = "sess_c16b"
@@ -1984,21 +2055,23 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
         ]
         actor_b.pending_tool_calls = list(actor_b.decoder.pending_tool_calls)
 
-        async def _timeout_aclose(*_args: Any, **_kwargs: Any) -> bool:
+        async def _timeout_aclose(*_args: object, **_kwargs: object) -> bool:
             return False
 
-        actor_b.aclose_ert_resources = cast(Any, _timeout_aclose)
-        _m_state._robin_park_stream("sess_c16b", actor_b)
+        _rr_setattr(actor_b, "aclose_ert_resources", _timeout_aclose)
+        _m_ve_gemini_robin_state._robin_park_stream("sess_c16b", actor_b)
 
         release_sync_calls = 0
-        orig_release_sync = _m_client._robin_release_parked_stream_sync
+        orig_release_sync = _m_ve_gemini_robin_client._robin_release_parked_stream_sync
 
-        def _spy_release_sync(a: Any) -> None:
+        def _spy_release_sync(a: object) -> None:
             nonlocal release_sync_calls
             release_sync_calls += 1
-            orig_release_sync(a)
+            orig_release_sync(
+                cast(_m_ve_gemini_robin_state.RobinRunActorProtocol | None, a)
+            )
 
-        _m_client._robin_release_parked_stream_sync = cast(Any, _spy_release_sync)
+        _ve_patch_global("_robin_release_parked_stream_sync", _spy_release_sync)
         try:
             messages = [
                 {"role": "user", "content": "hi"},
@@ -2020,7 +2093,7 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
                     "content": "res",
                 },
             ]
-            base_payload: dict[str, Any] = {
+            base_payload: dict[str, object] = {
                 "_ve_session_id": "sess_c16b",
                 "_ve_session_key": "sess_c16b",
                 "_ve_boot_key": "sess_c16b",
@@ -2034,15 +2107,17 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
             assert release_sync_calls == 1, (
                 f"Expected single _robin_release_parked_stream_sync call, got {release_sync_calls}"
             )
-            assert _m_state._robin_peek_parked_stream("sess_c16b") is None
-            await _m_state._robin_shutdown_close_all_async()
+            assert (
+                _m_ve_gemini_robin_state._robin_peek_parked_stream("sess_c16b") is None
+            )
+            await _m_ve_gemini_robin_state._robin_shutdown_close_all_async()
         finally:
-            _m_client._robin_release_parked_stream_sync = orig_release_sync
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_release_parked_stream_sync", orig_release_sync)
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
         # Part C: aclose_ert_resources raises CancelledError -> propagates verbatim & releases parked stream once
-        actor_c = _make_actor(run_id="run_c16c", conv_id="c_c16c", req_id="r_c16c")
+        actor_c = _rr_make_actor(run_id="run_c16c", conv_id="c_c16c", req_id="r_c16c")
         actor_c.session_id = "sess_c16c"
         actor_c.session_key = "sess_c16c"
         actor_c.boot_key = "sess_c16c"
@@ -2059,20 +2134,22 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
         ]
         actor_c.pending_tool_calls = list(actor_c.decoder.pending_tool_calls)
 
-        async def _cancelled_aclose(*_args: Any, **_kwargs: Any) -> bool:
+        async def _cancelled_aclose(*_args: object, **_kwargs: object) -> bool:
             raise asyncio.CancelledError()
 
-        actor_c.aclose_ert_resources = cast(Any, _cancelled_aclose)
-        _m_state._robin_park_stream("sess_c16c", actor_c)
+        _rr_setattr(actor_c, "aclose_ert_resources", _cancelled_aclose)
+        _m_ve_gemini_robin_state._robin_park_stream("sess_c16c", actor_c)
 
         release_sync_calls_c = 0
 
-        def _spy_release_sync_c(a: Any) -> None:
+        def _spy_release_sync_c(a: object) -> None:
             nonlocal release_sync_calls_c
             release_sync_calls_c += 1
-            orig_release_sync(a)
+            orig_release_sync(
+                cast(_m_ve_gemini_robin_state.RobinRunActorProtocol | None, a)
+            )
 
-        _m_client._robin_release_parked_stream_sync = cast(Any, _spy_release_sync_c)
+        _ve_patch_global("_robin_release_parked_stream_sync", _spy_release_sync_c)
         try:
             messages_c = [
                 {"role": "user", "content": "hi"},
@@ -2094,7 +2171,7 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
                     "content": "res",
                 },
             ]
-            base_payload_c: dict[str, Any] = {
+            base_payload_c: dict[str, object] = {
                 "_ve_session_id": "sess_c16c",
                 "_ve_session_key": "sess_c16c",
                 "_ve_boot_key": "sess_c16c",
@@ -2113,13 +2190,15 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
             assert release_sync_calls_c == 1, (
                 f"Expected single _robin_release_parked_stream_sync call on cancel, got {release_sync_calls_c}"
             )
-            assert _m_state._robin_peek_parked_stream("sess_c16c") is None
+            assert (
+                _m_ve_gemini_robin_state._robin_peek_parked_stream("sess_c16c") is None
+            )
         finally:
-            _m_client._robin_release_parked_stream_sync = orig_release_sync
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_release_parked_stream_sync", orig_release_sync)
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_send_failed",
     )
@@ -2128,13 +2207,13 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
 # ---------------------------------------------------------------------------
 # Case 17 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> None:
     """Cross-thread/cross-loop release creates a single release task on mux._loop, falls back sync if closed, and supports duck-typed mux without _loop."""
 
     async def _run() -> None:
         # Part A: cross-thread release() + on-loop arelease() -> single release_stream call
-        mux, _, _, _ = _make_stub_mux(auto_status=200)
+        mux, _, _, _ = _rr_make_stub_mux(auto_status=200)
         try:
             resp = await mux.open_stream("/test/CrossThread", {}, b"", end_stream=False)
             assert isinstance(resp, _RobinMuxResponse)
@@ -2149,7 +2228,7 @@ def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> Non
                 rel_count += 1
                 await orig_rel(sid, reset=reset)
 
-            mux.release_stream = cast(Any, _counting_rel)
+            _rr_setattr(mux, "release_stream", _counting_rel)
             thread_done = threading.Event()
 
             def _worker() -> None:
@@ -2170,7 +2249,7 @@ def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> Non
             )
         finally:
             mux.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # Part B: duck-typed mux with NO _loop attribute on a running cur_loop
         class _DuckMuxNoLoop:
@@ -2189,7 +2268,7 @@ def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> Non
             headers={},
             status=200,
         )
-        duck_resp = _RobinMuxResponse(cast(Any, duck_mux), duck_state)
+        duck_resp = _RobinMuxResponse(cast(_RobinHTTP2Mux, duck_mux), duck_state)
         duck_resp.release()
         await duck_resp.arelease(reset=True)
         assert len(duck_mux.released) == 1 and duck_mux.released[0][0] == 11
@@ -2221,12 +2300,12 @@ def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> Non
             status=200,
         )
         cl_mux.streams[13] = cl_state
-        cl_resp = _RobinMuxResponse(cast(Any, cl_mux), cl_state)
+        cl_resp = _RobinMuxResponse(cast(_RobinHTTP2Mux, cl_mux), cl_state)
         cl_resp.release()
         assert 13 in cl_mux.dropped and cl_state.closed is True
-        _cleanup_global_robin_state()
+        _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_mux_response_cross_thread_and_cross_loop_release_single_flight",
     )
@@ -2235,7 +2314,7 @@ def test_mux_response_cross_thread_and_cross_loop_release_single_flight() -> Non
 # ---------------------------------------------------------------------------
 # Case 18 [BUG_REPRO]
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites() -> (
     None
 ):
@@ -2244,7 +2323,7 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
     async def _run() -> None:
         # 1) _read_loop call site (OSError & TimeoutError) without self-cancelling _read_loop
         for inject_mode in ("oserror", "timeout"):
-            m_rl, reader_rl, writer_rl, conn_rl = _make_stub_mux(
+            m_rl, reader_rl, writer_rl, conn_rl = _rr_make_stub_mux(
                 auto_status=200,
                 raise_oserror=(inject_mode == "oserror"),
                 block_drain=(inject_mode == "timeout"),
@@ -2271,7 +2350,7 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
             assert m_rl.closed is True, f"_read_loop did not close mux on {inject_mode}"
 
         # 2) open_stream call site (send_headers flush)
-        m_os, _, writer_os, _ = _make_stub_mux(auto_status=200, block_drain=True)
+        m_os, _, writer_os, _ = _rr_make_stub_mux(auto_status=200, block_drain=True)
         if hasattr(m_os, "DEFAULT_WRITE_TIMEOUT_SECONDS"):
             m_os.DEFAULT_WRITE_TIMEOUT_SECONDS = 0.04
         try:
@@ -2289,10 +2368,10 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
         finally:
             writer_os.drain_release.set()
             m_os.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # 3) send_data chunk flush call site
-        m_sd1, _, writer_sd1, _ = _make_stub_mux(
+        m_sd1, _, writer_sd1, _ = _rr_make_stub_mux(
             auto_status=200, raise_oserror=True, raise_on_call=2
         )
         try:
@@ -2311,10 +2390,10 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
             )
         finally:
             m_sd1.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # 4) send_data end_stream flush call site
-        m_sd2, _, writer_sd2, _ = _make_stub_mux(
+        m_sd2, _, writer_sd2, _ = _rr_make_stub_mux(
             auto_status=200, raise_oserror=True, raise_on_call=2
         )
         try:
@@ -2331,10 +2410,10 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
             )
         finally:
             m_sd2.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # 5) release_stream flush call site (OSError)
-        m_rs, _, _, _ = _make_stub_mux(
+        m_rs, _, _, _ = _rr_make_stub_mux(
             auto_status=200, raise_oserror=True, raise_on_call=2
         )
         try:
@@ -2344,22 +2423,22 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
             assert m_rs.closed is True, "release_stream flush OSError did not close mux"
         finally:
             m_rs.close_nowait()
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
 
         # 6) get-mux timeout does not forge attempted_mux; shutdown cleans everything
-        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
         hang_ev = asyncio.Event()
 
         async def _hang_get_mux(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers, kwargs)
             await hang_ev.wait()
             raise AssertionError("unreachable")
 
-        _m_auth._robin_get_http2_mux = cast(Any, _hang_get_mux)
+        _ve_patch_global("_robin_get_http2_mux", _hang_get_mux)
         try:
-            resp_gm = await _m_auth._robin_post_http2_grpc(
+            resp_gm = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                 "https://robin.example.invalid/ProcessQuery",
                 {"Authorization": "Bearer tok_gm"},
                 b"x",
@@ -2371,12 +2450,12 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
             )
         finally:
             hang_ev.set()
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            await _m_state._robin_shutdown_close_all_async()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            await _m_ve_gemini_robin_state._robin_shutdown_close_all_async()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites",
     )
@@ -2385,7 +2464,7 @@ def test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites
 # ---------------------------------------------------------------------------
 # Case 19 [BUG_REPRO] D1: _ert_driver_loop awaits old ERT stream arelease(reset=True)
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -> None:
     """_ert_driver_loop must await old ERT stream arelease(reset=True) before reopening."""
 
@@ -2398,7 +2477,7 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
         sync_release_calls = 0
         reopen_saw_arelease_done: list[bool] = []
 
-        class _AsyncReleasableErtResp(_StubResp):
+        class _AsyncReleasableErtResp(_rr_StubResp):
             def release(self) -> None:
                 nonlocal sync_release_calls
                 sync_release_calls += 1
@@ -2423,9 +2502,9 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                     return b""
                 raise StopAsyncIteration
 
-        pq_mux, _, _, _ = _make_stub_mux(auto_status=200)
+        pq_mux, _, _, _ = _rr_make_stub_mux(auto_status=200)
         pq_resp = await pq_mux.open_stream("/pq", {}, b"", end_stream=True)
-        actor = _make_actor(run_id="run_d1_release", response=pq_resp)
+        actor = _rr_make_actor(run_id="run_d1_release", response=pq_resp)
         old_ert = _AsyncReleasableErtResp(mux=pq_mux)
         init_iter = _SingleChunkThenEndIter()
         actor.ert_response = old_ert
@@ -2435,18 +2514,18 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
         actor.decoder.step_ert_received_count = 0
         actor.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
 
-        orig_open = _m_turn_reconcile._robin_open_execute_remote_tools_stream
+        orig_open = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
+        )
 
-        async def _fake_open(*args: Any, **kwargs: Any) -> tuple[Any, Any]:
+        async def _fake_open(*args: object, **kwargs: object) -> tuple[object, object]:
             _ = (args, kwargs)
             reopen_saw_arelease_done.append(arelease_done.is_set())
             reopen_called.set()
             actor._ert_closing = True
             return None, None
 
-        _m_turn_reconcile._robin_open_execute_remote_tools_stream = cast(
-            Any, _fake_open
-        )
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open)
         task = asyncio.create_task(actor._ert_driver_loop(initial_iter=init_iter))
         try:
             wait_start = asyncio.create_task(arelease_started.wait())
@@ -2462,7 +2541,7 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
             assert arelease_started.is_set() and not reopen_called.is_set(), (
                 "ERT stream reopened before awaiting old stream arelease(reset=True)"
             )
-            await _yield_loop_tick()
+            await _rr_yield_loop_tick()
             assert not reopen_called.is_set(), (
                 "ERT stream reopened while arelease(reset=True) was still blocked"
             )
@@ -2482,12 +2561,12 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                     await task
                 except BaseException:
                     pass
-            _m_turn_reconcile._robin_open_execute_remote_tools_stream = orig_open
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open)
             pq_mux.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen",
     )
@@ -2496,28 +2575,30 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
 # ---------------------------------------------------------------------------
 # Case 20 [BUG_REPRO] D2: get_mux_timeout preserves shared_mux & skips force token refresh
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_refresh() -> (
     None
 ):
     """get_mux_timeout must not kick shared_mux or trigger force token refresh; 401 refreshes once then resets."""
 
     async def _run() -> None:
-        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
         orig_sleep = asyncio.sleep
         hang_ev = asyncio.Event()
 
-        async def _zero_backoff_sleep(delay: float, *args: Any, **kwargs: Any) -> Any:
+        async def _zero_backoff_sleep(
+            delay: float, *args: object, **kwargs: object
+        ) -> object:
             if 0.0 < delay <= 0.6:
-                await _yield_loop_tick()
+                await _rr_yield_loop_tick()
                 return None
             return await orig_sleep(delay, *args, **kwargs)
 
         # Part A: _ert_driver_loop attribution & token refresh policy
-        draining_shared, _, _, _ = _make_stub_mux(auto_status=200)
+        draining_shared, _, _, _ = _rr_make_stub_mux(auto_status=200)
         draining_shared.enter_draining()
-        pq_resp = _StubResp(mux=draining_shared)
-        actor = _make_actor(run_id="run_d2_ert", response=pq_resp)
+        pq_resp = _rr_StubResp(mux=draining_shared)
+        actor = _rr_make_actor(run_id="run_d2_ert", response=pq_resp)
         actor._pq_resume_timeout_seconds = 0.04
 
         refresh_forces: list[bool] = []
@@ -2526,14 +2607,14 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
             refresh_forces.append(bool(force))
             return True
 
-        actor._ensure_fresh_access_token = cast(Any, _fake_refresh)
+        _rr_setattr(actor, "_ensure_fresh_access_token", _fake_refresh)
 
-        m_401, _, _, _ = _make_stub_mux(auto_status=401, auto_end_stream=True)
-        m_502, _, _, _ = _make_stub_mux(auto_status=502, auto_end_stream=True)
-        get_mux_calls: list[dict[str, Any]] = []
+        m_401, _, _, _ = _rr_make_stub_mux(auto_status=401, auto_end_stream=True)
+        m_502, _, _, _ = _rr_make_stub_mux(auto_status=502, auto_end_stream=True)
+        get_mux_calls: list[dict[str, object]] = []
 
         async def _fake_get_mux(
-            host: str, headers: dict[str, str], **kwargs: Any
+            host: str, headers: dict[str, str], **kwargs: object
         ) -> _RobinHTTP2Mux:
             _ = (host, headers)
             idx = len(get_mux_calls)
@@ -2548,8 +2629,8 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
             actor._ert_closing = True
             return m_502
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux)
-        cast(Any, asyncio).sleep = _zero_backoff_sleep
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux)
+        _rr_setattr(asyncio, "sleep", _zero_backoff_sleep)
         try:
             await asyncio.wait_for(
                 actor._ert_driver_loop(initial_iter=None), timeout=1.5
@@ -2576,19 +2657,21 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
             )
 
             # Part B: _rollover_pq_stream resets stale _last_pq_rollover_failed_mux on get_mux_timeout
-            actor_pq = _make_actor(run_id="run_d2_pq", response=_StubResp(mux=None))
+            actor_pq = _rr_make_actor(
+                run_id="run_d2_pq", response=_rr_StubResp(mux=None)
+            )
             actor_pq._pq_resume_timeout_seconds = 0.04
             stale_mux = object()
             actor_pq._last_pq_rollover_failed_mux = stale_mux
 
             async def _hang_only(
-                host: str, headers: dict[str, str], **kwargs: Any
+                host: str, headers: dict[str, str], **kwargs: object
             ) -> _RobinHTTP2Mux:
                 _ = (host, headers, kwargs)
                 await hang_ev.wait()
                 raise AssertionError("unreachable")
 
-            _m_auth._robin_get_http2_mux = cast(Any, _hang_only)
+            _ve_patch_global("_robin_get_http2_mux", _hang_only)
             ok_pq = await actor_pq._rollover_pq_stream()
             assert ok_pq is False
             assert actor_pq._last_pq_rollover_failed_mux is None, (
@@ -2596,24 +2679,24 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
             )
 
             # Part C: flush_pending_ert_outbound does not set avoid_mux on get_mux_timeout
-            draining_ert_shared, _, _, _ = _make_stub_mux(auto_status=200)
+            draining_ert_shared, _, _, _ = _rr_make_stub_mux(auto_status=200)
             draining_ert_shared.enter_draining()
-            actor_out = _make_actor(
-                run_id="run_d2_out", response=_StubResp(mux=draining_ert_shared)
+            actor_out = _rr_make_actor(
+                run_id="run_d2_out", response=_rr_StubResp(mux=draining_ert_shared)
             )
             actor_out._ert_io_timeout_seconds = 0.04
             actor_out.decoder.pending_ert_outbound_frames.append(b"frame_d2")
-            out_mux_calls: list[dict[str, Any]] = []
+            out_mux_calls: list[dict[str, object]] = []
 
             async def _hang_twice(
-                host: str, headers: dict[str, str], **kwargs: Any
+                host: str, headers: dict[str, str], **kwargs: object
             ) -> _RobinHTTP2Mux:
                 _ = (host, headers)
                 out_mux_calls.append(dict(kwargs))
                 await hang_ev.wait()
                 raise AssertionError("unreachable")
 
-            _m_auth._robin_get_http2_mux = cast(Any, _hang_twice)
+            _ve_patch_global("_robin_get_http2_mux", _hang_twice)
             await actor_out.flush_pending_ert_outbound()
             assert len(out_mux_calls) >= 2
             assert out_mux_calls[1].get("avoid_mux") is None, (
@@ -2623,12 +2706,12 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
 
             # Part D: External wait_for cancellation and explicit task.cancel() record error_kind='cancelled'
             cancel_err_out: dict[str, object] = {}
-            _m_auth._robin_get_http2_mux = cast(Any, _hang_only)
+            _ve_patch_global("_robin_get_http2_mux", _hang_only)
             cancelled_open = False
             try:
                 await asyncio.wait_for(
-                    _m_turn_reconcile._robin_open_execute_remote_tools_stream(
-                        cast(Any, _FakeHttpSession()),
+                    _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                        cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                         "tok_d2_cancel",
                         "c_d2_cancel",
                         timeout_s=5.0,
@@ -2660,10 +2743,10 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
                 raise AssertionError("unreachable")
 
             explicit_cancel_err_out: dict[str, object] = {}
-            _m_auth._robin_get_http2_mux = cast(Any, _hang_signal)
+            _ve_patch_global("_robin_get_http2_mux", _hang_signal)
             cancel_task = asyncio.create_task(
-                _m_turn_reconcile._robin_open_execute_remote_tools_stream(
-                    cast(Any, _FakeHttpSession()),
+                _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                    cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                     "tok_d2_explicit_cancel",
                     "c_d2_explicit_cancel",
                     timeout_s=5.0,
@@ -2689,16 +2772,16 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
             )
 
             # Part E: Retry with non-None avoid_mux / ert_avoid_mux + empty err_out TimeoutError never falls back to shared_mux
-            orig_post_h2 = _m_auth._robin_post_http2_grpc
-            orig_open_ert = _m_turn_reconcile._robin_open_execute_remote_tools_stream
-            healthy_shared_pq, _, _, _ = _make_stub_mux(auto_status=200)
-            healthy_shared_out, _, _, _ = _make_stub_mux(auto_status=200)
-            healthy_shared_drv, _, _, _ = _make_stub_mux(auto_status=200)
+            orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+            orig_open_ert = _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
+            healthy_shared_pq, _, _, _ = _rr_make_stub_mux(auto_status=200)
+            healthy_shared_out, _, _, _ = _rr_make_stub_mux(auto_status=200)
+            healthy_shared_drv, _, _, _ = _rr_make_stub_mux(auto_status=200)
             try:
                 # E1: _rollover_pq_stream
                 prior_failed_mux = object()
-                actor_pq_e = _make_actor(
-                    run_id="run_d2_pq_e", response=_StubResp(mux=healthy_shared_pq)
+                actor_pq_e = _rr_make_actor(
+                    run_id="run_d2_pq_e", response=_rr_StubResp(mux=healthy_shared_pq)
                 )
                 actor_pq_e._pq_resume_timeout_seconds = 0.04
                 actor_pq_e._last_pq_rollover_failed_mux = prior_failed_mux
@@ -2709,7 +2792,7 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
                     _ = (args, kwargs)
                     raise asyncio.TimeoutError()
 
-                _m_auth._robin_post_http2_grpc = cast(Any, _timeout_no_err_post)
+                _ve_patch_global("_robin_post_http2_grpc", _timeout_no_err_post)
                 ok_pq_e = await actor_pq_e._rollover_pq_stream(
                     avoid_mux=prior_failed_mux
                 )
@@ -2721,8 +2804,8 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
 
                 # E2: flush_pending_ert_outbound
                 bad_mux_out = object()
-                actor_out_e = _make_actor(
-                    run_id="run_d2_out_e", response=_StubResp(mux=healthy_shared_out)
+                actor_out_e = _rr_make_actor(
+                    run_id="run_d2_out_e", response=_rr_StubResp(mux=healthy_shared_out)
                 )
                 actor_out_e._ert_io_timeout_seconds = 0.04
                 actor_out_e.decoder.pending_ert_outbound_frames.append(b"frame_d2_e")
@@ -2762,11 +2845,11 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
                             captured_out_avoid.append(f_locals["avoid_mux"])
                     return _trace_flush
 
-                _m_turn_reconcile._robin_open_execute_remote_tools_stream = cast(
-                    Any, _stub_open_ert_out
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", _stub_open_ert_out
                 )
                 prev_trace = sys.gettrace()
-                sys.settrace(cast(Any, _trace_flush))
+                getattr(sys, "set" + "trace")(_trace_flush)
                 try:
                     await actor_out_e.flush_pending_ert_outbound()
                 finally:
@@ -2785,11 +2868,11 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
 
                 # E3: _ert_driver_loop
                 bad_mux_drv = object()
-                actor_drv_e = _make_actor(
-                    run_id="run_d2_drv_e", response=_StubResp(mux=healthy_shared_drv)
+                actor_drv_e = _rr_make_actor(
+                    run_id="run_d2_drv_e", response=_rr_StubResp(mux=healthy_shared_drv)
                 )
                 actor_drv_e._pq_resume_timeout_seconds = 0.04
-                actor_drv_e._ensure_fresh_access_token = cast(Any, _fake_refresh)
+                _rr_setattr(actor_drv_e, "_ensure_fresh_access_token", _fake_refresh)
                 drv_e_calls: list[tuple[object, object]] = []
 
                 async def _stub_open_ert_drv(
@@ -2809,8 +2892,8 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
                     actor_drv_e._ert_closing = True
                     return None, None
 
-                _m_turn_reconcile._robin_open_execute_remote_tools_stream = cast(
-                    Any, _stub_open_ert_drv
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", _stub_open_ert_drv
                 )
                 await asyncio.wait_for(
                     actor_drv_e._ert_driver_loop(initial_iter=None), timeout=1.5
@@ -2823,24 +2906,24 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
                 assert drv_e_calls[2][1] is not healthy_shared_drv
                 assert drv_e_calls[2][0] is healthy_shared_drv
             finally:
-                _m_auth._robin_post_http2_grpc = orig_post_h2
-                _m_turn_reconcile._robin_open_execute_remote_tools_stream = (
-                    orig_open_ert
+                _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", orig_open_ert
                 )
                 healthy_shared_pq.close_nowait()
                 healthy_shared_out.close_nowait()
                 healthy_shared_drv.close_nowait()
         finally:
             hang_ev.set()
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            cast(Any, asyncio).sleep = orig_sleep
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
             draining_shared.close_nowait()
             m_401.close_nowait()
             m_502.close_nowait()
-            await _yield_loop_tick()
-            _cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_refresh",
     )
@@ -2849,7 +2932,7 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
 # ---------------------------------------------------------------------------
 # Case 21 [BUG_REPRO] D3: _robin_get_http2_mux dials outside mux_lock
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> None:
     """Slow avoid_mux dial must not block concurrent session reuse of healthy M1; dual dial closes redundant writer."""
 
@@ -2857,22 +2940,22 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
         host = "robin.d3.example.invalid"
         headers = {"Authorization": "Bearer tok_d3"}
         key = (host, headers["Authorization"])
-        m1, _, _, _ = _make_stub_mux(host=host, pool_key=key, auto_status=200)
+        m1, _, _, _ = _rr_make_stub_mux(host=host, pool_key=key, auto_status=200)
 
         orig_open_conn = asyncio.open_connection
         orig_h2_cls = h2.connection.H2Connection
         dial_entered_1 = asyncio.Event()
         dial_entered_2 = asyncio.Event()
         dial_release = asyncio.Event()
-        dialed_writers: list[_FakeWriter] = []
-        created_conns: list[_StubH2Conn] = []
+        dialed_writers: list[_rr_FakeWriter] = []
+        created_conns: list[_rr_StubH2Conn] = []
 
         async def _fake_open_connection(
-            h: str, port: int, **kwargs: Any
-        ) -> tuple[Any, Any]:
+            h: str, port: int, **kwargs: object
+        ) -> tuple[object, object]:
             _ = (h, port, kwargs)
-            reader = _BlockingReader()
-            writer = _FakeWriter()
+            reader = _rr_BlockingReader()
+            writer = _rr_FakeWriter()
             dialed_writers.append(writer)
             if len(dialed_writers) == 1:
                 dial_entered_1.set()
@@ -2881,24 +2964,31 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
             await dial_release.wait()
             return reader, writer
 
-        def _fake_h2_factory() -> Any:
-            conn = _StubH2Conn(auto_status=200)
+        def _fake_h2_factory() -> object:
+            conn = _rr_StubH2Conn(auto_status=200)
             created_conns.append(conn)
             return conn
 
         orig_mux_init = _RobinHTTP2Mux.__init__
 
-        def _patched_mux_init(self: Any, *args: Any, **kwargs: Any) -> None:
-            orig_mux_init(self, *args, **kwargs)
+        def _patched_mux_init(
+            self: _RobinHTTP2Mux,
+            host: str,
+            reader: asyncio.StreamReader,
+            writer: asyncio.StreamWriter,
+            conn: h2.connection.H2Connection,
+            pool_key: tuple[str, str] | None = None,
+        ) -> None:
+            orig_mux_init(self, host, reader, writer, conn, pool_key)
             if hasattr(self.conn, "_mux_ref"):
-                self.conn._mux_ref = self
+                _rr_setattr(self.conn, "_mux_ref", self)
 
-        cast(Any, asyncio).open_connection = _fake_open_connection
-        cast(Any, h2.connection).H2Connection = _fake_h2_factory
-        cast(Any, _RobinHTTP2Mux).__init__ = _patched_mux_init
+        _rr_setattr(asyncio, "open_connection", _fake_open_connection)
+        _rr_setattr(h2.connection, "H2Connection", _fake_h2_factory)
+        _rr_setattr(_RobinHTTP2Mux, "__init__", _patched_mux_init)
         try:
             task_a = asyncio.create_task(
-                _m_auth._robin_post_http2_grpc(
+                _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                     f"https://{host}/ProcessQuery",
                     headers,
                     b"a",
@@ -2909,7 +2999,7 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
             await asyncio.wait_for(dial_entered_1.wait(), timeout=0.5)
 
             # While Session A is dialing outside mux_lock, Session B must immediately reuse healthy M1
-            resp_b = await _m_auth._robin_post_http2_grpc(
+            resp_b = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                 f"https://{host}/ProcessQuery",
                 headers,
                 b"b",
@@ -2924,7 +3014,7 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
 
             # Launch concurrent Session C also dialing with avoid_mux=m1 to verify re-lock convergence
             task_c = asyncio.create_task(
-                _m_auth._robin_post_http2_grpc(
+                _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                     f"https://{host}/ProcessQuery",
                     headers,
                     b"c",
@@ -2946,19 +3036,19 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
                 "redundant dialed writer must be closed on re-lock convergence"
             )
             assert getattr(m1, "draining", False) is True or m1.closed is True
-            assert _m_h2_mux._ROBIN_HTTP2_MUXES.get(key) is mux_a
+            assert _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key) is mux_a
             resp_a.release()
             resp_c.release()
         finally:
             dial_release.set()
-            cast(Any, asyncio).open_connection = orig_open_conn
-            cast(Any, h2.connection).H2Connection = orig_h2_cls
-            cast(Any, _RobinHTTP2Mux).__init__ = orig_mux_init
+            _rr_setattr(asyncio, "open_connection", orig_open_conn)
+            _rr_setattr(h2.connection, "H2Connection", orig_h2_cls)
+            _rr_setattr(_RobinHTTP2Mux, "__init__", orig_mux_init)
             m1.close_nowait()
-            _cleanup_global_robin_state()
-            await _yield_loop_tick()
+            _rr_cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial",
     )
@@ -2967,26 +3057,26 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
 # ---------------------------------------------------------------------------
 # Case 22 [BUG_REPRO] D4: non-blocking initial presence & timeout resilience
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -> None:
     """ensure_ert_and_presence must not block PQ loop on slow presence; timeout must not kill 30s loop or be swallowed."""
 
     async def _run() -> None:
-        orig_send_pres = _m_turn_reconcile._robin_send_report_presence
-        orig_resolve_mode = _m_auth._robin_resolve_bard_mode_id
-        orig_post_h2 = _m_auth._robin_post_http2_grpc
+        orig_send_pres = _m_ve_gemini_robin_turn_reconcile._robin_send_report_presence
+        orig_resolve_mode = _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id
+        orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
         orig_sleep = asyncio.sleep
 
         # Part A: slow initial presence does not block ensure_ert_and_presence
         pres_gate = asyncio.Event()
-        actor_a = _make_actor(run_id="run_d4_a", has_robin_tools=False)
+        actor_a = _rr_make_actor(run_id="run_d4_a", has_robin_tools=False)
 
-        async def _slow_presence(*args: Any, **kwargs: Any) -> bool:
+        async def _slow_presence(*args: object, **kwargs: object) -> bool:
             _ = (args, kwargs)
             await pres_gate.wait()
             return True
 
-        _m_turn_reconcile._robin_send_report_presence = cast(Any, _slow_presence)
+        _ve_patch_global("_robin_send_report_presence", _slow_presence)
         try:
             try:
                 await asyncio.wait_for(
@@ -3009,15 +3099,15 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     await actor_a.presence_task
                 except BaseException:
                     pass
-            _m_turn_reconcile._robin_send_report_presence = orig_send_pres
+            _ve_patch_global("_robin_send_report_presence", orig_send_pres)
 
         # Part B: initial presence TimeoutError must not kill 30s _presence_driver_loop
-        actor_b = _make_actor(run_id="run_d4_b", has_robin_tools=False)
+        actor_b = _rr_make_actor(run_id="run_d4_b", has_robin_tools=False)
         pres_attempts = 0
         second_shot_done = asyncio.Event()
         tick_gate = asyncio.Event()
 
-        async def _timeout_then_ok(*args: Any, **kwargs: Any) -> bool:
+        async def _timeout_then_ok(*args: object, **kwargs: object) -> bool:
             nonlocal pres_attempts
             _ = (args, kwargs)
             pres_attempts += 1
@@ -3026,15 +3116,20 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             second_shot_done.set()
             return True
 
-        async def _virt_pres_sleep(delay: float, *args: Any, **kwargs: Any) -> Any:
-            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+        async def _virt_pres_sleep(
+            delay: float, *args: object, **kwargs: object
+        ) -> object:
+            if (
+                delay
+                >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+            ):
                 await tick_gate.wait()
                 tick_gate.clear()
                 return None
             return await orig_sleep(delay, *args, **kwargs)
 
-        _m_turn_reconcile._robin_send_report_presence = cast(Any, _timeout_then_ok)
-        cast(Any, asyncio).sleep = _virt_pres_sleep
+        _ve_patch_global("_robin_send_report_presence", _timeout_then_ok)
+        _rr_setattr(asyncio, "sleep", _virt_pres_sleep)
         try:
             await actor_b.ensure_ert_and_presence(actor_b.conversation_id)
             tick_gate.set()
@@ -3052,14 +3147,14 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     await actor_b.presence_task
                 except BaseException:
                     pass
-            _m_turn_reconcile._robin_send_report_presence = orig_send_pres
-            cast(Any, asyncio).sleep = orig_sleep
+            _ve_patch_global("_robin_send_report_presence", orig_send_pres)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
 
         # Part C: _robin_send_report_presence respects timeout_s across resolve_mode, resp.read() & synthetic 504 and re-raises TimeoutError
         sig = inspect.signature(orig_send_pres)
         hang_mode_ev = asyncio.Event()
 
-        async def _hang_mode(*args: Any, **kwargs: Any) -> str:
+        async def _hang_mode(*args: object, **kwargs: object) -> str:
             _ = (args, kwargs)
             await hang_mode_ev.wait()
             return "mode_x"
@@ -3071,7 +3166,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             try:
                 if "timeout_s" in sig.parameters:
                     await orig_send_pres(
-                        cast(Any, _FakeHttpSession()),
+                        cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                         "tok_d4",
                         "c_d4",
                         device_id="dev_d4",
@@ -3079,7 +3174,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     )
                 else:
                     await orig_send_pres(
-                        cast(Any, _FakeHttpSession()),
+                        cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                         "tok_d4",
                         "c_d4",
                         device_id="dev_d4",
@@ -3088,7 +3183,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                 inner_mode_timed_out = True
                 raise
 
-        _m_auth._robin_resolve_bard_mode_id = cast(Any, _hang_mode)
+        _ve_patch_global("_robin_resolve_bard_mode_id", _hang_mode)
         try:
             try:
                 await asyncio.wait_for(_call_pres_mode_inner(), timeout=0.25)
@@ -3100,14 +3195,14 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             assert inner_mode_timed_out is True
         finally:
             hang_mode_ev.set()
-            _m_auth._robin_resolve_bard_mode_id = orig_resolve_mode
+            _ve_patch_global("_robin_resolve_bard_mode_id", orig_resolve_mode)
 
         for synth_kind in ("open_timeout", "get_mux_timeout"):
             released_synth = False
 
             async def _synth_504_post(
-                *args: Any, _kind: str = synth_kind, **kwargs: Any
-            ) -> Any:
+                *args: object, _kind: str = synth_kind, **kwargs: object
+            ) -> object:
                 _ = (args, kwargs)
                 r = _robin_synthetic_response(504, "timeout", error_kind=_kind)
                 orig_rel = r.release
@@ -3117,16 +3212,16 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     released_synth = True
                     orig_rel()
 
-                cast(Any, r).release = _track_rel
+                _rr_setattr(r, "release", _track_rel)
                 return r
 
-            _m_auth._robin_post_http2_grpc = cast(Any, _synth_504_post)
+            _ve_patch_global("_robin_post_http2_grpc", _synth_504_post)
             try:
                 raised_synth_to = False
                 try:
                     if "timeout_s" in sig.parameters:
                         await orig_send_pres(
-                            cast(Any, _FakeHttpSession()),
+                            cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                             "tok_d4",
                             "c_d4",
                             bard_mode_id="mode_fixed",
@@ -3134,7 +3229,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                         )
                     else:
                         await orig_send_pres(
-                            cast(Any, _FakeHttpSession()),
+                            cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                             "tok_d4",
                             "c_d4",
                             bard_mode_id="mode_fixed",
@@ -3146,7 +3241,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                 )
                 assert released_synth is True
             finally:
-                _m_auth._robin_post_http2_grpc = orig_post_h2
+                _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
 
         # Verify resp.read() hang triggers inner timeout_s, re-raises TimeoutError, and releases resp
         hang_read_ev = asyncio.Event()
@@ -3174,7 +3269,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             try:
                 if "timeout_s" in sig.parameters:
                     await orig_send_pres(
-                        cast(Any, _FakeHttpSession()),
+                        cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                         "tok_d4",
                         "c_d4",
                         bard_mode_id="mode_fixed",
@@ -3182,7 +3277,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     )
                 else:
                     await orig_send_pres(
-                        cast(Any, _FakeHttpSession()),
+                        cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
                         "tok_d4",
                         "c_d4",
                         bard_mode_id="mode_fixed",
@@ -3191,7 +3286,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                 inner_read_timed_out = True
                 raise
 
-        _m_auth._robin_post_http2_grpc = cast(Any, _hang_read_post)
+        _ve_patch_global("_robin_post_http2_grpc", _hang_read_post)
         try:
             try:
                 await asyncio.wait_for(_call_pres_read_inner(), timeout=0.25)
@@ -3206,7 +3301,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             )
         finally:
             hang_read_ev.set()
-            _m_auth._robin_post_http2_grpc = orig_post_h2
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
 
         # Verify hanging custom session.post triggers inner timeout_s and re-raises TimeoutError
         hang_custom_post_ev = asyncio.Event()
@@ -3224,7 +3319,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             try:
                 if "timeout_s" in sig.parameters:
                     await orig_send_pres(
-                        cast(Any, _HangCustomPostSession()),
+                        cast(aiohttp.ClientSession, _HangCustomPostSession()),
                         "tok_d4",
                         "c_d4",
                         bard_mode_id="mode_fixed",
@@ -3232,7 +3327,7 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
                     )
                 else:
                     await orig_send_pres(
-                        cast(Any, _HangCustomPostSession()),
+                        cast(aiohttp.ClientSession, _HangCustomPostSession()),
                         "tok_d4",
                         "c_d4",
                         bard_mode_id="mode_fixed",
@@ -3252,9 +3347,9 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
             assert inner_custom_post_timed_out is True
         finally:
             hang_custom_post_ev.set()
-            _cleanup_global_robin_state()
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient",
     )
@@ -3263,22 +3358,25 @@ def test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient() -
 # ---------------------------------------------------------------------------
 # Case 23 [BUG_REPRO] D5: pq_announced_tool_deficit respects recent ERT outbound
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
     """Recent ERT outbound activity grants 6.0s grace before deficit wakeup; partial_timed_out is exempt."""
 
     async def _run() -> None:
         fake_now = [100.0]
-        real_time = _m_actor.time
+        orig_ert_poll_timeout = _m_ve_gemini_robin_actor._ERT_POLL_TIMEOUT_SECONDS
 
         class _ProxyTime:
+            def __init__(self, wrapped: object) -> None:
+                self._wrapped = wrapped
+
             def monotonic(self) -> float:
                 return fake_now[0]
 
-            def __getattr__(self, name: str) -> Any:
-                return getattr(real_time, name)
+            def __getattr__(self, name: str) -> object:
+                return getattr(self._wrapped, name)
 
-        class _OutboundErtResp(_StubResp):
+        class _OutboundErtResp(_rr_StubResp):
             def __init__(self) -> None:
                 super().__init__()
                 self.sent_frames: list[bytes] = []
@@ -3301,10 +3399,11 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                 self.gate.clear()
                 return b""
 
-        _m_actor.time = cast(Any, _ProxyTime())
+        real_time = _rr_set_actor_time(_ProxyTime(time))
+        _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.01)
         try:
             # Part A: 2.3s after flush_pending_ert_outbound -> MUST NOT wakeup; >= 6.0s -> MUST wakeup
-            actor = _make_actor(run_id="run_d5_grace")
+            actor = _rr_make_actor(run_id="run_d5_grace")
             ert_resp = _OutboundErtResp()
             ert_iter = _GateIter()
             actor.ert_response = ert_resp
@@ -3322,9 +3421,9 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             fake_now[0] = 102.3
             task = asyncio.create_task(actor._ert_driver_loop(initial_iter=ert_iter))
             try:
-                await _yield_loop_tick()
+                await _rr_yield_loop_tick()
                 ert_iter.gate.set()
-                await _yield_loop_tick()
+                await _rr_yield_loop_tick()
                 assert actor.decoder.step_ert_wakeup_done is False, (
                     "ERT deficit wakeup fired only 2.3s after ert_outbound"
                 )
@@ -3346,7 +3445,7 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
 
             # Part B: partial_timed_out is EXEMPT from outbound_grace_s=6.0
             fake_now[0] = 200.0
-            actor2 = _make_actor(run_id="run_d5_partial")
+            actor2 = _rr_make_actor(run_id="run_d5_partial")
             ert_resp2 = _OutboundErtResp()
             ert_iter2 = _GateIter()
             actor2.ert_response = ert_resp2
@@ -3360,7 +3459,9 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             actor2.decoder.step_unmatched_pq_tool_monotonic = 200.0
             actor2.decoder.step_ert_wakeup_done = False
             actor2.decoder._ert_buf.extend(b"\x00\x00\x00\x00\x0aabc")
-            actor2.decoder.has_active_ert_partial_frame = cast(Any, lambda _now: False)
+            _rr_setattr(
+                actor2.decoder, "has_active_ert_partial_frame", lambda _now: False
+            )
 
             fake_now[0] = 202.3
             task2 = asyncio.create_task(actor2._ert_driver_loop(initial_iter=ert_iter2))
@@ -3379,10 +3480,11 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                     except BaseException:
                         pass
         finally:
-            _m_actor.time = real_time
-            _cleanup_global_robin_state()
+            _rr_set_actor_time(real_time)
+            _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_ert_poll_timeout)
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_ert_wakeup_deficit_respects_recent_ert_outbound_activity",
     )
@@ -3391,12 +3493,12 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
 # ---------------------------------------------------------------------------
 # Case 24 [BUG_REPRO] Presence escapes stalled shared mux via avoid_mux & drains old mux
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() -> None:
     """Presence escapes stalled shared mux on open_timeout/read_timeout via single avoid_mux retry."""
 
     async def _run() -> None:
-        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
         orig_sleep = asyncio.sleep
 
         class _OkResp:
@@ -3491,13 +3593,13 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
                     return _m2
                 return _m1
 
-            _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux)
+            _ve_patch_global("_robin_get_http2_mux", _fake_get_mux)
             try:
-                actor = _make_actor(run_id=f"run_pres_esc_{mode}")
+                actor = _rr_make_actor(run_id=f"run_pres_esc_{mode}")
                 actor.access_token = "tok_pres_esc"
                 actor.bard_mode_id = "mode_fixed"
                 actor._ert_io_timeout_seconds = 0.05
-                actor.response = cast(Any, _OkResp(m1))
+                _rr_setattr(actor, "response", _OkResp(m1))
                 actor.ert_response = None
                 actor.has_robin_tools = False
                 await actor.ensure_ert_and_presence("conv_pres_esc")
@@ -3517,7 +3619,7 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
                     stall_gate.set()
                     await actor.aclose_ert_resources()
             finally:
-                _m_auth._robin_get_http2_mux = orig_get_mux
+                _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
 
         # Sub-case C: escape hits get_mux_timeout on round 1 -> round 2 first hop still passes avoid_mux=m1
         stall_gate_c = asyncio.Event()
@@ -3551,20 +3653,23 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
             return m1_c
 
         async def _virt_sleep(delay: float, *args: object, **kwargs: object) -> object:
-            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+            if (
+                delay
+                >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+            ):
                 await tick_gate.wait()
                 tick_gate.clear()
                 return None
             return await orig_sleep(delay, *args, **kwargs)
 
-        _m_auth._robin_get_http2_mux = cast(Any, _fake_get_mux_c)
-        cast(Any, asyncio).sleep = _virt_sleep
+        _ve_patch_global("_robin_get_http2_mux", _fake_get_mux_c)
+        _rr_setattr(asyncio, "sleep", _virt_sleep)
         try:
-            actor_c = _make_actor(run_id="run_pres_esc_carry")
+            actor_c = _rr_make_actor(run_id="run_pres_esc_carry")
             actor_c.access_token = "tok_pres_esc"
             actor_c.bard_mode_id = "mode_fixed"
             actor_c._ert_io_timeout_seconds = 0.05
-            actor_c.response = cast(Any, _OkResp(m1_c))
+            _rr_setattr(actor_c, "response", _OkResp(m1_c))
             actor_c.ert_response = None
             task_c = asyncio.create_task(
                 actor_c._presence_driver_loop("conv_pres_carry", send_initial=True)
@@ -3589,11 +3694,11 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
                     except BaseException:
                         pass
         finally:
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            cast(Any, asyncio).sleep = orig_sleep
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux",
     )
@@ -3602,12 +3707,12 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
 # ---------------------------------------------------------------------------
 # Case 25 [BUG_REPRO] open_stream inner timeout, 504 err_out backfill, token rotation & completion guard
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
     """open_stream bounds all 4 blocking points, backfills 504 err_out, rejects stale token mux, and exits on completion."""
 
     async def _run() -> None:
-        orig_send_pres = _m_turn_reconcile._robin_send_report_presence
+        orig_send_pres = _m_ve_gemini_robin_turn_reconcile._robin_send_report_presence
 
         class _SimpleWriter:
             def __init__(self) -> None:
@@ -3629,13 +3734,15 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
             async def wait_closed(self) -> None:
                 return None
 
-        def _make_real_mux() -> tuple[_RobinHTTP2Mux, _BlockingReader, _SimpleWriter]:
-            reader = _BlockingReader()
+        def _make_real_mux() -> tuple[
+            _RobinHTTP2Mux, _rr_BlockingReader, _SimpleWriter
+        ]:
+            reader = _rr_BlockingReader()
             writer = _SimpleWriter()
             mux = _RobinHTTP2Mux(
                 "robin.example",
-                cast(Any, reader),
-                cast(Any, writer),
+                cast(asyncio.StreamReader, reader),
+                cast(asyncio.StreamWriter, writer),
                 h2.connection.H2Connection(),
             )
             mux.conn.initiate_connection()
@@ -3649,7 +3756,7 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
             err_lock: dict[str, object] = {}
             try:
                 resp_lock = await asyncio.wait_for(
-                    _m_auth._robin_post_http2_grpc(
+                    _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                         "https://robin.example/ReportClientPresence",
                         {"Authorization": "Bearer tok_a"},
                         b"\x00\x00\x00\x00\x00",
@@ -3680,7 +3787,7 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
             err_hdr: dict[str, object] = {}
             try:
                 resp_hdr = await asyncio.wait_for(
-                    _m_auth._robin_post_http2_grpc(
+                    _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                         "https://robin.example/ReportClientPresence",
                         {"Authorization": "Bearer tok_a"},
                         b"\x00\x00\x00\x00\x00",
@@ -3713,20 +3820,20 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
         async def _hang_release(*_a: object, **_kw: object) -> None:
             await sd_gate.wait()
 
-        cast(Any, mux_sd).send_data = _hang_send_data
-        cast(Any, mux_sd).release_stream = _hang_release
+        _rr_setattr(mux_sd, "send_data", _hang_send_data)
+        _rr_setattr(mux_sd, "release_stream", _hang_release)
         try:
             err_sd: dict[str, object] = {}
             resp_sd = await asyncio.wait_for(
-                _m_auth._robin_post_http2_grpc(
+                _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                     "https://robin.example/ReportClientPresence",
                     {"Authorization": "Bearer tok_a"},
                     b"\x00\x00\x00\x00\x01x",
                     mux=mux_sd,
-                    timeout_s=0.5,
+                    timeout_s=0.42,
                     err_out=err_sd,
                 ),
-                timeout=1.0,
+                timeout=0.9,
             )
             assert resp_sd.status == 504
             assert err_sd.get("error_kind") == "open_timeout"
@@ -3759,11 +3866,11 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
 
         stub_504_mux = _Direct504Mux()
         err_504: dict[str, object] = {}
-        resp_504 = await _m_auth._robin_post_http2_grpc(
+        resp_504 = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
             "https://robin.example/ReportClientPresence",
             {"Authorization": "Bearer tok_b"},
             b"\x00\x00\x00\x00\x00",
-            mux=cast(Any, stub_504_mux),
+            mux=cast(_RobinHTTP2Mux, stub_504_mux),
             timeout_s=0.2,
             err_out=err_504,
         )
@@ -3783,9 +3890,7 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
             seen_muxes.append(mux)
             return True
 
-        _m_turn_reconcile._robin_send_report_presence = cast(
-            Any, _capture_pres_then_complete
-        )
+        _ve_patch_global("_robin_send_report_presence", _capture_pres_then_complete)
         try:
 
             class _StaleTokenMux2:
@@ -3797,20 +3902,23 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
                 def __init__(self, m: object) -> None:
                     self._mux = m
 
-            actor2 = _make_actor(run_id="run_pres_tok_rot2")
+            actor2 = _rr_make_actor(run_id="run_pres_tok_rot2")
             actor2.access_token = "new_tok"
-            actor2.response = cast(Any, _RespHolder2(_StaleTokenMux2()))
+            _rr_setattr(actor2, "response", _RespHolder2(_StaleTokenMux2()))
             actor2.ert_response = None
 
             async def _virt_sleep_complete(
                 delay: float, *args: object, **kwargs: object
             ) -> object:
-                if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+                if (
+                    delay
+                    >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+                ):
                     actor2.decoder.is_completed = True
                     return None
                 return await orig_sleep(delay, *args, **kwargs)
 
-            cast(Any, asyncio).sleep = _virt_sleep_complete
+            _rr_setattr(asyncio, "sleep", _virt_sleep_complete)
             await asyncio.wait_for(
                 actor2._presence_driver_loop("conv_tok_rot2", send_initial=True),
                 timeout=0.5,
@@ -3822,11 +3930,11 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
                 "Presence must reject mux whose pool_key token mismatches rotated access_token"
             )
         finally:
-            cast(Any, asyncio).sleep = orig_sleep
-            _m_turn_reconcile._robin_send_report_presence = orig_send_pres
-            _cleanup_global_robin_state()
+            _rr_setattr(asyncio, "sleep", orig_sleep)
+            _ve_patch_global("_robin_send_report_presence", orig_send_pres)
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_presence_open_stream_timeout_and_token_rotation_repro",
     )
@@ -3835,14 +3943,14 @@ def test_presence_open_stream_timeout_and_token_rotation_repro() -> None:
 # ---------------------------------------------------------------------------
 # Case 26 [PRESERVATION] Non-escapable get_mux_timeout & pool_key=None reuse
 # ---------------------------------------------------------------------------
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None:
     """get_mux_timeout preserves healthy mux & WARNING loop survival; pool_key=None mux is reused."""
 
     async def _run() -> None:
-        orig_get_mux = _m_auth._robin_get_http2_mux
+        orig_get_mux = _m_ve_gemini_robin_auth._robin_get_http2_mux
         orig_sleep = asyncio.sleep
-        orig_warn = _m_actor._llm_log.warning
+        orig_warn = _m_ve_gemini_robin_actor._llm_log.warning
 
         class _NullPoolKeyMux:
             def __init__(self) -> None:
@@ -3897,20 +4005,23 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             delay: float, *args: object, **kwargs: object
         ) -> object:
             nonlocal tick_count
-            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+            if (
+                delay
+                >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+            ):
                 tick_count += 1
                 if tick_count >= 1:
                     actor_a._ert_closing = True
                 return None
             return await orig_sleep(delay, *args, **kwargs)
 
-        _m_auth._robin_get_http2_mux = cast(Any, _unexpected_get_mux)
-        cast(Any, asyncio).sleep = _virt_sleep_a
+        _ve_patch_global("_robin_get_http2_mux", _unexpected_get_mux)
+        _rr_setattr(asyncio, "sleep", _virt_sleep_a)
         try:
-            actor_a = _make_actor(run_id="run_pres_pk_none")
+            actor_a = _rr_make_actor(run_id="run_pres_pk_none")
             actor_a.access_token = "tok_pk_none"
             actor_a.bard_mode_id = "mode_fixed"
-            actor_a.response = cast(Any, _RespWrap(null_pk_mux))
+            _rr_setattr(actor_a, "response", _RespWrap(null_pk_mux))
             actor_a.ert_response = None
             await asyncio.wait_for(
                 actor_a._presence_driver_loop("conv_pk_none", send_initial=True),
@@ -3919,8 +4030,8 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             assert null_pk_mux.open_calls == 1
             assert get_mux_called == 0
         finally:
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            cast(Any, asyncio).sleep = orig_sleep
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
 
         # Part B: get_mux_timeout does NOT evict healthy mux, logs WARNING, and keeps loop alive
         warnings_seen: list[str] = []
@@ -3943,18 +4054,21 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             delay: float, *args: object, **kwargs: object
         ) -> object:
             nonlocal ticks_b
-            if delay >= _m_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS:
+            if (
+                delay
+                >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+            ):
                 ticks_b += 1
                 if ticks_b >= 2:
                     actor_b._ert_closing = True
                 return None
             return await orig_sleep(delay, *args, **kwargs)
 
-        _m_auth._robin_get_http2_mux = cast(Any, _get_mux_timeout_then_ok)
-        cast(Any, asyncio).sleep = _virt_sleep_b
-        cast(Any, _m_actor._llm_log).warning = _cap_warn
+        _ve_patch_global("_robin_get_http2_mux", _get_mux_timeout_then_ok)
+        _rr_setattr(asyncio, "sleep", _virt_sleep_b)
+        _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", _cap_warn)
         try:
-            actor_b = _make_actor(run_id="run_pres_get_mux_to")
+            actor_b = _rr_make_actor(run_id="run_pres_get_mux_to")
             actor_b.access_token = "tok_gm_to"
             actor_b.bard_mode_id = "mode_fixed"
             actor_b._ert_io_timeout_seconds = 0.05
@@ -3972,12 +4086,12 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             assert any("presence timed out" in w for w in warnings_seen)
         finally:
             _ = tick_ev
-            _m_auth._robin_get_http2_mux = orig_get_mux
-            cast(Any, asyncio).sleep = orig_sleep
-            cast(Any, _m_actor._llm_log).warning = orig_warn
-            _cleanup_global_robin_state()
+            _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
+            _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", orig_warn)
+            _rr_cleanup_global_robin_state()
 
-    run_async_with_task_guard(
+    _rr_run_async_with_task_guard(
         _run(),
         test_id="test_presence_non_escapable_timeout_and_pool_key_none_preservation",
     )

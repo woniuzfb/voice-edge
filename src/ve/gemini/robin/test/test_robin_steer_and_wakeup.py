@@ -4,25 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
-from typing import Any, cast
+from typing import Awaitable, cast
 
-import ve.gemini.common.flight_recorder as _m_flight_recorder
-import ve.gemini.robin.actor as _m_actor
-import ve.gemini.robin.payload as _m_payload
-import ve.gemini.robin.projectors as _m_projectors
-import ve.gemini.robin.stream_decoder as _m_sd
-import ve.gemini.robin.tool_ledger as _m_tl
-import ve.gemini.robin.turn_reconcile as _m_tr
-from ve.testing.harness.guards import run_async_with_task_guard
+import aiohttp
+
+import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
+import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
+import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
+import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
+import ve.gemini.robin.turn_reconcile as _m_ve_gemini_robin_turn_reconcile
+from ve.core.paths import _ve_patch_global, is_singlefile_mode
 from ve.testing.registry import selftest
 
 
-class _FakeHttpSession:
+class _sw_FakeHttpSession:
     closed = False
 
 
-class _StubPqResp:
+class _sw_StubPqResp:
     status = 200
     keep_open = True
 
@@ -34,15 +37,71 @@ class _StubPqResp:
         return None
 
 
-class _EmptyAsyncIter:
-    def __aiter__(self) -> _EmptyAsyncIter:
+class _sw_EmptyAsyncIter:
+    def __aiter__(self) -> _sw_EmptyAsyncIter:
         return self
 
     async def __anext__(self) -> bytes:
         raise StopAsyncIteration
 
 
-def _make_test_actor(
+def _sw_set_actor_time(value: object) -> object:
+    """Swap actor's time module reference cleanly in both modular and single-file modes."""
+    if is_singlefile_mode():
+        prev = globals()["time"]
+        globals()["time"] = value
+        return prev
+    actor_mod = sys.modules["ve.gemini.robin.actor"]
+    attr = "time"
+    prev = getattr(actor_mod, attr)
+    setattr(actor_mod, attr, value)
+    return prev
+
+
+def _sw_run_async_with_task_guard(
+    coro: Awaitable[object],
+    *,
+    test_id: str = "run_async_with_task_guard",
+    cancel_timeout: float = 0.5,
+) -> object:
+    """Run an awaitable on a fresh event loop and assert zero leaked asyncio tasks."""
+
+    async def _runner() -> object:
+        loop = asyncio.get_running_loop()
+        current = asyncio.current_task(loop)
+        baseline_tasks = {t for t in asyncio.all_tasks(loop) if not t.done()}
+        body_exc: BaseException | None = None
+        try:
+            return await coro
+        except BaseException as exc:
+            body_exc = exc
+            raise
+        finally:
+            leaked = [
+                t
+                for t in asyncio.all_tasks(loop)
+                if not t.done() and t is not current and t not in baseline_tasks
+            ]
+            if leaked:
+                names = ", ".join(t.get_name() for t in leaked)
+                for t in leaked:
+                    t.cancel()
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*leaked, return_exceptions=True),
+                        timeout=cancel_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                if body_exc is None:
+                    raise AssertionError(
+                        f"{test_id}: leaked {len(leaked)} pending asyncio task(s): {names}"
+                    )
+
+    return asyncio.run(_runner())
+
+
+def _sw_make_test_actor(
     *,
     run_id: str,
     conv_id: str,
@@ -51,8 +110,8 @@ def _make_test_actor(
     ert_response: object | None = None,
     ert_iterator: object | None = None,
     ert_opened_monotonic: float = 0.0,
-) -> _m_actor._RobinRunActor:
-    run = _m_projectors._RobinRunState(
+) -> _m_ve_gemini_robin_actor._RobinRunActor:
+    run = _m_ve_gemini_robin_projectors._RobinRunState(
         run_id=run_id,
         session_key=f"boot_{run_id}",
         client_session_id=f"boot_{run_id}",
@@ -62,19 +121,19 @@ def _make_test_actor(
         conversation_id=conv_id,
         request_id=f"req_{run_id}",
     )
-    decoder = _m_sd._RobinStreamDecoder(
+    decoder = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
         f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
     )
     decoder.conversation_id = conv_id
     decoder.request_id = f"req_{run_id}"
-    return _m_actor._RobinRunActor(
+    return _m_ve_gemini_robin_actor._RobinRunActor(
         session_id=f"sess_{run_id}",
         session_key=f"boot_{run_id}",
         boot_key=f"boot_{run_id}",
         full_key="",
-        http_session=cast(Any, _FakeHttpSession()),
-        response=cast(Any, _StubPqResp()),
-        iterator=cast(Any, _EmptyAsyncIter()),
+        http_session=cast(aiohttp.ClientSession, _sw_FakeHttpSession()),
+        response=_sw_StubPqResp(),
+        iterator=_sw_EmptyAsyncIter(),
         decoder=decoder,
         run=run,
         conversation_id=conv_id,
@@ -83,27 +142,31 @@ def _make_test_actor(
         device_id="dev_test",
         has_robin_tools=True,
         mux_queue=asyncio.Queue(),
-        ert_response=cast(Any, ert_response),
-        ert_iterator=cast(Any, ert_iterator),
+        ert_response=ert_response,
+        ert_iterator=ert_iterator,
         ert_opened_monotonic=ert_opened_monotonic,
     )
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
     """Partial ERT redelivery after wakeup re-arms residual deficit and triggers a second wakeup."""
 
     async def _run() -> None:
         fake_now = [100.0]
-        real_time = _m_actor.time
-        orig_open_ert = _m_tr._robin_open_execute_remote_tools_stream
+        orig_open_ert = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
+        )
 
         class _ProxyTime:
+            def __init__(self, wrapped: object) -> None:
+                self._wrapped = wrapped
+
             def monotonic(self) -> float:
                 return fake_now[0]
 
             def __getattr__(self, name: str) -> object:
-                return getattr(real_time, name)
+                return getattr(self._wrapped, name)
 
         class _FakeErtResp:
             status = 200
@@ -164,12 +227,12 @@ def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
             asyncio.get_running_loop().call_soon(ev.set)
             await ev.wait()
 
-        _m_actor.time = cast(Any, _ProxyTime())
-        _m_tr._robin_open_execute_remote_tools_stream = cast(Any, _fake_open_ert)
+        real_time = _sw_set_actor_time(_ProxyTime(time))
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
         try:
             init_resp = _FakeErtResp()
             init_iter = _GateIter()
-            actor = _make_test_actor(
+            actor = _sw_make_test_actor(
                 run_id="run_wakeup_partial_1",
                 conv_id="conv_wakeup_partial_1",
                 ert_response=init_resp,
@@ -197,7 +260,7 @@ def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
                 decoder.step_ert_received_any = True
 
                 # Submit that 1 tool result via _finalize_ert_tool_submit.
-                rec = _m_tl._RobinToolOutputReconcile(
+                rec = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
                     status="ok",
                     frames=[b"frame_tool_1"],
                     frame_records=[("tc_1", None, "", "", b"frame_tool_1")],
@@ -233,29 +296,33 @@ def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
                         pass
                 await actor.aclose_ert_resources()
         finally:
-            _m_actor.time = real_time
-            _m_tr._robin_open_execute_remote_tools_stream = orig_open_ert
+            _sw_set_actor_time(real_time)
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
-    run_async_with_task_guard(
+    _sw_run_async_with_task_guard(
         _run(), test_id="test_ert_wakeup_partial_redelivery_rearms_residual_deficit"
     )
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
     """Partial ERT redelivery allows 2nd wakeup, restores snapshot on send_failed, and caps at 2 attempts."""
 
     async def _run() -> None:
         fake_now = [200.0]
-        real_time = _m_actor.time
-        orig_open_ert = _m_tr._robin_open_execute_remote_tools_stream
+        orig_open_ert = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
+        )
 
         class _ProxyTime:
+            def __init__(self, wrapped: object) -> None:
+                self._wrapped = wrapped
+
             def monotonic(self) -> float:
                 return fake_now[0]
 
             def __getattr__(self, name: str) -> object:
-                return getattr(real_time, name)
+                return getattr(self._wrapped, name)
 
         class _FakeErtResp:
             status = 200
@@ -320,12 +387,12 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
             asyncio.get_running_loop().call_soon(ev.set)
             await ev.wait()
 
-        _m_actor.time = cast(Any, _ProxyTime())
-        _m_tr._robin_open_execute_remote_tools_stream = cast(Any, _fake_open_ert)
+        real_time = _sw_set_actor_time(_ProxyTime(time))
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
         try:
             init_resp = _FakeErtResp()
             init_iter = _GateIter()
-            actor = _make_test_actor(
+            actor = _sw_make_test_actor(
                 run_id="run_wakeup_cap_1",
                 conv_id="conv_wakeup_cap_1",
                 ert_response=init_resp,
@@ -349,7 +416,7 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
                 # 1/3 tool arrives; submit -> must re-arm residual 2 and fire 2nd wakeup.
                 decoder.step_ert_received_count = 1
                 decoder.step_ert_received_any = True
-                rec1 = _m_tl._RobinToolOutputReconcile(
+                rec1 = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
                     status="ok",
                     frames=[b"frame_1"],
                     frame_records=[("tc_1", None, "", "", b"frame_1")],
@@ -375,7 +442,7 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
                 decoder.step_ert_received_any = True
                 opened_resps[1].fail_send = True
                 fail_reopen = True
-                rec2_fail = _m_tl._RobinToolOutputReconcile(
+                rec2_fail = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
                     status="ok",
                     frames=[b"frame_2_fail"],
                     frame_records=[("tc_2", None, "", "", b"frame_2_fail")],
@@ -389,8 +456,8 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
                 # Retry succeeds -> attempts == 2 cap reached -> must full-clear and forbid 3rd wakeup.
                 fail_reopen = False
                 opened_resps[1].fail_send = False
-                actor.ert_response = cast(Any, opened_resps[1])
-                rec2_ok = _m_tl._RobinToolOutputReconcile(
+                actor.ert_response = opened_resps[1]
+                rec2_ok = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
                     status="ok",
                     frames=[b"frame_2_ok"],
                     frame_records=[("tc_2", None, "", "", b"frame_2_ok")],
@@ -422,15 +489,15 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
                         pass
                 await actor.aclose_ert_resources()
         finally:
-            _m_actor.time = real_time
-            _m_tr._robin_open_execute_remote_tools_stream = orig_open_ert
+            _sw_set_actor_time(real_time)
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
-    run_async_with_task_guard(
+    _sw_run_async_with_task_guard(
         _run(), test_id="test_ert_wakeup_partial_redelivery_caps_at_two_attempts"
     )
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_ert_wakeup_non_wakeup_and_relay_takeover_preservation() -> None:
     """Non-wakeup partial submit preserves deficit, full delivery clears, and Relay takeover decrements."""
 
@@ -451,7 +518,7 @@ def test_ert_wakeup_non_wakeup_and_relay_takeover_preservation() -> None:
                 _ = reset
                 return None
 
-        actor = _make_test_actor(
+        actor = _sw_make_test_actor(
             run_id="run_pres_wakeup_1",
             conv_id="conv_pres_wakeup_1",
             ert_response=_FakeErtResp(),
@@ -462,7 +529,7 @@ def test_ert_wakeup_non_wakeup_and_relay_takeover_preservation() -> None:
         decoder.step_announced_count = 3
         decoder.step_ert_received_count = 0
         decoder.step_ert_wakeup_done = False
-        rec = _m_tl._RobinToolOutputReconcile(
+        rec = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
             status="ok",
             frames=[b"frame_non_wakeup"],
             frame_records=[("tc_nw", None, "", "", b"frame_non_wakeup")],
@@ -477,7 +544,7 @@ def test_ert_wakeup_non_wakeup_and_relay_takeover_preservation() -> None:
         decoder.step_announced_count = 2
         decoder.step_ert_received_count = 2
         decoder.step_ert_received_any = True
-        rec_full = _m_tl._RobinToolOutputReconcile(
+        rec_full = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
             status="ok",
             frames=[b"frame_full"],
             frame_records=[("tc_full", None, "", "", b"frame_full")],
@@ -503,17 +570,17 @@ def test_ert_wakeup_non_wakeup_and_relay_takeover_preservation() -> None:
         assert decoder.step_announced_count == 0
         assert decoder.step_unmatched_pq_tool_monotonic == 0.0
 
-    run_async_with_task_guard(
+    _sw_run_async_with_task_guard(
         _run(), test_id="test_ert_wakeup_non_wakeup_and_relay_takeover_preservation"
     )
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     """Spliced notices use top-level harness_user_notice, keep output clean, and declare runtime rule (4)."""
     notice = "Stop reading and report status now."
     # 1. run_command: clean stdout/stderr + top-level harness_user_notice + coexist with harness_notice
-    rc_proj = _m_payload._robin_project_tool_result_dict(
+    rc_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "run_command",
             "_orig_args": {"CommandLine": "echo hi", "Cwd": "/tmp"},
@@ -530,7 +597,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert rc_proj.get("harness_notice") == "budget warning"
 
     # 2. view_file: clean content & error + top-level harness_user_notice
-    vf_proj = _m_payload._robin_project_tool_result_dict(
+    vf_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "view_file",
             "output": "file body text",
@@ -541,7 +608,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(vf_proj.get("content") or "")
 
     # 3. execute_mcp shell (bash): clean output/error + top-level harness_user_notice
-    bash_proj = _m_payload._robin_project_tool_result_dict(
+    bash_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "execute_mcp",
             "_mcp_tool": "bash",
@@ -554,7 +621,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("error") or "")
 
     # 4. execute_mcp non-shell (read): backward-compat dual-write in output + top-level, no triple-write in error
-    read_proj = _m_payload._robin_project_tool_result_dict(
+    read_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "execute_mcp",
             "_mcp_tool": "read",
@@ -567,7 +634,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(read_proj.get("error") or "")
 
     # 5. Generic else branch: clean output + top-level harness_user_notice
-    else_proj = _m_payload._robin_project_tool_result_dict(
+    else_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "custom_tool",
             "output": "custom result",
@@ -578,7 +645,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(else_proj.get("output") or "")
 
     # 6. list_mcp exempt from harness_user_notice
-    list_proj = _m_payload._robin_project_tool_result_dict(
+    list_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "list_mcp",
             "output": {"servers": []},
@@ -588,7 +655,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "harness_user_notice" not in list_proj
 
     # 7. Protobuf round-trip preserves harness_user_notice
-    frames = _m_payload._robin_build_execute_remote_tools_result_frames(
+    frames = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
         [
             {
                 "tool_call_id": "call_struct_1",
@@ -604,11 +671,15 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert b"harness_user_notice" in frames[0]
 
     # 8. All three MCP descriptions declare rule (4) for harness_user_notice
-    std_desc = _m_tl._robin_build_dsh_mcp_description(
+    std_desc = _m_ve_gemini_robin_tool_ledger._robin_build_dsh_mcp_description(
         "", local_tool_names=["read", "wait_agent"]
     )
-    ptc_desc = _m_tl._robin_build_dsh_mcp_description("", local_tool_names=["run_code"])
-    min_desc = _m_tl._robin_build_dsh_mcp_description("", local_tool_names=["bash"])
+    ptc_desc = _m_ve_gemini_robin_tool_ledger._robin_build_dsh_mcp_description(
+        "", local_tool_names=["run_code"]
+    )
+    min_desc = _m_ve_gemini_robin_tool_ledger._robin_build_dsh_mcp_description(
+        "", local_tool_names=["bash"]
+    )
     for mode_name, desc in (
         ("standard", std_desc),
         ("ptc", ptc_desc),
@@ -623,10 +694,12 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "(5) `wait_agent`" in std_desc
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_repeated_human_steer_preserves_count_signal() -> None:
     """Repeated identical human steers preserve repeat count while system/subagent blocks deduplicate silently."""
-    pending = [{"id": "call_steer_1", "name": "read", "_orig_call_name": "read"}]
+    pending: list[dict[str, object]] = [
+        {"id": "call_steer_1", "name": "read", "_orig_call_name": "read"}
+    ]
     base_msgs: list[dict[str, object]] = [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "call_steer_1"}]},
         {
@@ -640,7 +713,7 @@ def test_repeated_human_steer_preserves_count_signal() -> None:
     # 1. 7 identical human steers -> "(user repeated 7x)"
     steer_text = "Stop immediately and answer me"
     msgs_7 = base_msgs + [{"role": "user", "content": steer_text} for _ in range(7)]
-    out_7 = _m_actor._robin_extract_delta_tool_outputs(
+    out_7 = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs(
         msgs_7, pending_tool_calls=pending
     )
     assert len(out_7) == 1
@@ -651,7 +724,7 @@ def test_repeated_human_steer_preserves_count_signal() -> None:
 
     # 2. Single human steer -> no count suffix
     msgs_1 = [*base_msgs, {"role": "user", "content": steer_text}]
-    out_1 = _m_actor._robin_extract_delta_tool_outputs(
+    out_1 = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs(
         msgs_1, pending_tool_calls=pending
     )
     assert str(out_1[0].get("_spliced_user_notice") or "") == steer_text
@@ -666,7 +739,7 @@ def test_repeated_human_steer_preserves_count_signal() -> None:
         {"role": "user", "content": sub_set},
         {"role": "user", "content": sub_set},
     ]
-    out_sys = _m_actor._robin_extract_delta_tool_outputs(
+    out_sys = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs(
         msgs_sys, pending_tool_calls=pending
     )
     notice_sys = str(out_sys[0].get("_spliced_user_notice") or "")
@@ -685,23 +758,25 @@ def test_repeated_human_steer_preserves_count_signal() -> None:
         {"role": "user", "content": turn_boundary_msg},
         {"role": "user", "content": job_notice},
     ]
-    out_tb = _m_actor._robin_extract_delta_tool_outputs(
+    out_tb = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs(
         msgs_tb, pending_tool_calls=pending
     )
     notice_tb = str(out_tb[0].get("_spliced_user_notice") or "")
     assert "user repeated" not in notice_tb
 
 
-@selftest("gemini.robin", inline=False)
+@selftest("gemini.robin", inline=True)
 def test_spliced_notice_debug_observability_and_cleanup() -> None:
     """Debug events record privacy-safe continuation lengths and ERT outbound previews with retry/cleanup hygiene."""
 
     async def _run() -> None:
         captured_debug: list[tuple[str, dict[str, object]]] = []
         captured_tool_events: list[dict[str, object]] = []
-        orig_debug_fn = _m_flight_recorder._gemini_debug_log_event
-        orig_tool_ev_fn = _m_flight_recorder._emit_tool_call_event
-        orig_open_ert = _m_tr._robin_open_execute_remote_tools_stream
+        orig_debug_fn = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
+        orig_tool_ev_fn = _m_ve_gemini_common_flight_recorder._emit_tool_call_event
+        orig_open_ert = (
+            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream
+        )
 
         def _cap_debug(
             _sess_id: str, event_type: str, payload: dict[str, object]
@@ -743,15 +818,15 @@ def test_spliced_notice_debug_observability_and_cleanup() -> None:
             open_calls += 1
             # 1st reconnect during flush #1 still fails so flush #1 emits ok=False;
             # 2nd reconnect during flush #2 succeeds so retry emits ok=True.
-            return _FlakyErtResp(fail=(open_calls == 1)), _EmptyAsyncIter()
+            return _FlakyErtResp(fail=(open_calls == 1)), _sw_EmptyAsyncIter()
 
-        _m_flight_recorder._gemini_debug_log_event = cast(Any, _cap_debug)
-        _m_flight_recorder._emit_tool_call_event = cast(Any, _cap_tool_ev)
-        _m_tr._robin_open_execute_remote_tools_stream = cast(Any, _fake_open_ert)
-        actor: _m_actor._RobinRunActor | None = None
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
+        _ve_patch_global("_emit_tool_call_event", _cap_tool_ev)
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
+        actor: _m_ve_gemini_robin_actor._RobinRunActor | None = None
         try:
             ert_resp = _FlakyErtResp(fail=True)
-            actor = _make_test_actor(
+            actor = _sw_make_test_actor(
                 run_id="run_obs_1",
                 conv_id="conv_obs_1",
                 execution_state="WAITING_TOOLS",
@@ -831,10 +906,10 @@ def test_spliced_notice_debug_observability_and_cleanup() -> None:
         finally:
             if actor is not None:
                 await actor.aclose_ert_resources()
-            _m_flight_recorder._gemini_debug_log_event = orig_debug_fn
-            _m_flight_recorder._emit_tool_call_event = orig_tool_ev_fn
-            _m_tr._robin_open_execute_remote_tools_stream = orig_open_ert
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_fn)
+            _ve_patch_global("_emit_tool_call_event", orig_tool_ev_fn)
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
 
-    run_async_with_task_guard(
+    _sw_run_async_with_task_guard(
         _run(), test_id="test_spliced_notice_debug_observability_and_cleanup"
     )

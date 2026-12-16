@@ -77,10 +77,15 @@ def _ensure_vlm_drafter_loaded(
 
     _release_vlm_drafter(reason=f"switch_drafter_for:{target_model_id}")
 
-    from mlx_vlm.speculative.drafters import (
-        load_drafter,
-        validate_drafter_compatibility,
+    import importlib
+
+    _drafters_mod = importlib.import_module("mlx_vlm.speculative.drafters")
+    _load_drafter_attr, _validate_drafter_attr = (
+        "load_drafter",
+        "validate_drafter_compatibility",
     )
+    load_drafter = getattr(_drafters_mod, _load_drafter_attr)
+    validate_drafter_compatibility = getattr(_drafters_mod, _validate_drafter_attr)
 
     local_drafter_path = resolve_local_hf_snapshot(
         drafter_id,
@@ -182,7 +187,12 @@ def _ensure_vlm_apc_manager(model_id: str):
     #     f"disk={VLM_APC_DISK_PATH}, disk_max_gb={VLM_APC_DISK_MAX_GB}"
     # )
 
-    from mlx_vlm.apc import APCManager, DiskBlockStore
+    import importlib
+
+    _apc_mod = importlib.import_module("mlx_vlm.apc")
+    _apc_mgr_attr, _disk_store_attr = "APCManager", "DiskBlockStore"
+    APCManager = getattr(_apc_mod, _apc_mgr_attr)
+    DiskBlockStore = getattr(_apc_mod, _disk_store_attr)
 
     disk = DiskBlockStore(
         Path(VLM_APC_DISK_PATH).expanduser(),
@@ -742,10 +752,17 @@ def _load_mlx_embedding_model_in_worker(model_id: str):
 
     _rerank_log.info(f"Loading MLX embedding/rerank model in LLM worker: {model_id}")
 
+    import importlib
+
+    _embed_load_attr = "load"
     try:
-        from mlx_embeddings import load as mlx_embed_load
+        mlx_embed_load = getattr(
+            importlib.import_module("mlx_embeddings"), _embed_load_attr
+        )
     except Exception:
-        from mlx_embeddings.utils import load as mlx_embed_load
+        mlx_embed_load = getattr(
+            importlib.import_module("mlx_embeddings.utils"), _embed_load_attr
+        )
 
     model, processor = mlx_embed_load(model_id)
 

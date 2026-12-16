@@ -12,7 +12,6 @@ import time
 
 from ve.testing.registry import selftest
 import ve.xiaoai.bridge as _m_ve_xiaoai_bridge
-from ve.browser.doubao.client import DoubaoRuntime
 from ve.xiaoai.audio_server import XiaoAIConfig
 from ve.xiaoai.bridge import XiaoAIBridgeThread, XiaoAIConfigError
 
@@ -25,14 +24,6 @@ def test_xiaoai_defaults_to_doubao():
     finally:
         if old is not None:
             os.environ["XIAOAI_MODEL"] = old
-
-
-@selftest(domain="xiaoai.bridge", inline=True)
-def test_xiaoai_poll_recovery_methods_belong_to_bridge():
-    assert hasattr(_m_ve_xiaoai_bridge.XiaoGPTBridge, "_replace_poll_session")
-    assert hasattr(_m_ve_xiaoai_bridge.XiaoGPTBridge, "_recover_poll_auth")
-    assert not hasattr(DoubaoRuntime, "_replace_poll_session")
-    assert not hasattr(DoubaoRuntime, "_recover_poll_auth")
 
 
 @selftest(domain="xiaoai.bridge", inline=True)

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import cast
+import asyncio
 
 from ve.testing.registry import selftest
 from ve.protocol.sse import (
     DISABLED_REASONING_EFFORTS,
     VALID_REASONING_EFFORTS,
+    _ClosingStreamingResponse,
     _SSE_DONE_FRAME,
+    _make_chat_content_chunk,
+    _make_chat_finish_chunk,
     map_reasoning_effort_to_gemini_level,
     parse_optional_reasoning_effort,
     resolve_thinking_enabled_from_body,
@@ -17,9 +21,37 @@ from ve.protocol.sse import (
 
 @selftest(domain="protocol.sse", inline=True)
 def test_sse_done_frame_uses_real_newlines():
-    assert _SSE_DONE_FRAME == "data: [DONE]\n\n"
-    assert _SSE_DONE_FRAME.endswith("\n\n")
+    async def _gen() -> AsyncGenerator[str, None]:
+        yield _make_chat_content_chunk(
+            prompt_id="cmpl-test",
+            created=1700000000,
+            model_name="LLM:test",
+            text="hi",
+            include_role=True,
+        )
+        yield _make_chat_finish_chunk(
+            prompt_id="cmpl-test",
+            created=1700000000,
+            model_name="LLM:test",
+            finish_reason="stop",
+        )
+        yield _SSE_DONE_FRAME
+
+    resp = _ClosingStreamingResponse(_gen(), media_type="text/event-stream")
+    sent_bodies: list[bytes] = []
+
+    async def _send(message: dict[str, object]) -> None:
+        if message.get("type") == "http.response.body":
+            body = message.get("body")
+            if isinstance(body, (bytes, bytearray)):
+                sent_bodies.append(bytes(body))
+
+    asyncio.run(resp.stream_response(_send))
+    wire = b"".join(sent_bodies).decode("utf-8")
+    assert wire.endswith("data: [DONE]\n\n"), f"Unexpected SSE tail: {wire!r}"
     assert "\\n" not in _SSE_DONE_FRAME
+    frames = [f for f in wire.split("\n\n") if f]
+    assert len(frames) == 3 and frames[-1] == "data: [DONE]"
 
 
 @selftest(domain="protocol.sse", inline=True)

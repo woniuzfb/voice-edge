@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import importlib
 import os
 import shutil
@@ -43,6 +44,7 @@ Options:
   --test <test_id>             Run exact test_id (repeatable)
   --capability, --capabilities <csv>
                                Grant live capabilities (e.g. network,browser)
+  -j, --jobs <N>               Run test modules in parallel across N processes (default: 1)
 """
 
 
@@ -62,6 +64,19 @@ def _parse_capabilities_value(flag_name: str, raw_caps: str) -> set[str]:
     return set(caps)
 
 
+def _parse_jobs_value(flag_name: str, raw_jobs: str) -> int:
+    text = raw_jobs.strip()
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise ValueError(
+            f"{flag_name} requires a positive integer, got {raw_jobs!r}"
+        ) from exc
+    if value < 1:
+        raise ValueError(f"{flag_name} requires an integer >= 1, got {value}")
+    return value
+
+
 def _parse_cli_args(argv: Sequence[str]) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "help": False,
@@ -72,6 +87,7 @@ def _parse_cli_args(argv: Sequence[str]) -> dict[str, Any]:
         "tags": [],
         "tests": [],
         "capabilities": None,
+        "jobs": 1,
     }
     i = 0
     while i < len(argv):
@@ -111,6 +127,17 @@ def _parse_cli_args(argv: Sequence[str]) -> dict[str, Any]:
             if i >= len(argv):
                 raise ValueError("--test requires a value")
             opts["tests"].append(argv[i])
+            i += 1
+        elif arg in ("-j", "--jobs") or arg.startswith(("-j=", "--jobs=")):
+            if "=" in arg:
+                flag_name, raw_jobs = arg.split("=", 1)
+            else:
+                flag_name = arg
+                i += 1
+                if i >= len(argv):
+                    raise ValueError(f"{flag_name} requires a value")
+                raw_jobs = argv[i]
+            opts["jobs"] = _parse_jobs_value(flag_name, raw_jobs)
             i += 1
         elif arg in ("--capability", "--capabilities") or arg.startswith(
             ("--capability=", "--capabilities=")
@@ -235,30 +262,131 @@ def _filter_discovered(
     return filtered
 
 
+def _build_subprocess_cmd_and_env(
+    test_ids: Sequence[str],
+    *,
+    repo_root: Path,
+    granted_caps: set[str],
+    in_fresh_process: bool,
+    disable_debug_symlink: bool,
+) -> tuple[list[str], dict[str, str]]:
+    cmd: list[str] = [sys.executable]
+    if sys.dont_write_bytecode:
+        cmd.append("-B")
+    cmd.append("-P")
+    for warn_opt in sys.warnoptions:
+        cmd.extend(["-W", warn_opt])
+    cmd.extend(["-m", "ve.testing.cli"])
+    for tid in test_ids:
+        cmd.extend(["--test", tid])
+    if granted_caps:
+        cmd.extend(["--capability", ",".join(sorted(granted_caps))])
+    env = os.environ.copy()
+    if os.environ.get("VE_REPO_ROOT"):
+        env["PYTHONPATH"] = f"{repo_root / 'src'}{os.pathsep}{repo_root}"
+    else:
+        env.pop("PYTHONPATH", None)
+    env["VE_TESTING_SKIP_ARTIFACT_BUILD"] = "1"
+    if in_fresh_process:
+        env["VE_TESTING_IN_FRESH_PROCESS"] = "1"
+    else:
+        env.pop("VE_TESTING_IN_FRESH_PROCESS", None)
+    if disable_debug_symlink:
+        env["_VE_TESTING_DISABLE_DEBUG_SYMLINK"] = "1"
+    return cmd, env
+
+
 def _run_fresh_process_case(
     case: DiscoveredTest,
     *,
     repo_root: Path,
     granted_caps: set[str],
+    disable_debug_symlink: bool = False,
 ) -> None:
-    cmd = [
-        sys.executable,
-        "-P",
-        "-m",
-        "ve.testing.cli",
-        "--test",
-        case.test_id,
-    ]
-    if granted_caps:
-        cmd.extend(["--capability", ",".join(sorted(granted_caps))])
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    env["VE_TESTING_IN_FRESH_PROCESS"] = "1"
+    cmd, env = _build_subprocess_cmd_and_env(
+        [case.test_id],
+        repo_root=repo_root,
+        granted_caps=granted_caps,
+        in_fresh_process=True,
+        disable_debug_symlink=disable_debug_symlink,
+    )
     proc = subprocess.run(cmd, cwd=str(repo_root), env=env, check=False)
     if proc.returncode != 0:
         raise RuntimeError(
             f"fresh-process test failed: {case.test_id} (rc={proc.returncode})"
         )
+
+
+def _run_worker_bucket(
+    label: str,
+    cases: Sequence[DiscoveredTest],
+    *,
+    repo_root: Path,
+    granted_caps: set[str],
+    in_fresh_process: bool,
+) -> tuple[str, int, int, str, str]:
+    cmd, env = _build_subprocess_cmd_and_env(
+        [c.test_id for c in cases],
+        repo_root=repo_root,
+        granted_caps=granted_caps,
+        in_fresh_process=in_fresh_process,
+        disable_debug_symlink=True,
+    )
+    proc = subprocess.run(
+        cmd,
+        cwd=str(repo_root),
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return (label, len(cases), proc.returncode, proc.stdout, proc.stderr)
+
+
+def _run_parallel_buckets(
+    in_proc_cases: Sequence[DiscoveredTest],
+    fresh_cases: Sequence[DiscoveredTest],
+    *,
+    jobs: int,
+    repo_root: Path,
+    granted_caps: set[str],
+) -> int:
+    work_items: list[tuple[str, list[DiscoveredTest], bool]] = []
+    buckets: dict[str, list[DiscoveredTest]] = {}
+    for c in in_proc_cases:
+        buckets.setdefault(c.module_name, []).append(c)
+    for mod_name, mod_cases in buckets.items():
+        work_items.append((mod_name, mod_cases, False))
+    for fc in fresh_cases:
+        work_items.append((fc.test_id, [fc], True))
+
+    passed = 0
+    failures: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        future_map = {
+            pool.submit(
+                _run_worker_bucket,
+                label,
+                cases,
+                repo_root=repo_root,
+                granted_caps=granted_caps,
+                in_fresh_process=is_fresh,
+            ): label
+            for label, cases, is_fresh in work_items
+        }
+        for fut in concurrent.futures.as_completed(future_map):
+            label, count, rc, stdout_txt, stderr_txt = fut.result()
+            if stdout_txt:
+                sys.stdout.write(stdout_txt)
+            if stderr_txt:
+                sys.stderr.write(stderr_txt)
+            if rc != 0:
+                failures.append(f"{label} (rc={rc})")
+            else:
+                passed += count
+    if failures:
+        raise RuntimeError(f"Parallel worker bucket(s) failed: {', '.join(failures)}")
+    return passed
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -292,10 +420,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     granted_caps: set[str] = (
         opts["capabilities"] if opts["capabilities"] is not None else set()
     )
+    jobs: int = int(opts["jobs"])
     in_fresh = os.environ.get("VE_TESTING_IN_FRESH_PROCESS") == "1"
+    skip_artifact_build = os.environ.get("VE_TESTING_SKIP_ARTIFACT_BUILD") == "1"
 
-    needs_test_artifact = (not in_fresh) and (
-        (not _has_narrow_filter(opts)) or any("artifact" in c.tags for c in selected)
+    needs_test_artifact = (
+        (not in_fresh)
+        and (not skip_artifact_build)
+        and (
+            (not _has_narrow_filter(opts))
+            or any("artifact" in c.tags for c in selected)
+        )
     )
     if needs_test_artifact:
         try:
@@ -308,6 +443,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"ERROR: Failed to build test/voice_edge.py: {exc}", file=sys.stderr)
             return 1
 
+    in_proc_cases: list[DiscoveredTest] = []
+    fresh_cases: list[DiscoveredTest] = []
+    for c in selected:
+        if c.isolation == "fresh-process" and not in_fresh:
+            fresh_cases.append(c)
+        else:
+            in_proc_cases.append(c)
+
+    if jobs > 1 and not in_fresh:
+        try:
+            passed = _run_parallel_buckets(
+                in_proc_cases,
+                fresh_cases,
+                jobs=jobs,
+                repo_root=repo_root,
+                granted_caps=granted_caps,
+            )
+            print(f"ve.testing.cli: {passed}/{len(selected)} passed")
+            return 0
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
     # Pre-import temp DB/cache setup BEFORE importing any selected test/business module
     tmp_dir = Path(tempfile.mkdtemp(prefix="ve_cli_test_"))
     old_db = os.environ.get("VE_GEMINI_STATE_DB")
@@ -318,14 +476,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     try:
-        in_proc_cases: list[DiscoveredTest] = []
-        fresh_cases: list[DiscoveredTest] = []
-        for c in selected:
-            if c.isolation == "fresh-process" and not in_fresh:
-                fresh_cases.append(c)
-            else:
-                in_proc_cases.append(c)
-
         passed = 0
         if in_proc_cases:
             modules_to_import: list[str] = []

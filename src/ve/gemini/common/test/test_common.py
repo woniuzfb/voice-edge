@@ -27,6 +27,7 @@ import zlib
 from ve.testing.registry import selftest
 import ve.gateway.routes.models_debug as _m_ve_gateway_routes_models_debug
 import ve.gemini.common.store as _m_ve_gemini_common_store
+import ve.gemini.robin.auth as _m_ve_gemini_robin_auth
 import ve.gemini.robin.relay_client as _m_ve_gemini_robin_relay_client
 from ve.core.config import (
     GEMINI_AGY_CLI_CLIENT_ID,
@@ -1511,9 +1512,31 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 return mock_resp
             raise AssertionError(f"Unexpected URL: {url}")
 
+        orig_post = aiohttp.ClientSession.post
+        orig_h2_post = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+        orig_fetch_recent = _m_ve_gemini_robin_auth._robin_fetch_recent_goal_titles
+
+        async def _fake_h2_post(
+            url: str,
+            headers: dict[str, str],
+            payload: bytes,
+            **kwargs: Any,
+        ) -> Any:
+            return _fake_post(None, url, data=payload, headers=headers, **kwargs)
+
+        async def _fake_fetch_recent_goal_titles(
+            *_args: Any, **_kwargs: Any
+        ) -> dict[str, str]:
+            return {}
+
         old_env_oauth = os.environ.get("VE_GEMINI_OAUTH_TOKENS")
         old_env_proj = os.environ.get("VE_GEMINI_PROJECT_ID")
         cast(Any, aiohttp.ClientSession).post = _fake_post
+        _ve_patch_global("_robin_post_http2_grpc", _fake_h2_post)
+        if orig_fetch_recent is not None:
+            _ve_patch_global(
+                "_robin_fetch_recent_goal_titles", _fake_fetch_recent_goal_titles
+            )
         try:
             with _GEMINI_RUNTIME_TOKEN_LOCK:
                 _GEMINI_RUNTIME_TOKEN_CACHE.clear()
@@ -1758,6 +1781,9 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             ]
         finally:
             cast(Any, aiohttp.ClientSession).post = orig_post
+            _ve_patch_global("_robin_post_http2_grpc", orig_h2_post)
+            if orig_fetch_recent is not None:
+                _ve_patch_global("_robin_fetch_recent_goal_titles", orig_fetch_recent)
             if old_env_oauth is None:
                 os.environ.pop("VE_GEMINI_OAUTH_TOKENS", None)
             else:

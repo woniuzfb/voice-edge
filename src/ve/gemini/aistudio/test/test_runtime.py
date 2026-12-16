@@ -15,6 +15,8 @@ import os
 import tempfile
 
 from ve.testing.registry import selftest
+from ve.core.paths import _ve_patch_global
+import ve.gemini.aistudio.runtime as _m_ve_gemini_aistudio_runtime
 from ve.browser.router import _browser_state_mutate
 from ve.gemini.aistudio.build_store import (
     _AisBuildStreamDecoder,
@@ -1029,6 +1031,13 @@ def test_aistudio_playground_protocol_and_routing():
                 return orig_handler_e(kind, **kwargs)
 
             AIS_BROWSER_RUNTIME._custom_rpc_handler = _timeout_then_empty_filter_rpc
+            orig_ais_backoff = (
+                _m_ve_gemini_aistudio_runtime._AIS_RETRY_BACKOFF_BASE_SECONDS
+            )
+            orig_ais_429_min = (
+                _m_ve_gemini_aistudio_runtime._AIS_429_MIN_RETRY_DELAY_SECONDS
+            )
+            _ve_patch_global("_AIS_RETRY_BACKOFF_BASE_SECONDS", 0.005)
             try:
                 resp_recovered = asyncio.run(
                     _direct_gemini_chat_response(
@@ -1046,6 +1055,7 @@ def test_aistudio_playground_protocol_and_routing():
                 )
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
+                _ve_patch_global("_AIS_RETRY_BACKOFF_BASE_SECONDS", orig_ais_backoff)
 
             # 6) Verify 429 RPM rate limit (`requests_per_model_per_user ... Please retry in 10ms.`) is
             #    distinguished from daily quota exhaustion (`free_tier_requests_per_day`):
@@ -1086,6 +1096,8 @@ def test_aistudio_playground_protocol_and_routing():
                 return orig_handler_e(kind, **kwargs)
 
             AIS_BROWSER_RUNTIME._custom_rpc_handler = _rpm_429_then_ok_rpc
+            _ve_patch_global("_AIS_RETRY_BACKOFF_BASE_SECONDS", 0.005)
+            _ve_patch_global("_AIS_429_MIN_RETRY_DELAY_SECONDS", 0.005)
             try:
                 resp_rpm_ok = asyncio.run(
                     _direct_gemini_chat_response(
@@ -1098,6 +1110,8 @@ def test_aistudio_playground_protocol_and_routing():
                 assert rpm_attempts[0] == 2
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
+                _ve_patch_global("_AIS_RETRY_BACKOFF_BASE_SECONDS", orig_ais_backoff)
+                _ve_patch_global("_AIS_429_MIN_RETRY_DELAY_SECONDS", orig_ais_429_min)
 
             daily_attempts = [0]
 

@@ -1,19 +1,26 @@
-"""Gate 4 tests: pure actor state machine closure, port injection, race interleaving, and negative controls."""
+"""Gate 4 tests: pure actor state machine port injection, race interleaving, and negative controls."""
 
 from __future__ import annotations
 
-import ast
 import asyncio
-from pathlib import Path
-from typing import Any
+import inspect
+from typing import cast
 
-from ve.core.paths import project_root
+import aiohttp
+
 from ve.core.ports import (
     Clock,
     CredentialProvider,
     HTTPTransport,
     RelayTransport,
     RobinStreamTransport,
+)
+from ve.gemini.aistudio.build_store import _AisBuildSession
+from ve.gemini.aistudio.common import _AisSessionState
+from ve.gemini.common.contracts import (
+    AisToolHopSessionProtocol,
+    RobinRunActorProtocol,
+    RobinRunStateProtocol,
 )
 from ve.gemini.robin.actor import _RobinRunActor
 from ve.gemini.robin.actor_effects import RobinActorEffects
@@ -28,28 +35,12 @@ from ve.gemini.robin.actor_state_machine import (
 )
 from ve.gemini.robin.client import GeminiHTTPClient
 from ve.gemini.robin.client_stream import GeminiClientStreamCoordinator
-from ve.testing.registry import register_test
-
-_FORBIDDEN_IO_MODULES: frozenset[str] = frozenset(
-    {
-        "aiohttp",
-        "h2",
-        "http",
-        "httpx",
-        "socket",
-        "sqlite3",
-        "ssl",
-        "urllib",
-        "websockets",
-        "ve.gemini.common.store",
-        "ve.gemini.robin.auth",
-        "ve.gemini.robin.h2_mux",
-        "ve.gemini.robin.relay_client",
-    }
-)
+from ve.gemini.robin.projectors import _RobinRunState
+from ve.gemini.robin.stream_decoder import _RobinStreamDecoder
+from ve.testing.registry import selftest
 
 
-class _FakeClock:
+class _ap_FakeClock:
     def __init__(self, start_mono: float = 100.0, start_wall: float = 1700000000.0):
         self._mono = start_mono
         self._wall = start_wall
@@ -65,7 +56,7 @@ class _FakeClock:
         return self._wall
 
 
-class _FakeCredentialProvider:
+class _ap_FakeCredentialProvider:
     def __init__(self, tokens: list[str]):
         self._tokens = list(tokens)
         self.calls: list[bool] = []
@@ -77,9 +68,9 @@ class _FakeCredentialProvider:
         return self._tokens.pop(0) if len(self._tokens) > 1 else self._tokens[0]
 
 
-class _FakeStreamTransport:
+class _ap_FakeStreamTransport:
     def __init__(self) -> None:
-        self.opened: list[dict[str, Any]] = []
+        self.opened: list[dict[str, object]] = []
 
     async def open_stream(
         self,
@@ -88,8 +79,8 @@ class _FakeStreamTransport:
         headers: dict[str, str],
         body: bytes,
         timeout_seconds: float | None = None,
-    ) -> dict[str, Any]:
-        entry = {
+    ) -> dict[str, object]:
+        entry: dict[str, object] = {
             "url": url,
             "headers": dict(headers),
             "body": body,
@@ -99,9 +90,9 @@ class _FakeStreamTransport:
         return {"status": 200, "url": url}
 
 
-class _FakeRelayTransport:
+class _ap_FakeRelayTransport:
     def __init__(self) -> None:
-        self.dispatched: list[tuple[str, str, str, dict[str, Any]]] = []
+        self.dispatched: list[tuple[str, str, str, dict[str, object]]] = []
         self.cancelled: list[tuple[str, str]] = []
 
     async def dispatch_tool(
@@ -109,8 +100,8 @@ class _FakeRelayTransport:
         run_id: str,
         call_id: str,
         tool_name: str,
-        arguments: dict[str, Any],
-    ) -> dict[str, Any]:
+        arguments: dict[str, object],
+    ) -> dict[str, object]:
         self.dispatched.append((run_id, call_id, tool_name, dict(arguments)))
         return {"ok": True, "call_id": call_id}
 
@@ -119,73 +110,12 @@ class _FakeRelayTransport:
         return len(self.dispatched)
 
 
-def _expand_transitive_imports(src_root: Path, root_module: str) -> set[str]:
-    """Return full transitive import closure (expanding wildcard imports) for `root_module`."""
-    visited: set[str] = set()
-    closure: set[str] = set()
-    queue = [root_module]
-    while queue:
-        mod = queue.pop()
-        if mod in visited:
-            continue
-        visited.add(mod)
-        mod_path = src_root.joinpath(*mod.split(".")).with_suffix(".py")
-        if not mod_path.is_file():
-            continue
-        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    name = alias.name
-                    closure.add(name)
-                    closure.add(name.split(".", 1)[0])
-                    if name.startswith("ve.") and name not in visited:
-                        queue.append(name)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                target = node.module
-                closure.add(target)
-                closure.add(target.split(".", 1)[0])
-                if target.startswith("ve.") and target not in visited:
-                    queue.append(target)
-                # Expand wildcard or submodule references conservatively
-                for alias in node.names:
-                    if alias.name == "*":
-                        pkg_dir = src_root.joinpath(*target.split("."))
-                        if pkg_dir.is_dir():
-                            for child in sorted(pkg_dir.glob("*.py")):
-                                if child.stem != "__init__":
-                                    sub = f"{target}.{child.stem}"
-                                    closure.add(sub)
-                                    if sub not in visited:
-                                        queue.append(sub)
-    return closure
-
-
-@register_test(
-    domain="gemini.robin",
-    inline=False,
-)
-def test_actor_state_machine_transitive_closure_zero_io() -> None:
-    src_root = project_root() / "src"
-    closure = _expand_transitive_imports(
-        src_root, "ve.gemini.robin.actor_state_machine"
-    )
-    overlap = closure & _FORBIDDEN_IO_MODULES
-    assert overlap == set(), (
-        f"Pure actor_state_machine leaked forbidden I/O modules: {sorted(overlap)}"
-    )
-    assert "ve.core.ports" in closure
-
-
-@register_test(
-    domain="gemini.robin",
-    inline=False,
-)
+@selftest(domain="gemini.robin", inline=True)
 def test_robin_ports_injection_and_host_delegation() -> None:
-    clock = _FakeClock(start_mono=10.0)
-    creds = _FakeCredentialProvider(["tok-1", "tok-2"])
-    stream = _FakeStreamTransport()
-    relay = _FakeRelayTransport()
+    clock = _ap_FakeClock(start_mono=10.0)
+    creds = _ap_FakeCredentialProvider(["tok-1", "tok-2"])
+    stream = _ap_FakeStreamTransport()
+    relay = _ap_FakeRelayTransport()
     seq = iter(["id-001", "id-002", "id-003"])
 
     assert isinstance(clock, Clock)
@@ -227,9 +157,11 @@ def test_robin_ports_injection_and_host_delegation() -> None:
         # Verify host delegation chain on GeminiHTTPClient._open_stream
         client = GeminiHTTPClient([], backend="robin")
         assert isinstance(client.stream_coordinator, GeminiClientStreamCoordinator)
-        intercepted: list[tuple[Any, ...]] = []
+        intercepted: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
-        async def _patched_open_stream(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        async def _patched_open_stream(
+            *args: object, **kwargs: object
+        ) -> dict[str, object]:
             intercepted.append((args, kwargs))
             return {"patched": True}
 
@@ -254,12 +186,9 @@ def test_robin_ports_injection_and_host_delegation() -> None:
     asyncio.run(_run())
 
 
-@register_test(
-    domain="gemini.robin",
-    inline=False,
-)
+@selftest(domain="gemini.robin", inline=True)
 def test_robin_actor_deterministic_race_interleaving() -> None:
-    clock = _FakeClock(start_mono=50.0)
+    clock = _ap_FakeClock(start_mono=50.0)
     ids = iter(["ev-1", "ev-2", "ev-3"])
     state = robin_sm_begin_run("run-race", clock=clock, max_recovery_attempts=2)
     policy = RobinActorBudgetPolicy(pq_recovery_budget_default=10.0)
@@ -328,12 +257,9 @@ def test_robin_actor_deterministic_race_interleaving() -> None:
     assert robin_sm_validate_invariants(state) == []
 
 
-@register_test(
-    domain="gemini.robin",
-    inline=False,
-)
+@selftest(domain="gemini.robin", inline=True)
 def test_robin_actor_negative_controls() -> None:
-    clock = _FakeClock(start_mono=100.0)
+    clock = _ap_FakeClock(start_mono=100.0)
     policy = RobinActorBudgetPolicy(pq_recovery_budget_default=5.0)
     state = robin_sm_begin_run("run-neg", clock=clock, max_recovery_attempts=1)
 
@@ -357,7 +283,7 @@ def test_robin_actor_negative_controls() -> None:
 
     # 3. Negative control: empty credential token and unconfigured transports MUST raise RuntimeError
     async def _check_effect_errors() -> None:
-        empty_creds = _FakeCredentialProvider([""])
+        empty_creds = _ap_FakeCredentialProvider([""])
         effects = RobinActorEffects(credential_provider=empty_creds)
         raised_token = False
         try:
@@ -383,28 +309,15 @@ def test_robin_actor_negative_controls() -> None:
     asyncio.run(_check_effect_errors())
 
 
-@register_test(
-    domain="gemini.robin",
-    inline=False,
-)
+@selftest(domain="gemini.robin", inline=True)
 def test_structural_contracts_match_concrete_implementations() -> None:
     """Verify concrete Robin and AI Studio classes satisfy their structural Protocols."""
     import dataclasses
-    import inspect
-
-    from ve.gemini.aistudio.build_store import _AisBuildSession
-    from ve.gemini.aistudio.common import _AisSessionState
-    from ve.gemini.common.contracts import (
-        AisToolHopSessionProtocol,
-        RobinRunActorProtocol,
-        RobinRunStateProtocol,
-    )
-    from ve.gemini.robin.projectors import _RobinRunState
 
     def _assert_protocol_alignment(
         proto_cls: type,
         concrete_cls: type,
-        sample_instance: Any = None,
+        sample_instance: object = None,
     ) -> None:
         dc_fields = (
             {f.name for f in dataclasses.fields(concrete_cls)}
@@ -462,7 +375,7 @@ def test_structural_contracts_match_concrete_implementations() -> None:
     assert callable(_check_ais_session)
     assert callable(_check_ais_build)
 
-    def _make_minimal_dc(cls: type) -> Any:
+    def _make_minimal_dc(cls: type) -> object:
         kwargs = {
             f.name: ""
             for f in dataclasses.fields(cls)
@@ -472,13 +385,7 @@ def test_structural_contracts_match_concrete_implementations() -> None:
         }
         return cls(**kwargs)
 
-    from typing import cast
-
-    import aiohttp
-
-    from ve.gemini.robin.stream_decoder import _RobinStreamDecoder
-
-    sample_run = _make_minimal_dc(_RobinRunState)
+    sample_run = cast(_RobinRunState, _make_minimal_dc(_RobinRunState))
     sample_actor = _RobinRunActor(
         session_id="s",
         session_key="sk",

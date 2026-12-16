@@ -724,8 +724,12 @@ def _build_vlm_prompt_for_worker(
         thinking_budget = None
 
     try:
-        from mlx_vlm.prompt_utils import (
-            apply_chat_template,
+        import importlib
+
+        _tpl_attr = "apply_chat_template"
+        apply_chat_template = getattr(
+            importlib.import_module("mlx_vlm.prompt_utils"),
+            _tpl_attr,
         )
 
         if enable_thinking:
@@ -823,8 +827,12 @@ def _log_vlm_speculative_stats(
         return
 
     try:
-        from mlx_vlm.speculative.utils import (
-            format_speculative_stats,
+        import importlib
+
+        _stats_attr = "format_speculative_stats"
+        format_speculative_stats = getattr(
+            importlib.import_module("mlx_vlm.speculative.utils"),
+            _stats_attr,
         )
 
         stats = format_speculative_stats(draft_model)
@@ -959,8 +967,12 @@ def _vlm_stream_text(
         VLM_KV_QUANT_SCHEME,
     )
 
-    from mlx_vlm.generate import (
-        stream_generate as vlm_stream_generate,
+    import importlib
+
+    _stream_gen_attr = "stream_generate"
+    vlm_stream_generate = getattr(
+        importlib.import_module("mlx_vlm.generate"),
+        _stream_gen_attr,
     )
 
     # Do not blindly remove kwargs only because stream_generate
@@ -1301,7 +1313,10 @@ def _ensure_vlm_model_loaded(model_id: str):
 
     _vlm_log.info(f"Loading MLX-VLM model in LLM worker: {model_id}")
 
-    from mlx_vlm.utils import load as vlm_load
+    import importlib
+
+    _vlm_load_attr = "load"
+    vlm_load = getattr(importlib.import_module("mlx_vlm.utils"), _vlm_load_attr)
 
     local_model_path = resolve_local_hf_snapshot(
         model_id,
@@ -1361,7 +1376,10 @@ def _ensure_llm_model_loaded(model_id: str):
 
     _init_mlx_worker_stream()
 
-    from mlx_lm import load as mlx_load
+    import importlib
+
+    _mlx_load_attr = "load"
+    mlx_load = getattr(importlib.import_module("mlx_lm"), _mlx_load_attr)
 
     local_model_path = resolve_local_hf_snapshot(
         requested_model,

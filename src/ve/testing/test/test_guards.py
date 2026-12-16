@@ -328,3 +328,65 @@ def test_cleanup_loaded_business_state_lazy_without_importing() -> None:
             sys.modules.pop(actor_name, None)
         else:
             sys.modules[actor_name] = orig_actor
+
+
+@selftest("testing", inline=False)
+def test_cli_parallel_jobs_and_repeated_determinism() -> None:
+    """Verify -j/--jobs parsing, worker env propagation, and deterministic repeated -j 2 runs."""
+    import contextlib
+    import io
+
+    for bad_argv in (
+        ["--list", "-j", "0"],
+        ["--list", "--jobs", "-2"],
+        ["--list", "--jobs=abc"],
+        ["--list", "-j"],
+    ):
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            rc = testing_cli.main(bad_argv)
+        assert rc == 2, f"Expected rc=2 for bad_argv={bad_argv!r}, got rc={rc}"
+
+    opts = testing_cli._parse_cli_args(["-j", "2"])
+    assert opts["jobs"] == 2
+    opts2 = testing_cli._parse_cli_args(["--jobs=4"])
+    assert opts2["jobs"] == 4
+
+    repo_root = testing_cli.resolve_repo_root()
+    cmd, env = testing_cli._build_subprocess_cmd_and_env(
+        ["test_chunk_text"],
+        repo_root=repo_root,
+        granted_caps=set(),
+        in_fresh_process=False,
+        disable_debug_symlink=True,
+    )
+    assert env.get("VE_TESTING_SKIP_ARTIFACT_BUILD") == "1"
+    assert env.get("_VE_TESTING_DISABLE_DEBUG_SYMLINK") == "1"
+    assert "VE_TESTING_IN_FRESH_PROCESS" not in env
+    if sys.dont_write_bytecode:
+        assert "-B" in cmd
+
+    outputs: list[str] = []
+    for run_idx in range(2):
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out_buf),
+            contextlib.redirect_stderr(err_buf),
+        ):
+            rc = testing_cli.main(["--domain", "audio", "-j", "2"])
+        assert rc == 0, (
+            f"Expected rc=0 for --domain audio -j 2 run #{run_idx + 1}, "
+            f"got rc={rc}, stderr={err_buf.getvalue()!r}"
+        )
+        summary_lines = [
+            ln.strip()
+            for ln in out_buf.getvalue().splitlines()
+            if ln.strip().startswith("ve.testing.cli:")
+        ]
+        assert summary_lines, f"Missing summary line in output: {out_buf.getvalue()!r}"
+        outputs.append(summary_lines[-1])
+
+    assert outputs[0] == outputs[1], (
+        f"Expected deterministic repeated -j 2 summaries, got {outputs!r}"
+    )

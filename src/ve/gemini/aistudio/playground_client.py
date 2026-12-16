@@ -29,6 +29,7 @@ from ve.gemini.aistudio.common import (
 from ve.gemini.aistudio.decoder import _AisSparseStreamDecoder
 from ve.gemini.aistudio.runtime import (
     AIS_BROWSER_RUNTIME,
+    _AIS_RETRY_BACKOFF_BASE_SECONDS,
     _ais_compute_transient_retry_delay,
     _ais_extract_user_query_and_prompt_context,
     _ais_is_transient_retryable_rpc_error,
@@ -862,7 +863,9 @@ async def _direct_aistudio_chat_response(
                                 "message": err_msg,
                             },
                         )
-                        await asyncio.sleep(0.35 * (retry_attempt + 1))
+                        await asyncio.sleep(
+                            _AIS_RETRY_BACKOFF_BASE_SECONDS * (retry_attempt + 1)
+                        )
                         continue
                     if sess_state is not None:
                         sess_state.active_pending_hop_key = ""
@@ -910,7 +913,9 @@ async def _direct_aistudio_chat_response(
                             "message": "Empty candidate with finish_reason=content_filter",
                         },
                     )
-                    await asyncio.sleep(0.35 * (retry_attempt + 1))
+                    await asyncio.sleep(
+                        _AIS_RETRY_BACKOFF_BASE_SECONDS * (retry_attempt + 1)
+                    )
                     continue
                 break
 

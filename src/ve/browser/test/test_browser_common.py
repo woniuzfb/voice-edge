@@ -5,17 +5,25 @@ from typing import (
     cast,
 )
 import asyncio
+import concurrent.futures
 import logging
+import queue
 
 from ve.testing.registry import selftest
+from ve.core.paths import _ve_patch_global
 import ve.browser.doubao.db as _m_ve_browser_doubao_db
+import ve.browser.qwen as _m_ve_browser_qwen
 from ve.browser.common import BrowserStaleConversationError
 from ve.browser.deepseek import DeepSeekBrowserRuntime
 from ve.browser.doubao.client import DoubaoRuntime
 from ve.browser.doubao.engine import DoubaoBrowserEngine
 from ve.browser.qwen import (
     QwenBrowserRuntime,
+    _direct_qwen_chat_response,
     _install_playwright_loop_exception_handler,
+    _qwen_http_clear_chat_id,
+    _qwen_http_get_chat_id,
+    _qwen_http_set_chat_id,
 )
 from ve.core.config import (
     _doubao_log,
@@ -44,20 +52,96 @@ def test_stale_conversation_detector_is_conservative():
 
 @selftest(domain="browser.common", inline=True)
 def test_stale_recovery_is_limited_to_automatic_restore():
-    def allowed(restored_id, explicit_id, explicit_new, visible, attempted):
-        return bool(
-            restored_id
-            and not explicit_id
-            and not explicit_new
-            and not visible
-            and not attempted
-        )
+    orig_rt = _m_ve_browser_qwen.QWEN_BROWSER_RUNTIME
+    orig_chat_id = _qwen_http_get_chat_id()
 
-    assert allowed("old", "", False, False, False) is True
-    assert allowed("old", "explicit", False, False, False) is False
-    assert allowed("old", "", True, False, False) is False
-    assert allowed("old", "", False, True, False) is False
-    assert allowed("old", "", False, False, True) is False
+    class _ScriptedQwenRuntime:
+        def __init__(self, script: list[list[dict[str, object]]]) -> None:
+            self._script = script
+            self.calls: list[str] = []
+
+        def submit_chat_stream(
+            self, prompt: str, chat_id: str = "", *, enable_thinking: bool = False
+        ) -> tuple[concurrent.futures.Future[None], queue.Queue[dict[str, object]]]:
+            del prompt, enable_thinking
+            idx = len(self.calls)
+            self.calls.append(chat_id)
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            for ev in self._script[idx]:
+                q.put(ev)
+            return fut, q
+
+    stale_err: dict[str, object] = {
+        "type": "error",
+        "status": 404,
+        "message": "conversation not found",
+        "stale_conversation": True,
+    }
+    msgs = [{"role": "user", "content": "hi"}]
+
+    async def _scenario() -> None:
+        # 1. Automatic restore recovers once when stale error occurs before visible output
+        rt_ok = _ScriptedQwenRuntime(
+            [
+                [stale_err],
+                [
+                    {"type": "delta", "content": "recovered"},
+                    {"type": "done", "conversation_id": "new-cid"},
+                ],
+            ]
+        )
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", rt_ok)
+        _qwen_http_set_chat_id("restored-cid")
+        resp = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen"}, msgs, stream_mode=False
+        )
+        assert resp.status_code == 200
+        assert rt_ok.calls == ["restored-cid", ""]
+
+        # 2. Explicit conversation_id must NOT trigger automatic stale recovery
+        rt_explicit = _ScriptedQwenRuntime([[stale_err]])
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", rt_explicit)
+        _qwen_http_set_chat_id("restored-cid")
+        resp2 = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen", "conversation_id": "explicit-cid"},
+            msgs,
+            stream_mode=False,
+        )
+        assert resp2.status_code != 200
+        assert rt_explicit.calls == ["explicit-cid"]
+
+        # 3. Visible output before stale error must NOT retry
+        rt_visible = _ScriptedQwenRuntime(
+            [[{"type": "delta", "content": "partial"}, stale_err]]
+        )
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", rt_visible)
+        _qwen_http_set_chat_id("restored-cid")
+        resp3 = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen"}, msgs, stream_mode=False
+        )
+        assert resp3.status_code != 200
+        assert rt_visible.calls == ["restored-cid"]
+
+        # 4. At most one recovery attempt per request
+        rt_twice = _ScriptedQwenRuntime([[stale_err], [stale_err]])
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", rt_twice)
+        _qwen_http_set_chat_id("restored-cid")
+        resp4 = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen"}, msgs, stream_mode=False
+        )
+        assert resp4.status_code != 200
+        assert rt_twice.calls == ["restored-cid", ""]
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", orig_rt)
+        if orig_chat_id:
+            _qwen_http_set_chat_id(orig_chat_id)
+        else:
+            _qwen_http_clear_chat_id()
 
 
 @selftest(domain="browser.common", inline=True)
@@ -135,7 +219,7 @@ def _self_test_playwright_future_exception_guard() -> None:
                     TargetClosedError("Target page, context or browser has been closed")
                 )
                 del fut
-                gc.collect()
+                gc.collect(1)
                 await asyncio.sleep(0)
 
             asyncio.run_coroutine_threadsafe(_abandon_playwright_future(), loop).result(
@@ -154,7 +238,7 @@ def _self_test_playwright_future_exception_guard() -> None:
             fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
             fut.set_exception(RuntimeError("real unretrieved error"))
             del fut
-            gc.collect()
+            gc.collect(1)
             await asyncio.sleep(0)
 
         asyncio.run_coroutine_threadsafe(
@@ -173,7 +257,7 @@ def _self_test_playwright_future_exception_guard() -> None:
             t = asyncio.create_task(_fail_coro())
             await asyncio.sleep(0.02)
             del t
-            gc.collect()
+            gc.collect(1)
             await asyncio.sleep(0)
 
         asyncio.run_coroutine_threadsafe(

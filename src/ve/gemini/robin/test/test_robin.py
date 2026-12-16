@@ -752,19 +752,23 @@ def test_robin_title_wait_yields_event_loop():
         session: aiohttp.ClientSession,
         cred: GeminiOAuthCredential,
     ) -> str:
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.002)
         return "token"
 
-    async def fake_fetch(*_args, **_kwargs):
-        await asyncio.sleep(0.05)
-        return ""
+    async def fake_fetch(*_args, **_kwargs) -> tuple[str, str]:
+        await asyncio.sleep(0.01)
+        return ("", "")
 
     orig_token = GeminiHTTPClient.ensure_access_token
-    orig_fetch = _ve_get_global("_robin_fetch_conversation_title")
+    orig_fetch = _ve_get_global("_robin_fetch_server_title")
     orig_wait = _ve_get_global("GEMINI_TITLE_WAIT_SECONDS")
+    has_min_wait = True
+    orig_min_wait = _ve_get_global("_GEMINI_TITLE_MIN_WAIT_SECONDS")
     cast(Any, GeminiHTTPClient).ensure_access_token = fake_ensure_token
-    _ve_patch_global("_robin_fetch_conversation_title", fake_fetch)
-    _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", 1.0)
+    _ve_patch_global("_robin_fetch_server_title", fake_fetch)
+    _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", 0.16)
+    if has_min_wait:
+        _ve_patch_global("_GEMINI_TITLE_MIN_WAIT_SECONDS", 0.0)
     try:
 
         async def scenario():
@@ -774,7 +778,7 @@ def test_robin_title_wait_yields_event_loop():
             async def ticker():
                 while not stop.is_set():
                     ticks.append(time.monotonic())
-                    await asyncio.sleep(0.02)
+                    await asyncio.sleep(0.005)
 
             tick_task = asyncio.create_task(ticker())
             try:
@@ -796,8 +800,10 @@ def test_robin_title_wait_yields_event_loop():
         resolved, elapsed, tick_count = asyncio.run(scenario())
     finally:
         cast(Any, GeminiHTTPClient).ensure_access_token = orig_token
-        _ve_patch_global("_robin_fetch_conversation_title", orig_fetch)
+        _ve_patch_global("_robin_fetch_server_title", orig_fetch)
         _ve_patch_global("GEMINI_TITLE_WAIT_SECONDS", orig_wait)
+        if has_min_wait:
+            _ve_patch_global("_GEMINI_TITLE_MIN_WAIT_SECONDS", orig_min_wait)
 
     assert elapsed < 4.0, f"title wait overran its budget: {elapsed:.2f}s"
     assert tick_count > 20, (
@@ -3507,11 +3513,13 @@ def test_robin_long_running_tool_background_and_command_status():
             def __init__(self) -> None:
                 self.sent_payloads: list[bytes] = []
                 self.released_streams: list[int] = []
+                self.sent_event = asyncio.Event()
 
             async def send_data(
                 self, stream_id: int, payload: bytes, *, end_stream: bool = False
             ) -> None:
                 self.sent_payloads.append(bytes(payload))
+                self.sent_event.set()
 
             async def release_stream(
                 self, stream_id: int, *, reset: bool = False
@@ -3531,13 +3539,20 @@ def test_robin_long_running_tool_background_and_command_status():
         mux_resp.keep_open = True
         mux_iter = mux_resp.content.iter_any()
 
+        has_ert_poll_timeout = True
+        orig_ert_poll_timeout = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+        if has_ert_poll_timeout:
+            _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.02)
+
         poll_ledger = _RobinToolLedger(
             "run_poll_mux", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         poll_inv, _ = poll_ledger.register_ert_call(dict(raw_call))
         assert poll_inv is not None
         poll_inv.dispatched_monotonic = (
-            time.monotonic() - GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS + 0.25
+            time.monotonic()
+            - GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
+            + (0.03 if has_ert_poll_timeout else 0.25)
         )
         poll_run = _RobinRunState(
             run_id="run_poll_mux",
@@ -3570,15 +3585,16 @@ def test_robin_long_running_tool_background_and_command_status():
         cast(Any, _m_ve_gemini_common_store._GEMINI_DSH_STORE).save_run = lambda r: None
         driver_task = asyncio.create_task(poll_actor._ert_driver_loop(mux_iter))
         try:
-            # Wait 0.75s (> 0.5s wait_timeout): the first 0.5s poll timeout must NOT
-            # cancel mux_iter or release mux_resp, and the second iteration must emit
-            # the status="background" handoff frame on the same open stream.
-            await asyncio.sleep(0.75)
+            # Wait for the poll timeout to emit the status="background" handoff frame
+            # without cancelling mux_iter or releasing mux_resp.
+            await asyncio.wait_for(dummy_mux.sent_event.wait(), timeout=2.0)
             assert not mux_resp._done
             assert dummy_mux.released_streams == []
             assert poll_inv.status == "BACKGROUNDED"
             assert len(dummy_mux.sent_payloads) == 1
         finally:
+            if has_ert_poll_timeout:
+                _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_ert_poll_timeout)
             cast(Any, _m_ve_gemini_common_store._GEMINI_DSH_STORE).save_run = orig_save
             poll_run.execution_state = "TERMINAL"
             driver_task.cancel()
@@ -12209,7 +12225,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                     self._mux_q_ref.put_nowait(("pq", self._pq5))
                     # Hold the PQ stream open briefly so `_pq_driver_loop` does not trigger
                     # an unplanned-EOF rollover while the ERT coalesce loop drains `_mux_q_ref`:
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(0.08)
                 raise StopAsyncIteration
 
         coal_h2_resp = _robin_synthetic_response(200, "ok")
@@ -12995,7 +13011,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                                 )
                             )
                         return self._no_id_pq
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(0.18)
                     raise StopAsyncIteration
 
             pre_to_h2_resp = _robin_synthetic_response(200, "ok")
@@ -17090,9 +17106,11 @@ def test_relay_liveness_contract():
         _relay_bind_active_run(run_r2, actor_r2)
         try:
             assert _RELAY_PQ_WAIT_SECONDS >= 1.0
+            orig_relay_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+            _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.15)
 
             async def _delayed_announce() -> None:
-                await asyncio.sleep(0.65)
+                await asyncio.sleep(0.03)
                 _relay_record_pq_announcement(run_r1.run_id, tool_name="read")
 
             ann_task = asyncio.create_task(_delayed_announce())
@@ -17101,6 +17119,7 @@ def test_relay_liveness_contract():
                     "read", {"file_path": "test.pdf"}, "", None
                 )
             finally:
+                _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_relay_pq_wait)
                 if not ann_task.done():
                     ann_task.cancel()
                 try:
@@ -19142,7 +19161,18 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             pass
 
     orig_save = _m_ve_gemini_common_store.get_dsh_store().save_run
+    orig_h2_post = _ve_get_global("_robin_post_http2_grpc")
+
+    async def _stub_h2_post(
+        _url: str,
+        _headers: dict[str, str],
+        _payload: bytes,
+        **_kwargs: object,
+    ) -> _RobinHTTP2Response:
+        return _robin_synthetic_response(200, "ok")
+
     cast(Any, _m_ve_gemini_common_store._GEMINI_DSH_STORE).save_run = lambda r: None
+    _ve_patch_global("_robin_post_http2_grpc", _stub_h2_post)
     try:
         # Large-frame scenarios 1-6: >16 KiB frame interleaved with small call, dedupe, rollover, mixed Relay, B2 + late, terminal cleanup
         run = _RobinRunState(
@@ -19554,6 +19584,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
 
         asyncio.run(_run_combo_and_keepalive())
     finally:
+        _ve_patch_global("_robin_post_http2_grpc", orig_h2_post)
         cast(Any, _m_ve_gemini_common_store._GEMINI_DSH_STORE).save_run = orig_save
         _relay_clear_active_run(None)
         _m_ve_gemini_robin_relay_client._RELAY_HTTP_WAITERS.clear()

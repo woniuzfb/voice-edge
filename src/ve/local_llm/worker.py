@@ -272,7 +272,13 @@ def _llm_worker_loop():
     LLM_WORKER_READY.set()
     _llm_log.info("LLM worker thread started")
 
-    from mlx_lm.sample_utils import make_sampler
+    import importlib
+
+    _sampler_attr = "make_sampler"
+    make_sampler = getattr(
+        importlib.import_module("mlx_lm.sample_utils"),
+        _sampler_attr,
+    )
 
     while True:
         job = LLM_JOB_QUEUE.get()

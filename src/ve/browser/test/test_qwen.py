@@ -77,10 +77,10 @@ def test_qwen_stale_redirect_probe_detects_root_landing():
 
         # Never redirects (stays on the conversation route) -> genuine error.
         stuck = FakePage(["/c/b17a965b"])
-        assert await runtime._qwen_stale_redirect(stuck, "b17a965b", 1.0) is None
+        assert await runtime._qwen_stale_redirect(stuck, "b17a965b", 0.03) is None
 
         # No known conversation id -> cannot be a stale conversation.
-        assert await runtime._qwen_stale_redirect(FakePage(["/"]), "", 1.0) is None
+        assert await runtime._qwen_stale_redirect(FakePage(["/"]), "", 0.03) is None
 
     asyncio.run(scenario())
 

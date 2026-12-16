@@ -1521,6 +1521,9 @@ _AIS_PLEASE_RETRY_IN_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+_AIS_RETRY_BACKOFF_BASE_SECONDS: float = 0.35
+_AIS_429_MIN_RETRY_DELAY_SECONDS: float = 1.0
+
 
 def _ais_classify_429_rate_limit(message: str) -> tuple[bool, float]:
     """Distinguish short-term RPM/TPM rate limits (`(True, wait_sec)`) from exhausted daily/plan quotas (`(False, 0.0)`)."""
@@ -1554,7 +1557,7 @@ def _ais_classify_429_rate_limit(message: str) -> tuple[bool, float]:
         unit = (m.group(2) or "s").lower()
         wait_s = val / 1000.0 if unit == "ms" else val
         if wait_s <= 65.0:
-            return True, min(65.0, max(1.0, wait_s + 0.5))
+            return True, min(65.0, max(_AIS_429_MIN_RETRY_DELAY_SECONDS, wait_s + 0.5))
         return False, 0.0
     if any(
         tok in low
@@ -1600,7 +1603,7 @@ def _ais_compute_transient_retry_delay(
         is_rpm, wait_s = _ais_classify_429_rate_limit(message)
         if is_rpm and wait_s > 0:
             return wait_s
-    return 0.35 * (retry_attempt + 1)
+    return _AIS_RETRY_BACKOFF_BASE_SECONDS * (retry_attempt + 1)
 
 
 def _ais_extract_user_query_and_prompt_context(

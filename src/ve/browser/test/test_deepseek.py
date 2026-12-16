@@ -11,14 +11,35 @@ import ve.browser.deepseek as _m_ve_browser_deepseek
 
 @selftest(domain="browser.deepseek", inline=True)
 def test_deepseek_minus_one_fragment_targets_current_last_fragment():
-    fragments = {0: {"type": "content", "content": "现在是"}}
-    wire_index = -1
-    resolved_index = max(fragments) if wire_index == -1 and fragments else wire_index
-    fragments.setdefault(resolved_index, {"type": "content", "content": ""})[
-        "content"
-    ] += "2026年7月25日，星期六，17:04:29（北京时间）。"
-    emitted = "".join(fragments[index]["content"] for index in sorted(fragments))
-    assert emitted == ("现在是2026年7月25日，星期六，17:04:29（北京时间）。")
+    rt = _m_ve_browser_deepseek.DeepSeekBrowserRuntime()
+    req_id = "selftest-ds-minus-one"
+    q: queue.Queue[dict[str, object]] = queue.Queue()
+    rt._emit_queues[req_id] = q
+
+    sse_body = (
+        'data: {"v": {"response": {"fragments": [{"type": "RESPONSE", "content": "现在是"}]}}}\n\n'
+        'data: {"p": "response/fragments/-1/content", "o": "APPEND", "v": "2026年7月25日，星期六，17:04:29（北京时间）。"}\n\n'
+    ).encode("utf-8")
+
+    class _FakeResponse:
+        status = 200
+
+        async def body(self) -> bytes:
+            return sse_body
+
+    asyncio.run(rt._observe_network_completion(_FakeResponse(), req_id))
+
+    events: list[dict[str, object]] = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    deltas = [
+        str(ev.get("content") or "")
+        for ev in events
+        if ev.get("type") in ("content", "delta")
+    ]
+    assert "".join(deltas) == "现在是2026年7月25日，星期六，17:04:29（北京时间）。", (
+        f"Expected -1 fragment append to target last fragment, got events={events!r}"
+    )
 
 
 @selftest(domain="browser.deepseek", inline=True)

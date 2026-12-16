@@ -9,6 +9,8 @@ from ve.core.config import (
     BROWSER_MODEL_ALIASES,
     BROWSER_MODEL_METADATA,
     DEEPSEEK_BROWSER_MODEL_TYPES,
+    LLM_MODEL_ALIASES,
+    LLM_MODEL_BACKENDS,
 )
 from ve.gateway.routes.models_debug import _validated_browser_model_metadata
 from ve.protocol.browser_state_store import (
@@ -19,7 +21,9 @@ from ve.protocol.browser_state_store import (
 
 
 @selftest(domain="protocol.browser_state_store", inline=True)
-def test_browser_registry_has_only_canonical_models():
+def test_browser_model_metadata_is_defined_and_consistent():
+    assert not (BROWSER_MODEL_ALIASES & set(LLM_MODEL_ALIASES))
+    assert not (BROWSER_MODEL_ALIASES & set(LLM_MODEL_BACKENDS))
     assert {
         "LLM:doubao",
         "LLM:qwen",
@@ -30,9 +34,6 @@ def test_browser_registry_has_only_canonical_models():
     assert "doubao-pro" not in BROWSER_MODEL_ALIASES
     assert "deepseek" not in BROWSER_MODEL_ALIASES
 
-
-@selftest(domain="protocol.browser_state_store", inline=True)
-def test_browser_model_metadata_is_defined_and_consistent():
     metadata = _validated_browser_model_metadata()
     assert set(metadata) == set(BROWSER_MODEL_ALIASES)
     assert metadata["LLM:doubao"] == {
