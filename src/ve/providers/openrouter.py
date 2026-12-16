@@ -44,7 +44,12 @@ from ve.core.config import (
     _http_log,
 )
 from ve.core.http_utils import _close_aiohttp_session_shielded
-from ve.protocol.sse import _SSE_DONE_FRAME, _chat_sse_data
+from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
+    _SSE_DONE_FRAME,
+    _chat_sse_data,
+    safe_normalize_reasoning_effort,
+)
 
 
 @dataclass(frozen=True)
@@ -745,6 +750,20 @@ def _openrouter_request_payload(
     if messages is not None:
         payload["messages"] = messages
     payload["stream"] = stream
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    payload.pop("reasoning_effort", None)
+    if effort is not None:
+        mapped_effort = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
+        existing_reasoning = payload.get("reasoning")
+        payload["reasoning"] = (
+            {**existing_reasoning, "effort": mapped_effort}
+            if isinstance(existing_reasoning, dict)
+            else {"effort": mapped_effort}
+        )
     return payload
 
 

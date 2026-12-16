@@ -31,7 +31,10 @@ from ve.protocol.browser_state_store import (
     _browser_state_update,
 )
 from ve.protocol.client_extract import ClineEnvelope
-from ve.protocol.sse import _SSE_DONE_FRAME
+from ve.protocol.sse import (
+    _SSE_DONE_FRAME,
+    resolve_thinking_enabled_from_body,
+)
 
 
 @dataclass(slots=True)
@@ -840,7 +843,14 @@ class QwenBrowserRuntime:
             except Exception:
                 await asyncio.sleep(0.4)
 
-    async def _chat_stream(self, prompt: str, chat_id: str, output_queue):
+    async def _chat_stream(
+        self,
+        prompt: str,
+        chat_id: str,
+        output_queue,
+        *,
+        enable_thinking: bool = True,
+    ):
         await self._initialize()
         pages = self._pages
         if pages is None:
@@ -905,6 +915,7 @@ class QwenBrowserRuntime:
                 _m_ve_browser_common.QWEN_BROWSER_MODEL,
                 prompt,
                 parent_id=request_parent_id,
+                enable_thinking=enable_thinking,
             )
             try:
                 result = await page.evaluate(
@@ -1143,14 +1154,25 @@ class QwenBrowserRuntime:
         future.add_done_callback(done)
         return future
 
-    def submit_chat_stream(self, prompt: str, chat_id: str = ""):
+    def submit_chat_stream(
+        self,
+        prompt: str,
+        chat_id: str = "",
+        *,
+        enable_thinking: bool = True,
+    ):
         self._ensure_loop()
         output_queue = queue.Queue(maxsize=1024)
         loop = self._loop
         if loop is None:
             raise RuntimeError("Qwen browser event loop is not initialized")
         future = asyncio.run_coroutine_threadsafe(
-            self._chat_stream(prompt, chat_id, output_queue),
+            self._chat_stream(
+                prompt,
+                chat_id,
+                output_queue,
+                enable_thinking=enable_thinking,
+            ),
             loop,
         )
         return self._track(future), output_queue
@@ -1269,9 +1291,12 @@ async def _direct_qwen_chat_response(body: dict, messages: list, stream_mode: bo
         body.get("conversation_id") or body.get("qwen_chat_id") or ""
     ).strip()
     chat_id = "" if explicit_new else (requested_chat_id or _qwen_http_get_chat_id())
+    enable_thinking = resolve_thinking_enabled_from_body(body, default=True)
     completion_id = f"chatcmpl-qwen-{uuid.uuid4().hex}"
     created = int(time.time())
-    future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(prompt, chat_id)
+    future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(
+        prompt, chat_id, enable_thinking=enable_thinking
+    )
 
     async def events():
         nonlocal future, event_queue
@@ -1329,7 +1354,7 @@ async def _direct_qwen_chat_response(body: dict, messages: list, stream_mode: bo
                     stale_recovery_attempted = True
                     _qwen_http_clear_chat_id(chat_id)
                     future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(
-                        prompt, ""
+                        prompt, "", enable_thinking=enable_thinking
                     )
                     effective_chat_id = ""
                     deadline = (

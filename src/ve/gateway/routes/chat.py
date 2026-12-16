@@ -80,6 +80,7 @@ from ve.protocol.model_parser import (
     strip_llm_artifacts,
 )
 from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
     _SSE_DONE_FRAME,
     _chat_sse_data,
     _make_chat_content_chunk,
@@ -89,6 +90,8 @@ from ve.protocol.sse import (
     _resolve_chat_completion_max_tokens,
     parse_bool_field,
     parse_optional_bool,
+    parse_optional_reasoning_effort,
+    resolve_thinking_enabled_from_body,
 )
 from ve.providers.opencode import (
     _direct_opencode_chat_response,
@@ -756,6 +759,21 @@ async def chat_api(request):
                 status_code=400,
             )
 
+        try:
+            reasoning_effort = parse_optional_reasoning_effort(
+                body.get("reasoning_effort"),
+            )
+        except ValueError as exc:
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=400,
+            )
+
+        if reasoning_effort in DISABLED_REASONING_EFFORTS:
+            enable_thinking = False
+        elif reasoning_effort is not None:
+            enable_thinking = True
+
         thinking_budget = body.get("thinking_budget")
 
         if thinking_budget is not None:
@@ -836,9 +854,16 @@ async def chat_api(request):
                 request=request,
             )
 
+        policy_enable_thinking = (
+            resolve_thinking_enabled_from_body(
+                body, default=(requested_model == "LLM:qwen")
+            )
+            if requested_model in BROWSER_MODEL_ALIASES
+            else enable_thinking
+        )
         messages = apply_thinking_policy_to_messages(
             messages,
-            enable_thinking=enable_thinking,
+            enable_thinking=policy_enable_thinking,
         )
         # Snapshot BEFORE normalize. Browser-backed providers (M365, Qwen,
         # Doubao, DeepSeek) parse multimodal content (image_url parts) natively,

@@ -108,6 +108,7 @@ from ve.gemini.common.models import (
     GEMINI_ROBIN_REGISTER_DEVICE_URL,
     GEMINI_ROBIN_REPORT_PRESENCE_URL,
     GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS,
+    GEMINI_ROBIN_ThinkingLevel_Map,
     GEMINI_ROBIN_UPLOAD_CLIENT_PCTX,
     GEMINI_ROBIN_UPLOAD_PUSH_ID,
     GEMINI_ROBIN_UPLOAD_TENANT_ID,
@@ -125,6 +126,7 @@ from ve.gemini.common.models import (
     _ROBIN_IDENTITY_LOCK,
     _ROBIN_MODE_POLICY_BY_ACCOUNT,
     _ROBIN_UPLOAD_LIMITS_BY_ACCOUNT,
+    _gemini_ccpa_payload,
     _robin_apply_bard_mode_id,
     _robin_desktop_identity,
 )
@@ -22778,3 +22780,183 @@ def _self_test_robin_desktop_identity_hot_sync() -> None:
             _m_ve_gemini_common_models._ROBIN_DESKTOP_IDENTITY_SIG = orig_sig
         _ROBIN_REGISTERED_DEVICES.clear()
         _ROBIN_REGISTERED_DEVICES.update(orig_registered)
+
+
+@selftest(domain="gemini.robin", inline=True)
+def test_gemini_robin_reasoning_effort_wire_encoding():
+    """Verify Robin _gemini_base_payload and _candidate_targets end-to-end reasoning_effort field 48 encoding."""
+
+    def _extract_field_48(grpc_body: bytes) -> int | None:
+        frames = _robin_unpack_grpc_frames(bytearray(grpc_body))
+        assert frames, "Expected at least one Robin gRPC frame"
+        for fnum, wtype, val in _pb_iter_fields(frames[0]):
+            if fnum == 1000 and wtype == 2 and isinstance(val, (bytes, bytearray)):
+                for i_num, i_wt, i_val in _pb_iter_fields(bytes(val)):
+                    if (
+                        i_num == 1001
+                        and i_wt == 2
+                        and isinstance(i_val, (bytes, bytearray))
+                    ):
+                        for c_num, c_wt, c_val in _pb_iter_fields(bytes(i_val)):
+                            if (
+                                c_num == 1
+                                and c_wt == 2
+                                and isinstance(c_val, (bytes, bytearray))
+                            ):
+                                for r_num, r_wt, r_val in _pb_iter_fields(bytes(c_val)):
+                                    if (
+                                        r_num == 48
+                                        and r_wt == 0
+                                        and isinstance(r_val, int)
+                                    ):
+                                        return r_val
+        return None
+
+    cred = GeminiOAuthCredential(
+        credential_id="cred-selftest-reasoning",
+        access_token="tok-selftest-reasoning",
+        auth_method="gemini_app",
+    )
+    client = GeminiHTTPClient([cred], backend=GEMINI_BACKEND_ROBIN)
+    msgs = [{"role": "user", "content": "hello"}]
+    spec_bare = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
+    spec_legacy_low = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-low")
+
+    # BUG_REPRO (Oracle 3): explicit reasoning_effort on bare model drives field 48 & thinkingConfig
+    for effort, expected_level in (
+        ("off", "MINIMAL"),
+        (" NONE ", "MINIMAL"),
+        ("minimal", "MINIMAL"),
+        ("low", "LOW"),
+        ("medium", "MEDIUM"),
+        ("high", "HIGH"),
+        ("xhigh", "HIGH"),
+        ("max", "HIGH"),
+    ):
+        base = _gemini_base_payload(
+            spec_bare,
+            {"model": spec_bare.public_id, "reasoning_effort": effort},
+            msgs,
+            credential_id=cred.credential_id,
+        )
+        assert base["_ve_thinking_level"] == expected_level
+        assert base["_ve_include_thinking_field_48"] is True
+        assert base["generationConfig"]["thinkingConfig"] == {
+            "includeThoughts": True,
+            "thinkingLevel": expected_level,
+        }
+        targets = client._candidate_targets(
+            spec_bare,
+            base,
+            cred,
+            access_token=cred.access_token,
+            project_id="",
+        )
+        grpc_body = targets[0][3]
+        assert isinstance(grpc_body, bytes)
+        assert (
+            _extract_field_48(grpc_body)
+            == (GEMINI_ROBIN_ThinkingLevel_Map[expected_level])
+        )
+
+    # BUG_REPRO (Oracle 2): explicit reasoning_effort overrides legacy model suffix and thinking_budget
+    base_override = _gemini_base_payload(
+        spec_legacy_low,
+        {
+            "model": spec_legacy_low.public_id,
+            "reasoning_effort": "medium",
+            "thinking_budget": 4096,
+        },
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_override["_ve_thinking_level"] == "MEDIUM"
+    assert base_override["_ve_include_thinking_field_48"] is True
+    assert base_override["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingLevel": "MEDIUM",
+    }
+    targets_override = client._candidate_targets(
+        spec_legacy_low,
+        base_override,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )
+    override_body = targets_override[0][3]
+    assert isinstance(override_body, bytes)
+    assert _extract_field_48(override_body) == GEMINI_ROBIN_ThinkingLevel_Map["MEDIUM"]
+
+    # BUG_REPRO: invalid reasoning_effort does not spuriously enable field 48
+    base_invalid = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "reasoning_effort": "invalid-level"},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_invalid["_ve_include_thinking_field_48"] is False
+    assert base_invalid["_ve_thinking_level"] == "HIGH"
+
+    # PRESERVATION (Oracle 2 & 4): omitted reasoning_effort preserves default / legacy suffix / thinking_budget
+    base_default = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_default["_ve_include_thinking_field_48"] is False
+    assert base_default["_ve_thinking_level"] == "HIGH"
+    assert base_default["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingLevel": "HIGH",
+    }
+    default_body = client._candidate_targets(
+        spec_bare,
+        base_default,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )[0][3]
+    assert isinstance(default_body, bytes)
+    assert _extract_field_48(default_body) is None
+
+    base_legacy = _gemini_base_payload(
+        spec_legacy_low,
+        {"model": spec_legacy_low.public_id},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_legacy["_ve_include_thinking_field_48"] is True
+    assert base_legacy["_ve_thinking_level"] == "LOW"
+    legacy_body = client._candidate_targets(
+        spec_legacy_low,
+        base_legacy,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )[0][3]
+    assert isinstance(legacy_body, bytes)
+    assert _extract_field_48(legacy_body) == GEMINI_ROBIN_ThinkingLevel_Map["LOW"]
+
+    base_budget_pos = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "thinking_budget": 2048},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_budget_pos["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingBudget": 2048,
+    }
+
+    base_budget_zero = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "thinking_budget": 0},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert "thinkingConfig" not in base_budget_zero.get("generationConfig", {})
+
+    # Internal key stripped from CCPA payload
+    ccpa = _gemini_ccpa_payload(spec_bare, base_override, "proj-selftest")
+    assert "_ve_thinking_level" not in ccpa.get("request", {})

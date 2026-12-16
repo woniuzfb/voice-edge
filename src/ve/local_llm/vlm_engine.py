@@ -51,7 +51,12 @@ from ve.core.config import (
     _vlm_log,
 )
 from ve.core.media_deps import VLM_NO_TOOL_SYSTEM_GUARD
-from ve.protocol.sse import _normalize_max_tokens
+from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
+    _normalize_max_tokens,
+    resolve_thinking_enabled_from_body,
+    safe_normalize_reasoning_effort,
+)
 
 
 def _embed_qwen3_vl_in_worker(
@@ -1569,7 +1574,11 @@ def _put_queue_interruptible(
 def _get_job_thinking_options(
     job: dict,
 ) -> tuple[bool, Optional[int]]:
-    enable_thinking = bool(job.get("enable_thinking", False))
+    effort = safe_normalize_reasoning_effort(job.get("reasoning_effort"))
+    if effort in DISABLED_REASONING_EFFORTS:
+        return False, 0
+
+    enable_thinking = resolve_thinking_enabled_from_body(job, default=False)
 
     raw_budget = job.get("thinking_budget")
 

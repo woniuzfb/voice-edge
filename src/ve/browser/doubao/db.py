@@ -877,7 +877,7 @@ class DoubaoConversationStore:
                 "last_message_index": session.last_message_index,
             }
 
-    def build_option(self, session_id: str) -> dict:
+    def build_option(self, session_id: str, *, enable_thinking: bool = False) -> dict:
         session = self._sessions.get(session_id)
         is_new = not session.conversation_id if session else True
         option = {
@@ -888,7 +888,7 @@ class DoubaoConversationStore:
             "answer_with_suggest": False,
             "agent_mode": 2,
             "tts_switch": False,
-            "need_deep_think": 0,
+            "need_deep_think": 1 if enable_thinking else 0,
             "click_clear_context": False,
             "from_suggest": False,
             "is_regen": False,
@@ -949,11 +949,11 @@ class DoubaoConversationStore:
             "message_status": 0,
         }
 
-    def build_ext(self, session_id: str) -> dict:
+    def build_ext(self, session_id: str, *, enable_thinking: bool = False) -> dict:
         session = self._sessions.get(session_id)
         is_new = not session.conversation_id if session else True
         ext = {
-            "use_deep_think": "0",
+            "use_deep_think": "1" if enable_thinking else "0",
             "fp": DOUBAO_DEFAULT_FP,
             "collection_id": "",
             "commerce_credit_config_enable": "0",
@@ -965,14 +965,16 @@ class DoubaoConversationStore:
             )
         return ext
 
-    def build_full_payload(self, session_id: str, text: str) -> dict:
+    def build_full_payload(
+        self, session_id: str, text: str, *, enable_thinking: bool = False
+    ) -> dict:
         """构建完整的请求 payload"""
         return {
             "client_meta": self.build_client_meta(session_id),
             "messages": [self.build_message(text)],
-            "option": self.build_option(session_id),
+            "option": self.build_option(session_id, enable_thinking=enable_thinking),
             "user_context": [],
-            "ext": self.build_ext(session_id),
+            "ext": self.build_ext(session_id, enable_thinking=enable_thinking),
         }
 
     def increment_turn(self, session_id: str):

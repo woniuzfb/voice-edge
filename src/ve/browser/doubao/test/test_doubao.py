@@ -11,6 +11,8 @@ import json
 import queue
 
 from ve.testing.registry import selftest
+from ve.core.paths import _ve_patch_global
+import ve.browser.doubao.client as _m_ve_browser_doubao_client
 from ve.browser.doubao.client import (
     DoubaoClient,
     DoubaoRuntime,
@@ -677,3 +679,101 @@ def test_doubao_engine_stale_error_survives_to_recovery_flag():
         assert pool.released == 1
 
     asyncio.run(scenario())
+
+
+@selftest(domain="browser.doubao", inline=True)
+def test_doubao_reasoning_effort_payload_and_routing():
+    import concurrent.futures
+
+    store = DoubaoConversationStore()
+    session = store.get_or_create_session("bot-1", "")
+    default_payload = store.build_full_payload(session.session_id, "hello")
+    assert default_payload["option"]["need_deep_think"] == 0
+    assert default_payload["ext"]["use_deep_think"] == "0"
+
+    enabled_payload = store.build_full_payload(
+        session.session_id, "hello", enable_thinking=True
+    )
+    assert enabled_payload["option"]["need_deep_think"] == 1
+    assert enabled_payload["ext"]["use_deep_think"] == "1"
+
+    stream_calls: list[bool] = []
+    sync_calls: list[bool] = []
+
+    class _FakeDoubaoRuntime:
+        def submit_chat_stream(
+            self,
+            text: str,
+            conversation_id: str = "",
+            *,
+            enable_thinking: bool = False,
+        ):
+            del text, conversation_id
+            stream_calls.append(enable_thinking)
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            q.put({"type": "delta", "content": "hi"})
+            q.put({"type": "done", "conversation_id": "db-conv-1"})
+            return fut, q
+
+        def submit_chat(
+            self,
+            text: str,
+            conversation_id: str = "",
+            *,
+            enable_thinking: bool = False,
+        ):
+            del text, conversation_id
+            sync_calls.append(enable_thinking)
+            fut: concurrent.futures.Future[
+                tuple[_m_ve_browser_doubao_client.DoubaoStreamResult, str]
+            ] = concurrent.futures.Future()
+            fut.set_result(
+                (
+                    _m_ve_browser_doubao_client.DoubaoStreamResult(text="hi"),
+                    "local-session-1",
+                )
+            )
+            return fut
+
+    from starlette.responses import StreamingResponse
+
+    async def scenario() -> None:
+        msgs = [{"role": "user", "content": "hello"}]
+        # Non-streaming path
+        for extra, expected in (
+            ({"reasoning_effort": "high"}, True),
+            ({"reasoning_effort": "off", "enable_thinking": True}, False),
+            ({"source": "xiaoai"}, False),
+        ):
+            resp = await _m_ve_browser_doubao_client._direct_doubao_chat_response(
+                {"model": "LLM:doubao", "new_conversation": True, **extra},
+                msgs,
+                stream_mode=False,
+            )
+            assert resp.status_code == 200
+            assert sync_calls[-1] is expected
+
+        # Streaming path
+        for extra, expected in (
+            ({"reasoning_effort": "medium"}, True),
+            ({"reasoning_effort": "none", "enable_thinking": True}, False),
+            ({}, False),
+        ):
+            resp = await _m_ve_browser_doubao_client._direct_doubao_chat_response(
+                {"model": "LLM:doubao", "new_conversation": True, **extra},
+                msgs,
+                stream_mode=True,
+            )
+            assert isinstance(resp, StreamingResponse)
+            async for _ in resp.body_iterator:
+                pass
+            assert stream_calls[-1] is expected
+
+    orig_runtime = _m_ve_browser_doubao_client.DOUBAO_RUNTIME
+    _ve_patch_global("DOUBAO_RUNTIME", _FakeDoubaoRuntime())
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("DOUBAO_RUNTIME", orig_runtime)

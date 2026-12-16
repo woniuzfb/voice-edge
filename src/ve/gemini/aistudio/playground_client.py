@@ -1151,6 +1151,23 @@ async def _direct_aistudio_chat_response(
                 or account_switched
                 or not accumulated_tool_calls
             ):
+                cfg = (
+                    req_wire[3]
+                    if isinstance(req_wire, list) and len(req_wire) > 3
+                    else None
+                )
+                effective_thinking_level = (
+                    cfg[16][3]
+                    if (
+                        isinstance(cfg, list)
+                        and len(cfg) > 16
+                        and isinstance(cfg[16], list)
+                        and len(cfg[16]) > 3
+                        and isinstance(cfg[16][3], int)
+                        and not isinstance(cfg[16][3], bool)
+                    )
+                    else None
+                )
                 await _ais_sync_playground_history(
                     sess_state,
                     spec,
@@ -1160,6 +1177,7 @@ async def _direct_aistudio_chat_response(
                     answer_text=full_answer_str,
                     tool_calls=accumulated_tool_calls,
                     usage=final_usage,
+                    effective_thinking_level=effective_thinking_level,
                 )
 
         finish_chunk: dict[str, Any] = {

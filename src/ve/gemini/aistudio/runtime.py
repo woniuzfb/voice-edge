@@ -874,6 +874,7 @@ def _ais_find_session_by_boot_key(
 def _ais_build_prompt_run_settings(
     spec: _m_ve_gemini_common_models.GeminiModelSpec,
     model_info: _m_ve_gemini_aistudio_common._AisModelInfo,
+    effective_thinking_level: str | int | None = None,
 ) -> list[Any]:
     """Encode the 48-slot model run settings array (`prompt[3]`) for `CreatePrompt` / `UpdatePrompt`."""
     arr: list[Any] = [None] * 48
@@ -889,13 +890,31 @@ def _ais_build_prompt_run_settings(
     arr[14] = 0
     arr[17] = 0
     arr[24] = -1
-    lvl = (
-        _m_ve_gemini_aistudio_common._AIS_THINKING_LEVEL_CODES.get(
-            spec.thinking_level or "", 0
+    if (
+        isinstance(effective_thinking_level, int)
+        and not isinstance(effective_thinking_level, bool)
+        and effective_thinking_level > 0
+    ):
+        lvl = effective_thinking_level
+    elif isinstance(effective_thinking_level, str) and effective_thinking_level:
+        lvl = (
+            _m_ve_gemini_aistudio_common._AIS_THINKING_LEVEL_CODES.get(
+                effective_thinking_level.strip().upper(), 0
+            )
+            or _m_ve_gemini_aistudio_common._AIS_THINKING_LEVEL_CODES.get(
+                spec.thinking_level or "", 0
+            )
+            or model_info.default_thinking_level
+            or 3
         )
-        or model_info.default_thinking_level
-        or 3
-    )
+    else:
+        lvl = (
+            _m_ve_gemini_aistudio_common._AIS_THINKING_LEVEL_CODES.get(
+                spec.thinking_level or "", 0
+            )
+            or model_info.default_thinking_level
+            or 3
+        )
     arr[28] = _m_ve_gemini_aistudio_common._ais_closest_supported_thinking_level(
         lvl, model_info.supported_thinking_levels
     )
@@ -1094,6 +1113,7 @@ async def _ais_sync_playground_history(
     answer_text: str,
     tool_calls: Sequence[dict[str, Any]],
     usage: dict[str, Any] | None,
+    effective_thinking_level: str | int | None = None,
 ) -> None:
     """Synchronize session title and turns into Playground History (`GenerateTitle` -> `CreatePrompt` / `UpdatePrompt`)."""
     model_info = _m_ve_gemini_aistudio_common._ais_get_model_info(spec.upstream_id)
@@ -1223,7 +1243,11 @@ async def _ais_sync_playground_history(
                 _ais_persist_session_state(sess)
             return
 
-        run_settings = _ais_build_prompt_run_settings(spec, model_info)
+        run_settings = _ais_build_prompt_run_settings(
+            spec,
+            model_info,
+            effective_thinking_level=effective_thinking_level,
+        )
         effective_title = sess.title or "Untitled prompt"
         if not sess.prompt_id:
             await _do_create_prompt(run_settings, effective_title)

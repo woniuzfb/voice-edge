@@ -608,9 +608,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
         "", local_tool_names=["read", "wait_agent"]
     )
     ptc_desc = _m_tl._robin_build_dsh_mcp_description("", local_tool_names=["run_code"])
-    min_desc = _m_tl._robin_build_dsh_mcp_description(
-        "", local_tool_names=["bash"]
-    )
+    min_desc = _m_tl._robin_build_dsh_mcp_description("", local_tool_names=["bash"])
     for mode_name, desc in (
         ("standard", std_desc),
         ("ptc", ptc_desc),

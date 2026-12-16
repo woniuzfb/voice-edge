@@ -493,13 +493,14 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
 - **Silent WAA Bootstrap & Signing**: Automatically intercepts the page's Web Application Attestation (`BotGuard`) service and computes 3-part `SAPISIDHASH` headers on the fly without consuming quota or polluting Playground history on startup.
 - **Capabilities**:
   - Native client tool declarations (`body[6]`), multi-turn function calling, and automatic `thoughtSignature` preservation across tool turns
-  - Configurable thinking levels via suffix (`-high`, `-medium`, `-low`)
+  - Configurable thinking levels via `reasoning_effort` (`off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; legacy model suffixes `-high`, `-medium`, `-low`, `-minimal` and parenthesized suffixes remain accepted for backward compatibility)
   - Multimodal inputs (inline images, audio, PDFs, and YouTube links) and Google Search grounding citations
   - Automatic Playground history persistence (`prompts/<id>`) and generated session title synchronization
-- **Model IDs**:
-  - `gemini:aistudio/gemini-4-carbon` (`-high`, `-medium`, `-low`)
-  - `gemini:aistudio/gemini-4-neon` (`-high`, `-medium`, `-low`)
-  - `gemini:aistudio/gemini-4-hydrogen` (`-high`, `-medium`, `-low`)
+- **Model IDs** (published on `/v1/models`):
+  - `gemini:aistudio/gemini-4-carbon`
+  - `gemini:aistudio/gemini-4-argon`
+  - `gemini:aistudio/gemini-4-hydrogen`
+  - `gemini:aistudio/gemini-4-neon`
   - Any upstream model dynamically discovered via `ListModels` (`gemini:aistudio/<model-slug>`)
 
 ### 2. Google AI Studio Build (`gemini:aistudio/*-build*`)
@@ -509,11 +510,13 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
   - Full client-side tool calling for [Voice-Edge Harness (`veh`)](https://github.com/woniuzfb/voice-edge-harness): suppresses remote Applet workspace tools in `wire[8]` (`customInstructions`), injects compact JSON tool declarations with the fenced ```` ```function_calls ```` + `ask_question` handoff protocol, repairs malformed JSON strings on the fly, and performs in-Applet self-healing retries (`continued=True`) if the model invokes an undeclared/web tool or emits a malformed block
   - Stateful single-Applet multi-turn continuation (`continued=True`, cumulative SHA-256 link digest matching) with `<conversation_history>` XML transcription fallback on context compaction or history edits, isolated from Playground session state (`build::<key>`)
   - Resumable two-step attachment uploads (`https://aistudio.google.com/_/upload`, `AIS_UPLOAD` $\rightarrow$ `part[17]` `UploadRef`) for images, audio, PDFs, and local DSH file/image handles, plus multi-level stream self-healing (automatic stream `Reopen` on premature EOF, empty-reply follow-up, and `<partial_reply>` continuation)
+  - Configurable thinking levels via `reasoning_effort` (legacy `-high`/`-medium`/`-low`/`-minimal` suffixes remain backward-compatible)
   - Dedicated `Build History (Voice Edge)` panel in the browser extension popup and automatic session title synchronization via `CreateApplet` / `GetApplet`
-- **Model IDs**:
-  - `gemini:aistudio/gemini-4-carbon-build` (`-high`, `-medium`, `-low`)
-  - `gemini:aistudio/gemini-4-neon-build` (`-high`, `-medium`, `-low`)
-  - `gemini:aistudio/gemini-4-hydrogen-build` (`-high`, `-medium`, `-low`)
+- **Model IDs** (published on `/v1/models`):
+  - `gemini:aistudio/gemini-4-carbon-build`
+  - `gemini:aistudio/gemini-4-argon-build`
+  - `gemini:aistudio/gemini-4-hydrogen-build`
+  - `gemini:aistudio/gemini-4-neon-build`
   - Any upstream model advertising capability `48` (`code_assistant`) in `ListModels` (`gemini:aistudio/<model-slug>-build`)
 
 ### 3. Gemini macOS App Task Mode (`gemini:app/*`)
@@ -521,12 +524,13 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
 - **Native Robin gRPC & ERT Relay**: Reuses local macOS `Gemini.app` credentials to drive `RobinService/ProcessQuery` and bidirectional `ExecuteRemoteTools` (ERT) streams for [Voice-Edge Harness (`veh`)](https://github.com/woniuzfb/voice-edge-harness).
 - **Capabilities**:
   - Stateful multi-turn continuation, `StateTape` `state_seq` synchronization, and automatic `resumeTurn` stream rollover
+  - Configurable thinking levels via `reasoning_effort` (`off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; legacy `-high`/`-medium`/`-low`/`-minimal` and parenthesized suffixes remain accepted for backward compatibility)
   - Hot-reloadable multi-account switching, history divergence (`fork`) detection, and SQLite state persistence (`~/.voice-edge/gemini_dsh_state.sqlite3`)
   - Optional public HTTPS $\leftrightarrow$ outbound WSS user-tool relay (`tools/veh_relay.py`, `VEH MCP Server`) that exposes the active turn's DSH tools as a standard Streamable HTTP MCP server (`/mcp`) with OAuth 2.0 + PKCE (`S256`), replacing ERT's `FunctionCall` / `FunctionResponse` delivery while keeping all OAuth state, MCP routing, `job_id` generation, background `command_status` polling, and tool reconciliation on the Mac without opening inbound local ports
-- **Model IDs**:
-  - `gemini:app/gemini-4-carbon` (`-high`, `-medium`, `-low`)
-  - `gemini:app/gemini-4-neon` (`-high`, `-medium`, `-low`)
-  - `gemini:app/gemini-4-hydrogen` (`-high`, `-medium`, `-low`)
+- **Model IDs** (published on `/v1/models`):
+  - `gemini:app/gemini-4-carbon`
+  - `gemini:app/gemini-4-neon`
+  - `gemini:app/gemini-4-hydrogen`
 
 #### Public MCP User-Tool Relay (`tools/veh_relay.py`)
 

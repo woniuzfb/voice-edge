@@ -77,10 +77,13 @@ from ve.protocol.client_extract import (
     _validate_sharepoint_settings,
 )
 from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
     _SSE_DONE_FRAME,
     _chat_sse_data,
     _make_chat_finish_chunk,
     _make_chat_reasoning_chunk,
+    resolve_thinking_enabled_from_body,
+    safe_normalize_reasoning_effort,
 )
 
 # —— 结尾“在途”跨度（锚定文末 \Z）：删完整跨度后可能剩半个引用，扣住一帧等下一帧
@@ -1526,13 +1529,10 @@ async def _direct_m365_chat_response(
     # when disabled they stay a silent SSE heartbeat (liveness only). Either way
     # the keepalive keeps the SSE deadline fresh through a long thinking period.
     _m365_thinking_config = body.get("thinking")
-    reasoning_enabled = bool(
-        body.get("enable_thinking")
-        or body.get("reasoning_effort")
-        or (
-            isinstance(_m365_thinking_config, dict)
-            and _m365_thinking_config.get("type") == "enabled"
-        )
+    reasoning_enabled = resolve_thinking_enabled_from_body(body, default=False)
+    suppress_reasoning = (
+        safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+        in DISABLED_REASONING_EFFORTS
     )
     # DEBUG: surface exactly what the client (Continue) sent for reasoning so it
     # is unambiguous whether the empty thinking block is because Continue never
@@ -1781,6 +1781,8 @@ async def _direct_m365_chat_response(
                         _remember_conversation(cid)
                     continue
                 if kind == "reasoning":
+                    if suppress_reasoning:
+                        continue
                     content = str(event.get("content") or "")
                     if content:
                         if _harness is not None:
@@ -2206,10 +2208,11 @@ async def _direct_m365_chat_response(
                     conv = cid
                     _remember_conversation(cid)
             elif kind == "reasoning":
-                _reason_piece = str(event.get("content") or "")
-                reasoning += _reason_piece
-                if _harness is not None:
-                    _step_reasoning.append(_reason_piece)
+                if not suppress_reasoning:
+                    _reason_piece = str(event.get("content") or "")
+                    reasoning += _reason_piece
+                    if _harness is not None:
+                        _step_reasoning.append(_reason_piece)
             elif kind == "delta":
                 _piece = str(event.get("content") or "")
                 best += _piece

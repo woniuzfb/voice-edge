@@ -66,7 +66,11 @@ from ve.protocol.browser_state_store import (
     _browser_state_update,
 )
 from ve.protocol.client_extract import ClineEnvelope
-from ve.protocol.sse import _SSE_DONE_FRAME, _chat_sse_data
+from ve.protocol.sse import (
+    _SSE_DONE_FRAME,
+    _chat_sse_data,
+    resolve_thinking_enabled_from_body,
+)
 
 
 @dataclass(slots=True)
@@ -562,6 +566,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         exclude_accounts: set | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> tuple[DoubaoStreamResult, Optional[DoubaoAccount], str]:
         """非流式聊天，返回 (DoubaoStreamResult, DoubaoAccount, session_id)。
 
@@ -590,7 +596,14 @@ class DoubaoClient:
 
         try:
             # 构建请求 payload
-            payload = self.session_store.build_full_payload(session.session_id, text)
+            if enable_thinking:
+                payload = self.session_store.build_full_payload(
+                    session.session_id, text, enable_thinking=True
+                )
+            else:
+                payload = self.session_store.build_full_payload(
+                    session.session_id, text
+                )
             body_str = json.dumps(payload, ensure_ascii=False)
 
             _doubao_log.debug(
@@ -744,6 +757,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         exclude_accounts: set | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         bot_id = bot_id or DOUBAO_DEFAULT_BOT_ID
         session = self.session_store.get_or_create_session(bot_id, conversation_id)
@@ -800,7 +815,12 @@ class DoubaoClient:
         )
 
         yield {"type": "meta", "session_id": session.session_id, "acc": acc}
-        payload = self.session_store.build_full_payload(session.session_id, text)
+        if enable_thinking:
+            payload = self.session_store.build_full_payload(
+                session.session_id, text, enable_thinking=True
+            )
+        else:
+            payload = self.session_store.build_full_payload(session.session_id, text)
         payload_meta = payload.get("client_meta", {})
         payload_index = payload_meta.get("last_message_index")
         if session.conversation_id and payload_index != session.last_message_index:
@@ -1282,18 +1302,29 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         max_retries: int | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> tuple[DoubaoStreamResult, Optional[DoubaoAccount], str]:
         """带重试的聊天（非流式）。"""
         max_retries = max(1, int(max_retries or DOUBAO_STREAM_MAX_RETRIES))
         exclude = set()
 
         for attempt in range(max_retries):
-            result, acc, session_id = await self.chat(
-                text=text,
-                bot_id=bot_id,
-                conversation_id=conversation_id,
-                exclude_accounts=exclude,
-            )
+            if enable_thinking:
+                result, acc, session_id = await self.chat(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=exclude,
+                    enable_thinking=True,
+                )
+            else:
+                result, acc, session_id = await self.chat(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=exclude,
+                )
 
             if not result.error:
                 return result, acc, session_id
@@ -1315,6 +1346,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         max_retries: int | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         """Retry only before the server has committed the request.
 
@@ -1328,12 +1361,21 @@ class DoubaoClient:
         for attempt in range(1, attempts + 1):
             request_committed = False
             retry_requested = False
-            stream = self.chat_stream(
-                text=text,
-                bot_id=bot_id,
-                conversation_id=conversation_id,
-                exclude_accounts=None,
-            )
+            if enable_thinking:
+                stream = self.chat_stream(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=None,
+                    enable_thinking=True,
+                )
+            else:
+                stream = self.chat_stream(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=None,
+                )
             try:
                 async for event in stream:
                     kind = event.get("type")
@@ -1550,14 +1592,28 @@ class DoubaoRuntime:
                 DOUBAO_STREAM_IDLE_TIMEOUT,
             )
 
-    async def _chat(self, text: str, conversation_id: str):
+    async def _chat(
+        self,
+        text: str,
+        conversation_id: str,
+        *,
+        enable_thinking: bool = False,
+    ):
         await self._initialize()
         client = self._client
         if client is None:
             raise RuntimeError("Doubao client is not initialized")
-        result, _account, local_session_id = await client.chat(
-            text=text, bot_id=DOUBAO_DEFAULT_BOT_ID, conversation_id=conversation_id
-        )
+        if enable_thinking:
+            result, _account, local_session_id = await client.chat(
+                text=text,
+                bot_id=DOUBAO_DEFAULT_BOT_ID,
+                conversation_id=conversation_id,
+                enable_thinking=True,
+            )
+        else:
+            result, _account, local_session_id = await client.chat(
+                text=text, bot_id=DOUBAO_DEFAULT_BOT_ID, conversation_id=conversation_id
+            )
         return result, local_session_id
 
     def _track_future(self, future: concurrent.futures.Future):
@@ -1589,17 +1645,30 @@ class DoubaoRuntime:
                 "Unable to publish Doubao terminal event: queue remains full"
             )
 
-    def submit_chat(self, text: str, conversation_id: str = ""):
+    def submit_chat(
+        self,
+        text: str,
+        conversation_id: str = "",
+        *,
+        enable_thinking: bool = False,
+    ):
         self._ensure_loop()
         loop = self._loop
         if loop is None:
             raise RuntimeError("Doubao event loop is not initialized")
         future = asyncio.run_coroutine_threadsafe(
-            self._chat(text, conversation_id), loop
+            self._chat(text, conversation_id, enable_thinking=enable_thinking), loop
         )
         return self._track_future(future)
 
-    async def _chat_stream(self, text: str, conversation_id: str, output_queue):
+    async def _chat_stream(
+        self,
+        text: str,
+        conversation_id: str,
+        output_queue,
+        *,
+        enable_thinking: bool = False,
+    ):
         started = time.monotonic()
 
         _doubao_log.debug(
@@ -1619,12 +1688,22 @@ class DoubaoRuntime:
             client = self._client
             if client is None:
                 raise RuntimeError("Doubao client is not initialized")
-            async for event in client.stream_with_retry(
-                text=text,
-                bot_id=DOUBAO_DEFAULT_BOT_ID,
-                conversation_id=conversation_id,
-                max_retries=DOUBAO_STREAM_MAX_RETRIES,
-            ):
+            if enable_thinking:
+                stream = client.stream_with_retry(
+                    text=text,
+                    bot_id=DOUBAO_DEFAULT_BOT_ID,
+                    conversation_id=conversation_id,
+                    max_retries=DOUBAO_STREAM_MAX_RETRIES,
+                    enable_thinking=True,
+                )
+            else:
+                stream = client.stream_with_retry(
+                    text=text,
+                    bot_id=DOUBAO_DEFAULT_BOT_ID,
+                    conversation_id=conversation_id,
+                    max_retries=DOUBAO_STREAM_MAX_RETRIES,
+                )
+            async for event in stream:
                 kind = event.get("type")
 
                 _doubao_log.debug("[Debug] runtime forwarding event type=%s", kind)
@@ -1683,7 +1762,13 @@ class DoubaoRuntime:
                 time.monotonic() - started,
             )
 
-    def submit_chat_stream(self, text: str, conversation_id: str = ""):
+    def submit_chat_stream(
+        self,
+        text: str,
+        conversation_id: str = "",
+        *,
+        enable_thinking: bool = False,
+    ):
         self._ensure_loop()
         output_queue = queue.Queue(maxsize=1024)
         with self._activity_lock:
@@ -1693,7 +1778,13 @@ class DoubaoRuntime:
             if loop is None:
                 raise RuntimeError("Doubao event loop is not initialized")
             future = asyncio.run_coroutine_threadsafe(
-                self._chat_stream(text, conversation_id, output_queue), loop
+                self._chat_stream(
+                    text,
+                    conversation_id,
+                    output_queue,
+                    enable_thinking=enable_thinking,
+                ),
+                loop,
             )
         except Exception:
             with self._activity_lock:
@@ -2120,6 +2211,7 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
     model_name = "LLM:doubao"
     completion_id = f"chatcmpl-doubao-{time.monotonic_ns()}"
     created = int(time.time())
+    enable_thinking = resolve_thinking_enabled_from_body(body, default=False)
 
     if stream_mode:
         _doubao_log.debug(
@@ -2128,7 +2220,9 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
             conversation_id[:16] if conversation_id else "new",
         )
 
-        future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(text, conversation_id)
+        future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(
+            text, conversation_id, enable_thinking=enable_thinking
+        )
 
         async def generate():
             nonlocal future, event_queue, conversation_id
@@ -2302,7 +2396,7 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
                             _doubao_http_clear_last_conversation_id(conversation_id)
                             conversation_id = ""
                             future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(
-                                text, ""
+                                text, "", enable_thinking=enable_thinking
                             )
                             event_count = 0
                             deadline = (
@@ -2521,7 +2615,9 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    future = DOUBAO_RUNTIME.submit_chat(text, conversation_id)
+    future = DOUBAO_RUNTIME.submit_chat(
+        text, conversation_id, enable_thinking=enable_thinking
+    )
     try:
         result, local_session_id = await asyncio.wait_for(
             asyncio.wrap_future(future), timeout=DOUBAO_REQUEST_TIMEOUT

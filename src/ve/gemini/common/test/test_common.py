@@ -25,6 +25,7 @@ import time
 import zlib
 
 from ve.testing.registry import selftest
+import ve.gateway.routes.models_debug as _m_ve_gateway_routes_models_debug
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.relay_client as _m_ve_gemini_robin_relay_client
 from ve.core.config import (
@@ -32,11 +33,15 @@ from ve.core.config import (
     GEMINI_AGY_HUB_CLIENT_ID,
     GEMINI_AGY_HUB_CLIENT_SECRET,
     GEMINI_AISTUDIO_ENDPOINT,
+    GEMINI_AISTUDIO_EXPOSED_MODELS,
     GEMINI_APP_CLIENT_ID,
     GEMINI_APP_CLIENT_SECRET,
+    GEMINI_APP_EXPOSED_MODELS,
     GEMINI_ARGO_CONTAINER_MAGIC,
     GEMINI_ARGO_KEYSTORE_MAGIC,
+    GEMINI_EXPOSED_MODELS,
     GEMINI_OAUTH_TOKEN_URL,
+    GEMINI_THINKING_SUFFIXES,
 )
 from ve.gemini.aistudio.common import (
     _ais_get_model_info,
@@ -55,7 +60,6 @@ from ve.gemini.common.models import (
     GEMINI_ROBIN_LIST_CONVERSATIONS_URL,
     GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
     GEMINI_ROBIN_MODE_CATEGORY_FLASH,
-    GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE,
     GEMINI_ROBIN_MODE_CATEGORY_PRO,
     GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS,
     GEMINI_ROBIN_PROD_URL,
@@ -63,6 +67,7 @@ from ve.gemini.common.models import (
     GEMINI_ROBIN_REPORT_PRESENCE_URL,
     GEMINI_ROBIN_USER_STATUS_URL,
     GeminiModelSpec,
+    _GEMINI_INTERNAL_PAYLOAD_KEYS,
     _GeminiStreamConverter,
     _ROBIN_BARD_MODE_BY_ACCOUNT,
     _ROBIN_IDENTITY_LOCK,
@@ -576,9 +581,6 @@ def test_gemini_model_spec_and_envelopes():
     spec_hydrogen = GeminiModelSpec.from_public_id("gemini:app/gemini-4-hydrogen-high")
     assert spec_hydrogen.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
     assert spec_hydrogen.robin_mode_variant_id == ""
-    spec_pro31 = GeminiModelSpec.from_public_id("gemini:app/gemini-3.1-pro-high")
-    assert spec_pro31.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
-    assert spec_pro31.robin_mode_variant_id == ""
     spec_neon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_neon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
     assert spec_neon.robin_mode_variant_id == ""
@@ -629,9 +631,6 @@ def test_gemini_model_spec_and_envelopes():
         _gemini_guess_file_mime("sample_unknown.vebin", "application/octet-stream")
         == "application/octet-stream"
     )
-    spec_lite35 = GeminiModelSpec.from_public_id("gemini:app/gemini-3.5-flash-lite")
-    assert spec_lite35.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE
-    assert spec_lite35.robin_mode_variant_id == ""
 
     robin_frames_3 = _robin_build_process_query_frames(
         query_text="Explain quantum computing",
@@ -2067,3 +2066,122 @@ def test_tool_call_event_observability_contract() -> None:
     finally:
         _ve_patch_global("_gemini_debug_enabled", orig_enabled)
         _ve_patch_global("_gemini_debug_log_event", orig_log_ev)
+
+
+@selftest(domain="gemini.common", inline=True)
+def test_gemini_exposed_models_and_legacy_suffix_compat():
+    """Verify /v1/models exposed Gemini list deduplication, suffix removal, and legacy suffix compatibility."""
+    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 8 = 11 unique)
+    assert GEMINI_APP_EXPOSED_MODELS == (
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+    )
+    assert GEMINI_AISTUDIO_EXPOSED_MODELS == (
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-carbon-build",
+        "gemini-4-argon-build",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen-build",
+        "gemini-4-neon",
+        "gemini-4-neon-build",
+    )
+    assert len(GEMINI_EXPOSED_MODELS) == 11
+    assert len(set(GEMINI_EXPOSED_MODELS)) == 11
+    for exposed_id in GEMINI_EXPOSED_MODELS:
+        for suffix in ("-high", "-medium", "-low", "-minimal"):
+            assert not exposed_id.endswith(suffix), (
+                f"Unexpected thinking suffix in exposed model ID: {exposed_id}"
+            )
+
+    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 8 aistudio unique IDs
+    def _fake_has_creds() -> bool:
+        return True
+
+    orig_has_creds = _m_ve_gateway_routes_models_debug._gemini_has_credentials
+    _m_ve_gateway_routes_models_debug._gemini_has_credentials = _fake_has_creds
+    try:
+        resp = asyncio.run(_m_ve_gateway_routes_models_debug.models_list(None))
+    finally:
+        _m_ve_gateway_routes_models_debug._gemini_has_credentials = orig_has_creds
+    payload = json.loads(bytes(resp.body).decode("utf-8"))
+    all_ids = [item["id"] for item in payload["data"]]
+    assert len(all_ids) == len(set(all_ids)), (
+        "Duplicate model IDs returned by /v1/models"
+    )
+    app_ids = [mid for mid in all_ids if mid.startswith("gemini:app/")]
+    aistudio_ids = [mid for mid in all_ids if mid.startswith("gemini:aistudio/")]
+    assert app_ids == [
+        "gemini:app/gemini-4-carbon",
+        "gemini:app/gemini-4-neon",
+        "gemini:app/gemini-4-hydrogen",
+    ]
+    assert aistudio_ids == [
+        "gemini:aistudio/gemini-4-carbon",
+        "gemini:aistudio/gemini-4-argon",
+        "gemini:aistudio/gemini-4-carbon-build",
+        "gemini:aistudio/gemini-4-argon-build",
+        "gemini:aistudio/gemini-4-hydrogen",
+        "gemini:aistudio/gemini-4-hydrogen-build",
+        "gemini:aistudio/gemini-4-neon",
+        "gemini:aistudio/gemini-4-neon-build",
+    ]
+    for gemini_id in app_ids + aistudio_ids:
+        for suffix in ("-high", "-medium", "-low", "-minimal"):
+            assert not gemini_id.endswith(suffix), (
+                f"Unexpected thinking suffix in /v1/models response: {gemini_id}"
+            )
+
+    # BUG_REPRO: parenthesized (off) maps to MINIMAL and _ve_thinking_level is an internal key
+    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(off)")
+    assert spec_paren_off.thinking_level == "MINIMAL"
+    assert spec_paren_off.explicit_thinking_suffix is True
+    assert "_ve_thinking_level" in _GEMINI_INTERNAL_PAYLOAD_KEYS
+
+    # PRESERVATION (Oracle 2): legacy thinking suffixes and base defaults remain intact
+    assert set(GEMINI_THINKING_SUFFIXES.keys()) == {
+        "-high",
+        "-medium",
+        "-low",
+        "-minimal",
+    }
+    spec_app_low = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-low")
+    assert spec_app_low.endpoint == "app"
+    assert spec_app_low.thinking_level == "LOW"
+    assert spec_app_low.explicit_thinking_suffix is True
+
+    spec_ais_med = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-carbon-medium"
+    )
+    assert spec_ais_med.endpoint == "aistudio"
+    assert spec_ais_med.aistudio_mode == "playground"
+    assert spec_ais_med.thinking_level == "MEDIUM"
+    assert spec_ais_med.explicit_thinking_suffix is True
+
+    spec_build_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build-low"
+    )
+    assert spec_build_low.endpoint == "aistudio"
+    assert spec_build_low.aistudio_mode == "build"
+    assert spec_build_low.thinking_level == "LOW"
+    assert spec_build_low.explicit_thinking_suffix is True
+
+    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(medium)")
+    assert spec_paren_med.thinking_level == "MEDIUM"
+    assert spec_paren_med.explicit_thinking_suffix is True
+
+    spec_bare_app = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
+    assert spec_bare_app.thinking_level == "HIGH"
+    assert spec_bare_app.explicit_thinking_suffix is False
+
+    spec_bare_ais = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
+    assert spec_bare_ais.thinking_level == "HIGH"
+    assert spec_bare_ais.explicit_thinking_suffix is False
+
+    spec_bare_build = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build"
+    )
+    assert spec_bare_build.aistudio_mode == "build"
+    assert spec_bare_build.thinking_level == "HIGH"
+    assert spec_bare_build.explicit_thinking_suffix is False

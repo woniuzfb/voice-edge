@@ -60,7 +60,11 @@ from ve.protocol.browser_state_store import (
     _browser_state_write_unlocked,
 )
 from ve.protocol.client_extract import ClineEnvelope
-from ve.protocol.sse import _SSE_DONE_FRAME, _chat_sse_data
+from ve.protocol.sse import (
+    _SSE_DONE_FRAME,
+    _chat_sse_data,
+    resolve_thinking_enabled_from_body,
+)
 
 DEEPSEEK_WEB_BASE_URL = "https://chat.deepseek.com"
 
@@ -2369,15 +2373,7 @@ async def _direct_deepseek_chat_response(
     # DeepSeek session for this model mode. new_conversation starts a fresh one.
     remembered = _deepseek_http_get_last_session(requested_model_type)
     session_id = "" if explicit_new else (requested or remembered)
-    thinking_config = body.get("thinking")
-    thinking = bool(
-        body.get("enable_thinking")
-        or body.get("reasoning_effort")
-        or (
-            isinstance(thinking_config, dict)
-            and thinking_config.get("type") == "enabled"
-        )
-    )
+    thinking = resolve_thinking_enabled_from_body(body, default=False)
     search = bool(body.get("web_search") or body.get("search_enabled"))
     if search and requested_model_type != "default":
         return JSONResponse(

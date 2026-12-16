@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import (
     Any,
     Optional,
@@ -14,6 +15,19 @@ from ve.core.config import (
 from ve.core.http_utils import _aclose_async_gen_shielded
 
 _SSE_DONE_FRAME = "data: [DONE]\n\n"
+
+VALID_REASONING_EFFORTS: tuple[str, ...] = (
+    "off",
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+
+DISABLED_REASONING_EFFORTS: frozenset[str] = frozenset({"off", "none"})
 
 
 def _normalize_max_tokens(
@@ -77,6 +91,90 @@ def parse_optional_bool(
         return False
 
     raise ValueError(f"{field_name} must be a boolean")
+
+
+def parse_optional_reasoning_effort(
+    value: object,
+    *,
+    field_name: str = "reasoning_effort",
+) -> str | None:
+    if value is None:
+        return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+
+    if cleaned not in VALID_REASONING_EFFORTS:
+        allowed = ", ".join(VALID_REASONING_EFFORTS)
+        raise ValueError(f"{field_name} must be one of: {allowed}")
+
+    return cleaned
+
+
+def safe_normalize_reasoning_effort(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+
+    cleaned = value.strip().lower()
+    if cleaned in VALID_REASONING_EFFORTS:
+        return cleaned
+
+    return None
+
+
+def resolve_thinking_enabled_from_body(
+    body: Mapping[str, object],
+    *,
+    default: bool = False,
+) -> bool:
+    if not isinstance(body, Mapping):
+        return default
+
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        return effort not in DISABLED_REASONING_EFFORTS
+
+    raw_enable = body.get("enable_thinking")
+    if raw_enable is not None:
+        try:
+            return parse_optional_bool(
+                raw_enable,
+                default=default,
+                field_name="enable_thinking",
+            )
+        except ValueError:
+            pass
+
+    thinking = body.get("thinking")
+    if isinstance(thinking, Mapping):
+        raw_type = thinking.get("type")
+        if isinstance(raw_type, str):
+            normalized_type = raw_type.strip().lower()
+            if normalized_type == "disabled":
+                return False
+            if normalized_type == "enabled":
+                return True
+
+    return default
+
+
+def map_reasoning_effort_to_gemini_level(effort: str | None) -> str | None:
+    normalized = safe_normalize_reasoning_effort(effort)
+    if normalized is None:
+        return None
+    if normalized in ("off", "none", "minimal"):
+        return "MINIMAL"
+    if normalized == "low":
+        return "LOW"
+    if normalized == "medium":
+        return "MEDIUM"
+    if normalized in ("high", "xhigh", "max"):
+        return "HIGH"
+    return None
 
 
 def parse_bool_field(

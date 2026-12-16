@@ -165,28 +165,28 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4061
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4016
 #    VE_VLM_KV_BITS                         3.5                                          L1550
 #    VE_VLM_KV_GROUP_SIZE                   None                                         L1556
 #    VE_VLM_QUANTIZED_KV_START              "0"                                          L1562
 #    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1564
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L3497
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3502
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3506
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3511
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3520
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3531
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3600
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4181
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45052
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45713
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45728
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21135
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21131
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21094
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21112
-#    AUTH_SYNC_ENABLED                      "1"                                          L21079
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21081
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3452
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3457
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3461
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3466
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3475
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3486
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3555
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4136
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45120
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45781
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45796
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21105
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21101
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21064
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21082
+#    AUTH_SYNC_ENABLED                      "1"                                          L21049
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21051
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
 #    VE_APP_LOG_DEBUG                           "0"                                      L1393
@@ -217,173 +217,173 @@ if sys.version_info < (3, 11):
 #    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1455
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L44932
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L44958
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L44985
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45044
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45595
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45598
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45606
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45618
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45620
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45630
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45636
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45642
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45658
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45663
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45670
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45677
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45686
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45696
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45753
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47526
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47527
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47528
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45000
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45026
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45053
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45112
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45663
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45666
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45674
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45686
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45688
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45698
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45704
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45710
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45726
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45731
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45738
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45745
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45754
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45764
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45821
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47594
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47595
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47596
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16487
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16490
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L16492
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16499
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16502
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16506
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16515
-#    QWEN_COOKIE_HEADER                     ""                                           L16520
-#    QWEN_TOKENS                            ""                                           L16529
-#    QWEN_TOKEN                             ""                                           L16530
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16442
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16445
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16447
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16454
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16457
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16461
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16470
+#    QWEN_COOKIE_HEADER                     ""                                           L16475
+#    QWEN_TOKENS                            ""                                           L16484
+#    QWEN_TOKEN                             ""                                           L16485
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3057
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18232
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L18234
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18237
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18240
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18243
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18247
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18251
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18255
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18378
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18382
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3012
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18210
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18212
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18215
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18218
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18221
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18225
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18229
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18233
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18356
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18360
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20963
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20965
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20972
-#    DOUBAO_FP                              "doubao_voice_edge"                          L20974
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20990
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20993
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20997
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L21000
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L21003
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L21008
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21039
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21043
-#    DOUBAO_WEB_AID                         "497858"                                     L21046
-#    DOUBAO_WEB_REGION                      "CN"                                         L21048
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21050
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21052
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21055
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21109
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21100
-#    DOUBAO_COOKIE_HEADER                   ""                                           L21416
-#    DOUBAO_SESSION_IDS                     ""                                           L21458
-#    DOUBAO_SESSION_ID                      ""                                           L21462
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21973
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21982
-#    DOUBAO_SESSION_ID_SS                   ""                                           L22164
-#    DOUBAO_SID_TT                          ""                                           L22167
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20933
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20935
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20942
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20944
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20960
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20963
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20967
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20970
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20973
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20978
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21009
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21013
+#    DOUBAO_WEB_AID                         "497858"                                     L21016
+#    DOUBAO_WEB_REGION                      "CN"                                         L21018
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21020
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21022
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21025
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21079
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21070
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21386
+#    DOUBAO_SESSION_IDS                     ""                                           L21428
+#    DOUBAO_SESSION_ID                      ""                                           L21432
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21943
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21952
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22134
+#    DOUBAO_SID_TT                          ""                                           L22137
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L26654
-#    SHAREPOINT_HOME_URL                    ""                                           L26656
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26658
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26660
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26687
-#    M365_BRIDGE_PORT                       "5003"                                       L26689
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26691
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L26693
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26696
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26700
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L26704
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26713
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L26716
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26736
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26744
-#    M365_CONV_MAP_MAX                      "1024"                                       L26914
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27574
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27591
+#    M365_ENTRY_URL                         ""                                           L26718
+#    SHAREPOINT_HOME_URL                    ""                                           L26720
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26722
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26724
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26751
+#    M365_BRIDGE_PORT                       "5003"                                       L26753
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26755
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26757
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26760
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26764
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26768
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26777
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26780
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26800
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26808
+#    M365_CONV_MAP_MAX                      "1024"                                       L26978
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27638
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27655
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L40047
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40261
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40328
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40350
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40357
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40454
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40457
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40462
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L41656
-#    MI_USER                                ""                                           L41382
-#    MI_PASS                                ""                                           L41408
-#    XIAOAI_HARDWARE                        "LX06"                                       L41410
-#    MI_DID                                 ""                                           L41412
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41415
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41419
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L41422
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41425
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41431
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41442
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41447
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41428
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41438
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L41458
-#    XIAOAI_VOICE                           "zh"                                         L41460
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L41462
-#    XIAOAI_MAX_TOKENS                      "500"                                        L41465
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L41468
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41471
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41475
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41479
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41484
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41489
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41494
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41499
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41504
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41512
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41517
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41522
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41527
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41532
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41537
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41542
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L41545
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41549
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41553
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41557
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41562
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41567
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41571
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41574
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41577
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41580
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41583
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41586
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L41589
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41592
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41599
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41605
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L41609
+#    XIAOAI_ENABLED                         "0"                                          L40115
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40329
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40396
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40418
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40425
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40522
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40525
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40530
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41724
+#    MI_USER                                ""                                           L41450
+#    MI_PASS                                ""                                           L41476
+#    XIAOAI_HARDWARE                        "LX06"                                       L41478
+#    MI_DID                                 ""                                           L41480
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41483
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41487
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41490
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41493
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41499
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41510
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41515
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41496
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41506
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41526
+#    XIAOAI_VOICE                           "zh"                                         L41528
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41530
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41533
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41536
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41539
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41543
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41547
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41552
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41557
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41562
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41567
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41572
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41580
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41585
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41590
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41595
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41600
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41605
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41610
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41613
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41617
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41621
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41625
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41630
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41635
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41639
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41642
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41645
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41648
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41651
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41654
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41657
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41660
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41667
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41673
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41677
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L50353
-#    VE_OPENCODE_API_KEYS                   ""                                           L51287
-#    VE_OPENCODE_FREE                       "1"                                          L51325
-#    VE_OPENCODE_GO                         "0"                                          L51330
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L79467
-#    VE_GEMINI_API_KEYS                     ""                                           L79471
-#    VE_GEMINI_BACKEND                      "auto"                                       L79490
-#    VE_GEMINI_PROJECT_ID                   ""                                           L79497
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59022
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50519
+#    VE_OPENCODE_API_KEYS                   ""                                           L51467
+#    VE_OPENCODE_FREE                       "1"                                          L51505
+#    VE_OPENCODE_GO                         "0"                                          L51510
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L79721
+#    VE_GEMINI_API_KEYS                     ""                                           L79725
+#    VE_GEMINI_BACKEND                      "auto"                                       L79744
+#    VE_GEMINI_PROJECT_ID                   ""                                           L79751
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59276
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2655
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2656
 #    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2657
@@ -393,27 +393,27 @@ if sys.version_info < (3, 11):
 #    VE_GEMINI_APP_BINARY                   ""                                           L2680
 #    VE_GEMINI_AGY_BINARY                   ""                                           L2695
 #    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2713
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2924
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2928
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55263
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56678
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56683
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56689
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56695
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2879
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2883
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55517
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56932
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56937
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56943
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56949
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L80780
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L80784
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L80788
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L80810
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L81174
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L80776
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L81177
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L80766
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L80754
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L80762
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L80758
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L81038
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L81042
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L81046
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L81068
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L81432
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L81034
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L81435
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L81024
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L81012
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L81020
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L81016
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -2826,64 +2826,19 @@ GEMINI_DEFAULT_MODEL = "gemini-4-argon"
 
 GEMINI_APP_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
-    "gemini-4-carbon-high",
-    "gemini-4-carbon-medium",
-    "gemini-4-carbon-low",
-    "gemini-4-argon",
-    "gemini-4-argon-high",
-    "gemini-4-argon-medium",
-    "gemini-4-argon-low",
-    "gemini-4-hydrogen",
-    "gemini-4-hydrogen-high",
-    "gemini-4-hydrogen-medium",
-    "gemini-4-hydrogen-low",
     "gemini-4-neon",
-    "gemini-4-neon-high",
-    "gemini-4-neon-medium",
-    "gemini-4-neon-low",
-    "gemini-3.1-pro",
-    "gemini-3.1-pro-high",
-    "gemini-3.1-pro-medium",
-    "gemini-3.1-pro-low",
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-flash-lite-high",
-    "gemini-3.5-flash-lite-medium",
-    "gemini-3.5-flash-lite-low",
+    "gemini-4-hydrogen",
 )
 
 GEMINI_AISTUDIO_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
-    "gemini-4-carbon-high",
-    "gemini-4-carbon-medium",
-    "gemini-4-carbon-low",
     "gemini-4-argon",
-    "gemini-4-argon-high",
-    "gemini-4-argon-medium",
-    "gemini-4-argon-low",
     "gemini-4-carbon-build",
-    "gemini-4-carbon-build-high",
-    "gemini-4-carbon-build-medium",
-    "gemini-4-carbon-build-low",
     "gemini-4-argon-build",
-    "gemini-4-argon-build-high",
-    "gemini-4-argon-build-medium",
-    "gemini-4-argon-build-low",
     "gemini-4-hydrogen",
-    "gemini-4-hydrogen-high",
-    "gemini-4-hydrogen-medium",
-    "gemini-4-hydrogen-low",
     "gemini-4-hydrogen-build",
-    "gemini-4-hydrogen-build-high",
-    "gemini-4-hydrogen-build-medium",
-    "gemini-4-hydrogen-build-low",
     "gemini-4-neon",
-    "gemini-4-neon-high",
-    "gemini-4-neon-medium",
-    "gemini-4-neon-low",
     "gemini-4-neon-build",
-    "gemini-4-neon-build-high",
-    "gemini-4-neon-build-medium",
-    "gemini-4-neon-build-low",
 )
 
 GEMINI_EXPOSED_MODELS: tuple[str, ...] = (
@@ -16545,6 +16500,7 @@ def _build_qwen_payload(
     user_fid: str | None = None,
     assistant_placeholder_id: str | None = None,
     timestamp: int | None = None,
+    enable_thinking: bool = True,
 ) -> dict:
     """Build the Qwen web completion payload for one message-tree turn."""
     now = int(time.time()) if timestamp is None else int(timestamp)
@@ -16574,11 +16530,11 @@ def _build_qwen_payload(
                 "model": "",
                 "chat_type": "t2t",
                 "feature_config": {
-                    "thinking_enabled": True,
+                    "thinking_enabled": bool(enable_thinking),
                     "output_schema": "phase",
                     "research_mode": "normal",
                     "auto_thinking": False,
-                    "thinking_mode": "Thinking",
+                    "thinking_mode": "Thinking" if enable_thinking else "Normal",
                     "thinking_format": "summary",
                     "auto_search": True,
                 },
@@ -17435,7 +17391,14 @@ class QwenBrowserRuntime:
             except Exception:
                 await asyncio.sleep(0.4)
 
-    async def _chat_stream(self, prompt: str, chat_id: str, output_queue):
+    async def _chat_stream(
+        self,
+        prompt: str,
+        chat_id: str,
+        output_queue,
+        *,
+        enable_thinking: bool = True,
+    ):
         await self._initialize()
         pages = self._pages
         if pages is None:
@@ -17500,6 +17463,7 @@ class QwenBrowserRuntime:
                 QWEN_BROWSER_MODEL,
                 prompt,
                 parent_id=request_parent_id,
+                enable_thinking=enable_thinking,
             )
             try:
                 result = await page.evaluate(
@@ -17738,14 +17702,25 @@ class QwenBrowserRuntime:
         future.add_done_callback(done)
         return future
 
-    def submit_chat_stream(self, prompt: str, chat_id: str = ""):
+    def submit_chat_stream(
+        self,
+        prompt: str,
+        chat_id: str = "",
+        *,
+        enable_thinking: bool = True,
+    ):
         self._ensure_loop()
         output_queue = queue.Queue(maxsize=1024)
         loop = self._loop
         if loop is None:
             raise RuntimeError("Qwen browser event loop is not initialized")
         future = asyncio.run_coroutine_threadsafe(
-            self._chat_stream(prompt, chat_id, output_queue),
+            self._chat_stream(
+                prompt,
+                chat_id,
+                output_queue,
+                enable_thinking=enable_thinking,
+            ),
             loop,
         )
         return self._track(future), output_queue
@@ -17861,9 +17836,12 @@ async def _direct_qwen_chat_response(body: dict, messages: list, stream_mode: bo
         body.get("conversation_id") or body.get("qwen_chat_id") or ""
     ).strip()
     chat_id = "" if explicit_new else (requested_chat_id or _qwen_http_get_chat_id())
+    enable_thinking = resolve_thinking_enabled_from_body(body, default=True)
     completion_id = f"chatcmpl-qwen-{uuid.uuid4().hex}"
     created = int(time.time())
-    future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(prompt, chat_id)
+    future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(
+        prompt, chat_id, enable_thinking=enable_thinking
+    )
 
     async def events():
         nonlocal future, event_queue
@@ -17917,7 +17895,7 @@ async def _direct_qwen_chat_response(body: dict, messages: list, stream_mode: bo
                     stale_recovery_attempted = True
                     _qwen_http_clear_chat_id(chat_id)
                     future, event_queue = QWEN_BROWSER_RUNTIME.submit_chat_stream(
-                        prompt, ""
+                        prompt, "", enable_thinking=enable_thinking
                     )
                     effective_chat_id = ""
                     deadline = time.monotonic() + QWEN_BROWSER_FIRST_EVENT_TIMEOUT
@@ -20570,15 +20548,7 @@ async def _direct_deepseek_chat_response(
     # DeepSeek session for this model mode. new_conversation starts a fresh one.
     remembered = _deepseek_http_get_last_session(requested_model_type)
     session_id = "" if explicit_new else (requested or remembered)
-    thinking_config = body.get("thinking")
-    thinking = bool(
-        body.get("enable_thinking")
-        or body.get("reasoning_effort")
-        or (
-            isinstance(thinking_config, dict)
-            and thinking_config.get("type") == "enabled"
-        )
-    )
+    thinking = resolve_thinking_enabled_from_body(body, default=False)
     search = bool(body.get("web_search") or body.get("search_enabled"))
     if search and requested_model_type != "default":
         return JSONResponse(
@@ -23381,7 +23351,7 @@ class DoubaoConversationStore:
                 "last_message_index": session.last_message_index,
             }
 
-    def build_option(self, session_id: str) -> dict:
+    def build_option(self, session_id: str, *, enable_thinking: bool = False) -> dict:
         session = self._sessions.get(session_id)
         is_new = not session.conversation_id if session else True
         option = {
@@ -23392,7 +23362,7 @@ class DoubaoConversationStore:
             "answer_with_suggest": False,
             "agent_mode": 2,
             "tts_switch": False,
-            "need_deep_think": 0,
+            "need_deep_think": 1 if enable_thinking else 0,
             "click_clear_context": False,
             "from_suggest": False,
             "is_regen": False,
@@ -23453,11 +23423,11 @@ class DoubaoConversationStore:
             "message_status": 0,
         }
 
-    def build_ext(self, session_id: str) -> dict:
+    def build_ext(self, session_id: str, *, enable_thinking: bool = False) -> dict:
         session = self._sessions.get(session_id)
         is_new = not session.conversation_id if session else True
         ext = {
-            "use_deep_think": "0",
+            "use_deep_think": "1" if enable_thinking else "0",
             "fp": DOUBAO_DEFAULT_FP,
             "collection_id": "",
             "commerce_credit_config_enable": "0",
@@ -23469,14 +23439,16 @@ class DoubaoConversationStore:
             )
         return ext
 
-    def build_full_payload(self, session_id: str, text: str) -> dict:
+    def build_full_payload(
+        self, session_id: str, text: str, *, enable_thinking: bool = False
+    ) -> dict:
         """构建完整的请求 payload"""
         return {
             "client_meta": self.build_client_meta(session_id),
             "messages": [self.build_message(text)],
-            "option": self.build_option(session_id),
+            "option": self.build_option(session_id, enable_thinking=enable_thinking),
             "user_context": [],
-            "ext": self.build_ext(session_id),
+            "ext": self.build_ext(session_id, enable_thinking=enable_thinking),
         }
 
     def increment_turn(self, session_id: str):
@@ -24015,6 +23987,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         exclude_accounts: set | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> tuple[DoubaoStreamResult, Optional[DoubaoAccount], str]:
         """非流式聊天，返回 (DoubaoStreamResult, DoubaoAccount, session_id)。
 
@@ -24043,7 +24017,14 @@ class DoubaoClient:
 
         try:
             # 构建请求 payload
-            payload = self.session_store.build_full_payload(session.session_id, text)
+            if enable_thinking:
+                payload = self.session_store.build_full_payload(
+                    session.session_id, text, enable_thinking=True
+                )
+            else:
+                payload = self.session_store.build_full_payload(
+                    session.session_id, text
+                )
             body_str = json.dumps(payload, ensure_ascii=False)
 
             _doubao_log.debug(
@@ -24197,6 +24178,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         exclude_accounts: set | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         bot_id = bot_id or DOUBAO_DEFAULT_BOT_ID
         session = self.session_store.get_or_create_session(bot_id, conversation_id)
@@ -24253,7 +24236,12 @@ class DoubaoClient:
         )
 
         yield {"type": "meta", "session_id": session.session_id, "acc": acc}
-        payload = self.session_store.build_full_payload(session.session_id, text)
+        if enable_thinking:
+            payload = self.session_store.build_full_payload(
+                session.session_id, text, enable_thinking=True
+            )
+        else:
+            payload = self.session_store.build_full_payload(session.session_id, text)
         payload_meta = payload.get("client_meta", {})
         payload_index = payload_meta.get("last_message_index")
         if session.conversation_id and payload_index != session.last_message_index:
@@ -24735,18 +24723,29 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         max_retries: int | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> tuple[DoubaoStreamResult, Optional[DoubaoAccount], str]:
         """带重试的聊天（非流式）。"""
         max_retries = max(1, int(max_retries or DOUBAO_STREAM_MAX_RETRIES))
         exclude = set()
 
         for attempt in range(max_retries):
-            result, acc, session_id = await self.chat(
-                text=text,
-                bot_id=bot_id,
-                conversation_id=conversation_id,
-                exclude_accounts=exclude,
-            )
+            if enable_thinking:
+                result, acc, session_id = await self.chat(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=exclude,
+                    enable_thinking=True,
+                )
+            else:
+                result, acc, session_id = await self.chat(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=exclude,
+                )
 
             if not result.error:
                 return result, acc, session_id
@@ -24768,6 +24767,8 @@ class DoubaoClient:
         bot_id: str = "",
         conversation_id: str = "",
         max_retries: int | None = None,
+        *,
+        enable_thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         """Retry only before the server has committed the request.
 
@@ -24781,12 +24782,21 @@ class DoubaoClient:
         for attempt in range(1, attempts + 1):
             request_committed = False
             retry_requested = False
-            stream = self.chat_stream(
-                text=text,
-                bot_id=bot_id,
-                conversation_id=conversation_id,
-                exclude_accounts=None,
-            )
+            if enable_thinking:
+                stream = self.chat_stream(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=None,
+                    enable_thinking=True,
+                )
+            else:
+                stream = self.chat_stream(
+                    text=text,
+                    bot_id=bot_id,
+                    conversation_id=conversation_id,
+                    exclude_accounts=None,
+                )
             try:
                 async for event in stream:
                     kind = event.get("type")
@@ -25025,14 +25035,28 @@ class DoubaoRuntime:
                 DOUBAO_STREAM_IDLE_TIMEOUT,
             )
 
-    async def _chat(self, text: str, conversation_id: str):
+    async def _chat(
+        self,
+        text: str,
+        conversation_id: str,
+        *,
+        enable_thinking: bool = False,
+    ):
         await self._initialize()
         client = self._client
         if client is None:
             raise RuntimeError("Doubao client is not initialized")
-        result, _account, local_session_id = await client.chat(
-            text=text, bot_id=DOUBAO_DEFAULT_BOT_ID, conversation_id=conversation_id
-        )
+        if enable_thinking:
+            result, _account, local_session_id = await client.chat(
+                text=text,
+                bot_id=DOUBAO_DEFAULT_BOT_ID,
+                conversation_id=conversation_id,
+                enable_thinking=True,
+            )
+        else:
+            result, _account, local_session_id = await client.chat(
+                text=text, bot_id=DOUBAO_DEFAULT_BOT_ID, conversation_id=conversation_id
+            )
         return result, local_session_id
 
     def _track_future(self, future: concurrent.futures.Future):
@@ -25064,17 +25088,30 @@ class DoubaoRuntime:
                 "Unable to publish Doubao terminal event: queue remains full"
             )
 
-    def submit_chat(self, text: str, conversation_id: str = ""):
+    def submit_chat(
+        self,
+        text: str,
+        conversation_id: str = "",
+        *,
+        enable_thinking: bool = False,
+    ):
         self._ensure_loop()
         loop = self._loop
         if loop is None:
             raise RuntimeError("Doubao event loop is not initialized")
         future = asyncio.run_coroutine_threadsafe(
-            self._chat(text, conversation_id), loop
+            self._chat(text, conversation_id, enable_thinking=enable_thinking), loop
         )
         return self._track_future(future)
 
-    async def _chat_stream(self, text: str, conversation_id: str, output_queue):
+    async def _chat_stream(
+        self,
+        text: str,
+        conversation_id: str,
+        output_queue,
+        *,
+        enable_thinking: bool = False,
+    ):
         started = time.monotonic()
 
         _doubao_log.debug(
@@ -25094,12 +25131,22 @@ class DoubaoRuntime:
             client = self._client
             if client is None:
                 raise RuntimeError("Doubao client is not initialized")
-            async for event in client.stream_with_retry(
-                text=text,
-                bot_id=DOUBAO_DEFAULT_BOT_ID,
-                conversation_id=conversation_id,
-                max_retries=DOUBAO_STREAM_MAX_RETRIES,
-            ):
+            if enable_thinking:
+                stream = client.stream_with_retry(
+                    text=text,
+                    bot_id=DOUBAO_DEFAULT_BOT_ID,
+                    conversation_id=conversation_id,
+                    max_retries=DOUBAO_STREAM_MAX_RETRIES,
+                    enable_thinking=True,
+                )
+            else:
+                stream = client.stream_with_retry(
+                    text=text,
+                    bot_id=DOUBAO_DEFAULT_BOT_ID,
+                    conversation_id=conversation_id,
+                    max_retries=DOUBAO_STREAM_MAX_RETRIES,
+                )
+            async for event in stream:
                 kind = event.get("type")
 
                 _doubao_log.debug("[Debug] runtime forwarding event type=%s", kind)
@@ -25158,7 +25205,13 @@ class DoubaoRuntime:
                 time.monotonic() - started,
             )
 
-    def submit_chat_stream(self, text: str, conversation_id: str = ""):
+    def submit_chat_stream(
+        self,
+        text: str,
+        conversation_id: str = "",
+        *,
+        enable_thinking: bool = False,
+    ):
         self._ensure_loop()
         output_queue = queue.Queue(maxsize=1024)
         with self._activity_lock:
@@ -25168,7 +25221,13 @@ class DoubaoRuntime:
             if loop is None:
                 raise RuntimeError("Doubao event loop is not initialized")
             future = asyncio.run_coroutine_threadsafe(
-                self._chat_stream(text, conversation_id, output_queue), loop
+                self._chat_stream(
+                    text,
+                    conversation_id,
+                    output_queue,
+                    enable_thinking=enable_thinking,
+                ),
+                loop,
             )
         except Exception:
             with self._activity_lock:
@@ -26146,6 +26205,7 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
     model_name = "LLM:doubao"
     completion_id = f"chatcmpl-doubao-{time.monotonic_ns()}"
     created = int(time.time())
+    enable_thinking = resolve_thinking_enabled_from_body(body, default=False)
 
     if stream_mode:
         _doubao_log.debug(
@@ -26154,7 +26214,9 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
             conversation_id[:16] if conversation_id else "new",
         )
 
-        future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(text, conversation_id)
+        future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(
+            text, conversation_id, enable_thinking=enable_thinking
+        )
 
         async def generate():
             nonlocal future, event_queue, conversation_id
@@ -26328,7 +26390,7 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
                             _doubao_http_clear_last_conversation_id(conversation_id)
                             conversation_id = ""
                             future, event_queue = DOUBAO_RUNTIME.submit_chat_stream(
-                                text, ""
+                                text, "", enable_thinking=enable_thinking
                             )
                             event_count = 0
                             deadline = (
@@ -26547,7 +26609,9 @@ async def _direct_doubao_chat_response(body: dict, messages: list, stream_mode: 
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    future = DOUBAO_RUNTIME.submit_chat(text, conversation_id)
+    future = DOUBAO_RUNTIME.submit_chat(
+        text, conversation_id, enable_thinking=enable_thinking
+    )
     try:
         result, local_session_id = await asyncio.wait_for(
             asyncio.wrap_future(future), timeout=DOUBAO_REQUEST_TIMEOUT
@@ -29739,13 +29803,10 @@ async def _direct_m365_chat_response(
     # when disabled they stay a silent SSE heartbeat (liveness only). Either way
     # the keepalive keeps the SSE deadline fresh through a long thinking period.
     _m365_thinking_config = body.get("thinking")
-    reasoning_enabled = bool(
-        body.get("enable_thinking")
-        or body.get("reasoning_effort")
-        or (
-            isinstance(_m365_thinking_config, dict)
-            and _m365_thinking_config.get("type") == "enabled"
-        )
+    reasoning_enabled = resolve_thinking_enabled_from_body(body, default=False)
+    suppress_reasoning = (
+        safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+        in DISABLED_REASONING_EFFORTS
     )
     # DEBUG: surface exactly what the client (Continue) sent for reasoning so it
     # is unambiguous whether the empty thinking block is because Continue never
@@ -29994,6 +30055,8 @@ async def _direct_m365_chat_response(
                         _remember_conversation(cid)
                     continue
                 if kind == "reasoning":
+                    if suppress_reasoning:
+                        continue
                     content = str(event.get("content") or "")
                     if content:
                         if _harness is not None:
@@ -30419,10 +30482,11 @@ async def _direct_m365_chat_response(
                     conv = cid
                     _remember_conversation(cid)
             elif kind == "reasoning":
-                _reason_piece = str(event.get("content") or "")
-                reasoning += _reason_piece
-                if _harness is not None:
-                    _step_reasoning.append(_reason_piece)
+                if not suppress_reasoning:
+                    _reason_piece = str(event.get("content") or "")
+                    reasoning += _reason_piece
+                    if _harness is not None:
+                        _step_reasoning.append(_reason_piece)
             elif kind == "delta":
                 _piece = str(event.get("content") or "")
                 best += _piece
@@ -35452,7 +35516,11 @@ def _put_queue_interruptible(
 def _get_job_thinking_options(
     job: dict,
 ) -> tuple[bool, Optional[int]]:
-    enable_thinking = bool(job.get("enable_thinking", False))
+    effort = safe_normalize_reasoning_effort(job.get("reasoning_effort"))
+    if effort in DISABLED_REASONING_EFFORTS:
+        return False, 0
+
+    enable_thinking = resolve_thinking_enabled_from_body(job, default=False)
 
     raw_budget = job.get("thinking_budget")
 
@@ -50063,6 +50131,104 @@ def parse_optional_bool(
     raise ValueError(f"{field_name} must be a boolean")
 
 
+VALID_REASONING_EFFORTS: tuple[str, ...] = (
+    "off",
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+
+DISABLED_REASONING_EFFORTS: frozenset[str] = frozenset({"off", "none"})
+
+
+def parse_optional_reasoning_effort(
+    value: object,
+    *,
+    field_name: str = "reasoning_effort",
+) -> str | None:
+    if value is None:
+        return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+
+    if cleaned not in VALID_REASONING_EFFORTS:
+        allowed = ", ".join(VALID_REASONING_EFFORTS)
+        raise ValueError(f"{field_name} must be one of: {allowed}")
+
+    return cleaned
+
+
+def safe_normalize_reasoning_effort(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+
+    cleaned = value.strip().lower()
+    if cleaned in VALID_REASONING_EFFORTS:
+        return cleaned
+
+    return None
+
+
+def resolve_thinking_enabled_from_body(
+    body: Mapping[str, object],
+    *,
+    default: bool = False,
+) -> bool:
+    if not isinstance(body, Mapping):
+        return default
+
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        return effort not in DISABLED_REASONING_EFFORTS
+
+    raw_enable = body.get("enable_thinking")
+    if raw_enable is not None:
+        try:
+            return parse_optional_bool(
+                raw_enable,
+                default=default,
+                field_name="enable_thinking",
+            )
+        except ValueError:
+            pass
+
+    thinking = body.get("thinking")
+    if isinstance(thinking, Mapping):
+        raw_type = thinking.get("type")
+        if isinstance(raw_type, str):
+            normalized_type = raw_type.strip().lower()
+            if normalized_type == "disabled":
+                return False
+            if normalized_type == "enabled":
+                return True
+
+    return default
+
+
+def map_reasoning_effort_to_gemini_level(effort: str | None) -> str | None:
+    normalized = safe_normalize_reasoning_effort(effort)
+    if normalized is None:
+        return None
+    if normalized in ("off", "none", "minimal"):
+        return "MINIMAL"
+    if normalized == "low":
+        return "LOW"
+    if normalized == "medium":
+        return "MEDIUM"
+    if normalized in ("high", "xhigh", "max"):
+        return "HIGH"
+    return None
+
+
 def parse_bool_field(
     body: dict,
     field_name: str,
@@ -50967,6 +51133,20 @@ def _openrouter_request_payload(
     if messages is not None:
         payload["messages"] = messages
     payload["stream"] = stream
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    payload.pop("reasoning_effort", None)
+    if effort is not None:
+        mapped_effort = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
+        existing_reasoning = payload.get("reasoning")
+        payload["reasoning"] = (
+            {**existing_reasoning, "effort": mapped_effort}
+            if isinstance(existing_reasoning, dict)
+            else {"effort": mapped_effort}
+        )
     return payload
 
 
@@ -51813,6 +51993,15 @@ def _opencode_chat_payload(
             else messages
         )
     payload["stream"] = bool(stream)
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is None:
+        payload.pop("reasoning_effort", None)
+    else:
+        payload["reasoning_effort"] = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
     return payload
 
 
@@ -52713,6 +52902,21 @@ def _opencode_responses_payload(
     max_tokens = _opencode_requested_max_tokens(body)
     if max_tokens is not None:
         payload["max_output_tokens"] = max_tokens
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        mapped_effort = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
+        existing_reasoning = body.get("reasoning")
+        payload["reasoning"] = (
+            {**existing_reasoning, "effort": mapped_effort}
+            if isinstance(existing_reasoning, dict)
+            else {"effort": mapped_effort}
+        )
+    elif isinstance(body.get("reasoning"), dict):
+        payload["reasoning"] = dict(body["reasoning"])
     return payload
 
 
@@ -52849,6 +53053,45 @@ def _opencode_anthropic_payload(
     top_p = _opencode_optional_number(body, "top_p")
     if top_p is not None:
         payload["top_p"] = top_p
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    thinking_enabled = False
+    if effort is not None:
+        if effort in DISABLED_REASONING_EFFORTS:
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            budget_map = {
+                "minimal": 1024,
+                "low": 2048,
+                "medium": 8192,
+                "high": 16384,
+                "xhigh": 24576,
+                "max": 32768,
+            }
+            target_budget = budget_map[effort]
+            max_tokens_val = int(payload["max_tokens"])
+            if max_tokens_val <= 1024:
+                payload["max_tokens"] = 2048
+                budget_tokens = 1024
+            else:
+                budget_tokens = max(1024, min(target_budget, max_tokens_val - 1))
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": budget_tokens,
+            }
+            thinking_enabled = True
+    elif isinstance(body.get("thinking"), dict):
+        thinking_copy = dict(body["thinking"])
+        payload["thinking"] = thinking_copy
+        raw_thinking_type = thinking_copy.get("type")
+        if (
+            isinstance(raw_thinking_type, str)
+            and raw_thinking_type.strip().lower() == "enabled"
+        ):
+            thinking_enabled = True
+    if thinking_enabled:
+        if payload.get("temperature") != 1:
+            payload.pop("temperature", None)
+        payload.pop("top_p", None)
     return payload
 
 
@@ -52995,6 +53238,17 @@ def _opencode_google_payload(
     max_tokens = _opencode_requested_max_tokens(body)
     if max_tokens is not None:
         generation_config["maxOutputTokens"] = max_tokens
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        if effort in DISABLED_REASONING_EFFORTS:
+            generation_config["thinkingConfig"] = {"thinkingBudget": 0}
+        else:
+            mapped_level = map_reasoning_effort_to_gemini_level(effort)
+            if mapped_level is not None:
+                generation_config["thinkingConfig"] = {
+                    "thinkingLevel": mapped_level,
+                    "includeThoughts": True,
+                }
     if generation_config:
         payload["generationConfig"] = generation_config
     return payload
@@ -78713,7 +78967,7 @@ class GeminiModelSpec:
                     thinking_level = "LOW"
                     explicit_suffix = True
                     base_slug = candidate_base
-                elif paren_token in {"minimal", "none"}:
+                elif paren_token in {"minimal", "none", "off"}:
                     thinking_level = "MINIMAL"
                     explicit_suffix = True
                     base_slug = candidate_base
@@ -79784,6 +80038,7 @@ _GEMINI_INTERNAL_PAYLOAD_KEYS: frozenset[str] = frozenset(
         "_ve_robin_device_id",
         "_ve_robin_connected_folders",
         "_ve_include_thinking_field_48",
+        "_ve_thinking_level",
         "_ve_robin_prompt_context",
         "_ve_dsh_sandbox_mode",
         "_ve_dsh_approval_policy",
@@ -80187,16 +80442,18 @@ def _gemini_base_payload(
     base = _opencode_google_payload(opencode_spec, body, messages, True)
     gen_cfg = dict(base.get("generationConfig") or {})
 
-    explicit_effort = str(body.get("reasoning_effort") or "").strip().upper()
+    explicit_effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    explicit_level = map_reasoning_effort_to_gemini_level(explicit_effort)
     thinking_budget = body.get("thinking_budget")
-    include_f48 = bool(spec.explicit_thinking_suffix or explicit_effort)
-    effective_level = (
-        explicit_effort
-        if explicit_effort in GEMINI_ROBIN_ThinkingLevel_Map
-        else spec.thinking_level
-    )
+    include_f48 = bool(spec.explicit_thinking_suffix or explicit_level)
+    effective_level = explicit_level or spec.thinking_level
 
-    if thinking_budget is not None:
+    if explicit_level:
+        gen_cfg["thinkingConfig"] = {
+            "includeThoughts": True,
+            "thinkingLevel": effective_level,
+        }
+    elif thinking_budget is not None:
         try:
             b_val = int(thinking_budget)
             if b_val > 0:
@@ -80253,6 +80510,7 @@ def _gemini_base_payload(
     base["_ve_full_key"] = full_key
     base["_ve_client_kind"] = transcript.client_kind
     base["_ve_include_thinking_field_48"] = include_f48
+    base["_ve_thinking_level"] = effective_level
     base["_ve_robin_mode_category"] = spec.robin_mode_category
     base["_ve_robin_mode_variant_id"] = spec.robin_mode_variant_id
     if fork_id and fork_choice == "cancelled" and is_immediate_fork_answer:
@@ -83553,7 +83811,9 @@ class GeminiHTTPClient:
         robin_frames = _robin_build_process_query_frames(
             query_text=query_text,
             conversation_id=conv_id,
-            thinking_level=spec.thinking_level or "HIGH",
+            thinking_level=str(
+                base_payload.get("_ve_thinking_level") or spec.thinking_level or "HIGH"
+            ),
             mode_category=mode_cat,
             mode_variant_id=mode_var,
             remy_settings=remy_cfg,
@@ -91623,21 +91883,34 @@ def _ais_encode_playground_request(
     # Thinking config (config[16])
     level_code: int | None = None
     budget_val: int | None = spec.thinking_budget
-    if spec.thinking_level and spec.thinking_level in _AIS_THINKING_LEVEL_CODES:
+    explicit_effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    explicit_level = map_reasoning_effort_to_gemini_level(explicit_effort)
+    if explicit_effort is not None:
+        budget_val = None
+        if explicit_level and explicit_level in _AIS_THINKING_LEVEL_CODES:
+            level_code = _AIS_THINKING_LEVEL_CODES[explicit_level]
+        if (
+            not model_info.supports_thinking_level
+            and model_info.supports_thinking_budget
+        ):
+            if explicit_effort in DISABLED_REASONING_EFFORTS:
+                budget_val = 0
+            else:
+                budget_val = {
+                    "minimal": 1024,
+                    "low": 2048,
+                    "medium": 8192,
+                    "high": 16384,
+                    "xhigh": 24576,
+                    "max": 32768,
+                }.get(explicit_effort)
+    elif spec.thinking_level and spec.thinking_level in _AIS_THINKING_LEVEL_CODES:
         level_code = _AIS_THINKING_LEVEL_CODES[spec.thinking_level]
     elif not spec.explicit_thinking_suffix:
-        eff = str(body.get("reasoning_effort") or "").strip().lower()
-        if eff in ("high", "xhigh", "max"):
-            level_code = 3
-        elif eff == "medium":
-            level_code = 2
-        elif eff == "low":
-            level_code = 1
-        elif eff in ("minimal", "none"):
-            level_code = 4
-        elif body.get("thinking_budget") is not None:
+        raw_budget = body.get("thinking_budget")
+        if raw_budget is not None and not isinstance(raw_budget, bool):
             try:
-                b_int = int(body["thinking_budget"])
+                b_int = int(raw_budget)
                 if model_info.supports_thinking_budget:
                     budget_val = b_int
                 else:
@@ -92989,6 +93262,7 @@ def _ais_find_session_by_boot_key(
 def _ais_build_prompt_run_settings(
     spec: GeminiModelSpec,
     model_info: _AisModelInfo,
+    effective_thinking_level: str | int | None = None,
 ) -> list[Any]:
     """Encode the 48-slot model run settings array (`prompt[3]`) for `CreatePrompt` / `UpdatePrompt`."""
     arr: list[Any] = [None] * 48
@@ -93004,11 +93278,25 @@ def _ais_build_prompt_run_settings(
     arr[14] = 0
     arr[17] = 0
     arr[24] = -1
-    lvl = (
-        _AIS_THINKING_LEVEL_CODES.get(spec.thinking_level or "", 0)
-        or model_info.default_thinking_level
-        or 3
-    )
+    if (
+        isinstance(effective_thinking_level, int)
+        and not isinstance(effective_thinking_level, bool)
+        and effective_thinking_level > 0
+    ):
+        lvl = effective_thinking_level
+    elif isinstance(effective_thinking_level, str) and effective_thinking_level:
+        lvl = (
+            _AIS_THINKING_LEVEL_CODES.get(effective_thinking_level.strip().upper(), 0)
+            or _AIS_THINKING_LEVEL_CODES.get(spec.thinking_level or "", 0)
+            or model_info.default_thinking_level
+            or 3
+        )
+    else:
+        lvl = (
+            _AIS_THINKING_LEVEL_CODES.get(spec.thinking_level or "", 0)
+            or model_info.default_thinking_level
+            or 3
+        )
     arr[28] = _ais_closest_supported_thinking_level(
         lvl, model_info.supported_thinking_levels
     )
@@ -93201,6 +93489,7 @@ async def _ais_sync_playground_history(
     answer_text: str,
     tool_calls: Sequence[dict[str, Any]],
     usage: dict[str, Any] | None,
+    effective_thinking_level: str | int | None = None,
 ) -> None:
     """Synchronize session title and turns into Playground History (`GenerateTitle` -> `CreatePrompt` / `UpdatePrompt`)."""
     model_info = _ais_get_model_info(spec.upstream_id)
@@ -93330,7 +93619,11 @@ async def _ais_sync_playground_history(
                 _ais_persist_session_state(sess)
             return
 
-        run_settings = _ais_build_prompt_run_settings(spec, model_info)
+        run_settings = _ais_build_prompt_run_settings(
+            spec,
+            model_info,
+            effective_thinking_level=effective_thinking_level,
+        )
         effective_title = sess.title or "Untitled prompt"
         if not sess.prompt_id:
             await _do_create_prompt(run_settings, effective_title)
@@ -95017,17 +95310,10 @@ def _ais_encode_build_request(
 ) -> tuple[list[Any], str, str]:
     """Encode a 29-slot `MakerSuiteService/CodeAssistantOffline` request array and compute `(digest, page_prompt)`."""
     model_info = _ais_get_model_info(spec.upstream_id)
-    req_level_str = spec.thinking_level
-    if not req_level_str:
-        effort = str(body.get("reasoning_effort") or "").strip().lower()
-        if effort in ("high", "xhigh", "max"):
-            req_level_str = "HIGH"
-        elif effort == "medium":
-            req_level_str = "MEDIUM"
-        elif effort == "low":
-            req_level_str = "LOW"
-        elif effort in ("minimal", "none"):
-            req_level_str = "MINIMAL"
+    explicit_level = map_reasoning_effort_to_gemini_level(
+        safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    )
+    req_level_str = explicit_level or spec.thinking_level
     if req_level_str and req_level_str in _AIS_THINKING_LEVEL_CODES:
         target_lvl = _AIS_THINKING_LEVEL_CODES[req_level_str]
     elif spec.thinking_budget is not None:
@@ -98590,6 +98876,23 @@ async def _direct_aistudio_chat_response(
                 or account_switched
                 or not accumulated_tool_calls
             ):
+                cfg = (
+                    req_wire[3]
+                    if isinstance(req_wire, list) and len(req_wire) > 3
+                    else None
+                )
+                effective_thinking_level = (
+                    cfg[16][3]
+                    if (
+                        isinstance(cfg, list)
+                        and len(cfg) > 16
+                        and isinstance(cfg[16], list)
+                        and len(cfg[16]) > 3
+                        and isinstance(cfg[16][3], int)
+                        and not isinstance(cfg[16][3], bool)
+                    )
+                    else None
+                )
                 await _ais_sync_playground_history(
                     sess_state,
                     spec,
@@ -98599,6 +98902,7 @@ async def _direct_aistudio_chat_response(
                     answer_text=full_answer_str,
                     tool_calls=accumulated_tool_calls,
                     usage=final_usage,
+                    effective_thinking_level=effective_thinking_level,
                 )
 
         finish_chunk: dict[str, Any] = {
@@ -99143,6 +99447,21 @@ async def chat_api(request):
                 status_code=400,
             )
 
+        try:
+            reasoning_effort = parse_optional_reasoning_effort(
+                body.get("reasoning_effort"),
+            )
+        except ValueError as exc:
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=400,
+            )
+
+        if reasoning_effort in DISABLED_REASONING_EFFORTS:
+            enable_thinking = False
+        elif reasoning_effort is not None:
+            enable_thinking = True
+
         thinking_budget = body.get("thinking_budget")
 
         if thinking_budget is not None:
@@ -99223,9 +99542,16 @@ async def chat_api(request):
                 request=request,
             )
 
+        policy_enable_thinking = (
+            resolve_thinking_enabled_from_body(
+                body, default=(requested_model == "LLM:qwen")
+            )
+            if requested_model in BROWSER_MODEL_ALIASES
+            else enable_thinking
+        )
         messages = apply_thinking_policy_to_messages(
             messages,
-            enable_thinking=enable_thinking,
+            enable_thinking=policy_enable_thinking,
         )
         # Snapshot BEFORE normalize. Browser-backed providers (M365, Qwen,
         # Doubao, DeepSeek) parse multimodal content (image_url parts) natively,
@@ -102043,6 +102369,57 @@ def test_deepseek_minus_one_fragment_targets_current_last_fragment():
     assert emitted == ("现在是2026年7月25日，星期六，17:04:29（北京时间）。")
 
 
+def test_deepseek_reasoning_effort_toggle_mapping():
+    captured: list[bool] = []
+
+    class _FakeRuntime:
+        def submit_chat_stream(
+            self,
+            prompt: str,
+            session_id: str = "",
+            *,
+            model_type: str = "default",
+            thinking: bool = False,
+            search: bool = False,
+            images: list | None = None,
+            files: list | None = None,
+        ):
+            del prompt, session_id, model_type, search, images, files
+            captured.append(thinking)
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            q.put({"type": "delta", "content": "ok"})
+            q.put({"type": "done", "conversation_id": "ds-conv-1"})
+            return fut, q
+
+    async def scenario() -> None:
+        msgs = [{"role": "user", "content": "hello"}]
+        cases = (
+            ({"reasoning_effort": "off", "enable_thinking": True}, False),
+            ({"reasoning_effort": "none"}, False),
+            ({"reasoning_effort": "minimal"}, True),
+            ({"reasoning_effort": "high"}, True),
+            ({}, False),
+            ({"enable_thinking": True}, True),
+            ({"thinking": {"type": "enabled"}}, True),
+        )
+        for extra, expected in cases:
+            body = {"model": "LLM:deepseek", "new_conversation": True, **extra}
+            resp = await _direct_deepseek_chat_response(
+                "LLM:deepseek", body, msgs, stream_mode=False
+            )
+            assert resp.status_code == 200
+            assert captured[-1] is expected
+
+    orig_runtime = DEEPSEEK_BROWSER_RUNTIME
+    _ve_patch_global("DEEPSEEK_BROWSER_RUNTIME", _FakeRuntime())
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("DEEPSEEK_BROWSER_RUNTIME", orig_runtime)
+
+
 def test_doubao_text_merge_accepts_mixed_event_sources():
     text = ""
     for fragment in (
@@ -102236,6 +102613,206 @@ def test_chat_max_completion_tokens_precedence_and_validation():
     # Completions alias. Until that endpoint exists, it must not affect this
     # route's output budget.
     assert _resolve_chat_completion_max_tokens({"max_output_tokens": 1234}) == 500
+
+
+def test_chat_api_reasoning_effort_validation_and_local_mlx_options():
+    class _FakeRequest:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._payload = payload
+
+        async def json(self) -> dict[str, object]:
+            return dict(self._payload)
+
+    async def scenario() -> None:
+        # Invalid reasoning_effort types and unknown values must fail closed with HTTP 400
+        for bad_value in (True, False, 123, ["high"], {"effort": "high"}, "ultra"):
+            req = _FakeRequest(
+                {
+                    "model": "qwen3.5",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "reasoning_effort": bad_value,
+                }
+            )
+            resp = await chat_api(req)
+            assert resp.status_code == 400
+            err_body = json.loads(bytes(resp.body).decode("utf-8"))
+            assert "error" in err_body
+
+        # Verify chat_api derives enable_thinking and thinking_budget before
+        # apply_thinking_policy_to_messages and local worker dispatch.
+        # 1) reasoning_effort="high" without enable_thinking enables thinking
+        #    and does NOT inject disable-thinking instruction into system prompt.
+        resp_high = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "qwen3.5",
+                    "messages": [{"role": "user", "content": "solve this"}],
+                    "reasoning_effort": "HIGH",
+                }
+            )
+        )
+        assert resp_high.status_code == 200
+        job_high = captured_jobs[-1]
+        assert job_high["enable_thinking"] is True
+        assert job_high["thinking_budget"] is None
+        msgs_high = job_high["messages"]
+        assert isinstance(msgs_high, list)
+        assert not any(
+            isinstance(m, dict)
+            and m.get("role") == "system"
+            and "Do not expose internal reasoning" in str(m.get("content") or "")
+            for m in msgs_high
+        )
+
+        # 2) reasoning_effort="high" with explicit positive thinking_budget preserves it.
+        resp_budget = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "qwen3.5",
+                    "messages": [{"role": "user", "content": "solve this"}],
+                    "reasoning_effort": "high",
+                    "thinking_budget": 2048,
+                }
+            )
+        )
+        assert resp_budget.status_code == 200
+        job_budget = captured_jobs[-1]
+        assert job_budget["enable_thinking"] is True
+        assert job_budget["thinking_budget"] == 2048
+
+        # 3) reasoning_effort="off" overrides enable_thinking=True and zeroes budget.
+        resp_off = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "qwen3.5",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "enable_thinking": True,
+                    "thinking_budget": 2048,
+                    "reasoning_effort": "off",
+                }
+            )
+        )
+        assert resp_off.status_code == 200
+        job_off = captured_jobs[-1]
+        assert job_off["enable_thinking"] is False
+        assert job_off["thinking_budget"] == 0
+
+        # 4) Omitted reasoning_effort preserves existing enable_thinking=True behavior.
+        resp_legacy = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "qwen3.5",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "enable_thinking": True,
+                }
+            )
+        )
+        assert resp_legacy.status_code == 200
+        job_legacy = captured_jobs[-1]
+        assert job_legacy["enable_thinking"] is True
+        assert job_legacy["thinking_budget"] is None
+
+        # 5) Browser policy_enable_thinking: LLM:qwen omitted & Browser thinking={"type":"enabled"}
+        #    must NOT inject disable-thinking instruction; explicit reasoning_effort="off" DOES.
+        resp_qwen_default = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "LLM:qwen",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
+            )
+        )
+        assert resp_qwen_default.status_code == 200
+        qwen_default_msgs = captured_browser_msgs[-1]
+        assert not any(
+            isinstance(m, dict)
+            and m.get("role") == "system"
+            and "Do not expose internal reasoning" in str(m.get("content") or "")
+            for m in qwen_default_msgs
+        )
+
+        resp_ds_thinking = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "LLM:deepseek",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "thinking": {"type": "enabled"},
+                }
+            )
+        )
+        assert resp_ds_thinking.status_code == 200
+        ds_thinking_msgs = captured_browser_msgs[-1]
+        assert not any(
+            isinstance(m, dict)
+            and m.get("role") == "system"
+            and "Do not expose internal reasoning" in str(m.get("content") or "")
+            for m in ds_thinking_msgs
+        )
+
+        resp_qwen_off = await chat_api(
+            _FakeRequest(
+                {
+                    "model": "LLM:qwen",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "reasoning_effort": "off",
+                }
+            )
+        )
+        assert resp_qwen_off.status_code == 200
+        qwen_off_msgs = captured_browser_msgs[-1]
+        assert any(
+            isinstance(m, dict)
+            and m.get("role") == "system"
+            and "Do not expose internal reasoning" in str(m.get("content") or "")
+            for m in qwen_off_msgs
+        )
+
+    captured_jobs: list[dict[str, object]] = []
+    captured_browser_msgs: list[list[dict[str, object]]] = []
+
+    def _fake_generate(**kwargs: object) -> str:
+        captured_jobs.append(dict(kwargs))
+        return "ok"
+
+    def _fake_start_worker() -> None:
+        return None
+
+    async def _fake_dispatch_browser(
+        requested_model: str,
+        body: dict[str, object],
+        messages: list[dict[str, object]],
+        stream_mode: bool,
+    ):
+        del requested_model, body, stream_mode
+        captured_browser_msgs.append(list(messages))
+        return JSONResponse({"ok": True})
+
+    orig_generate = _generate_llm_text_via_worker
+    orig_start_worker = start_llm_worker
+    orig_dispatch_browser = dispatch_browser_chat_model
+    _ve_patch_global("_generate_llm_text_via_worker", _fake_generate)
+    _ve_patch_global("start_llm_worker", _fake_start_worker)
+    _ve_patch_global("dispatch_browser_chat_model", _fake_dispatch_browser)
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("_generate_llm_text_via_worker", orig_generate)
+        _ve_patch_global("start_llm_worker", orig_start_worker)
+        _ve_patch_global("dispatch_browser_chat_model", orig_dispatch_browser)
+
+    # Direct unit checks for _get_job_thinking_options
+    assert _get_job_thinking_options(
+        {"reasoning_effort": "off", "enable_thinking": True, "thinking_budget": 4096}
+    ) == (False, 0)
+    assert _get_job_thinking_options(
+        {"reasoning_effort": "none", "enable_thinking": True}
+    ) == (False, 0)
+    assert _get_job_thinking_options({"reasoning_effort": "high"}) == (True, None)
+    assert _get_job_thinking_options(
+        {"reasoning_effort": "medium", "thinking_budget": 1024}
+    ) == (True, 1024)
+    assert _get_job_thinking_options({"enable_thinking": True}) == (True, None)
+    assert _get_job_thinking_options({"enable_thinking": False}) == (False, None)
 
 
 # === DOMAIN: ve.browser ===
@@ -102622,6 +103199,163 @@ def test_sse_done_frame_uses_real_newlines():
     assert "\\n" not in _SSE_DONE_FRAME
 
 
+def test_reasoning_effort_parsing_normalization_and_mapping():
+    assert VALID_REASONING_EFFORTS == (
+        "off",
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    )
+    assert DISABLED_REASONING_EFFORTS == frozenset({"off", "none"})
+
+    # Omitted, null, and whitespace-only map to None
+    assert parse_optional_reasoning_effort(None) is None
+    assert parse_optional_reasoning_effort("") is None
+    assert parse_optional_reasoning_effort("   \t ") is None
+
+    # Valid values normalize case and whitespace
+    for raw, expected in (
+        ("OFF", "off"),
+        (" none ", "none"),
+        ("Minimal", "minimal"),
+        ("LOW", "low"),
+        (" medium", "medium"),
+        ("HIGH ", "high"),
+        ("xHigh", "xhigh"),
+        ("MAX", "max"),
+    ):
+        assert parse_optional_reasoning_effort(raw) == expected
+        assert safe_normalize_reasoning_effort(raw) == expected
+
+    # Invalid types and unknown strings fail closed in parse_*, return None in safe_*
+    for bad in (True, False, 0, 1, 3.14, ["high"], {"effort": "high"}, "ultra", "auto"):
+        try:
+            parse_optional_reasoning_effort(bad)
+            raise AssertionError(f"Expected ValueError for {bad!r}")
+        except ValueError:
+            pass
+        assert safe_normalize_reasoning_effort(bad) is None
+
+    # Gemini level mapping
+    assert map_reasoning_effort_to_gemini_level("off") == "MINIMAL"
+    assert map_reasoning_effort_to_gemini_level("none") == "MINIMAL"
+    assert map_reasoning_effort_to_gemini_level("minimal") == "MINIMAL"
+    assert map_reasoning_effort_to_gemini_level("low") == "LOW"
+    assert map_reasoning_effort_to_gemini_level("medium") == "MEDIUM"
+    assert map_reasoning_effort_to_gemini_level("high") == "HIGH"
+    assert map_reasoning_effort_to_gemini_level("xhigh") == "HIGH"
+    assert map_reasoning_effort_to_gemini_level("max") == "HIGH"
+    assert map_reasoning_effort_to_gemini_level(None) is None
+    assert map_reasoning_effort_to_gemini_level("unknown") is None
+
+
+def test_resolve_thinking_enabled_from_body_precedence():
+    # Explicit reasoning_effort overrides enable_thinking and thinking dict
+    assert (
+        resolve_thinking_enabled_from_body(
+            {
+                "reasoning_effort": "off",
+                "enable_thinking": True,
+                "thinking": {"type": "enabled"},
+            },
+            default=True,
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"reasoning_effort": "NONE", "enable_thinking": True},
+            default=True,
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {
+                "reasoning_effort": "minimal",
+                "enable_thinking": False,
+                "thinking": {"type": "disabled"},
+            },
+            default=False,
+        )
+        is True
+    )
+
+    # When reasoning_effort is omitted/empty, valid enable_thinking wins over thinking dict
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"enable_thinking": False, "thinking": {"type": "enabled"}},
+            default=True,
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"enable_thinking": "false", "thinking": {"type": "enabled"}},
+            default=True,
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"enable_thinking": "true", "thinking": {"type": "disabled"}},
+            default=False,
+        )
+        is True
+    )
+
+    # Unparseable enable_thinking does NOT short-circuit thinking dict
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"enable_thinking": "not-a-bool", "thinking": {"type": "enabled"}},
+            default=False,
+        )
+        is True
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"enable_thinking": "not-a-bool", "thinking": {"type": "disabled"}},
+            default=True,
+        )
+        is False
+    )
+
+    # Fallback to thinking dict and then default
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"thinking": {"type": "enabled"}}, default=False
+        )
+        is True
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            {"thinking": {"type": "disabled"}}, default=True
+        )
+        is False
+    )
+    assert resolve_thinking_enabled_from_body({}, default=False) is False
+    assert resolve_thinking_enabled_from_body({}, default=True) is True
+
+    # Non-Mapping runtime input safely falls back to default
+    bad_body: object = None
+    assert (
+        resolve_thinking_enabled_from_body(
+            cast(Mapping[str, object], bad_body), default=False
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_enabled_from_body(
+            cast(Mapping[str, object], bad_body), default=True
+        )
+        is True
+    )
+
+
 # === DOMAIN: ve.browser ===
 
 
@@ -102821,6 +103555,103 @@ def test_doubao_engine_stale_error_survives_to_recovery_flag():
     asyncio.run(scenario())
 
 
+def test_doubao_reasoning_effort_payload_and_routing():
+    import concurrent.futures
+
+    store = DoubaoConversationStore()
+    session = store.get_or_create_session("bot-1", "")
+    default_payload = store.build_full_payload(session.session_id, "hello")
+    assert default_payload["option"]["need_deep_think"] == 0
+    assert default_payload["ext"]["use_deep_think"] == "0"
+
+    enabled_payload = store.build_full_payload(
+        session.session_id, "hello", enable_thinking=True
+    )
+    assert enabled_payload["option"]["need_deep_think"] == 1
+    assert enabled_payload["ext"]["use_deep_think"] == "1"
+
+    stream_calls: list[bool] = []
+    sync_calls: list[bool] = []
+
+    class _FakeDoubaoRuntime:
+        def submit_chat_stream(
+            self,
+            text: str,
+            conversation_id: str = "",
+            *,
+            enable_thinking: bool = False,
+        ):
+            del text, conversation_id
+            stream_calls.append(enable_thinking)
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            q.put({"type": "delta", "content": "hi"})
+            q.put({"type": "done", "conversation_id": "db-conv-1"})
+            return fut, q
+
+        def submit_chat(
+            self,
+            text: str,
+            conversation_id: str = "",
+            *,
+            enable_thinking: bool = False,
+        ):
+            del text, conversation_id
+            sync_calls.append(enable_thinking)
+            fut: concurrent.futures.Future[tuple[DoubaoStreamResult, str]] = (
+                concurrent.futures.Future()
+            )
+            fut.set_result(
+                (
+                    DoubaoStreamResult(text="hi"),
+                    "local-session-1",
+                )
+            )
+            return fut
+
+    from starlette.responses import StreamingResponse
+
+    async def scenario() -> None:
+        msgs = [{"role": "user", "content": "hello"}]
+        # Non-streaming path
+        for extra, expected in (
+            ({"reasoning_effort": "high"}, True),
+            ({"reasoning_effort": "off", "enable_thinking": True}, False),
+            ({"source": "xiaoai"}, False),
+        ):
+            resp = await _direct_doubao_chat_response(
+                {"model": "LLM:doubao", "new_conversation": True, **extra},
+                msgs,
+                stream_mode=False,
+            )
+            assert resp.status_code == 200
+            assert sync_calls[-1] is expected
+
+        # Streaming path
+        for extra, expected in (
+            ({"reasoning_effort": "medium"}, True),
+            ({"reasoning_effort": "none", "enable_thinking": True}, False),
+            ({}, False),
+        ):
+            resp = await _direct_doubao_chat_response(
+                {"model": "LLM:doubao", "new_conversation": True, **extra},
+                msgs,
+                stream_mode=True,
+            )
+            assert isinstance(resp, StreamingResponse)
+            async for _ in resp.body_iterator:
+                pass
+            assert stream_calls[-1] is expected
+
+    orig_runtime = DOUBAO_RUNTIME
+    _ve_patch_global("DOUBAO_RUNTIME", _FakeDoubaoRuntime())
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("DOUBAO_RUNTIME", orig_runtime)
+
+
 def test_qwen_stale_redirect_probe_detects_root_landing():
     # A deleted Qwen conversation loads /c/<id>, its stream ends without a
     # finished answer, and the SPA then redirects to the site root. The probe
@@ -102864,6 +103695,99 @@ def test_qwen_stale_redirect_probe_detects_root_landing():
         assert await runtime._qwen_stale_redirect(FakePage(["/"]), "", 1.0) is None
 
     asyncio.run(scenario())
+
+
+def test_qwen_reasoning_effort_payload_and_stale_recovery_propagation():
+    import concurrent.futures
+    import queue
+
+    default_payload = _build_qwen_payload("chat-1", "qwen3", "hi")
+    default_cfg = default_payload["messages"][0]["feature_config"]
+    assert default_cfg["thinking_enabled"] is True
+    assert default_cfg["thinking_mode"] == "Thinking"
+
+    off_payload = _build_qwen_payload("chat-1", "qwen3", "hi", enable_thinking=False)
+    off_cfg = off_payload["messages"][0]["feature_config"]
+    assert off_cfg["thinking_enabled"] is False
+    assert off_cfg["thinking_mode"] == "Normal"
+
+    # Drive _direct_qwen_chat_response including stale-conversation recovery (both call sites)
+    captured_calls: list[tuple[str, bool]] = []
+
+    class _FakeQwenRuntime:
+        def __init__(self) -> None:
+            self._attempt = 0
+
+        def submit_chat_stream(
+            self,
+            prompt: str,
+            chat_id: str = "",
+            *,
+            enable_thinking: bool = True,
+        ):
+            del prompt
+            captured_calls.append((chat_id, enable_thinking))
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            self._attempt += 1
+            if self._attempt == 1 and chat_id:
+                q.put(
+                    {
+                        "type": "error",
+                        "status": 404,
+                        "message": "stale",
+                        "stale_conversation": True,
+                    }
+                )
+            else:
+                q.put({"type": "delta", "content": "answer"})
+                q.put({"type": "done", "conversation_id": "qwen-new"})
+            return fut, q
+
+    fake_rt = _FakeQwenRuntime()
+
+    async def scenario() -> None:
+        msgs = [{"role": "user", "content": "hello"}]
+        resp_off = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen", "reasoning_effort": "off"},
+            msgs,
+            stream_mode=False,
+        )
+        assert resp_off.status_code == 200
+        # Both initial call and stale-recovery retry must carry enable_thinking=False
+        assert captured_calls == [("stale-chat-1", False), ("", False)]
+
+        captured_calls.clear()
+        resp_default = await _direct_qwen_chat_response(
+            {"model": "LLM:qwen", "new_conversation": True},
+            msgs,
+            stream_mode=False,
+        )
+        assert resp_default.status_code == 200
+        assert captured_calls == [("", True)]
+
+    def _fake_get_chat_id() -> str:
+        return "stale-chat-1"
+
+    def _fake_noop_chat_id(cid: str) -> None:
+        del cid
+
+    orig_runtime = QWEN_BROWSER_RUNTIME
+    orig_get_chat_id = _qwen_http_get_chat_id
+    orig_set_chat_id = _qwen_http_set_chat_id
+    orig_clear_chat_id = _qwen_http_clear_chat_id
+    _ve_patch_global("QWEN_BROWSER_RUNTIME", fake_rt)
+    _ve_patch_global("_qwen_http_get_chat_id", _fake_get_chat_id)
+    _ve_patch_global("_qwen_http_set_chat_id", _fake_noop_chat_id)
+    _ve_patch_global("_qwen_http_clear_chat_id", _fake_noop_chat_id)
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("QWEN_BROWSER_RUNTIME", orig_runtime)
+        _ve_patch_global("_qwen_http_get_chat_id", orig_get_chat_id)
+        _ve_patch_global("_qwen_http_set_chat_id", orig_set_chat_id)
+        _ve_patch_global("_qwen_http_clear_chat_id", orig_clear_chat_id)
 
 
 def test_m365_strip_cite_final_strips_truncated_refid_cite_only():
@@ -104456,6 +105380,137 @@ def test_harness_client_refusal_marks_the_call():
     assert "separate step" in refusal.content
 
 
+def test_m365_reasoning_effort_gating_streaming_and_non_streaming():
+    import asyncio
+    import concurrent.futures
+    import json
+    import queue
+    import threading
+    from starlette.responses import StreamingResponse
+
+    class _FakeM365Runtime:
+        def submit_chat_stream(
+            self,
+            prompt: str,
+            conversation_id: str = "",
+            tone: str = "",
+            attachments: list | None = None,
+            m365_agent: dict | None = None,
+            request_idle_seconds: float | None = None,
+            new_chat_when_empty: bool = False,
+        ):
+            del (
+                prompt,
+                conversation_id,
+                tone,
+                attachments,
+                m365_agent,
+                request_idle_seconds,
+                new_chat_when_empty,
+            )
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            q.put({"type": "keepalive"})
+            q.put({"type": "reasoning", "content": "secret thought"})
+            q.put({"type": "delta", "content": "final answer"})
+            q.put({"type": "done", "conversation_id": "m365-conv-1"})
+            return fut, q, threading.Event(), threading.Event()
+
+    model_name = next(iter(M365_BROWSER_MODEL_TONES))
+
+    async def _collect_stream(body: dict[str, object]) -> list[str]:
+        resp = await _direct_m365_chat_response(
+            model_name, body, [{"role": "user", "content": "hello"}], stream_mode=True
+        )
+        assert isinstance(resp, StreamingResponse)
+        chunks: list[str] = []
+        async for chunk in resp.body_iterator:
+            chunks.append(
+                chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+            )
+        return chunks
+
+    async def scenario() -> None:
+        # Streaming: reasoning_effort="off" suppresses both keepalive hint and reasoning chunks
+        off_chunks = await _collect_stream(
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "off",
+                "enable_thinking": True,
+            }
+        )
+        off_joined = "".join(off_chunks)
+        assert ": keepalive\n\n" in off_joined
+        assert "思考中…" not in off_joined
+        assert "secret thought" not in off_joined
+        assert "final answer" in off_joined
+
+        # Streaming: reasoning_effort="high" enables keepalive hint and emits reasoning
+        high_chunks = await _collect_stream(
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "high",
+            }
+        )
+        high_joined = "".join(high_chunks)
+        assert "思考中…" in high_joined
+        assert "secret thought" in high_joined
+        assert "final answer" in high_joined
+
+        # Streaming: omitted reasoning_effort keeps keepalive silent but preserves reasoning
+        omitted_chunks = await _collect_stream(
+            {"model": model_name, "new_conversation": True}
+        )
+        omitted_joined = "".join(omitted_chunks)
+        assert ": keepalive\n\n" in omitted_joined
+        assert "思考中…" not in omitted_joined
+        assert "secret thought" in omitted_joined
+
+        # Non-streaming: reasoning_effort="none" suppresses reasoning_content
+        ns_off = await _direct_m365_chat_response(
+            model_name,
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "none",
+            },
+            [{"role": "user", "content": "hello"}],
+            stream_mode=False,
+        )
+        assert ns_off.status_code == 200
+        ns_off_data = json.loads(bytes(ns_off.body).decode("utf-8"))
+        ns_off_msg = ns_off_data["choices"][0]["message"]
+        assert ns_off_msg["content"] == "final answer"
+        assert not ns_off_msg.get("reasoning_content")
+
+        # Non-streaming: omitted reasoning_effort preserves reasoning_content
+        ns_omitted = await _direct_m365_chat_response(
+            model_name,
+            {"model": model_name, "new_conversation": True},
+            [{"role": "user", "content": "hello"}],
+            stream_mode=False,
+        )
+        assert ns_omitted.status_code == 200
+        ns_omitted_data = json.loads(bytes(ns_omitted.body).decode("utf-8"))
+        assert (
+            ns_omitted_data["choices"][0]["message"].get("reasoning_content")
+            == "secret thought"
+        )
+
+    orig_runtime = M365_BROWSER_RUNTIME
+    orig_entry_url = M365_ENTRY_URL
+    _ve_patch_global("M365_BROWSER_RUNTIME", _FakeM365Runtime())
+    _ve_patch_global("M365_ENTRY_URL", "https://m365.example.test/chat")
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("M365_BROWSER_RUNTIME", orig_runtime)
+        _ve_patch_global("M365_ENTRY_URL", orig_entry_url)
+
+
 # === DOMAIN: ve.protocol ===
 
 
@@ -104676,6 +105731,223 @@ def test_opencode_catalog_protocol_resolution():
         OPENCODE_MODELS.update(orig_models)
         _rebuild_opencode_derived_catalogs()
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_openrouter_and_opencode_reasoning_effort_mapping():
+    msgs = [{"role": "user", "content": "hello"}]
+
+    # --- OpenRouter ---
+    or_off = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "OFF",
+            "reasoning": {"effort": "high"},
+        },
+        msgs,
+        stream=True,
+    )
+    assert "reasoning_effort" not in or_off
+    assert or_off["reasoning"] == {"effort": "none"}
+
+    or_merge = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "high",
+            "reasoning": {"exclude": True, "effort": "low"},
+        },
+        msgs,
+        stream=True,
+    )
+    assert "reasoning_effort" not in or_merge
+    assert or_merge["reasoning"] == {"exclude": True, "effort": "high"}
+
+    or_max = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning_effort": "max"},
+        msgs,
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_max
+    assert or_max["reasoning"] == {"effort": "xhigh"}
+
+    or_med = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning_effort": "medium"},
+        None,  # /v1/completions path
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_med
+    assert "messages" not in or_med
+    assert or_med["reasoning"] == {"effort": "medium"}
+
+    or_invalid = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "bogus",
+            "reasoning": {"effort": "low"},
+        },
+        None,
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_invalid
+    assert or_invalid["reasoning"] == {"effort": "low"}
+
+    or_omitted = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning": {"effort": "low"}},
+        msgs,
+        stream=False,
+    )
+    assert or_omitted["reasoning"] == {"effort": "low"}
+
+    # --- OpenCode Chat ---
+    chat_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/deepseek-v4",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="deepseek-v4",
+        protocol=OPENCODE_PROTOCOL_CHAT,
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": "OFF"}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "none"
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": "max"}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "xhigh"
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": " High "}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "high"
+    )
+    assert "reasoning_effort" not in _opencode_chat_payload(
+        chat_spec, {"reasoning_effort": "   "}, msgs, False
+    )
+
+    # --- OpenCode Responses ---
+    resp_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/gpt-6",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="gpt-6",
+        protocol=OPENCODE_PROTOCOL_RESPONSES,
+    )
+    resp_off = _opencode_responses_payload(
+        resp_spec,
+        {"reasoning_effort": "off", "reasoning": {"effort": "high"}},
+        msgs,
+        False,
+    )
+    assert resp_off["reasoning"] == {"effort": "none"}
+    resp_max = _opencode_responses_payload(
+        resp_spec, {"reasoning_effort": "max"}, msgs, False
+    )
+    assert resp_max["reasoning"] == {"effort": "xhigh"}
+    resp_merge = _opencode_responses_payload(
+        resp_spec,
+        {
+            "reasoning_effort": "medium",
+            "reasoning": {"summary": "auto", "effort": "low"},
+        },
+        msgs,
+        False,
+    )
+    assert resp_merge["reasoning"] == {"summary": "auto", "effort": "medium"}
+    resp_passthrough = _opencode_responses_payload(
+        resp_spec, {"reasoning": {"effort": "low", "summary": "auto"}}, msgs, False
+    )
+    assert resp_passthrough["reasoning"] == {"effort": "low", "summary": "auto"}
+
+    # --- OpenCode Anthropic Messages ---
+    anth_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/claude-sonnet-5",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="claude-sonnet-5",
+        protocol=OPENCODE_PROTOCOL_MESSAGES,
+    )
+    anth_off = _opencode_anthropic_payload(
+        anth_spec,
+        {"reasoning_effort": "none", "temperature": 0.5, "top_p": 0.9},
+        msgs,
+        False,
+    )
+    assert anth_off["thinking"] == {"type": "disabled"}
+    assert anth_off["temperature"] == 0.5
+    assert anth_off["top_p"] == 0.9
+
+    anth_high = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "reasoning_effort": "high",
+            "max_tokens": 20000,
+            "temperature": 0.7,
+            "top_p": 0.9,
+        },
+        msgs,
+        False,
+    )
+    assert anth_high["thinking"] == {"type": "enabled", "budget_tokens": 16384}
+    assert "temperature" not in anth_high
+    assert "top_p" not in anth_high
+
+    anth_small = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "reasoning_effort": "high",
+            "max_tokens": 512,
+            "temperature": 1.0,
+            "top_p": 0.8,
+        },
+        msgs,
+        False,
+    )
+    assert anth_small["max_tokens"] == 2048
+    assert anth_small["thinking"] == {"type": "enabled", "budget_tokens": 1024}
+    assert anth_small["temperature"] == 1.0
+    assert "top_p" not in anth_small
+
+    anth_passthrough = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "thinking": {"type": "enabled", "budget_tokens": 4096},
+            "temperature": 0.3,
+            "top_p": 0.9,
+        },
+        msgs,
+        False,
+    )
+    assert anth_passthrough["thinking"] == {"type": "enabled", "budget_tokens": 4096}
+    assert "temperature" not in anth_passthrough
+    assert "top_p" not in anth_passthrough
+
+    # --- OpenCode Google ---
+    goog_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/gemini-4-argon",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="gemini-4-argon",
+        protocol=OPENCODE_PROTOCOL_GOOGLE,
+    )
+    goog_off = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "off"}, msgs, False
+    )
+    assert goog_off["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+    goog_med = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "medium"}, msgs, False
+    )
+    assert goog_med["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "MEDIUM",
+        "includeThoughts": True,
+    }
+    goog_max = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "max"}, msgs, False
+    )
+    assert goog_max["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "HIGH",
+        "includeThoughts": True,
+    }
+    goog_omitted = _opencode_google_payload(goog_spec, {}, msgs, False)
+    assert "thinkingConfig" not in goog_omitted.get("generationConfig", {})
 
 
 # === DOMAIN: ve.gemini ===
@@ -105260,9 +106532,6 @@ def test_gemini_model_spec_and_envelopes():
     spec_hydrogen = GeminiModelSpec.from_public_id("gemini:app/gemini-4-hydrogen-high")
     assert spec_hydrogen.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
     assert spec_hydrogen.robin_mode_variant_id == ""
-    spec_pro31 = GeminiModelSpec.from_public_id("gemini:app/gemini-3.1-pro-high")
-    assert spec_pro31.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
-    assert spec_pro31.robin_mode_variant_id == ""
     spec_neon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_neon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
     assert spec_neon.robin_mode_variant_id == ""
@@ -105313,9 +106582,6 @@ def test_gemini_model_spec_and_envelopes():
         _gemini_guess_file_mime("sample_unknown.vebin", "application/octet-stream")
         == "application/octet-stream"
     )
-    spec_lite35 = GeminiModelSpec.from_public_id("gemini:app/gemini-3.5-flash-lite")
-    assert spec_lite35.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE
-    assert spec_lite35.robin_mode_variant_id == ""
 
     robin_frames_3 = _robin_build_process_query_frames(
         query_text="Explain quantum computing",
@@ -115039,6 +116305,184 @@ def test_aistudio_playground_protocol_and_routing():
         AIS_BROWSER_RUNTIME._custom_rpc_handler = prev_handler
         os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
         _ais_reset_sessions_for_tests()
+
+
+def test_aistudio_reasoning_effort_playground_history_and_build():
+    """Verify AI Studio Playground config[16], History arr[28], and Build wire[18] reasoning_effort handling."""
+    msgs = [{"role": "user", "content": "hello"}]
+    spec_bare = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
+    spec_legacy_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-carbon-low"
+    )
+    spec_paren_budget = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon(16384)"
+    )
+    spec_build_bare = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build"
+    )
+    spec_build_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build-low"
+    )
+
+    # BUG_REPRO (Oracle 3): Playground explicit reasoning_effort overrides bare default HIGH(3)
+    for effort, expected_code in (
+        ("off", 1),
+        (" NONE ", 1),
+        ("minimal", 1),
+        ("low", 1),
+        ("medium", 2),
+        ("high", 3),
+        ("xhigh", 3),
+        ("max", 3),
+    ):
+        wire, _, _, _, _ = _ais_encode_playground_request(
+            spec_bare,
+            {"model": spec_bare.public_id, "reasoning_effort": effort},
+            msgs,
+        )
+        assert wire[3][16] == [1, None, None, expected_code]
+
+    # BUG_REPRO (Oracle 2): explicit reasoning_effort overrides legacy suffix & clears conflicting budget suffix
+    wire_override, _, _, _, _ = _ais_encode_playground_request(
+        spec_legacy_low,
+        {"model": spec_legacy_low.public_id, "reasoning_effort": "medium"},
+        msgs,
+    )
+    assert wire_override[3][16] == [1, None, None, 2]
+
+    wire_clear_budget, _, _, _, _ = _ais_encode_playground_request(
+        spec_paren_budget,
+        {"model": spec_paren_budget.public_id, "reasoning_effort": "off"},
+        msgs,
+    )
+    assert wire_clear_budget[3][16] == [1, None, None, 1]
+
+    # BUG_REPRO: budget-only model maps off/none -> 0 and active levels to deterministic budgets
+    budget_model_id = "gemini-selftest-budget-only"
+    with _AIS_DYNAMIC_MODELS_LOCK:
+        _AIS_DYNAMIC_MODELS[budget_model_id] = _AisModelInfo(
+            model_id=budget_model_id,
+            capabilities=frozenset({35}),
+        )
+    try:
+        spec_budget_only = GeminiModelSpec.from_public_id(
+            f"gemini:aistudio/{budget_model_id}"
+        )
+        for effort, expected_budget in (
+            ("off", 0),
+            ("none", 0),
+            ("minimal", 1024),
+            ("low", 2048),
+            ("medium", 8192),
+            ("high", 16384),
+            ("xhigh", 24576),
+            ("max", 32768),
+        ):
+            wire_b, _, _, _, _ = _ais_encode_playground_request(
+                spec_budget_only,
+                {"model": spec_budget_only.public_id, "reasoning_effort": effort},
+                msgs,
+            )
+            assert wire_b[3][16] == [1, expected_budget]
+
+        # BUG_REPRO: bool thinking_budget must not be implicitly coerced to int 1
+        wire_bool_budget, _, _, _, _ = _ais_encode_playground_request(
+            spec_budget_only,
+            {"model": spec_budget_only.public_id, "thinking_budget": True},
+            msgs,
+        )
+        assert len(wire_bool_budget[3]) <= 16 or wire_bool_budget[3][16] is None
+    finally:
+        with _AIS_DYNAMIC_MODELS_LOCK:
+            _AIS_DYNAMIC_MODELS.pop(budget_model_id, None)
+
+    # BUG_REPRO: History prompt run settings arr[28] honors effective_thinking_level and ignores bool/None
+    model_info = _ais_get_model_info(spec_bare.upstream_id)
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=1
+        )[28]
+        == 1
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level="LOW"
+        )[28]
+        == 1
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=True
+        )[28]
+        == 3
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=None
+        )[28]
+        == 3
+    )
+
+    # BUG_REPRO (Oracle 2 & 3): Build wire[18] honors explicit reasoning_effort & clamps off/none
+    submit_turns = [[[[None, "hello"]], "user"]]
+    for effort, expected_code in (
+        ("off", 1),
+        ("none", 1),
+        ("low", 1),
+        ("medium", 2),
+        ("high", 3),
+        ("max", 3),
+    ):
+        b_wire, _, _ = _ais_encode_build_request(
+            spec_build_bare,
+            {"model": spec_build_bare.public_id, "reasoning_effort": effort},
+            submit_turns,
+            "",
+            "applet-selftest-1",
+            continued=False,
+        )
+        assert b_wire[18] == [1, None, None, expected_code]
+
+    b_wire_override, _, _ = _ais_encode_build_request(
+        spec_build_low,
+        {"model": spec_build_low.public_id, "reasoning_effort": "high"},
+        submit_turns,
+        "",
+        "applet-selftest-2",
+        continued=False,
+    )
+    assert b_wire_override[18] == [1, None, None, 3]
+
+    # PRESERVATION (Oracle 2 & 4): omitted reasoning_effort retains defaults and legacy suffixes
+    wire_default, _, _, _, _ = _ais_encode_playground_request(
+        spec_bare, {"model": spec_bare.public_id}, msgs
+    )
+    assert wire_default[3][16] == [1, None, None, 3]
+
+    wire_legacy, _, _, _, _ = _ais_encode_playground_request(
+        spec_legacy_low, {"model": spec_legacy_low.public_id}, msgs
+    )
+    assert wire_legacy[3][16] == [1, None, None, 1]
+
+    b_wire_default, _, _ = _ais_encode_build_request(
+        spec_build_bare,
+        {"model": spec_build_bare.public_id},
+        submit_turns,
+        "",
+        "applet-selftest-3",
+        continued=False,
+    )
+    assert b_wire_default[18] == [1, None, None, 3]
+
+    b_wire_legacy, _, _ = _ais_encode_build_request(
+        spec_build_low,
+        {"model": spec_build_low.public_id},
+        submit_turns,
+        "",
+        "applet-selftest-4",
+        continued=False,
+    )
+    assert b_wire_legacy[18] == [1, None, None, 1]
 
 
 def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
@@ -128430,6 +129874,125 @@ def test_tool_call_event_observability_contract() -> None:
         _ve_patch_global("_gemini_debug_log_event", orig_log_ev)
 
 
+def test_gemini_exposed_models_and_legacy_suffix_compat():
+    """Verify /v1/models exposed Gemini list deduplication, suffix removal, and legacy suffix compatibility."""
+    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 8 = 11 unique)
+    global _gemini_has_credentials
+    assert GEMINI_APP_EXPOSED_MODELS == (
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+    )
+    assert GEMINI_AISTUDIO_EXPOSED_MODELS == (
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-carbon-build",
+        "gemini-4-argon-build",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen-build",
+        "gemini-4-neon",
+        "gemini-4-neon-build",
+    )
+    assert len(GEMINI_EXPOSED_MODELS) == 11
+    assert len(set(GEMINI_EXPOSED_MODELS)) == 11
+    for exposed_id in GEMINI_EXPOSED_MODELS:
+        for suffix in ("-high", "-medium", "-low", "-minimal"):
+            assert not exposed_id.endswith(suffix), (
+                f"Unexpected thinking suffix in exposed model ID: {exposed_id}"
+            )
+
+    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 8 aistudio unique IDs
+    def _fake_has_creds() -> bool:
+        return True
+
+    orig_has_creds = _gemini_has_credentials
+    _gemini_has_credentials = _fake_has_creds
+    try:
+        resp = asyncio.run(models_list(None))
+    finally:
+        _gemini_has_credentials = orig_has_creds
+    payload = json.loads(bytes(resp.body).decode("utf-8"))
+    all_ids = [item["id"] for item in payload["data"]]
+    assert len(all_ids) == len(set(all_ids)), (
+        "Duplicate model IDs returned by /v1/models"
+    )
+    app_ids = [mid for mid in all_ids if mid.startswith("gemini:app/")]
+    aistudio_ids = [mid for mid in all_ids if mid.startswith("gemini:aistudio/")]
+    assert app_ids == [
+        "gemini:app/gemini-4-carbon",
+        "gemini:app/gemini-4-neon",
+        "gemini:app/gemini-4-hydrogen",
+    ]
+    assert aistudio_ids == [
+        "gemini:aistudio/gemini-4-carbon",
+        "gemini:aistudio/gemini-4-argon",
+        "gemini:aistudio/gemini-4-carbon-build",
+        "gemini:aistudio/gemini-4-argon-build",
+        "gemini:aistudio/gemini-4-hydrogen",
+        "gemini:aistudio/gemini-4-hydrogen-build",
+        "gemini:aistudio/gemini-4-neon",
+        "gemini:aistudio/gemini-4-neon-build",
+    ]
+    for gemini_id in app_ids + aistudio_ids:
+        for suffix in ("-high", "-medium", "-low", "-minimal"):
+            assert not gemini_id.endswith(suffix), (
+                f"Unexpected thinking suffix in /v1/models response: {gemini_id}"
+            )
+
+    # BUG_REPRO: parenthesized (off) maps to MINIMAL and _ve_thinking_level is an internal key
+    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(off)")
+    assert spec_paren_off.thinking_level == "MINIMAL"
+    assert spec_paren_off.explicit_thinking_suffix is True
+    assert "_ve_thinking_level" in _GEMINI_INTERNAL_PAYLOAD_KEYS
+
+    # PRESERVATION (Oracle 2): legacy thinking suffixes and base defaults remain intact
+    assert set(GEMINI_THINKING_SUFFIXES.keys()) == {
+        "-high",
+        "-medium",
+        "-low",
+        "-minimal",
+    }
+    spec_app_low = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-low")
+    assert spec_app_low.endpoint == "app"
+    assert spec_app_low.thinking_level == "LOW"
+    assert spec_app_low.explicit_thinking_suffix is True
+
+    spec_ais_med = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-carbon-medium"
+    )
+    assert spec_ais_med.endpoint == "aistudio"
+    assert spec_ais_med.aistudio_mode == "playground"
+    assert spec_ais_med.thinking_level == "MEDIUM"
+    assert spec_ais_med.explicit_thinking_suffix is True
+
+    spec_build_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build-low"
+    )
+    assert spec_build_low.endpoint == "aistudio"
+    assert spec_build_low.aistudio_mode == "build"
+    assert spec_build_low.thinking_level == "LOW"
+    assert spec_build_low.explicit_thinking_suffix is True
+
+    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(medium)")
+    assert spec_paren_med.thinking_level == "MEDIUM"
+    assert spec_paren_med.explicit_thinking_suffix is True
+
+    spec_bare_app = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
+    assert spec_bare_app.thinking_level == "HIGH"
+    assert spec_bare_app.explicit_thinking_suffix is False
+
+    spec_bare_ais = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
+    assert spec_bare_ais.thinking_level == "HIGH"
+    assert spec_bare_ais.explicit_thinking_suffix is False
+
+    spec_bare_build = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build"
+    )
+    assert spec_bare_build.aistudio_mode == "build"
+    assert spec_bare_build.thinking_level == "HIGH"
+    assert spec_bare_build.explicit_thinking_suffix is False
+
+
 def test_robin_thought_segmentation_bug_repro_contract():
     """Group 1 (BUG_REPRO): locked oracles, closing wrappers, append-only timing, control-block space preservation, and `---` usage."""
 
@@ -132464,6 +134027,185 @@ def _self_test_robin_desktop_identity_hot_sync() -> None:
         _ROBIN_REGISTERED_DEVICES.update(orig_registered)
 
 
+def test_gemini_robin_reasoning_effort_wire_encoding():
+    """Verify Robin _gemini_base_payload and _candidate_targets end-to-end reasoning_effort field 48 encoding."""
+
+    def _extract_field_48(grpc_body: bytes) -> int | None:
+        frames = _robin_unpack_grpc_frames(bytearray(grpc_body))
+        assert frames, "Expected at least one Robin gRPC frame"
+        for fnum, wtype, val in _pb_iter_fields(frames[0]):
+            if fnum == 1000 and wtype == 2 and isinstance(val, (bytes, bytearray)):
+                for i_num, i_wt, i_val in _pb_iter_fields(bytes(val)):
+                    if (
+                        i_num == 1001
+                        and i_wt == 2
+                        and isinstance(i_val, (bytes, bytearray))
+                    ):
+                        for c_num, c_wt, c_val in _pb_iter_fields(bytes(i_val)):
+                            if (
+                                c_num == 1
+                                and c_wt == 2
+                                and isinstance(c_val, (bytes, bytearray))
+                            ):
+                                for r_num, r_wt, r_val in _pb_iter_fields(bytes(c_val)):
+                                    if (
+                                        r_num == 48
+                                        and r_wt == 0
+                                        and isinstance(r_val, int)
+                                    ):
+                                        return r_val
+        return None
+
+    cred = GeminiOAuthCredential(
+        credential_id="cred-selftest-reasoning",
+        access_token="tok-selftest-reasoning",
+        auth_method="gemini_app",
+    )
+    client = GeminiHTTPClient([cred], backend=GEMINI_BACKEND_ROBIN)
+    msgs = [{"role": "user", "content": "hello"}]
+    spec_bare = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
+    spec_legacy_low = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-low")
+
+    # BUG_REPRO (Oracle 3): explicit reasoning_effort on bare model drives field 48 & thinkingConfig
+    for effort, expected_level in (
+        ("off", "MINIMAL"),
+        (" NONE ", "MINIMAL"),
+        ("minimal", "MINIMAL"),
+        ("low", "LOW"),
+        ("medium", "MEDIUM"),
+        ("high", "HIGH"),
+        ("xhigh", "HIGH"),
+        ("max", "HIGH"),
+    ):
+        base = _gemini_base_payload(
+            spec_bare,
+            {"model": spec_bare.public_id, "reasoning_effort": effort},
+            msgs,
+            credential_id=cred.credential_id,
+        )
+        assert base["_ve_thinking_level"] == expected_level
+        assert base["_ve_include_thinking_field_48"] is True
+        assert base["generationConfig"]["thinkingConfig"] == {
+            "includeThoughts": True,
+            "thinkingLevel": expected_level,
+        }
+        targets = client._candidate_targets(
+            spec_bare,
+            base,
+            cred,
+            access_token=cred.access_token,
+            project_id="",
+        )
+        grpc_body = targets[0][3]
+        assert isinstance(grpc_body, bytes)
+        assert (
+            _extract_field_48(grpc_body)
+            == (GEMINI_ROBIN_ThinkingLevel_Map[expected_level])
+        )
+
+    # BUG_REPRO (Oracle 2): explicit reasoning_effort overrides legacy model suffix and thinking_budget
+    base_override = _gemini_base_payload(
+        spec_legacy_low,
+        {
+            "model": spec_legacy_low.public_id,
+            "reasoning_effort": "medium",
+            "thinking_budget": 4096,
+        },
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_override["_ve_thinking_level"] == "MEDIUM"
+    assert base_override["_ve_include_thinking_field_48"] is True
+    assert base_override["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingLevel": "MEDIUM",
+    }
+    targets_override = client._candidate_targets(
+        spec_legacy_low,
+        base_override,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )
+    override_body = targets_override[0][3]
+    assert isinstance(override_body, bytes)
+    assert _extract_field_48(override_body) == GEMINI_ROBIN_ThinkingLevel_Map["MEDIUM"]
+
+    # BUG_REPRO: invalid reasoning_effort does not spuriously enable field 48
+    base_invalid = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "reasoning_effort": "invalid-level"},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_invalid["_ve_include_thinking_field_48"] is False
+    assert base_invalid["_ve_thinking_level"] == "HIGH"
+
+    # PRESERVATION (Oracle 2 & 4): omitted reasoning_effort preserves default / legacy suffix / thinking_budget
+    base_default = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_default["_ve_include_thinking_field_48"] is False
+    assert base_default["_ve_thinking_level"] == "HIGH"
+    assert base_default["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingLevel": "HIGH",
+    }
+    default_body = client._candidate_targets(
+        spec_bare,
+        base_default,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )[0][3]
+    assert isinstance(default_body, bytes)
+    assert _extract_field_48(default_body) is None
+
+    base_legacy = _gemini_base_payload(
+        spec_legacy_low,
+        {"model": spec_legacy_low.public_id},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_legacy["_ve_include_thinking_field_48"] is True
+    assert base_legacy["_ve_thinking_level"] == "LOW"
+    legacy_body = client._candidate_targets(
+        spec_legacy_low,
+        base_legacy,
+        cred,
+        access_token=cred.access_token,
+        project_id="",
+    )[0][3]
+    assert isinstance(legacy_body, bytes)
+    assert _extract_field_48(legacy_body) == GEMINI_ROBIN_ThinkingLevel_Map["LOW"]
+
+    base_budget_pos = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "thinking_budget": 2048},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert base_budget_pos["generationConfig"]["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingBudget": 2048,
+    }
+
+    base_budget_zero = _gemini_base_payload(
+        spec_bare,
+        {"model": spec_bare.public_id, "thinking_budget": 0},
+        msgs,
+        credential_id=cred.credential_id,
+    )
+    assert "thinkingConfig" not in base_budget_zero.get("generationConfig", {})
+
+    # Internal key stripped from CCPA payload
+    ccpa = _gemini_ccpa_payload(spec_bare, base_override, "proj-selftest")
+    assert "_ve_thinking_level" not in ccpa.get("request", {})
+
+
 def run_self_tests() -> None:
     """Run all built-in offline self-tests in an isolated temporary state directory."""
     global _GEMINI_DSH_STORE
@@ -132511,6 +134253,7 @@ def run_self_tests() -> None:
         test_doubao_session_reuse_preserves_cursor_and_account,
         test_doubao_new_payload_matches_web_shape,
         test_deepseek_minus_one_fragment_targets_current_last_fragment,
+        test_deepseek_reasoning_effort_toggle_mapping,
         test_doubao_text_merge_accepts_mixed_event_sources,
         test_doubao_text_merge_preserves_repeated_boundary_characters,
         test_doubao_cursor_updates_are_monotonic,
@@ -132523,6 +134266,7 @@ def run_self_tests() -> None:
         test_doubao_prepare_target_urls_include_chat_path,
         test_doubao_passport_security_cookies_are_supported,
         test_chat_max_completion_tokens_precedence_and_validation,
+        test_chat_api_reasoning_effort_validation_and_local_mlx_options,
         test_doubao_stream_does_not_retry_after_commit,
         test_doubao_stream_respects_explicit_non_retryable_error,
         test_doubao_stream_retry_is_bounded,
@@ -132533,6 +134277,8 @@ def run_self_tests() -> None:
         test_doubao_committed_stream_end_returns_partial_error,
         test_doubao_terminal_queue_replaces_oldest_when_full,
         test_sse_done_frame_uses_real_newlines,
+        test_reasoning_effort_parsing_normalization_and_mapping,
+        test_resolve_thinking_enabled_from_body_precedence,
         test_qwen_emit_binding_name_is_stable_per_page,
         test_qwen_only_content_events_reset_idle_deadline,
         test_stale_conversation_detector_is_conservative,
@@ -132542,7 +134288,9 @@ def run_self_tests() -> None:
         test_browser_nav_landed_on_root_is_reliable,
         test_browser_stale_conversation_error_carries_context,
         test_doubao_engine_stale_error_survives_to_recovery_flag,
+        test_doubao_reasoning_effort_payload_and_routing,
         test_qwen_stale_redirect_probe_detects_root_landing,
+        test_qwen_reasoning_effort_payload_and_stale_recovery_propagation,
         test_m365_strip_cite_final_strips_truncated_refid_cite_only,
         test_m365_strip_cite_keeps_markdown_links_and_code_literal,
         test_m365_markdown_fixture_snapshots_are_monotonic,
@@ -132581,9 +134329,11 @@ def run_self_tests() -> None:
         test_harness_inline_image_markdown_rebuilds_user_images,
         test_harness_ordered_user_content_preserves_image_positions,
         test_harness_client_refusal_marks_the_call,
+        test_m365_reasoning_effort_gating_streaming_and_non_streaming,
         test_harness_tool_results_block_matches_relay_wire_format,
         test_edge_tts_endpoint_patch,
         test_opencode_catalog_protocol_resolution,
+        test_openrouter_and_opencode_reasoning_effort_mapping,
         test_gemini_stored_token_and_keyring_decoding,
         test_gemini_model_spec_and_envelopes,
         test_robin_ert_dispatch_and_tool_result_resume,
@@ -132610,6 +134360,7 @@ def run_self_tests() -> None:
         test_gemini_end_to_end_oauth_refresh_and_ccpa_relay,
         test_robin_state_seq_rollover_and_compaction_provisional_binding,
         test_aistudio_playground_protocol_and_routing,
+        test_aistudio_reasoning_effort_playground_history_and_build,
         test_robin_unplanned_eof_resume_fork_account_and_cache_usage,
         test_gemini_multi_client_refactor_and_stream_driver,
         test_pq_recovery_contract,
@@ -132621,6 +134372,7 @@ def run_self_tests() -> None:
         test_relay_routing_liveness_and_barrier_contract,
         test_large_frame_keepalive_and_combo_matrix_contract,
         test_tool_call_event_observability_contract,
+        test_gemini_exposed_models_and_legacy_suffix_compat,
         test_robin_thought_segmentation_bug_repro_contract,
         test_robin_thought_segmentation_preservation_contract,
         test_robin_thought_segmentation_cross_path_consistency_contract,
@@ -132637,6 +134389,7 @@ def run_self_tests() -> None:
         _self_test_playwright_future_exception_guard,
         _self_test_robin_progress_reminder_unified,
         _self_test_robin_desktop_identity_hot_sync,
+        test_gemini_robin_reasoning_effort_wire_encoding,
     ]
     passed = 0
     # Self-tests must never touch the developer's live session store: point the store at

@@ -68,10 +68,13 @@ from ve.core.config import (
 from ve.core.http_utils import _close_aiohttp_session_shielded
 from ve.protocol.browser_relay import _content_to_text
 from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
     _ClosingStreamingResponse,
     _SSE_DONE_FRAME,
     _chat_sse_data,
+    map_reasoning_effort_to_gemini_level,
     parse_optional_bool,
+    safe_normalize_reasoning_effort,
 )
 
 
@@ -684,6 +687,15 @@ def _opencode_chat_payload(
             else messages
         )
     payload["stream"] = bool(stream)
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is None:
+        payload.pop("reasoning_effort", None)
+    else:
+        payload["reasoning_effort"] = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
     return payload
 
 
@@ -1584,6 +1596,21 @@ def _opencode_responses_payload(
     max_tokens = _opencode_requested_max_tokens(body)
     if max_tokens is not None:
         payload["max_output_tokens"] = max_tokens
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        mapped_effort = (
+            "none"
+            if effort in DISABLED_REASONING_EFFORTS
+            else ("xhigh" if effort == "max" else effort)
+        )
+        existing_reasoning = body.get("reasoning")
+        payload["reasoning"] = (
+            {**existing_reasoning, "effort": mapped_effort}
+            if isinstance(existing_reasoning, dict)
+            else {"effort": mapped_effort}
+        )
+    elif isinstance(body.get("reasoning"), dict):
+        payload["reasoning"] = dict(body["reasoning"])
     return payload
 
 
@@ -1720,6 +1747,45 @@ def _opencode_anthropic_payload(
     top_p = _opencode_optional_number(body, "top_p")
     if top_p is not None:
         payload["top_p"] = top_p
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    thinking_enabled = False
+    if effort is not None:
+        if effort in DISABLED_REASONING_EFFORTS:
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            budget_map = {
+                "minimal": 1024,
+                "low": 2048,
+                "medium": 8192,
+                "high": 16384,
+                "xhigh": 24576,
+                "max": 32768,
+            }
+            target_budget = budget_map[effort]
+            max_tokens_val = int(payload["max_tokens"])
+            if max_tokens_val <= 1024:
+                payload["max_tokens"] = 2048
+                budget_tokens = 1024
+            else:
+                budget_tokens = max(1024, min(target_budget, max_tokens_val - 1))
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": budget_tokens,
+            }
+            thinking_enabled = True
+    elif isinstance(body.get("thinking"), dict):
+        thinking_copy = dict(body["thinking"])
+        payload["thinking"] = thinking_copy
+        raw_thinking_type = thinking_copy.get("type")
+        if (
+            isinstance(raw_thinking_type, str)
+            and raw_thinking_type.strip().lower() == "enabled"
+        ):
+            thinking_enabled = True
+    if thinking_enabled:
+        if payload.get("temperature") != 1:
+            payload.pop("temperature", None)
+        payload.pop("top_p", None)
     return payload
 
 
@@ -1866,6 +1932,17 @@ def _opencode_google_payload(
     max_tokens = _opencode_requested_max_tokens(body)
     if max_tokens is not None:
         generation_config["maxOutputTokens"] = max_tokens
+    effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    if effort is not None:
+        if effort in DISABLED_REASONING_EFFORTS:
+            generation_config["thinkingConfig"] = {"thinkingBudget": 0}
+        else:
+            mapped_level = map_reasoning_effort_to_gemini_level(effort)
+            if mapped_level is not None:
+                generation_config["thinkingConfig"] = {
+                    "thinkingLevel": mapped_level,
+                    "includeThoughts": True,
+                }
     if generation_config:
         payload["generationConfig"] = generation_config
     return payload

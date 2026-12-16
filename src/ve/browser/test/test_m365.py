@@ -4,6 +4,7 @@ import base64
 from itertools import pairwise
 
 from ve.testing.registry import selftest
+import ve.browser.m365 as _m_ve_browser_m365
 import ve.protocol.client_extract as _m_ve_protocol_client_extract
 from ve.browser.m365 import (
     _m365_done_is_authoritative,
@@ -922,3 +923,135 @@ def test_harness_client_refusal_marks_the_call():
     assert refusal.name == "read_file"
     assert refusal.call_id == "c9"
     assert "separate step" in refusal.content
+
+
+@selftest(domain="browser.m365", inline=True)
+def test_m365_reasoning_effort_gating_streaming_and_non_streaming():
+    import asyncio
+    import concurrent.futures
+    import json
+    import queue
+    import threading
+    from starlette.responses import StreamingResponse
+
+    class _FakeM365Runtime:
+        def submit_chat_stream(
+            self,
+            prompt: str,
+            conversation_id: str = "",
+            tone: str = "",
+            attachments: list | None = None,
+            m365_agent: dict | None = None,
+            request_idle_seconds: float | None = None,
+            new_chat_when_empty: bool = False,
+        ):
+            del (
+                prompt,
+                conversation_id,
+                tone,
+                attachments,
+                m365_agent,
+                request_idle_seconds,
+                new_chat_when_empty,
+            )
+            fut: concurrent.futures.Future[None] = concurrent.futures.Future()
+            fut.set_result(None)
+            q: queue.Queue[dict[str, object]] = queue.Queue()
+            q.put({"type": "keepalive"})
+            q.put({"type": "reasoning", "content": "secret thought"})
+            q.put({"type": "delta", "content": "final answer"})
+            q.put({"type": "done", "conversation_id": "m365-conv-1"})
+            return fut, q, threading.Event(), threading.Event()
+
+    model_name = next(iter(_m_ve_browser_m365.M365_BROWSER_MODEL_TONES))
+
+    async def _collect_stream(body: dict[str, object]) -> list[str]:
+        resp = await _m_ve_browser_m365._direct_m365_chat_response(
+            model_name, body, [{"role": "user", "content": "hello"}], stream_mode=True
+        )
+        assert isinstance(resp, StreamingResponse)
+        chunks: list[str] = []
+        async for chunk in resp.body_iterator:
+            chunks.append(
+                chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+            )
+        return chunks
+
+    async def scenario() -> None:
+        # Streaming: reasoning_effort="off" suppresses both keepalive hint and reasoning chunks
+        off_chunks = await _collect_stream(
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "off",
+                "enable_thinking": True,
+            }
+        )
+        off_joined = "".join(off_chunks)
+        assert ": keepalive\n\n" in off_joined
+        assert "思考中…" not in off_joined
+        assert "secret thought" not in off_joined
+        assert "final answer" in off_joined
+
+        # Streaming: reasoning_effort="high" enables keepalive hint and emits reasoning
+        high_chunks = await _collect_stream(
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "high",
+            }
+        )
+        high_joined = "".join(high_chunks)
+        assert "思考中…" in high_joined
+        assert "secret thought" in high_joined
+        assert "final answer" in high_joined
+
+        # Streaming: omitted reasoning_effort keeps keepalive silent but preserves reasoning
+        omitted_chunks = await _collect_stream(
+            {"model": model_name, "new_conversation": True}
+        )
+        omitted_joined = "".join(omitted_chunks)
+        assert ": keepalive\n\n" in omitted_joined
+        assert "思考中…" not in omitted_joined
+        assert "secret thought" in omitted_joined
+
+        # Non-streaming: reasoning_effort="none" suppresses reasoning_content
+        ns_off = await _m_ve_browser_m365._direct_m365_chat_response(
+            model_name,
+            {
+                "model": model_name,
+                "new_conversation": True,
+                "reasoning_effort": "none",
+            },
+            [{"role": "user", "content": "hello"}],
+            stream_mode=False,
+        )
+        assert ns_off.status_code == 200
+        ns_off_data = json.loads(bytes(ns_off.body).decode("utf-8"))
+        ns_off_msg = ns_off_data["choices"][0]["message"]
+        assert ns_off_msg["content"] == "final answer"
+        assert not ns_off_msg.get("reasoning_content")
+
+        # Non-streaming: omitted reasoning_effort preserves reasoning_content
+        ns_omitted = await _m_ve_browser_m365._direct_m365_chat_response(
+            model_name,
+            {"model": model_name, "new_conversation": True},
+            [{"role": "user", "content": "hello"}],
+            stream_mode=False,
+        )
+        assert ns_omitted.status_code == 200
+        ns_omitted_data = json.loads(bytes(ns_omitted.body).decode("utf-8"))
+        assert (
+            ns_omitted_data["choices"][0]["message"].get("reasoning_content")
+            == "secret thought"
+        )
+
+    orig_runtime = _m_ve_browser_m365.M365_BROWSER_RUNTIME
+    orig_entry_url = _m_ve_protocol_client_extract.M365_ENTRY_URL
+    _ve_patch_global("M365_BROWSER_RUNTIME", _FakeM365Runtime())
+    _ve_patch_global("M365_ENTRY_URL", "https://m365.example.test/chat")
+    try:
+        asyncio.run(scenario())
+    finally:
+        _ve_patch_global("M365_BROWSER_RUNTIME", orig_runtime)
+        _ve_patch_global("M365_ENTRY_URL", orig_entry_url)

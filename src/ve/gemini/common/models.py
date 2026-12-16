@@ -968,7 +968,7 @@ class GeminiModelSpec:
                     thinking_level = "LOW"
                     explicit_suffix = True
                     base_slug = candidate_base
-                elif paren_token in {"minimal", "none"}:
+                elif paren_token in {"minimal", "none", "off"}:
                     thinking_level = "MINIMAL"
                     explicit_suffix = True
                     base_slug = candidate_base
@@ -1264,6 +1264,7 @@ _GEMINI_INTERNAL_PAYLOAD_KEYS: frozenset[str] = frozenset(
         "_ve_robin_device_id",
         "_ve_robin_connected_folders",
         "_ve_include_thinking_field_48",
+        "_ve_thinking_level",
         "_ve_robin_prompt_context",
         "_ve_dsh_sandbox_mode",
         "_ve_dsh_approval_policy",

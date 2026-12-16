@@ -162,6 +162,7 @@ def _build_qwen_payload(
     user_fid: str | None = None,
     assistant_placeholder_id: str | None = None,
     timestamp: int | None = None,
+    enable_thinking: bool = True,
 ) -> dict:
     """Build the Qwen web completion payload for one message-tree turn."""
     now = int(time.time()) if timestamp is None else int(timestamp)
@@ -191,11 +192,11 @@ def _build_qwen_payload(
                 "model": "",
                 "chat_type": "t2t",
                 "feature_config": {
-                    "thinking_enabled": True,
+                    "thinking_enabled": bool(enable_thinking),
                     "output_schema": "phase",
                     "research_mode": "normal",
                     "auto_thinking": False,
-                    "thinking_mode": "Thinking",
+                    "thinking_mode": "Thinking" if enable_thinking else "Normal",
                     "thinking_format": "summary",
                     "auto_search": True,
                 },

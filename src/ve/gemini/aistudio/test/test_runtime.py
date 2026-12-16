@@ -19,14 +19,19 @@ from ve.browser.router import _browser_state_mutate
 from ve.gemini.aistudio.build_store import (
     _AisBuildStreamDecoder,
     _ais_build_parse_function_calls_json,
+    _ais_encode_build_request,
     _ais_normalize_auth_error,
 )
 from ve.gemini.aistudio.common import (
+    _AIS_DYNAMIC_MODELS,
+    _AIS_DYNAMIC_MODELS_LOCK,
     _AIS_THOUGHT_SIG_STORE,
+    _AisModelInfo,
     _ais_closest_supported_thinking_level,
     _ais_decode_struct,
     _ais_encode_function_parameters,
     _ais_encode_playground_request,
+    _ais_get_model_info,
     _ais_is_tool_continuation_step,
     _ais_model_attribution_banner,
     _ais_schema_wire_needs_build,
@@ -34,6 +39,7 @@ from ve.gemini.aistudio.common import (
 from ve.gemini.aistudio.decoder import _AisSparseStreamDecoder
 from ve.gemini.aistudio.runtime import (
     AIS_BROWSER_RUNTIME,
+    _ais_build_prompt_run_settings,
     _ais_classify_429_rate_limit,
     _ais_extract_title_from_list_prompts,
     _ais_extract_user_query_and_prompt_context,
@@ -2300,3 +2306,182 @@ def test_aistudio_playground_protocol_and_routing():
         AIS_BROWSER_RUNTIME._custom_rpc_handler = prev_handler
         os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
         _ais_reset_sessions_for_tests()
+
+
+@selftest(domain="gemini.aistudio", inline=True)
+def test_aistudio_reasoning_effort_playground_history_and_build():
+    """Verify AI Studio Playground config[16], History arr[28], and Build wire[18] reasoning_effort handling."""
+    msgs = [{"role": "user", "content": "hello"}]
+    spec_bare = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
+    spec_legacy_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-carbon-low"
+    )
+    spec_paren_budget = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon(16384)"
+    )
+    spec_build_bare = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build"
+    )
+    spec_build_low = GeminiModelSpec.from_public_id(
+        "gemini:aistudio/gemini-4-neon-build-low"
+    )
+
+    # BUG_REPRO (Oracle 3): Playground explicit reasoning_effort overrides bare default HIGH(3)
+    for effort, expected_code in (
+        ("off", 1),
+        (" NONE ", 1),
+        ("minimal", 1),
+        ("low", 1),
+        ("medium", 2),
+        ("high", 3),
+        ("xhigh", 3),
+        ("max", 3),
+    ):
+        wire, _, _, _, _ = _ais_encode_playground_request(
+            spec_bare,
+            {"model": spec_bare.public_id, "reasoning_effort": effort},
+            msgs,
+        )
+        assert wire[3][16] == [1, None, None, expected_code]
+
+    # BUG_REPRO (Oracle 2): explicit reasoning_effort overrides legacy suffix & clears conflicting budget suffix
+    wire_override, _, _, _, _ = _ais_encode_playground_request(
+        spec_legacy_low,
+        {"model": spec_legacy_low.public_id, "reasoning_effort": "medium"},
+        msgs,
+    )
+    assert wire_override[3][16] == [1, None, None, 2]
+
+    wire_clear_budget, _, _, _, _ = _ais_encode_playground_request(
+        spec_paren_budget,
+        {"model": spec_paren_budget.public_id, "reasoning_effort": "off"},
+        msgs,
+    )
+    assert wire_clear_budget[3][16] == [1, None, None, 1]
+
+    # BUG_REPRO: budget-only model maps off/none -> 0 and active levels to deterministic budgets
+    budget_model_id = "gemini-selftest-budget-only"
+    with _AIS_DYNAMIC_MODELS_LOCK:
+        _AIS_DYNAMIC_MODELS[budget_model_id] = _AisModelInfo(
+            model_id=budget_model_id,
+            capabilities=frozenset({35}),
+        )
+    try:
+        spec_budget_only = GeminiModelSpec.from_public_id(
+            f"gemini:aistudio/{budget_model_id}"
+        )
+        for effort, expected_budget in (
+            ("off", 0),
+            ("none", 0),
+            ("minimal", 1024),
+            ("low", 2048),
+            ("medium", 8192),
+            ("high", 16384),
+            ("xhigh", 24576),
+            ("max", 32768),
+        ):
+            wire_b, _, _, _, _ = _ais_encode_playground_request(
+                spec_budget_only,
+                {"model": spec_budget_only.public_id, "reasoning_effort": effort},
+                msgs,
+            )
+            assert wire_b[3][16] == [1, expected_budget]
+
+        # BUG_REPRO: bool thinking_budget must not be implicitly coerced to int 1
+        wire_bool_budget, _, _, _, _ = _ais_encode_playground_request(
+            spec_budget_only,
+            {"model": spec_budget_only.public_id, "thinking_budget": True},
+            msgs,
+        )
+        assert len(wire_bool_budget[3]) <= 16 or wire_bool_budget[3][16] is None
+    finally:
+        with _AIS_DYNAMIC_MODELS_LOCK:
+            _AIS_DYNAMIC_MODELS.pop(budget_model_id, None)
+
+    # BUG_REPRO: History prompt run settings arr[28] honors effective_thinking_level and ignores bool/None
+    model_info = _ais_get_model_info(spec_bare.upstream_id)
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=1
+        )[28]
+        == 1
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level="LOW"
+        )[28]
+        == 1
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=True
+        )[28]
+        == 3
+    )
+    assert (
+        _ais_build_prompt_run_settings(
+            spec_bare, model_info, effective_thinking_level=None
+        )[28]
+        == 3
+    )
+
+    # BUG_REPRO (Oracle 2 & 3): Build wire[18] honors explicit reasoning_effort & clamps off/none
+    submit_turns = [[[[None, "hello"]], "user"]]
+    for effort, expected_code in (
+        ("off", 1),
+        ("none", 1),
+        ("low", 1),
+        ("medium", 2),
+        ("high", 3),
+        ("max", 3),
+    ):
+        b_wire, _, _ = _ais_encode_build_request(
+            spec_build_bare,
+            {"model": spec_build_bare.public_id, "reasoning_effort": effort},
+            submit_turns,
+            "",
+            "applet-selftest-1",
+            continued=False,
+        )
+        assert b_wire[18] == [1, None, None, expected_code]
+
+    b_wire_override, _, _ = _ais_encode_build_request(
+        spec_build_low,
+        {"model": spec_build_low.public_id, "reasoning_effort": "high"},
+        submit_turns,
+        "",
+        "applet-selftest-2",
+        continued=False,
+    )
+    assert b_wire_override[18] == [1, None, None, 3]
+
+    # PRESERVATION (Oracle 2 & 4): omitted reasoning_effort retains defaults and legacy suffixes
+    wire_default, _, _, _, _ = _ais_encode_playground_request(
+        spec_bare, {"model": spec_bare.public_id}, msgs
+    )
+    assert wire_default[3][16] == [1, None, None, 3]
+
+    wire_legacy, _, _, _, _ = _ais_encode_playground_request(
+        spec_legacy_low, {"model": spec_legacy_low.public_id}, msgs
+    )
+    assert wire_legacy[3][16] == [1, None, None, 1]
+
+    b_wire_default, _, _ = _ais_encode_build_request(
+        spec_build_bare,
+        {"model": spec_build_bare.public_id},
+        submit_turns,
+        "",
+        "applet-selftest-3",
+        continued=False,
+    )
+    assert b_wire_default[18] == [1, None, None, 3]
+
+    b_wire_legacy, _, _ = _ais_encode_build_request(
+        spec_build_low,
+        {"model": spec_build_low.public_id},
+        submit_turns,
+        "",
+        "applet-selftest-4",
+        continued=False,
+    )
+    assert b_wire_legacy[18] == [1, None, None, 1]

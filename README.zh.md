@@ -487,13 +487,14 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
 - **静默 WAA 自举与请求签名**：在标签页内自动捕获 Web Application Attestation（`BotGuard`）服务并实时计算三段 `SAPISIDHASH` 认证头，冷启动自举全程零配额消耗、零历史记录污染。
 - **核心能力**：
   - 原生客户端工具声明（`body[6]`）、多轮函数调用，以及跨工具轮次自动保存与回填 `thoughtSignature`
-  - 通过模型后缀（`-high`、`-medium`、`-low`）切换思考强度（Thinking Level）
+  - 通过 `reasoning_effort`（`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）切换思考强度（同时向后兼容历史 `-high`、`-medium`、`-low`、`-minimal` 与括号后缀）
   - 多模态输入（内联图片、音频、PDF、YouTube 链接）与 Google Search 联网引用（Grounding Citations）
   - 自动持久化 Playground 会话历史（`prompts/<id>`）并同步生成标题
-- **模型 ID**：
-  - `gemini:aistudio/gemini-4-carbon`（`-high`、`-medium`、`-low`）
-  - `gemini:aistudio/gemini-4-neon`（`-high`、`-medium`、`-low`）
-  - `gemini:aistudio/gemini-4-hydrogen`（`-high`、`-medium`、`-low`）
+- **模型 ID**（`/v1/models` 发布清单）：
+  - `gemini:aistudio/gemini-4-carbon`
+  - `gemini:aistudio/gemini-4-argon`
+  - `gemini:aistudio/gemini-4-hydrogen`
+  - `gemini:aistudio/gemini-4-neon`
   - 任意由 `ListModels` 动态发现的上游模型（`gemini:aistudio/<model-slug>`）
 
 ### 2. Google AI Studio Build（`gemini:aistudio/*-build*`）
@@ -503,11 +504,13 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
   - 面向 [Voice-Edge Harness（`veh`）](https://github.com/woniuzfb/voice-edge-harness) 的完整客户端工具调用：在 `wire[8]`（`customInstructions`）中封禁远端空容器工作区工具，注入紧凑 JSON 工具声明与 ```` ```function_calls ```` + `ask_question` 控制权交回协议，内置流式 JSON 字符串容错修复，并在模型误调网页端/未声明工具或产出损坏代码块时于同一 Applet 内自动发消息纠错重发（`continued=True`）
   - 单会话严格绑定单一 Applet 多轮续接（`continued=True`，基于累积 SHA-256 摘要链匹配），在发生上下文压缩或历史改写时自动回退为 `<conversation_history>` XML 转录，并与 Playground 会话存储完全隔离（`build::<key>`）
   - 同源两步可续传附件上传（`https://aistudio.google.com/_/upload`，`AIS_UPLOAD` $\rightarrow$ `part[17]` `UploadRef`），支持图片、音频、PDF 及 DSH 本地文件/截图句柄上传，并具备三级流式自愈（提前断流自动 `Reopen`、空回复自动追问、中途报错携带 `<partial_reply>` 断点续写）
+  - 通过 `reasoning_effort` 切换思考强度（同时向后兼容历史 `-high`/`-medium`/`-low`/`-minimal` 后缀）
   - 浏览器扩展弹窗内置独立的 `Build History (Voice Edge)` 面板，并通过 `CreateApplet` / `GetApplet` 自动同步会话标题
-- **模型 ID**：
-  - `gemini:aistudio/gemini-4-carbon-build`（`-high`、`-medium`、`-low`）
-  - `gemini:aistudio/gemini-4-neon-build`（`-high`、`-medium`、`-low`）
-  - `gemini:aistudio/gemini-4-hydrogen-build`（`-high`、`-medium`、`-low`）
+- **模型 ID**（`/v1/models` 发布清单）：
+  - `gemini:aistudio/gemini-4-carbon-build`
+  - `gemini:aistudio/gemini-4-argon-build`
+  - `gemini:aistudio/gemini-4-hydrogen-build`
+  - `gemini:aistudio/gemini-4-neon-build`
   - 任意在 `ListModels` 中声明能力码 `48`（`code_assistant`）的上游模型（`gemini:aistudio/<model-slug>-build`）
 
 ### 3. Gemini macOS App 任务模式（`gemini:app/*`）
@@ -515,12 +518,13 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
 - **原生 Robin gRPC 与 ERT 双向流中继**：复用本机 macOS `Gemini.app` 登录凭据，通过 `RobinService/ProcessQuery` 与 `ExecuteRemoteTools`（ERT）双向流驱动 [Voice-Edge Harness（`veh`）](https://github.com/woniuzfb/voice-edge-harness)。
 - **核心能力**：
   - 有状态多轮会话续接、`StateTape` `state_seq` 同步以及长连接 `resumeTurn` 自动流轮转（Rollover）
+  - 通过 `reasoning_effort`（`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）切换思考强度（同时向后兼容历史 `-high`/`-medium`/`-low`/`-minimal` 与括号后缀）
   - 多账号凭据指纹热切换、历史回滚/分叉（`fork`）检测，以及 SQLite 状态库持久化（`~/.voice-edge/gemini_dsh_state.sqlite3`）
   - 可选公网 HTTPS $\leftrightarrow$ 出站 WSS 用户工具中继（`tools/veh_relay.py`，`VEH MCP Server`）：将当前活跃回合的 DSH 工具暴露为带单客户端 OAuth 2.0 + PKCE（`S256`）认证的标准 Streamable HTTP MCP 服务（`/mcp`），替代 ERT 的 `FunctionCall` 下发与 `FunctionResponse` 回传，同时将 OAuth 状态、MCP 路由、`job_id` 生成、后台 `command_status` 轮询与工具结果对账全部保留在 Mac 本机 `voice_edge` 内（Mac 无需开放任何入站端口）
-- **模型 ID**：
-  - `gemini:app/gemini-4-carbon`（`-high`、`-medium`、`-low`）
-  - `gemini:app/gemini-4-neon`（`-high`、`-medium`、`-low`）
-  - `gemini:app/gemini-4-hydrogen`（`-high`、`-medium`、`-low`）
+- **模型 ID**（`/v1/models` 发布清单）：
+  - `gemini:app/gemini-4-carbon`
+  - `gemini:app/gemini-4-neon`
+  - `gemini:app/gemini-4-hydrogen`
 
 #### 公网 MCP 用户工具中继（`tools/veh_relay.py`）
 

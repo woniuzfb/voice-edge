@@ -562,7 +562,9 @@ class GeminiHTTPClient:
         robin_frames = _robin_build_process_query_frames(
             query_text=query_text,
             conversation_id=conv_id,
-            thinking_level=spec.thinking_level or "HIGH",
+            thinking_level=str(
+                base_payload.get("_ve_thinking_level") or spec.thinking_level or "HIGH"
+            ),
             mode_category=mode_cat,
             mode_variant_id=mode_var,
             remy_settings=remy_cfg,

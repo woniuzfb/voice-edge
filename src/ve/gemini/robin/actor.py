@@ -6,10 +6,13 @@ from ve.providers.opencode import _opencode_google_payload
 from ve.providers.opencode import OpenCodeModelSpec
 from ve.gemini.common.models import TurnRequestKind
 from ve.gemini.common.models import GeminiModelSpec
-from ve.gemini.common.models import GEMINI_ROBIN_ThinkingLevel_Map
 from ve.gemini.common.models import GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
 from ve.core.config import OPENCODE_ZEN_ENDPOINT
 from ve.core.config import OPENCODE_PROTOCOL_GOOGLE
+from ve.protocol.sse import (
+    map_reasoning_effort_to_gemini_level,
+    safe_normalize_reasoning_effort,
+)
 
 from typing import (
     Any,
@@ -5195,16 +5198,18 @@ def _gemini_base_payload(
     base = _opencode_google_payload(opencode_spec, body, messages, True)
     gen_cfg = dict(base.get("generationConfig") or {})
 
-    explicit_effort = str(body.get("reasoning_effort") or "").strip().upper()
+    explicit_effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    explicit_level = map_reasoning_effort_to_gemini_level(explicit_effort)
     thinking_budget = body.get("thinking_budget")
-    include_f48 = bool(spec.explicit_thinking_suffix or explicit_effort)
-    effective_level = (
-        explicit_effort
-        if explicit_effort in GEMINI_ROBIN_ThinkingLevel_Map
-        else spec.thinking_level
-    )
+    include_f48 = bool(spec.explicit_thinking_suffix or explicit_level)
+    effective_level = explicit_level or spec.thinking_level
 
-    if thinking_budget is not None:
+    if explicit_level:
+        gen_cfg["thinkingConfig"] = {
+            "includeThoughts": True,
+            "thinkingLevel": effective_level,
+        }
+    elif thinking_budget is not None:
         try:
             b_val = int(thinking_budget)
             if b_val > 0:
@@ -5267,6 +5272,7 @@ def _gemini_base_payload(
     base["_ve_full_key"] = full_key
     base["_ve_client_kind"] = transcript.client_kind
     base["_ve_include_thinking_field_48"] = include_f48
+    base["_ve_thinking_level"] = effective_level
     base["_ve_robin_mode_category"] = spec.robin_mode_category
     base["_ve_robin_mode_variant_id"] = spec.robin_mode_variant_id
     if fork_id and fork_choice == "cancelled" and is_immediate_fork_answer:

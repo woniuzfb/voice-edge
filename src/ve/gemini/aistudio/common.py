@@ -27,6 +27,11 @@ import threading
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+from ve.protocol.sse import (
+    DISABLED_REASONING_EFFORTS,
+    map_reasoning_effort_to_gemini_level,
+    safe_normalize_reasoning_effort,
+)
 
 AISTUDIO_DEFAULT_ENTRY_URL = (
     "https://aistudio.google.com/prompts/new_chat?model=gemini-4-argon"
@@ -2308,21 +2313,34 @@ def _ais_encode_playground_request(
     # Thinking config (config[16])
     level_code: int | None = None
     budget_val: int | None = spec.thinking_budget
-    if spec.thinking_level and spec.thinking_level in _AIS_THINKING_LEVEL_CODES:
+    explicit_effort = safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    explicit_level = map_reasoning_effort_to_gemini_level(explicit_effort)
+    if explicit_effort is not None:
+        budget_val = None
+        if explicit_level and explicit_level in _AIS_THINKING_LEVEL_CODES:
+            level_code = _AIS_THINKING_LEVEL_CODES[explicit_level]
+        if (
+            not model_info.supports_thinking_level
+            and model_info.supports_thinking_budget
+        ):
+            if explicit_effort in DISABLED_REASONING_EFFORTS:
+                budget_val = 0
+            else:
+                budget_val = {
+                    "minimal": 1024,
+                    "low": 2048,
+                    "medium": 8192,
+                    "high": 16384,
+                    "xhigh": 24576,
+                    "max": 32768,
+                }.get(explicit_effort)
+    elif spec.thinking_level and spec.thinking_level in _AIS_THINKING_LEVEL_CODES:
         level_code = _AIS_THINKING_LEVEL_CODES[spec.thinking_level]
     elif not spec.explicit_thinking_suffix:
-        eff = str(body.get("reasoning_effort") or "").strip().lower()
-        if eff in ("high", "xhigh", "max"):
-            level_code = 3
-        elif eff == "medium":
-            level_code = 2
-        elif eff == "low":
-            level_code = 1
-        elif eff in ("minimal", "none"):
-            level_code = 4
-        elif body.get("thinking_budget") is not None:
+        raw_budget = body.get("thinking_budget")
+        if raw_budget is not None and not isinstance(raw_budget, bool):
             try:
-                b_int = int(body["thinking_budget"])
+                b_int = int(raw_budget)
                 if model_info.supports_thinking_budget:
                     budget_val = b_int
                 else:

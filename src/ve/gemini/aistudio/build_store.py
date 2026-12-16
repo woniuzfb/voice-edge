@@ -30,6 +30,10 @@ from ve.core.config import (
     GEMINI_TITLE_WAIT_SECONDS,
     _ve_env_flag,
 )
+from ve.protocol.sse import (
+    map_reasoning_effort_to_gemini_level,
+    safe_normalize_reasoning_effort,
+)
 
 
 @dataclass
@@ -1166,17 +1170,10 @@ def _ais_encode_build_request(
 ) -> tuple[list[Any], str, str]:
     """Encode a 29-slot `MakerSuiteService/CodeAssistantOffline` request array and compute `(digest, page_prompt)`."""
     model_info = _m_ve_gemini_aistudio_common._ais_get_model_info(spec.upstream_id)
-    req_level_str = spec.thinking_level
-    if not req_level_str:
-        effort = str(body.get("reasoning_effort") or "").strip().lower()
-        if effort in ("high", "xhigh", "max"):
-            req_level_str = "HIGH"
-        elif effort == "medium":
-            req_level_str = "MEDIUM"
-        elif effort == "low":
-            req_level_str = "LOW"
-        elif effort in ("minimal", "none"):
-            req_level_str = "MINIMAL"
+    explicit_level = map_reasoning_effort_to_gemini_level(
+        safe_normalize_reasoning_effort(body.get("reasoning_effort"))
+    )
+    req_level_str = explicit_level or spec.thinking_level
     if (
         req_level_str
         and req_level_str in _m_ve_gemini_aistudio_common._AIS_THINKING_LEVEL_CODES

@@ -1,7 +1,15 @@
 from __future__ import annotations
-from ve.providers.opencode import _rebuild_opencode_derived_catalogs
-from ve.providers.opencode import _initialize_opencode_catalog
-from ve.providers.opencode import OPENCODE_MODELS
+from ve.providers.opencode import (
+    OPENCODE_MODELS,
+    OpenCodeModelSpec,
+    _initialize_opencode_catalog,
+    _opencode_anthropic_payload,
+    _opencode_chat_payload,
+    _opencode_google_payload,
+    _opencode_responses_payload,
+    _rebuild_opencode_derived_catalogs,
+)
+from ve.providers.openrouter import _openrouter_request_payload
 
 import json
 import logging
@@ -179,3 +187,221 @@ def test_opencode_catalog_protocol_resolution():
         OPENCODE_MODELS.update(orig_models)
         _rebuild_opencode_derived_catalogs()
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@selftest(domain="providers.opencode", inline=True)
+def test_openrouter_and_opencode_reasoning_effort_mapping():
+    msgs = [{"role": "user", "content": "hello"}]
+
+    # --- OpenRouter ---
+    or_off = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "OFF",
+            "reasoning": {"effort": "high"},
+        },
+        msgs,
+        stream=True,
+    )
+    assert "reasoning_effort" not in or_off
+    assert or_off["reasoning"] == {"effort": "none"}
+
+    or_merge = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "high",
+            "reasoning": {"exclude": True, "effort": "low"},
+        },
+        msgs,
+        stream=True,
+    )
+    assert "reasoning_effort" not in or_merge
+    assert or_merge["reasoning"] == {"exclude": True, "effort": "high"}
+
+    or_max = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning_effort": "max"},
+        msgs,
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_max
+    assert or_max["reasoning"] == {"effort": "xhigh"}
+
+    or_med = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning_effort": "medium"},
+        None,  # /v1/completions path
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_med
+    assert "messages" not in or_med
+    assert or_med["reasoning"] == {"effort": "medium"}
+
+    or_invalid = _openrouter_request_payload(
+        {
+            "model": "openrouter:openai/gpt-5",
+            "reasoning_effort": "bogus",
+            "reasoning": {"effort": "low"},
+        },
+        None,
+        stream=False,
+    )
+    assert "reasoning_effort" not in or_invalid
+    assert or_invalid["reasoning"] == {"effort": "low"}
+
+    or_omitted = _openrouter_request_payload(
+        {"model": "openrouter:openai/gpt-5", "reasoning": {"effort": "low"}},
+        msgs,
+        stream=False,
+    )
+    assert or_omitted["reasoning"] == {"effort": "low"}
+
+    # --- OpenCode Chat ---
+    chat_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/deepseek-v4",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="deepseek-v4",
+        protocol=OPENCODE_PROTOCOL_CHAT,
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": "OFF"}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "none"
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": "max"}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "xhigh"
+    )
+    assert (
+        _opencode_chat_payload(chat_spec, {"reasoning_effort": " High "}, msgs, False)[
+            "reasoning_effort"
+        ]
+        == "high"
+    )
+    assert "reasoning_effort" not in _opencode_chat_payload(
+        chat_spec, {"reasoning_effort": "   "}, msgs, False
+    )
+
+    # --- OpenCode Responses ---
+    resp_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/gpt-6",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="gpt-6",
+        protocol=OPENCODE_PROTOCOL_RESPONSES,
+    )
+    resp_off = _opencode_responses_payload(
+        resp_spec,
+        {"reasoning_effort": "off", "reasoning": {"effort": "high"}},
+        msgs,
+        False,
+    )
+    assert resp_off["reasoning"] == {"effort": "none"}
+    resp_max = _opencode_responses_payload(
+        resp_spec, {"reasoning_effort": "max"}, msgs, False
+    )
+    assert resp_max["reasoning"] == {"effort": "xhigh"}
+    resp_merge = _opencode_responses_payload(
+        resp_spec,
+        {
+            "reasoning_effort": "medium",
+            "reasoning": {"summary": "auto", "effort": "low"},
+        },
+        msgs,
+        False,
+    )
+    assert resp_merge["reasoning"] == {"summary": "auto", "effort": "medium"}
+    resp_passthrough = _opencode_responses_payload(
+        resp_spec, {"reasoning": {"effort": "low", "summary": "auto"}}, msgs, False
+    )
+    assert resp_passthrough["reasoning"] == {"effort": "low", "summary": "auto"}
+
+    # --- OpenCode Anthropic Messages ---
+    anth_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/claude-sonnet-5",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="claude-sonnet-5",
+        protocol=OPENCODE_PROTOCOL_MESSAGES,
+    )
+    anth_off = _opencode_anthropic_payload(
+        anth_spec,
+        {"reasoning_effort": "none", "temperature": 0.5, "top_p": 0.9},
+        msgs,
+        False,
+    )
+    assert anth_off["thinking"] == {"type": "disabled"}
+    assert anth_off["temperature"] == 0.5
+    assert anth_off["top_p"] == 0.9
+
+    anth_high = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "reasoning_effort": "high",
+            "max_tokens": 20000,
+            "temperature": 0.7,
+            "top_p": 0.9,
+        },
+        msgs,
+        False,
+    )
+    assert anth_high["thinking"] == {"type": "enabled", "budget_tokens": 16384}
+    assert "temperature" not in anth_high
+    assert "top_p" not in anth_high
+
+    anth_small = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "reasoning_effort": "high",
+            "max_tokens": 512,
+            "temperature": 1.0,
+            "top_p": 0.8,
+        },
+        msgs,
+        False,
+    )
+    assert anth_small["max_tokens"] == 2048
+    assert anth_small["thinking"] == {"type": "enabled", "budget_tokens": 1024}
+    assert anth_small["temperature"] == 1.0
+    assert "top_p" not in anth_small
+
+    anth_passthrough = _opencode_anthropic_payload(
+        anth_spec,
+        {
+            "thinking": {"type": "enabled", "budget_tokens": 4096},
+            "temperature": 0.3,
+            "top_p": 0.9,
+        },
+        msgs,
+        False,
+    )
+    assert anth_passthrough["thinking"] == {"type": "enabled", "budget_tokens": 4096}
+    assert "temperature" not in anth_passthrough
+    assert "top_p" not in anth_passthrough
+
+    # --- OpenCode Google ---
+    goog_spec = OpenCodeModelSpec(
+        public_id="opencode:zen/gemini-4-argon",
+        endpoint=OPENCODE_ZEN_ENDPOINT,
+        upstream_id="gemini-4-argon",
+        protocol=OPENCODE_PROTOCOL_GOOGLE,
+    )
+    goog_off = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "off"}, msgs, False
+    )
+    assert goog_off["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+    goog_med = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "medium"}, msgs, False
+    )
+    assert goog_med["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "MEDIUM",
+        "includeThoughts": True,
+    }
+    goog_max = _opencode_google_payload(
+        goog_spec, {"reasoning_effort": "max"}, msgs, False
+    )
+    assert goog_max["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "HIGH",
+        "includeThoughts": True,
+    }
+    goog_omitted = _opencode_google_payload(goog_spec, {}, msgs, False)
+    assert "thinkingConfig" not in goog_omitted.get("generationConfig", {})
