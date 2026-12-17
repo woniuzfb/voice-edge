@@ -174,9 +174,22 @@ class _RobinStreamDecoder:
 
     def feed_bytes(self, chunk: bytes) -> list[dict[str, Any]]:
         """Feed raw ProcessQuery HTTP/2 DATA bytes and return OpenAI SSE chunk dicts."""
+        import zlib as _zlib_mod
+
         if chunk:
             self._buf.extend(chunk)
-        frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(self._buf)
+        try:
+            frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(self._buf)
+        except (
+            _zlib_mod.error,
+            EOFError,
+            OSError,
+            _m_ve_gemini_common_protobuf._RobinGrpcFrameDesyncError,
+        ) as exc:
+            self._buf.clear()
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                f"Robin ProcessQuery gRPC frame decompress/desync failed: {type(exc).__name__}: {exc}"
+            ) from exc
         if not frames:
             return []
         for fr in frames:
@@ -576,10 +589,21 @@ class _RobinStreamDecoder:
             self._ert_buf.extend(chunk)
             if was_empty:
                 self._ert_partial_since_monotonic = now_mono
+        import zlib as _zlib_mod
+
         buf_len_before_unpack = len(self._ert_buf)
-        frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(
-            self._ert_buf, strict=True
-        )
+        try:
+            frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(
+                self._ert_buf, strict=True
+            )
+        except (_zlib_mod.error, EOFError, OSError) as exc:
+            self._ert_buf.clear()
+            self._ert_partial_since_monotonic = 0.0
+            raise _m_ve_gemini_common_protobuf._RobinGrpcFrameDesyncError(
+                flag=1,
+                length=0,
+                buf_len=buf_len_before_unpack,
+            ) from exc
         if not self._ert_buf:
             self._ert_partial_since_monotonic = 0.0
         elif frames:

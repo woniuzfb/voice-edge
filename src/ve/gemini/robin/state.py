@@ -1316,6 +1316,18 @@ def _robin_release_parked_stream_sync(
         item.run.execution_state = "TERMINAL"
         item.run.attachment_state = "CLOSED"
         _m_ve_gemini_common_store.get_dsh_store().save_run(item.run)
+    _ert_closing_attr = "_ert_closing"
+    setattr(item, _ert_closing_attr, True)
+    recovery_ev = getattr(item, "recovery_event", None)
+    if recovery_ev is not None:
+        try:
+            recovery_ev.set()
+        except Exception:
+            pass
+    inflight_tasks = list(getattr(item, "_ert_inflight_tasks", ()))
+    for inf_t in inflight_tasks:
+        if inf_t is not None and not inf_t.done():
+            inf_t.cancel()
     for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
         t = getattr(item, task_attr, None)
         if t is not None and not t.done():
@@ -1328,21 +1340,43 @@ def _robin_release_parked_stream_sync(
                 r.release()
             except Exception:
                 pass
-    if item.http_session is not None and not item.http_session.closed:
+    can_abort_remote = bool(
+        should_abort_remote and conv_id_abort and req_id_abort and item.access_token
+    )
+    need_close_session = bool(
+        item.http_session is not None
+        and not getattr(item.http_session, "closed", False)
+    )
+    has_pending_async_cleanup = bool(
+        any(
+            t is not None and not t.done()
+            for t in (
+                getattr(item, "pq_pump_task", None),
+                getattr(item, "ert_pump_task", None),
+                getattr(item, "presence_task", None),
+                *inflight_tasks,
+            )
+        )
+        or getattr(item, "ert_response", None) is not None
+    )
+    if can_abort_remote or need_close_session or has_pending_async_cleanup:
 
         async def _abort_and_close(
             _actor: RobinRunActorProtocol = item,
         ) -> None:
             try:
-                if (
-                    should_abort_remote
-                    and conv_id_abort
-                    and req_id_abort
-                    and _actor.access_token
-                ):
+                if can_abort_remote:
+                    abort_session = (
+                        _actor.http_session
+                        if (
+                            _actor.http_session is not None
+                            and not getattr(_actor.http_session, "closed", False)
+                        )
+                        else None
+                    )
                     await (
                         _m_ve_gemini_robin_turn_reconcile._robin_send_abort_generation(
-                            _actor.http_session,
+                            abort_session,
                             _actor.access_token,
                             conv_id_abort,
                             req_id_abort,
@@ -1355,7 +1389,58 @@ def _robin_release_parked_stream_sync(
             except Exception:
                 pass
             finally:
-                await _close_aiohttp_session_shielded(_actor.http_session)
+                cur_t = asyncio.current_task()
+                aclose_fn = getattr(_actor, "aclose_ert_resources", None)
+                if callable(aclose_fn):
+                    try:
+                        import inspect as _inspect_mod
+
+                        res = aclose_fn()
+                        if _inspect_mod.isawaitable(res):
+                            await res
+                    except Exception:
+                        pass
+                else:
+                    pending_ert = [
+                        t
+                        for t in (
+                            *list(getattr(_actor, "_ert_inflight_tasks", ())),
+                            getattr(_actor, "ert_pump_task", None),
+                            getattr(_actor, "presence_task", None),
+                        )
+                        if t is not None and not t.done() and t is not cur_t
+                    ]
+                    for pt in pending_ert:
+                        pt.cancel()
+                    if pending_ert:
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.gather(*pending_ert, return_exceptions=True),
+                                timeout=1.5,
+                            )
+                        except Exception:
+                            pass
+                pq_t = getattr(_actor, "pq_pump_task", None)
+                if pq_t is not None and not pq_t.done() and pq_t is not cur_t:
+                    pq_t.cancel()
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(pq_t, return_exceptions=True),
+                            timeout=1.5,
+                        )
+                    except Exception:
+                        pass
+                recovery_ev_post = getattr(_actor, "recovery_event", None)
+                if recovery_ev_post is not None:
+                    try:
+                        recovery_ev_post.set()
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0)
+                if _actor.http_session is not None and not getattr(
+                    _actor.http_session, "closed", False
+                ):
+                    await _close_aiohttp_session_shielded(_actor.http_session)
 
         try:
             loop = asyncio.get_running_loop()
@@ -1489,6 +1574,9 @@ class _RobinAttemptContext(Generic[_RobinActorT]):
     sse_tool_index_by_id: dict[str, int] = field(default_factory=dict)
     pending_pre_id_chunks: list[dict[str, Any]] = field(default_factory=list)
     action_card_retry_count: int = 0
+    cleanup_done: bool = False
+    cleanup_task: asyncio.Task[None] | None = None
+    unhandled_exc_summary: str = ""
 
 
 def _robin_rollback_attempt_continuation(
@@ -1658,30 +1746,41 @@ async def _robin_ensure_attempt_remote_identity(
         return conv_id, req_id
 
     # 1. Scan any `("pq", raw_bytes)` already queued in `mux_queue`
+    import zlib as _zlib_mod
+
     scan_buf = bytearray()
-    retained_items: list[tuple[str, Any]] = []
-    while not att_actor.mux_queue.empty():
-        try:
-            q_k, q_v = att_actor.mux_queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
-        retained_items.append((q_k, q_v))
-        if q_k == "pq" and isinstance(q_v, (bytes, bytearray)):
-            scan_buf.extend(q_v)
-            for fr in _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(scan_buf):
-                parsed = (
-                    _m_ve_gemini_robin_projectors._robin_parse_process_query_response(
+    retained_items: list[tuple[str, object]] = []
+    try:
+        while not att_actor.mux_queue.empty():
+            try:
+                q_k, q_v = att_actor.mux_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            retained_items.append((q_k, q_v))
+            if q_k == "pq_rollover":
+                scan_buf.clear()
+            elif q_k == "pq" and isinstance(q_v, (bytes, bytearray)):
+                scan_buf.extend(q_v)
+                try:
+                    scan_frames = (
+                        _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(scan_buf)
+                    )
+                except (_zlib_mod.error, EOFError, OSError):
+                    scan_buf.clear()
+                    continue
+                for fr in scan_frames:
+                    parsed = _m_ve_gemini_robin_projectors._robin_parse_process_query_response(
                         fr
                     )
-                )
-                if parsed.get("conversation_id"):
-                    att_run.conversation_id = str(parsed["conversation_id"])
-                if parsed.get("request_id"):
-                    att_run.request_id = str(parsed["request_id"])
-                if parsed.get("response_id"):
-                    att_run.response_id = str(parsed["response_id"])
-    for r_it in retained_items:
-        att_actor.mux_queue.put_nowait(r_it)
+                    if parsed.get("conversation_id"):
+                        att_run.conversation_id = str(parsed["conversation_id"])
+                    if parsed.get("request_id"):
+                        att_run.request_id = str(parsed["request_id"])
+                    if parsed.get("response_id"):
+                        att_run.response_id = str(parsed["response_id"])
+    finally:
+        for r_it in retained_items:
+            att_actor.mux_queue.put_nowait(r_it)
 
     conv_id, req_id = _sync_ids()
     if conv_id and req_id:

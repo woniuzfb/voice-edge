@@ -1,6 +1,7 @@
 from __future__ import annotations
 from ve.gemini.common.contracts import RobinRunStateProtocol
 
+from collections.abc import Mapping
 from typing import (
     Any,
 )
@@ -614,6 +615,7 @@ async def _robin_send_abort_generation(
     device_id: str = "",
     server_token: str = "",
     run: RobinRunStateProtocol | None = None,
+    timeout_s: float | None = None,
 ) -> bool:
     """Send unary `RobinService/AbortGeneration` for an exact `(conversation_id, request_id)` target.
 
@@ -621,6 +623,18 @@ async def _robin_send_abort_generation(
     """
     if not (conversation_id and request_id and access_token):
         return False
+    if timeout_s is None:
+        base_to = float(_ROBIN_RECONCILE_TIMEOUT_SECONDS)
+        effective_timeout_s = base_to if base_to < 1.0 else max(base_to, 12.0)
+    else:
+        effective_timeout_s = float(timeout_s)
+    deadline = time.monotonic() + max(0.05, effective_timeout_s)
+    sid_dbg = (
+        str(getattr(run, "client_session_id", "") or getattr(run, "session_key", ""))
+        if run is not None
+        else "default"
+    ) or "default"
+    run_id_dbg = str(getattr(run, "run_id", "") or "") if run is not None else ""
     if run is not None:
         run.cancellation_state = "SENT"
         _m_ve_gemini_common_store.get_dsh_store().record_outbound_action(
@@ -637,43 +651,236 @@ async def _robin_send_abort_generation(
         device_id=device_id,
         bard_mode_id=account_mode_id,
     )
-    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([frame_pb])
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/grpc",
-        "TE": "trailers",
-        "grpc-accept-encoding": "identity,deflate,gzip",
-        "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
-        "x-ios-bundle-identifier": "com.google.GeminiMacOS",
-        "accept-language": "en",
-    }
+    payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames(
+        [frame_pb], compress=True
+    )
+    headers = _m_ve_gemini_common_protobuf._robin_apply_standard_grpc_headers(
+        {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/grpc",
+            "TE": "trailers",
+            "grpc-accept-encoding": "identity,deflate,gzip",
+            "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+            "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+            "accept-language": "en",
+        },
+        compressed=True,
+    )
     if server_token:
         headers["X-Server-Token"] = server_token
+
+    def _extract_response_meta(resp_obj: object) -> tuple[int, str, str]:
+        status_val = int(getattr(resp_obj, "status", 200) or 0)
+        grpc_status_val = ""
+        grpc_msg_val = ""
+        for container_attr in ("headers", "trailers"):
+            container = getattr(resp_obj, container_attr, None)
+            if isinstance(container, Mapping):
+                for raw_k, raw_v in container.items():
+                    k_lc = str(raw_k or "").strip().lower()
+                    if k_lc == "grpc-status" and raw_v not in (None, ""):
+                        grpc_status_val = str(raw_v).strip()
+                    elif k_lc == "grpc-message" and raw_v not in (None, ""):
+                        grpc_msg_val = urllib.parse.unquote(str(raw_v).strip())
+        return status_val, grpc_status_val, grpc_msg_val
+
+    http_status = 0
+    grpc_status = ""
+    grpc_message = ""
+    err_detail = ""
+    phase = ""
+    error_kind = ""
+    post_err_out: dict[str, object] = {}
+    ok = False
     try:
-        if session is not None:
-            if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session):
-                resp = await session.post(
+        use_custom_session = bool(
+            session is not None
+            and not getattr(session, "closed", False)
+            and _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session)
+        )
+        if use_custom_session and session is not None:
+            rem_post = max(0.02, deadline - time.monotonic())
+            phase = "post_headers"
+            resp = await asyncio.wait_for(
+                session.post(
                     _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
                     data=payload,
                     headers=headers,
+                ),
+                timeout=rem_post,
+            )
+            try:
+                read_fn = getattr(resp, "read", None)
+                if callable(read_fn):
+                    rem_read = max(0.02, deadline - time.monotonic())
+                    read_res = read_fn()
+                    if inspect.isawaitable(read_res):
+                        await asyncio.wait_for(read_res, timeout=rem_read)
+                http_status, grpc_status, grpc_message = _extract_response_meta(resp)
+            except Exception as read_exc:
+                http_status, grpc_status, grpc_message = _extract_response_meta(resp)
+                phase = "read_body"
+                error_kind = (
+                    "read_timeout"
+                    if isinstance(read_exc, asyncio.TimeoutError)
+                    else type(read_exc).__name__
                 )
+                err_detail = f"{type(read_exc).__name__}: {read_exc}"
+                ok = False
+            else:
+                ok = 200 <= http_status < 400 and grpc_status in ("", "0")
+                if not ok:
+                    if grpc_status and grpc_status not in ("", "0"):
+                        error_kind = f"grpc_status_{grpc_status}"
+                    elif http_status:
+                        error_kind = f"http_{http_status}"
+            finally:
                 if hasattr(resp, "release"):
+                    try:
+                        resp.release()
+                    except Exception:
+                        pass
+        else:
+            rem_post = max(0.02, deadline - time.monotonic())
+            post_fn = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+            accepts_timeout = False
+            accepts_err_out = False
+            try:
+                sig = inspect.signature(post_fn)
+                has_varkw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
+                )
+                accepts_timeout = has_varkw or ("timeout_s" in sig.parameters)
+                accepts_err_out = has_varkw or ("err_out" in sig.parameters)
+            except (TypeError, ValueError):
+                pass
+            outer_wait = rem_post + 0.25 if rem_post >= 0.5 else rem_post
+            phase = "post_headers"
+            if accepts_timeout and accepts_err_out:
+                post_coro = post_fn(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+                    headers,
+                    payload,
+                    end_stream=True,
+                    timeout_s=rem_post,
+                    err_out=post_err_out,
+                )
+            elif accepts_timeout:
+                post_coro = post_fn(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+                    headers,
+                    payload,
+                    end_stream=True,
+                    timeout_s=rem_post,
+                )
+            elif accepts_err_out:
+                post_coro = post_fn(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+                    headers,
+                    payload,
+                    end_stream=True,
+                    err_out=post_err_out,
+                )
+            else:
+                post_coro = post_fn(
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
+                    headers,
+                    payload,
+                    end_stream=True,
+                )
+            resp = await asyncio.wait_for(post_coro, timeout=outer_wait)
+            if post_err_out.get("phase"):
+                phase = str(post_err_out["phase"])
+            if post_err_out.get("error_kind"):
+                error_kind = str(post_err_out["error_kind"])
+            elif getattr(resp, "_synthetic_error_kind", ""):
+                error_kind = str(getattr(resp, "_synthetic_error_kind", ""))
+            try:
+                rem_read = max(0.02, deadline - time.monotonic())
+                await asyncio.wait_for(resp.read(), timeout=rem_read)
+                http_status, grpc_status, grpc_message = _extract_response_meta(resp)
+            except Exception as read_exc:
+                http_status, grpc_status, grpc_message = _extract_response_meta(resp)
+                phase = "read_body"
+                if isinstance(read_exc, asyncio.TimeoutError):
+                    error_kind = "read_timeout"
+                elif not error_kind:
+                    error_kind = type(read_exc).__name__
+                err_detail = f"{type(read_exc).__name__}: {read_exc}"
+                ok = False
+            else:
+                ok = 200 <= http_status < 400 and grpc_status in ("", "0")
+                if not ok and not error_kind:
+                    if grpc_status and grpc_status not in ("", "0"):
+                        error_kind = f"grpc_status_{grpc_status}"
+                    elif http_status:
+                        error_kind = f"http_{http_status}"
+            finally:
+                try:
                     resp.release()
-                if run is not None:
-                    run.cancellation_state = "CONFIRMED"
-                return getattr(resp, "status", 200) < 400
-        resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
-            _m_ve_gemini_common_models.GEMINI_ROBIN_ABORT_GENERATION_URL,
-            headers,
-            payload,
-            end_stream=True,
+                except Exception:
+                    pass
+    except Exception as exc:
+        if post_err_out.get("phase"):
+            phase = str(post_err_out["phase"])
+        if post_err_out.get("error_kind"):
+            error_kind = str(post_err_out["error_kind"])
+        elif not error_kind:
+            error_kind = (
+                "post_timeout"
+                if isinstance(exc, asyncio.TimeoutError)
+                else type(exc).__name__
+            )
+        err_detail = f"{type(exc).__name__}: {exc}"
+        ok = False
+
+    terminal_status = "CONFIRMED" if ok else "FAILED"
+    if run is not None:
+        run.cancellation_state = terminal_status
+        _m_ve_gemini_common_store.get_dsh_store().record_outbound_action(
+            run_id=run.run_id,
+            action_type="AbortGeneration",
+            target_conv_id=conversation_id,
+            target_req_id=request_id,
+            status=terminal_status,
         )
-        try:
-            await resp.read()
-        finally:
-            resp.release()
-        if run is not None and resp.status < 400:
-            run.cancellation_state = "CONFIRMED"
-        return resp.status < 400
-    except Exception:
-        return False
+    if ok:
+        _llm_log.info(
+            "Robin AbortGeneration confirmed (run=%s conv=%s req=%s http=%s grpc=%s)",
+            run_id_dbg,
+            conversation_id,
+            request_id,
+            http_status,
+            grpc_status or "0",
+        )
+    else:
+        _llm_log.warning(
+            "Robin AbortGeneration failed (run=%s conv=%s req=%s phase=%s kind=%s http=%s grpc=%s msg=%s err=%s)",
+            run_id_dbg,
+            conversation_id,
+            request_id,
+            phase,
+            error_kind,
+            http_status,
+            grpc_status,
+            grpc_message,
+            err_detail,
+        )
+    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+        sid_dbg,
+        "robin_abort_generation",
+        {
+            "run_id": run_id_dbg,
+            "conv_id": conversation_id,
+            "req_id": request_id,
+            "phase": phase,
+            "error_kind": error_kind,
+            "http_status": http_status,
+            "grpc_status": grpc_status,
+            "grpc_message": grpc_message,
+            "ok": ok,
+            "error": err_detail,
+        },
+    )
+    return ok

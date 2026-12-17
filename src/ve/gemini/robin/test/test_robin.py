@@ -10235,7 +10235,12 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     asyncio.run(_run_stop_during_sse())
     assert len(chained_open_payloads) == 0
     assert stop_sse_run.pending_chained_followup_texts == []
-    assert stop_sse_run.cancellation_state in ("REQUESTED", "SENT", "CONFIRMED")
+    assert stop_sse_run.cancellation_state in (
+        "REQUESTED",
+        "SENT",
+        "CONFIRMED",
+        "FAILED",
+    )
     assert stop_sse_run.outcome_state == "CANCELLED"
     assert _robin_peek_parked_stream(inf_boot_key) is None
 

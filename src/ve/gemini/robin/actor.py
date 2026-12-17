@@ -3110,10 +3110,17 @@ class _RobinRunActor:
     ) -> None:
         if self.run.conversation_id and self.run.request_id:
             return
+        import zlib as _zlib_mod
+
         id_scan_buf.extend(raw_bytes)
-        for scan_fr in _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(
-            id_scan_buf
-        ):
+        try:
+            scan_frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(
+                id_scan_buf
+            )
+        except (_zlib_mod.error, EOFError, OSError):
+            id_scan_buf.clear()
+            return
+        for scan_fr in scan_frames:
             p_id = _m_ve_gemini_robin_projectors._robin_parse_process_query_response(
                 scan_fr
             )
