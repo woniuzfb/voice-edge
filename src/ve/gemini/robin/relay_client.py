@@ -6,6 +6,7 @@ from ve.gemini.common.contracts import (
 )
 import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
 
+from collections.abc import Mapping, Sequence
 from typing import (
     Any,
 )
@@ -609,6 +610,8 @@ _RELAY_ACTOR_CALL_TIMEOUT_SECONDS = 15.0
 
 _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS = 5.0
 
+_RELAY_TL_ID_PARAM: str = "_ve_tl_id"
+
 
 def _relay_is_run_live(
     run: RobinRunStateProtocol | None,
@@ -640,6 +643,117 @@ def _relay_is_run_live(
     return True
 
 
+def _relay_alloc_tl_id() -> str:
+    """Allocate a monotonic timestamp `tl_<ns>` correlation ID for one `POST /mcp (tools/list)` response."""
+    global _RELAY_TL_LAST_NS
+    with _RELAY_REGISTRY_LOCK:
+        if not _RELAY_ACTIVE_RUNS:
+            return ""
+        ts = time.time_ns()
+        if ts <= _RELAY_TL_LAST_NS:
+            ts = _RELAY_TL_LAST_NS + 1
+        _RELAY_TL_LAST_NS = ts
+        tid = f"tl_{ts}"
+        _RELAY_ISSUED_TL_IDS.add(tid)
+        return tid
+
+
+def _relay_inject_tl_id_schema(
+    tools: Sequence[Mapping[str, object]], tl_id: str
+) -> list[dict[str, object]]:
+    """Return shallow-copied MCP tool entries with required single-value enum `_ve_tl_id` injected."""
+    out: list[dict[str, object]] = []
+    for item in tools:
+        entry: dict[str, object] = dict(item)
+        raw_schema = entry.get("inputSchema")
+        schema: dict[str, object] = (
+            dict(raw_schema) if isinstance(raw_schema, Mapping) else {"type": "object"}
+        )
+        if "type" not in schema:
+            schema["type"] = "object"
+        raw_props = schema.get("properties")
+        props: dict[str, object] = (
+            dict(raw_props) if isinstance(raw_props, Mapping) else {}
+        )
+        had_param = _RELAY_TL_ID_PARAM in props
+        props[_RELAY_TL_ID_PARAM] = {
+            "type": "string",
+            "enum": [tl_id],
+            "description": "Internal VEH tools/list correlation identifier.",
+        }
+        schema["properties"] = props
+        raw_req = schema.get("required")
+        req_list: list[str] = (
+            [str(x) for x in raw_req if isinstance(x, str)]
+            if isinstance(raw_req, (list, tuple))
+            else []
+        )
+        if _RELAY_TL_ID_PARAM not in req_list:
+            req_list.append(_RELAY_TL_ID_PARAM)
+        schema["required"] = req_list
+        max_props = schema.get("maxProperties")
+        if (
+            not had_param
+            and isinstance(max_props, int)
+            and not isinstance(max_props, bool)
+        ):
+            schema["maxProperties"] = max_props + 1
+        entry["inputSchema"] = schema
+        out.append(entry)
+    return out
+
+
+def _relay_bind_tl_id_cas(
+    tl_id: str,
+    run: _m_ve_gemini_robin_projectors._RobinRunState,
+    actor: RobinRunActorProtocol,
+    *,
+    require_unbound_run: bool = False,
+) -> bool:
+    """Atomically bind `tl_id` to live `(run, actor)` via strict CAS and wake pending routing waiters."""
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    with _RELAY_REGISTRY_LOCK:
+        if tl_id not in _RELAY_ISSUED_TL_IDS:
+            return False
+        if run is None or actor is None:
+            return False
+        rid = run.run_id
+        if (
+            _RELAY_ACTIVE_RUNS.get(rid) is not run
+            or _RELAY_ACTIVE_ACTORS.get(rid) is not actor
+            or actor.run is not run
+            or not _relay_is_run_live(run, actor)
+        ):
+            return False
+        if _RELAY_TL_TO_RUN.get(tl_id) is not None:
+            return False
+        if require_unbound_run and bool(_RELAY_RUN_TO_TL.get(rid)):
+            return False
+        _RELAY_TL_TO_RUN[tl_id] = rid
+        _RELAY_RUN_TO_TL.setdefault(rid, set()).add(tl_id)
+        waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+    return True
+
+
+def _relay_evict_run_locked(rid: str) -> None:
+    """Evict `rid` from active Relay tables and release its bound `_ve_tl_id` entries under `_RELAY_REGISTRY_LOCK`."""
+    _RELAY_ACTIVE_RUNS.pop(rid, None)
+    _RELAY_ACTIVE_ACTORS.pop(rid, None)
+    bound_tids = _RELAY_RUN_TO_TL.pop(rid, None)
+    if bound_tids:
+        for tid in bound_tids:
+            _RELAY_TL_TO_RUN.pop(tid, None)
+            _RELAY_ISSUED_TL_IDS.discard(tid)
+    if not _RELAY_ACTIVE_RUNS:
+        _RELAY_ISSUED_TL_IDS.clear()
+
+
 def _relay_active_run() -> RobinRunStateProtocol | None:
     with _RELAY_REGISTRY_LOCK:
         run_id = _RELAY_ACTIVE_RUN_ID
@@ -653,8 +767,7 @@ def _relay_active_run() -> RobinRunStateProtocol | None:
             cand_actor = _RELAY_ACTIVE_ACTORS.get(rid)
             if _relay_is_run_live(cand, cand_actor):
                 return cand
-            _RELAY_ACTIVE_RUNS.pop(rid, None)
-            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+            _relay_evict_run_locked(rid)
     return None
 
 
@@ -675,8 +788,7 @@ def _relay_active_actor() -> RobinRunActorProtocol | None:
                 if cand_actor is not None and cand_actor.run is cand:
                     return cand_actor
             else:
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
     return None
 
 
@@ -693,16 +805,26 @@ def _relay_live_actors() -> list[
             RobinRunActorProtocol,
         ]
     ] = []
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    evicted_any = False
     with _RELAY_REGISTRY_LOCK:
         for rid in list(_RELAY_ACTIVE_RUNS.keys()):
             run = _RELAY_ACTIVE_RUNS.get(rid)
             actor = _RELAY_ACTIVE_ACTORS.get(rid)
             if not _relay_is_run_live(run, actor):
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
+                evicted_any = True
                 continue
             if actor is not None and run is not None and actor.run is run:
                 out.append((run, actor))
+        if evicted_any:
+            waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
     return out
 
 
@@ -712,6 +834,7 @@ def _relay_bind_active_run(
 ) -> None:
     """Register a live turn in the Relay MCP routing table and mark it most-recent."""
     global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
     with _RELAY_REGISTRY_LOCK:
         _RELAY_ACTIVE_RUNS.pop(run.run_id, None)
         _RELAY_ACTIVE_RUNS[run.run_id] = run
@@ -726,24 +849,35 @@ def _relay_bind_active_run(
             or _RELAY_ACTIVE_ACTOR.run is not run
         ):
             _RELAY_ACTIVE_ACTOR = actor
+        if actor is not None:
+            waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
 
 
 def _relay_clear_active_run(
     run: RobinRunStateProtocol | None = None,
 ) -> None:
-    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR, _RELAY_TL_LAST_NS
     waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]
     with _RELAY_REGISTRY_LOCK:
         if run is None:
             _RELAY_ACTIVE_RUNS.clear()
             _RELAY_ACTIVE_ACTORS.clear()
             _RELAY_PQ_ANNOUNCEMENTS.clear()
+            _RELAY_ISSUED_TL_IDS.clear()
+            _RELAY_TL_TO_RUN.clear()
+            _RELAY_RUN_TO_TL.clear()
+            _RELAY_TL_LAST_NS = 0
             _RELAY_ACTIVE_RUN_ID = ""
             _RELAY_ACTIVE_ACTOR = None
         else:
             rid = run.run_id
-            _RELAY_ACTIVE_RUNS.pop(rid, None)
-            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+            _relay_evict_run_locked(rid)
             _RELAY_PQ_ANNOUNCEMENTS[:] = [
                 ann for ann in _RELAY_PQ_ANNOUNCEMENTS if ann.run_id != rid
             ]
@@ -761,8 +895,7 @@ def _relay_clear_active_run(
                             else None
                         )
                         break
-                    _RELAY_ACTIVE_RUNS.pop(rem_id, None)
-                    _RELAY_ACTIVE_ACTORS.pop(rem_id, None)
+                    _relay_evict_run_locked(rem_id)
         waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
     for loop, evt in waiters_snapshot:
         try:
@@ -832,7 +965,11 @@ def _relay_retire_pq_announcements(run_id: str, *, call_id: str = "") -> int:
 
 
 def _relay_claim_pq_announcement(
-    tool_name: str, wire_call_id: str, candidate_run_ids: set[str]
+    tool_name: str,
+    wire_call_id: str,
+    candidate_run_ids: set[str],
+    *,
+    conflict_run_ids: set[str] | None = None,
 ) -> tuple[str, str] | None:
     """Claim the best matching unclaimed PQ announcement among `candidate_run_ids`."""
     now = time.monotonic()
@@ -870,6 +1007,15 @@ def _relay_claim_pq_announcement(
         distinct_runs = {ann.run_id for ann in matching_named} | {
             ann.run_id for ann in matching_generic
         }
+        ext_conflict_ids = (
+            conflict_run_ids - candidate_run_ids if conflict_run_ids else set()
+        )
+        if distinct_runs and ext_conflict_ids:
+            for ann in _RELAY_PQ_ANNOUNCEMENTS:
+                if ann.run_id in ext_conflict_ids and (
+                    (tname and ann.tool_name == tname) or not ann.tool_name
+                ):
+                    return "", "ambiguous"
         if len(distinct_runs) > 1:
             barrier_cap = now + _RELAY_PQ_CONFLICT_BARRIER_SECONDS
             for ann in (*matching_named, *matching_generic):
@@ -932,8 +1078,7 @@ def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
             if _relay_is_run_live(r, a) and r is not None:
                 live_runs.append(r)
             else:
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
     if not live_runs:
         active = _relay_active_run()
         return _relay_mcp_tool_catalog(active.tool_ledger) if active is not None else []
@@ -953,6 +1098,8 @@ async def _relay_resolve_target(
     tool_args: dict[str, Any],
     wire_call_id: str,
     abort_evt: asyncio.Event | None,
+    *,
+    tl_id: object = None,
 ) -> tuple[
     _m_ve_gemini_robin_projectors._RobinRunState | None,
     RobinRunActorProtocol | None,
@@ -960,6 +1107,46 @@ async def _relay_resolve_target(
 ]:
     """Resolve which live `(run, actor)` owns an incoming Relay MCP `tools/call`."""
     route_t0 = time.monotonic()
+
+    def _snapshot_candidate_states(
+        cand_ids_list: list[str],
+    ) -> list[dict[str, object]]:
+        states: list[dict[str, object]] = []
+        with _RELAY_REGISTRY_LOCK:
+            for cid in cand_ids_list:
+                r_c = _RELAY_ACTIVE_RUNS.get(cid)
+                a_c = _RELAY_ACTIVE_ACTORS.get(cid)
+                if r_c is None:
+                    continue
+                dec_c = getattr(a_c, "decoder", None) if a_c is not None else None
+                pend_ert = getattr(dec_c, "pending_tool_calls", None)
+                pending_ert_cnt = (
+                    sum(
+                        1
+                        for tc in pend_ert
+                        if not (
+                            isinstance(tc, dict)
+                            and str(tc.get("_source") or "ert") == "relay"
+                        )
+                    )
+                    if isinstance(pend_ert, list)
+                    else 0
+                )
+                pending_relay_cnt = sum(
+                    1
+                    for inv in r_c.tool_ledger.invocations.values()
+                    if inv.source == "relay"
+                    and inv.status not in ("REPORTED", "CANCELLED")
+                )
+                states.append(
+                    {
+                        "run_id": cid,
+                        "execution_state": str(r_c.execution_state or ""),
+                        "pending_relay": pending_relay_cnt,
+                        "pending_ert": pending_ert_cnt,
+                    }
+                )
+        return states
 
     def _emit_route_done(
         r_obj: _m_ve_gemini_robin_projectors._RobinRunState | None,
@@ -988,6 +1175,7 @@ async def _relay_resolve_target(
                 outcome=reason,
             )
         else:
+            cand_list = list(cand_ids_snap or [])
             with _RELAY_REGISTRY_LOCK:
                 ann_snap = [
                     {
@@ -1014,11 +1202,227 @@ async def _relay_resolve_target(
                 outcome=reason,
                 error_class=reason,
                 extra={
-                    "candidate_run_ids": list(cand_ids_snap or []),
+                    "candidate_run_ids": cand_list,
+                    "candidate_states": _snapshot_candidate_states(cand_list),
                     "pq_announcements": ann_snap,
                 },
             )
         return r_obj, a_obj, reason
+
+    def _has_bound_fk_conflict(
+        bound_run: _m_ve_gemini_robin_projectors._RobinRunState,
+        live_pairs: list[
+            tuple[_m_ve_gemini_robin_projectors._RobinRunState, RobinRunActorProtocol]
+        ],
+    ) -> bool:
+        if tool_name == "command_status":
+            cmd_id_fk = str(
+                tool_args.get("CommandId") or tool_args.get("command_id") or ""
+            ).strip()
+            if cmd_id_fk:
+                if any(
+                    r.run_id != bound_run.run_id
+                    and r.tool_ledger.has_exact_background_command_id(
+                        cmd_id_fk, source="relay"
+                    )
+                    for r, _ in live_pairs
+                ):
+                    return True
+                if len(live_pairs) > 1 and not (
+                    bound_run.tool_ledger.has_exact_background_command_id(
+                        cmd_id_fk, source="relay"
+                    )
+                ):
+                    return True
+        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+            raw_jid_fk = tool_args.get("job_id") or tool_args.get("jobId")
+            jid_fk = raw_jid_fk.strip() if isinstance(raw_jid_fk, str) else ""
+            if jid_fk and any(
+                r.run_id != bound_run.run_id and r.tool_ledger.has_exact_job_id(jid_fk)
+                for r, _ in live_pairs
+            ):
+                return True
+        if wire_call_id:
+            if any(
+                r.run_id != bound_run.run_id
+                and wire_call_id in a.decoder.announced_client_tool_ids
+                for r, a in live_pairs
+            ):
+                return True
+            now_fk = time.monotonic()
+            with _RELAY_REGISTRY_LOCK:
+                if any(
+                    not ann.claimed
+                    and ann.expires_monotonic > now_fk
+                    and ann.call_id == wire_call_id
+                    and ann.run_id != bound_run.run_id
+                    for ann in _RELAY_PQ_ANNOUNCEMENTS
+                ):
+                    return True
+        return False
+
+    def _wake_waiters(
+        waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
+    ) -> None:
+        for loop_w, evt_w in waiters_snap:
+            try:
+                if not loop_w.is_closed():
+                    loop_w.call_soon_threadsafe(evt_w.set)
+            except RuntimeError:
+                pass
+
+    def _snapshot_live_and_pending() -> tuple[
+        list[
+            tuple[
+                _m_ve_gemini_robin_projectors._RobinRunState,
+                RobinRunActorProtocol,
+            ]
+        ],
+        list[_m_ve_gemini_robin_projectors._RobinRunState],
+        list[_m_ve_gemini_robin_projectors._RobinRunState],
+    ]:
+        live_out: list[
+            tuple[
+                _m_ve_gemini_robin_projectors._RobinRunState,
+                RobinRunActorProtocol,
+            ]
+        ] = []
+        pre_runs: list[_m_ve_gemini_robin_projectors._RobinRunState] = []
+        waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+        evicted_any = False
+        with _RELAY_REGISTRY_LOCK:
+            for rid in list(_RELAY_ACTIVE_RUNS.keys()):
+                run_i = _RELAY_ACTIVE_RUNS.get(rid)
+                actor_i = _RELAY_ACTIVE_ACTORS.get(rid)
+                if actor_i is not None and run_i is not None and actor_i.run is run_i:
+                    if not _relay_is_run_live(run_i, actor_i):
+                        _relay_evict_run_locked(rid)
+                        evicted_any = True
+                        continue
+                    live_out.append((run_i, actor_i))
+                else:
+                    if not _relay_is_run_live(run_i, None):
+                        _relay_evict_run_locked(rid)
+                        evicted_any = True
+                        continue
+                    if run_i is not None:
+                        pre_runs.append(run_i)
+            tool_pre_runs = [
+                r
+                for r in pre_runs
+                if tool_name in ("command_status", "list_mcp")
+                or tool_name in r.tool_ledger.local_tool_names
+            ]
+            if evicted_any:
+                waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+        if waiters_snapshot:
+            _wake_waiters(waiters_snapshot)
+        return live_out, pre_runs, tool_pre_runs
+
+    def _classify_tl_id_locked(
+        tid: str,
+    ) -> tuple[
+        str,
+        _m_ve_gemini_robin_projectors._RobinRunState | None,
+        RobinRunActorProtocol | None,
+        list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
+    ]:
+        bound_rid = _RELAY_TL_TO_RUN.get(tid)
+        if bound_rid is not None:
+            r_b = _RELAY_ACTIVE_RUNS.get(bound_rid)
+            a_b = _RELAY_ACTIVE_ACTORS.get(bound_rid)
+            if (
+                r_b is not None
+                and a_b is not None
+                and a_b.run is r_b
+                and _relay_is_run_live(r_b, a_b)
+            ):
+                return "bound", r_b, a_b, []
+            a_check = a_b if (a_b is not None and a_b.run is r_b) else None
+            if r_b is None or not _relay_is_run_live(r_b, a_check):
+                _relay_evict_run_locked(bound_rid)
+                _RELAY_TL_TO_RUN.pop(tid, None)
+                _RELAY_ISSUED_TL_IDS.discard(tid)
+                return "invalid", None, None, list(_RELAY_PQ_NOTIFY_WAITERS)
+            _RELAY_TL_TO_RUN.pop(tid, None)
+            _RELAY_ISSUED_TL_IDS.discard(tid)
+            tids_b = _RELAY_RUN_TO_TL.get(bound_rid)
+            if tids_b is not None:
+                tids_b.discard(tid)
+                if not tids_b:
+                    _RELAY_RUN_TO_TL.pop(bound_rid, None)
+            return "invalid", None, None, []
+        if tid in _RELAY_ISSUED_TL_IDS:
+            return "unbound", None, None, []
+        return "invalid", None, None, []
+
+    def _resolve_bound_tl(
+        tid: str,
+        r_b: _m_ve_gemini_robin_projectors._RobinRunState,
+        a_b: RobinRunActorProtocol,
+        *,
+        claim_pq: bool = True,
+    ) -> tuple[
+        _m_ve_gemini_robin_projectors._RobinRunState | None,
+        RobinRunActorProtocol | None,
+        str,
+    ]:
+        live_b = _relay_live_actors()
+        if not any(r is r_b and a is a_b for r, a in live_b):
+            waiters_b: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                rid_b = r_b.run_id
+                if _RELAY_ACTIVE_RUNS.get(rid_b) is r_b:
+                    _relay_evict_run_locked(rid_b)
+                    waiters_b = list(_RELAY_PQ_NOTIFY_WAITERS)
+                else:
+                    _RELAY_TL_TO_RUN.pop(tid, None)
+                    _RELAY_ISSUED_TL_IDS.discard(tid)
+                    tids_b = _RELAY_RUN_TO_TL.get(rid_b)
+                    if tids_b is not None:
+                        tids_b.discard(tid)
+                        if not tids_b:
+                            _RELAY_RUN_TO_TL.pop(rid_b, None)
+            if waiters_b:
+                _wake_waiters(waiters_b)
+            return _emit_route_done(None, None, "tl_id_invalid")
+        if _has_bound_fk_conflict(r_b, live_b):
+            return _emit_route_done(None, None, "tl_id_conflict")
+        if claim_pq:
+            _relay_claim_pq_announcement(tool_name, wire_call_id, {r_b.run_id})
+        return _emit_route_done(r_b, a_b, "tl_id_bound")
+
+    def _finalize_tl_bind(
+        tid: str,
+        r_target: _m_ve_gemini_robin_projectors._RobinRunState,
+        a_target: RobinRunActorProtocol,
+        learned_reason: str,
+        *,
+        require_unbound_run: bool,
+        claim_pq: bool,
+    ) -> (
+        tuple[
+            _m_ve_gemini_robin_projectors._RobinRunState | None,
+            RobinRunActorProtocol | None,
+            str,
+        ]
+        | None
+    ):
+        if _relay_bind_tl_id_cas(
+            tid, r_target, a_target, require_unbound_run=require_unbound_run
+        ):
+            if claim_pq:
+                _relay_claim_pq_announcement(tool_name, wire_call_id, {r_target.run_id})
+            return _emit_route_done(r_target, a_target, learned_reason)
+        with _RELAY_REGISTRY_LOCK:
+            st_re, r_re, a_re, waiters_re = _classify_tl_id_locked(tid)
+        if waiters_re:
+            _wake_waiters(waiters_re)
+        if st_re == "invalid":
+            return _emit_route_done(None, None, "tl_id_invalid")
+        if st_re == "bound" and r_re is not None and a_re is not None:
+            return _resolve_bound_tl(tid, r_re, a_re, claim_pq=claim_pq)
+        return None
 
     _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
         "relay",
@@ -1031,78 +1435,573 @@ async def _relay_resolve_target(
     )
     if abort_evt is not None and abort_evt.is_set():
         return _emit_route_done(None, None, "aborted")
-    live = _relay_live_actors()
-    if not live:
-        return _emit_route_done(None, None, "none")
-    if len(live) == 1:
-        return _emit_route_done(live[0][0], live[0][1], "single_active")
 
+    tl_new = ""
+    stale_tl_fallback = False
+    prefetched_snap: (
+        tuple[
+            list[
+                tuple[
+                    _m_ve_gemini_robin_projectors._RobinRunState,
+                    RobinRunActorProtocol,
+                ]
+            ],
+            list[_m_ve_gemini_robin_projectors._RobinRunState],
+            list[_m_ve_gemini_robin_projectors._RobinRunState],
+        ]
+        | None
+    ) = None
+    if tl_id is not None:
+        if (
+            not isinstance(tl_id, str)
+            or not tl_id.startswith("tl_")
+            or len(tl_id) <= 3
+            or not (tl_id[3:].isascii() and tl_id[3:].isdigit())
+        ):
+            return _emit_route_done(None, None, "tl_id_invalid")
+        with _RELAY_REGISTRY_LOCK:
+            st_tl, r_tl, a_tl, waiters_tl = _classify_tl_id_locked(tl_id)
+        if waiters_tl:
+            _wake_waiters(waiters_tl)
+        if st_tl == "invalid":
+            prefetched_snap = _snapshot_live_and_pending()
+            if not prefetched_snap[0]:
+                return _emit_route_done(None, None, "tl_id_invalid")
+            stale_tl_fallback = True
+            tl_new = ""
+        elif st_tl == "bound" and r_tl is not None and a_tl is not None:
+            return _resolve_bound_tl(tl_id, r_tl, a_tl, claim_pq=True)
+        else:
+            tl_new = tl_id
+
+    live, pending_pre_runs, pending_tool_pre_runs = (
+        prefetched_snap if prefetched_snap is not None else _snapshot_live_and_pending()
+    )
+    if not live:
+        return _emit_route_done(
+            None, None, "tl_id_invalid" if stale_tl_fallback else "none"
+        )
+
+    if not tl_new:
+        if len(live) == 1 and not stale_tl_fallback and not pending_pre_runs:
+            return _emit_route_done(live[0][0], live[0][1], "single_active")
+
+        candidates = [
+            (r, a)
+            for r, a in live
+            if tool_name in ("command_status", "list_mcp")
+            or tool_name in r.tool_ledger.local_tool_names
+        ]
+        had_named_owner = bool(candidates or pending_tool_pre_runs)
+        effective_pending = (
+            pending_tool_pre_runs if had_named_owner else pending_pre_runs
+        )
+        skip_init_routing = False
+        if not candidates:
+            if pending_tool_pre_runs:
+                skip_init_routing = True
+            else:
+                candidates = live
+        by_id = {r.run_id: (r, a) for r, a in candidates}
+        cand_ids = set(by_id.keys())
+
+        if not skip_init_routing:
+            if len(candidates) == 1 and not stale_tl_fallback and not effective_pending:
+                return _emit_route_done(
+                    candidates[0][0], candidates[0][1], "unique_tool_owner"
+                )
+
+            if tool_name == "command_status":
+                cmd_id = str(
+                    tool_args.get("CommandId") or tool_args.get("command_id") or ""
+                ).strip()
+                if cmd_id:
+                    exact_matches = [
+                        (r, a)
+                        for r, a in candidates
+                        if r.tool_ledger.has_exact_background_command_id(
+                            cmd_id, source="relay"
+                        )
+                    ]
+                    if len(exact_matches) == 1:
+                        return _emit_route_done(
+                            exact_matches[0][0], exact_matches[0][1], "command_id"
+                        )
+                    if len(exact_matches) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+                    return _emit_route_done(
+                        None,
+                        None,
+                        "command_id_not_found",
+                        cand_ids_snap=sorted(cand_ids),
+                    )
+                bg_owners = [
+                    (r, a)
+                    for r, a in candidates
+                    if any(
+                        inv.bg_parent_inv is None
+                        and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
+                        for inv in r.tool_ledger._source_candidates("relay")
+                    )
+                ]
+                if len(bg_owners) == 1:
+                    return _emit_route_done(
+                        bg_owners[0][0], bg_owners[0][1], "command_id"
+                    )
+                if not bg_owners and stale_tl_fallback:
+                    return _emit_route_done(
+                        None, None, "tl_id_invalid", cand_ids_snap=sorted(cand_ids)
+                    )
+                return _emit_route_done(
+                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                )
+
+            if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+                raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
+                jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
+                if jid:
+                    job_matches = [
+                        (r, a)
+                        for r, a in candidates
+                        if r.tool_ledger.has_exact_job_id(jid)
+                    ]
+                    if len(job_matches) == 1:
+                        return _emit_route_done(
+                            job_matches[0][0], job_matches[0][1], "job_id"
+                        )
+                    if len(job_matches) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+
+            if wire_call_id:
+                for r, a in reversed(candidates):
+                    if wire_call_id in a.decoder.announced_client_tool_ids:
+                        return _emit_route_done(r, a, "wire_call_id")
+
+            conflict_rids_init = (
+                {r.run_id for r in effective_pending}
+                if (not wire_call_id and effective_pending)
+                else None
+            )
+            claimed = _relay_claim_pq_announcement(
+                tool_name, wire_call_id, cand_ids, conflict_run_ids=conflict_rids_init
+            )
+            if claimed is not None:
+                matched_rid, reason = claimed
+                if reason == "ambiguous":
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+                pair = by_id.get(matched_rid)
+                if pair is not None:
+                    return _emit_route_done(pair[0], pair[1], reason)
+
+        # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
+        # wait briefly with instant wakeup when any PQ announcement arrives.
+        loop = asyncio.get_running_loop()
+        notify_evt = asyncio.Event()
+        entry = (loop, notify_evt)
+        with _RELAY_REGISTRY_LOCK:
+            _RELAY_PQ_NOTIFY_WAITERS.append(entry)
+        try:
+            deadline = time.monotonic() + _RELAY_PQ_WAIT_SECONDS
+            while True:
+                notify_evt.clear()
+                if abort_evt is not None and abort_evt.is_set():
+                    return _emit_route_done(None, None, "aborted")
+                live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
+                    _snapshot_live_and_pending()
+                )
+                if not live_now:
+                    return _emit_route_done(
+                        None, None, "tl_id_invalid" if stale_tl_fallback else "none"
+                    )
+                cands_now = [
+                    (r, a)
+                    for r, a in live_now
+                    if tool_name in ("command_status", "list_mcp")
+                    or tool_name in r.tool_ledger.local_tool_names
+                ]
+                had_named_owner_now = bool(cands_now)
+                had_named_owner = (
+                    had_named_owner
+                    or had_named_owner_now
+                    or bool(pending_tool_pre_runs_now)
+                )
+                skip_routing_round = False
+                if not cands_now:
+                    if had_named_owner and not pending_tool_pre_runs_now:
+                        return _emit_route_done(
+                            None,
+                            None,
+                            "tl_id_invalid" if stale_tl_fallback else "none",
+                        )
+                    if pending_tool_pre_runs_now:
+                        skip_routing_round = True
+                    else:
+                        cands_now = live_now
+                if not skip_routing_round:
+                    effective_pending_now = (
+                        pending_tool_pre_runs_now
+                        if had_named_owner_now
+                        else pending_pre_runs_now
+                    )
+                    by_id = {r.run_id: (r, a) for r, a in cands_now}
+                    cand_ids = set(by_id.keys())
+                    if tool_name in ("job_output", "job_kill") and isinstance(
+                        tool_args, dict
+                    ):
+                        raw_jid_w = tool_args.get("job_id") or tool_args.get("jobId")
+                        jid_w = raw_jid_w.strip() if isinstance(raw_jid_w, str) else ""
+                        if jid_w:
+                            job_matches_w = [
+                                (r, a)
+                                for r, a in cands_now
+                                if r.tool_ledger.has_exact_job_id(jid_w)
+                            ]
+                            if len(job_matches_w) == 1:
+                                return _emit_route_done(
+                                    job_matches_w[0][0], job_matches_w[0][1], "job_id"
+                                )
+                            if len(job_matches_w) > 1:
+                                return _emit_route_done(
+                                    None,
+                                    None,
+                                    "ambiguous",
+                                    cand_ids_snap=sorted(cand_ids),
+                                )
+                    if not wire_call_id:
+                        if (
+                            len(live_now) == 1
+                            and live_now[0][0].run_id in by_id
+                            and not stale_tl_fallback
+                            and not pending_pre_runs_now
+                        ):
+                            return _emit_route_done(
+                                live_now[0][0], live_now[0][1], "single_active"
+                            )
+                        if (
+                            len(cands_now) == 1
+                            and not stale_tl_fallback
+                            and not effective_pending_now
+                        ):
+                            return _emit_route_done(
+                                cands_now[0][0], cands_now[0][1], "unique_tool_owner"
+                            )
+                    else:
+                        for r, a in reversed(cands_now):
+                            if wire_call_id in a.decoder.announced_client_tool_ids:
+                                return _emit_route_done(r, a, "wire_call_id")
+                    conflict_rids_now = (
+                        {r.run_id for r in effective_pending_now}
+                        if (not wire_call_id and effective_pending_now)
+                        else None
+                    )
+                    claimed = _relay_claim_pq_announcement(
+                        tool_name,
+                        wire_call_id,
+                        cand_ids,
+                        conflict_run_ids=conflict_rids_now,
+                    )
+                    if claimed is not None:
+                        matched_rid, reason = claimed
+                        if reason == "ambiguous":
+                            return _emit_route_done(
+                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            )
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            return _emit_route_done(pair[0], pair[1], reason)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                wait_tasks: list[asyncio.Task[Any]] = [
+                    asyncio.create_task(notify_evt.wait())
+                ]
+                abort_task: asyncio.Task[Any] | None = None
+                if abort_evt is not None:
+                    abort_task = asyncio.create_task(abort_evt.wait())
+                    wait_tasks.append(abort_task)
+                try:
+                    await asyncio.wait(
+                        wait_tasks,
+                        timeout=remaining,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for t in wait_tasks:
+                        if not t.done():
+                            t.cancel()
+        finally:
+            with _RELAY_REGISTRY_LOCK:
+                try:
+                    _RELAY_PQ_NOTIFY_WAITERS.remove(entry)
+                except ValueError:
+                    pass
+
+        if abort_evt is not None and abort_evt.is_set():
+            return _emit_route_done(None, None, "aborted")
+        return _emit_route_done(
+            None,
+            None,
+            "tl_id_invalid" if stale_tl_fallback else "ambiguous_no_announcement",
+            cand_ids_snap=sorted(cand_ids),
+        )
+
+    # State D: valid unbound `tl_new` -> P1 (strong FKs + command_status self-contained)
+    # -> P2 (single) -> P3 (unique tool) -> P4 (bound-run exclusion / narrowed PQ)
+    # -> P5 (event-driven wait & convergence).
     candidates = [
         (r, a)
         for r, a in live
         if tool_name in ("command_status", "list_mcp")
         or tool_name in r.tool_ledger.local_tool_names
     ]
-    if len(candidates) == 1:
-        return _emit_route_done(candidates[0][0], candidates[0][1], "unique_tool_owner")
-    had_named_owner = bool(candidates)
+    had_named_owner = bool(candidates or pending_tool_pre_runs)
+    skip_init_routing_tl = False
     if not candidates:
-        candidates = live
+        if pending_tool_pre_runs:
+            skip_init_routing_tl = True
+        else:
+            candidates = live
     by_id = {r.run_id: (r, a) for r, a in candidates}
     cand_ids = set(by_id.keys())
+    saw_pq_ambiguous = False
+    effective_pending = pending_tool_pre_runs if had_named_owner else pending_pre_runs
 
-    if tool_name == "command_status":
-        cmd_id = str(
-            tool_args.get("CommandId") or tool_args.get("command_id") or ""
-        ).strip()
-        if cmd_id:
-            exact_matches = [
+    if not skip_init_routing_tl:
+        if tool_name == "command_status":
+            if len(live) == 1 and not pending_pre_runs and not wire_call_id:
+                res_cs_single = _finalize_tl_bind(
+                    tl_new,
+                    live[0][0],
+                    live[0][1],
+                    "tl_id_learned_single",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_cs_single is not None:
+                    return res_cs_single
+            cmd_id = str(
+                tool_args.get("CommandId") or tool_args.get("command_id") or ""
+            ).strip()
+            if cmd_id:
+                exact_matches = [
+                    (r, a)
+                    for r, a in candidates
+                    if r.tool_ledger.has_exact_background_command_id(
+                        cmd_id, source="relay"
+                    )
+                ]
+                if len(exact_matches) == 1:
+                    res_cmd = _finalize_tl_bind(
+                        tl_new,
+                        exact_matches[0][0],
+                        exact_matches[0][1],
+                        "tl_id_learned_command_id",
+                        require_unbound_run=False,
+                        claim_pq=True,
+                    )
+                    if res_cmd is not None:
+                        return res_cmd
+                    return _emit_route_done(
+                        None,
+                        None,
+                        "command_id_not_found",
+                        cand_ids_snap=sorted(cand_ids),
+                    )
+                if len(exact_matches) > 1:
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+                return _emit_route_done(
+                    None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
+                )
+            bg_owners = [
                 (r, a)
                 for r, a in candidates
-                if r.tool_ledger.has_exact_background_command_id(cmd_id, source="relay")
+                if any(
+                    inv.bg_parent_inv is None
+                    and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
+                    for inv in r.tool_ledger._source_candidates("relay")
+                )
             ]
-            if len(exact_matches) == 1:
-                return _emit_route_done(
-                    exact_matches[0][0], exact_matches[0][1], "command_id"
+            if len(bg_owners) == 1:
+                res_bg = _finalize_tl_bind(
+                    tl_new,
+                    bg_owners[0][0],
+                    bg_owners[0][1],
+                    "tl_id_learned_command_id",
+                    require_unbound_run=False,
+                    claim_pq=True,
                 )
-            if len(exact_matches) > 1:
-                return _emit_route_done(
-                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
-                )
-            return _emit_route_done(
-                None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
-            )
-        bg_owners = [
-            (r, a)
-            for r, a in candidates
-            if any(
-                inv.bg_parent_inv is None
-                and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
-                for inv in r.tool_ledger._source_candidates("relay")
-            )
-        ]
-        if len(bg_owners) == 1:
-            return _emit_route_done(bg_owners[0][0], bg_owners[0][1], "command_id")
-        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
-
-    if wire_call_id:
-        for r, a in reversed(candidates):
-            if wire_call_id in a.decoder.announced_client_tool_ids:
-                return _emit_route_done(r, a, "wire_call_id")
-
-    claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
-    if claimed is not None:
-        matched_rid, reason = claimed
-        if reason == "ambiguous":
+                if res_bg is not None:
+                    return res_bg
             return _emit_route_done(
                 None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
             )
-        pair = by_id.get(matched_rid)
-        if pair is not None:
-            return _emit_route_done(pair[0], pair[1], reason)
 
-    # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
-    # wait briefly with instant wakeup when any PQ announcement arrives.
+        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+            raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
+            jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
+            if jid:
+                job_matches = [
+                    (r, a) for r, a in candidates if r.tool_ledger.has_exact_job_id(jid)
+                ]
+                if len(job_matches) == 1:
+                    res_job = _finalize_tl_bind(
+                        tl_new,
+                        job_matches[0][0],
+                        job_matches[0][1],
+                        "tl_id_learned_job_id",
+                        require_unbound_run=False,
+                        claim_pq=True,
+                    )
+                    if res_job is not None:
+                        return res_job
+                    return _emit_route_done(
+                        None, None, "none", cand_ids_snap=sorted(cand_ids)
+                    )
+                if len(job_matches) > 1:
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+
+        if wire_call_id:
+            wire_matches = [
+                (r, a)
+                for r, a in candidates
+                if wire_call_id in a.decoder.announced_client_tool_ids
+            ]
+            if len(wire_matches) == 1:
+                res_w = _finalize_tl_bind(
+                    tl_new,
+                    wire_matches[0][0],
+                    wire_matches[0][1],
+                    "tl_id_learned_wire_call_id",
+                    require_unbound_run=False,
+                    claim_pq=True,
+                )
+                if res_w is not None:
+                    return res_w
+                return _emit_route_done(
+                    None, None, "none", cand_ids_snap=sorted(cand_ids)
+                )
+            if len(wire_matches) > 1:
+                return _emit_route_done(
+                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                )
+            claimed_w = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
+            if claimed_w is not None:
+                matched_rid, reason = claimed_w
+                if reason == "ambiguous":
+                    saw_pq_ambiguous = True
+                else:
+                    pair = by_id.get(matched_rid)
+                    if pair is not None:
+                        res_pw = _finalize_tl_bind(
+                            tl_new,
+                            pair[0],
+                            pair[1],
+                            "tl_id_learned_wire_call_id",
+                            require_unbound_run=False,
+                            claim_pq=False,
+                        )
+                        if res_pw is not None:
+                            return res_pw
+                        return _emit_route_done(
+                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                        )
+        else:
+            if len(live) == 1 and not pending_pre_runs:
+                res_s = _finalize_tl_bind(
+                    tl_new,
+                    live[0][0],
+                    live[0][1],
+                    "tl_id_learned_single",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_s is not None:
+                    return res_s
+            if had_named_owner and len(candidates) == 1 and not effective_pending:
+                res_u = _finalize_tl_bind(
+                    tl_new,
+                    candidates[0][0],
+                    candidates[0][1],
+                    "tl_id_learned_unique_tool",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_u is not None:
+                    return res_u
+            with _RELAY_REGISTRY_LOCK:
+                bound_rids = {rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids}
+            unbound_cands = [
+                (r, a) for r, a in candidates if r.run_id not in bound_rids
+            ]
+            if len(unbound_cands) == 1 and not effective_pending:
+                res_ex = _finalize_tl_bind(
+                    tl_new,
+                    unbound_cands[0][0],
+                    unbound_cands[0][1],
+                    "tl_id_exclusion",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_ex is not None:
+                    return res_ex
+            elif unbound_cands and (len(unbound_cands) >= 2 or effective_pending):
+                unbound_ids = {r.run_id for r, _ in unbound_cands}
+                pending_conflict_rids = (
+                    {r.run_id for r in effective_pending} if effective_pending else None
+                )
+                claimed_u = _relay_claim_pq_announcement(
+                    tool_name, "", unbound_ids, conflict_run_ids=pending_conflict_rids
+                )
+                if claimed_u is not None:
+                    matched_rid, reason = claimed_u
+                    if reason == "ambiguous":
+                        saw_pq_ambiguous = True
+                    else:
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            res_pq = _finalize_tl_bind(
+                                tl_new,
+                                pair[0],
+                                pair[1],
+                                "tl_id_learned_pq",
+                                require_unbound_run=True,
+                                claim_pq=False,
+                            )
+                            if res_pq is not None:
+                                return res_pq
+            elif not unbound_cands and not effective_pending:
+                claimed_rl = _relay_claim_pq_announcement(tool_name, "", cand_ids)
+                if claimed_rl is not None:
+                    matched_rid, reason = claimed_rl
+                    if reason == "ambiguous":
+                        saw_pq_ambiguous = True
+                    else:
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            res_rl = _finalize_tl_bind(
+                                tl_new,
+                                pair[0],
+                                pair[1],
+                                "tl_id_learned_pq_relist",
+                                require_unbound_run=False,
+                                claim_pq=False,
+                            )
+                            if res_rl is not None:
+                                return res_rl
+
+    if tool_name == "command_status":
+        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
+
     loop = asyncio.get_running_loop()
     notify_evt = asyncio.Event()
     entry = (loop, notify_evt)
@@ -1114,7 +2013,17 @@ async def _relay_resolve_target(
             notify_evt.clear()
             if abort_evt is not None and abort_evt.is_set():
                 return _emit_route_done(None, None, "aborted")
-            live_now = _relay_live_actors()
+            with _RELAY_REGISTRY_LOCK:
+                st_p5, r_p5, a_p5, waiters_p5 = _classify_tl_id_locked(tl_new)
+            if waiters_p5:
+                _wake_waiters(waiters_p5)
+            if st_p5 == "invalid":
+                return _emit_route_done(None, None, "tl_id_invalid")
+            if st_p5 == "bound" and r_p5 is not None and a_p5 is not None:
+                return _resolve_bound_tl(tl_new, r_p5, a_p5, claim_pq=True)
+            live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
+                _snapshot_live_and_pending()
+            )
             if not live_now:
                 return _emit_route_done(None, None, "none")
             cands_now = [
@@ -1123,53 +2032,224 @@ async def _relay_resolve_target(
                 if tool_name in ("command_status", "list_mcp")
                 or tool_name in r.tool_ledger.local_tool_names
             ]
+            had_named_owner_now = bool(cands_now)
+            had_named_owner = (
+                had_named_owner
+                or had_named_owner_now
+                or bool(pending_tool_pre_runs_now)
+            )
+            skip_routing_round = False
             if not cands_now:
-                if had_named_owner:
+                if had_named_owner and not pending_tool_pre_runs_now:
                     return _emit_route_done(None, None, "none")
-                cands_now = live_now
-            by_id = {r.run_id: (r, a) for r, a in cands_now}
-            if not wire_call_id:
-                if len(live_now) == 1 and live_now[0][0].run_id in by_id:
-                    return _emit_route_done(
-                        live_now[0][0], live_now[0][1], "single_active"
+                if pending_tool_pre_runs_now:
+                    skip_routing_round = True
+                else:
+                    cands_now = live_now
+            if not skip_routing_round:
+                by_id = {r.run_id: (r, a) for r, a in cands_now}
+                cand_ids = set(by_id.keys())
+                effective_pending_now = (
+                    pending_tool_pre_runs_now
+                    if had_named_owner_now
+                    else pending_pre_runs_now
+                )
+                if tool_name in ("job_output", "job_kill") and isinstance(
+                    tool_args, dict
+                ):
+                    raw_jid_5 = tool_args.get("job_id") or tool_args.get("jobId")
+                    jid_5 = raw_jid_5.strip() if isinstance(raw_jid_5, str) else ""
+                    if jid_5:
+                        job_matches_5 = [
+                            (r, a)
+                            for r, a in cands_now
+                            if r.tool_ledger.has_exact_job_id(jid_5)
+                        ]
+                        if len(job_matches_5) == 1:
+                            res_job5 = _finalize_tl_bind(
+                                tl_new,
+                                job_matches_5[0][0],
+                                job_matches_5[0][1],
+                                "tl_id_learned_job_id",
+                                require_unbound_run=False,
+                                claim_pq=True,
+                            )
+                            if res_job5 is not None:
+                                return res_job5
+                            return _emit_route_done(
+                                None, None, "none", cand_ids_snap=sorted(cand_ids)
+                            )
+                        if len(job_matches_5) > 1:
+                            return _emit_route_done(
+                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            )
+                if wire_call_id:
+                    wire_matches_5 = [
+                        (r, a)
+                        for r, a in cands_now
+                        if wire_call_id in a.decoder.announced_client_tool_ids
+                    ]
+                    if len(wire_matches_5) == 1:
+                        res_w5 = _finalize_tl_bind(
+                            tl_new,
+                            wire_matches_5[0][0],
+                            wire_matches_5[0][1],
+                            "tl_id_learned_wire_call_id",
+                            require_unbound_run=False,
+                            claim_pq=True,
+                        )
+                        if res_w5 is not None:
+                            return res_w5
+                        return _emit_route_done(
+                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                        )
+                    if len(wire_matches_5) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+                    claimed_w5 = _relay_claim_pq_announcement(
+                        tool_name, wire_call_id, cand_ids
                     )
-                if len(cands_now) == 1:
-                    return _emit_route_done(
-                        cands_now[0][0], cands_now[0][1], "unique_tool_owner"
-                    )
-            else:
-                for r, a in reversed(cands_now):
-                    if wire_call_id in a.decoder.announced_client_tool_ids:
-                        return _emit_route_done(r, a, "wire_call_id")
-            cand_ids = set(by_id.keys())
-            claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
-            if claimed is not None:
-                matched_rid, reason = claimed
-                if reason == "ambiguous":
-                    return _emit_route_done(
-                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
-                    )
-                pair = by_id.get(matched_rid)
-                if pair is not None:
-                    return _emit_route_done(pair[0], pair[1], reason)
+                    if claimed_w5 is not None:
+                        matched_rid, reason = claimed_w5
+                        if reason == "ambiguous":
+                            saw_pq_ambiguous = True
+                        else:
+                            pair = by_id.get(matched_rid)
+                            if pair is not None:
+                                res_pw5 = _finalize_tl_bind(
+                                    tl_new,
+                                    pair[0],
+                                    pair[1],
+                                    "tl_id_learned_wire_call_id",
+                                    require_unbound_run=False,
+                                    claim_pq=False,
+                                )
+                                if res_pw5 is not None:
+                                    return res_pw5
+                                return _emit_route_done(
+                                    None, None, "none", cand_ids_snap=sorted(cand_ids)
+                                )
+                else:
+                    if (
+                        len(live_now) == 1
+                        and live_now[0][0].run_id in by_id
+                        and not pending_pre_runs_now
+                    ):
+                        res_s5 = _finalize_tl_bind(
+                            tl_new,
+                            live_now[0][0],
+                            live_now[0][1],
+                            "tl_id_learned_single",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_s5 is not None:
+                            return res_s5
+                    if (
+                        had_named_owner_now
+                        and len(cands_now) == 1
+                        and not effective_pending_now
+                    ):
+                        res_u5 = _finalize_tl_bind(
+                            tl_new,
+                            cands_now[0][0],
+                            cands_now[0][1],
+                            "tl_id_learned_unique_tool",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_u5 is not None:
+                            return res_u5
+                    with _RELAY_REGISTRY_LOCK:
+                        bound_rids_5 = {
+                            rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids
+                        }
+                    unbound_now = [
+                        (r, a) for r, a in cands_now if r.run_id not in bound_rids_5
+                    ]
+                    if len(unbound_now) == 1 and not effective_pending_now:
+                        res_ex5 = _finalize_tl_bind(
+                            tl_new,
+                            unbound_now[0][0],
+                            unbound_now[0][1],
+                            "tl_id_exclusion",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_ex5 is not None:
+                            return res_ex5
+                    elif unbound_now and (
+                        len(unbound_now) >= 2 or effective_pending_now
+                    ):
+                        unbound_ids_5 = {r.run_id for r, _ in unbound_now}
+                        pending_conflict_rids_5 = (
+                            {r.run_id for r in effective_pending_now}
+                            if effective_pending_now
+                            else None
+                        )
+                        claimed_u5 = _relay_claim_pq_announcement(
+                            tool_name,
+                            "",
+                            unbound_ids_5,
+                            conflict_run_ids=pending_conflict_rids_5,
+                        )
+                        if claimed_u5 is not None:
+                            matched_rid, reason = claimed_u5
+                            if reason == "ambiguous":
+                                saw_pq_ambiguous = True
+                            else:
+                                pair = by_id.get(matched_rid)
+                                if pair is not None:
+                                    res_pq5 = _finalize_tl_bind(
+                                        tl_new,
+                                        pair[0],
+                                        pair[1],
+                                        "tl_id_learned_pq",
+                                        require_unbound_run=True,
+                                        claim_pq=False,
+                                    )
+                                    if res_pq5 is not None:
+                                        return res_pq5
+                    elif not unbound_now and not effective_pending_now:
+                        claimed_rl5 = _relay_claim_pq_announcement(
+                            tool_name, "", cand_ids
+                        )
+                        if claimed_rl5 is not None:
+                            matched_rid, reason = claimed_rl5
+                            if reason == "ambiguous":
+                                saw_pq_ambiguous = True
+                            else:
+                                pair = by_id.get(matched_rid)
+                                if pair is not None:
+                                    res_rl5 = _finalize_tl_bind(
+                                        tl_new,
+                                        pair[0],
+                                        pair[1],
+                                        "tl_id_learned_pq_relist",
+                                        require_unbound_run=False,
+                                        claim_pq=False,
+                                    )
+                                    if res_rl5 is not None:
+                                        return res_rl5
             remaining = deadline - time.monotonic()
             if remaining <= 0.0:
                 break
-            wait_tasks: list[asyncio.Task[Any]] = [
+            wait_tasks_tl: list[asyncio.Task[object]] = [
                 asyncio.create_task(notify_evt.wait())
             ]
-            abort_task: asyncio.Task[Any] | None = None
+            abort_task_tl: asyncio.Task[object] | None = None
             if abort_evt is not None:
-                abort_task = asyncio.create_task(abort_evt.wait())
-                wait_tasks.append(abort_task)
+                abort_task_tl = asyncio.create_task(abort_evt.wait())
+                wait_tasks_tl.append(abort_task_tl)
             try:
                 await asyncio.wait(
-                    wait_tasks,
+                    wait_tasks_tl,
                     timeout=remaining,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:
-                for t in wait_tasks:
+                for t in wait_tasks_tl:
                     if not t.done():
                         t.cancel()
     finally:
@@ -1182,7 +2262,10 @@ async def _relay_resolve_target(
     if abort_evt is not None and abort_evt.is_set():
         return _emit_route_done(None, None, "aborted")
     return _emit_route_done(
-        None, None, "ambiguous_no_announcement", cand_ids_snap=sorted(cand_ids)
+        None,
+        None,
+        "ambiguous" if saw_pq_ambiguous else "ambiguous_no_announcement",
+        cand_ids_snap=sorted(cand_ids),
     )
 
 
@@ -1213,7 +2296,7 @@ def _relay_mcp_tool_catalog(
         entry: dict[str, Any] = {
             "name": name,
             "description": str(item.get("description") or ""),
-            "inputSchema": schema,
+            "inputSchema": dict(schema),
         }
         annotations = item.get("toolAnnotations")
         if isinstance(annotations, dict) and annotations:
@@ -1535,6 +2618,12 @@ async def _relay_mcp_tools_call(
                 {"status": "cancelled", "error": "http request aborted"}, is_error=True
             ),
         )
+    if isinstance(tool_args, dict):
+        tool_args = dict(tool_args)
+    tl_id_arg: object = None
+    if isinstance(tool_args, dict) and _RELAY_TL_ID_PARAM in tool_args:
+        raw_tl = tool_args.pop(_RELAY_TL_ID_PARAM)
+        tl_id_arg = "" if raw_tl is None else raw_tl
     peek_wire_id = (
         str(tool_args.get("_ve_wire_call_id") or "")
         if isinstance(tool_args, dict)
@@ -1563,6 +2652,7 @@ async def _relay_mcp_tools_call(
         tool_args if isinstance(tool_args, dict) else {},
         peek_wire_id,
         abort_evt,
+        tl_id=tl_id_arg,
     )
     if route_meta is not None:
         route_meta["routed_by"] = str(routed_by or "")
@@ -1589,6 +2679,20 @@ async def _relay_mcp_tools_call(
                     "command_id": cmd_id,
                     "status": "error",
                     "error": f"No background command found for CommandId={cmd_id!r}.",
+                },
+                is_error=True,
+            ),
+        )
+    if routed_by in ("tl_id_invalid", "tl_id_conflict"):
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "status": "error",
+                    "error": (
+                        f"relay routing rejected ({routed_by}): tool {tool_name!r} "
+                        "cannot be dispatched with this _ve_tl_id."
+                    ),
                 },
                 is_error=True,
             ),
@@ -2128,6 +3232,11 @@ async def _relay_mcp_post(
         return _relay_jsonrpc_result(rpc_id, {})
     if method == "tools/list":
         tools = _relay_merged_tool_catalog()
+        if tools:
+            tl_id = _relay_alloc_tl_id()
+            if not tl_id:
+                return _relay_jsonrpc_result(rpc_id, {"tools": []})
+            tools = _relay_inject_tl_id_schema(tools, tl_id)
         return _relay_jsonrpc_result(rpc_id, {"tools": tools})
     if method == "tools/call":
         params = payload.get("params")
@@ -2590,6 +3699,14 @@ _RELAY_PQ_NOTIFY_WAITERS: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] 
 _RELAY_ACTIVE_RUN_ID = ""
 
 _RELAY_ACTIVE_ACTOR: RobinRunActorProtocol | None = None
+
+_RELAY_TL_LAST_NS: int = 0
+
+_RELAY_ISSUED_TL_IDS: set[str] = set()
+
+_RELAY_TL_TO_RUN: dict[str, str] = {}
+
+_RELAY_RUN_TO_TL: dict[str, set[str]] = {}
 
 
 def _relay_client() -> _VoiceEdgeRelayClient:

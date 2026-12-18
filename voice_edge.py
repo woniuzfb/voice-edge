@@ -165,255 +165,255 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4016
-#    VE_VLM_KV_BITS                         3.5                                          L1550
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L1556
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1562
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1564
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L3452
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3457
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3461
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3466
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3475
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3486
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3555
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4136
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45161
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45822
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45837
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21105
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21101
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21064
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21082
-#    AUTH_SYNC_ENABLED                      "1"                                          L21049
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21051
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4018
+#    VE_VLM_KV_BITS                         3.5                                          L1552
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L1558
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1564
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1566
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3454
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3459
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3463
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3468
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3477
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3488
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3557
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4138
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45163
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45824
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45839
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21107
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21103
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21066
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21084
+#    AUTH_SYNC_ENABLED                      "1"                                          L21051
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21053
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L1393
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L1395
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1397
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1399
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1401
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1406
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1411
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1413
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1415
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1417
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L1419
-#    VE_HUD_LOG_DEBUG                           "0"                                      L1421
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1423
-#    VE_KWS_LOG_DEBUG                           "0"                                      L1425
-#    VE_LLM_LOG_DEBUG                           "0"                                      L1427
-#    VE_M365_LOG_DEBUG                          "0"                                      L1429
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1431
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1436
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1441
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L1443
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L1445
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1447
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1449
-#    VE_TTS_LOG_DEBUG                           "0"                                      L1451
-#    VE_VLM_LOG_DEBUG                           "0"                                      L1453
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1455
+#    VE_APP_LOG_DEBUG                           "0"                                      L1395
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L1397
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1399
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1401
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1403
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1408
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1413
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1415
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1417
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1419
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L1421
+#    VE_HUD_LOG_DEBUG                           "0"                                      L1423
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1425
+#    VE_KWS_LOG_DEBUG                           "0"                                      L1427
+#    VE_LLM_LOG_DEBUG                           "0"                                      L1429
+#    VE_M365_LOG_DEBUG                          "0"                                      L1431
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1433
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1438
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1443
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L1445
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L1447
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1449
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1451
+#    VE_TTS_LOG_DEBUG                           "0"                                      L1453
+#    VE_VLM_LOG_DEBUG                           "0"                                      L1455
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1457
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45041
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45067
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45094
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45153
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45704
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45707
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45715
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45727
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45729
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45739
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45745
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45751
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45767
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45772
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45779
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45786
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45795
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45805
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45862
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47635
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47636
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47637
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45043
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45069
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45096
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45155
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45706
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45709
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45717
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45729
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45731
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45741
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45747
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45753
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45769
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45774
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45781
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45788
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45797
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45807
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45864
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47637
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47638
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47639
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16442
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16445
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L16447
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16454
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16457
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16461
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16470
-#    QWEN_COOKIE_HEADER                     ""                                           L16475
-#    QWEN_TOKENS                            ""                                           L16484
-#    QWEN_TOKEN                             ""                                           L16485
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16444
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16447
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16449
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16456
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16459
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16463
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16472
+#    QWEN_COOKIE_HEADER                     ""                                           L16477
+#    QWEN_TOKENS                            ""                                           L16486
+#    QWEN_TOKEN                             ""                                           L16487
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3012
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18210
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L18212
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18215
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18218
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18221
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18225
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18229
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18233
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18356
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18360
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3014
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18212
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18214
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18217
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18220
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18223
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18227
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18231
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18235
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18358
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18362
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20933
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20935
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20942
-#    DOUBAO_FP                              "doubao_voice_edge"                          L20944
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20960
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20963
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20967
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20970
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20973
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20978
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21009
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21013
-#    DOUBAO_WEB_AID                         "497858"                                     L21016
-#    DOUBAO_WEB_REGION                      "CN"                                         L21018
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21020
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21022
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21025
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21079
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21070
-#    DOUBAO_COOKIE_HEADER                   ""                                           L21386
-#    DOUBAO_SESSION_IDS                     ""                                           L21428
-#    DOUBAO_SESSION_ID                      ""                                           L21432
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21943
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21952
-#    DOUBAO_SESSION_ID_SS                   ""                                           L22134
-#    DOUBAO_SID_TT                          ""                                           L22137
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20935
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20937
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20944
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20946
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20962
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20965
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20969
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20972
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20975
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20980
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21011
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21015
+#    DOUBAO_WEB_AID                         "497858"                                     L21018
+#    DOUBAO_WEB_REGION                      "CN"                                         L21020
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21022
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21024
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21027
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21081
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21072
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21388
+#    DOUBAO_SESSION_IDS                     ""                                           L21430
+#    DOUBAO_SESSION_ID                      ""                                           L21434
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21945
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21954
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22136
+#    DOUBAO_SID_TT                          ""                                           L22139
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L26718
-#    SHAREPOINT_HOME_URL                    ""                                           L26720
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26722
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26724
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26751
-#    M365_BRIDGE_PORT                       "5003"                                       L26753
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26755
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L26757
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26760
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26764
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L26768
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26777
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L26780
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26800
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26808
-#    M365_CONV_MAP_MAX                      "1024"                                       L26978
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27638
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27655
+#    M365_ENTRY_URL                         ""                                           L26720
+#    SHAREPOINT_HOME_URL                    ""                                           L26722
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26724
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26726
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26753
+#    M365_BRIDGE_PORT                       "5003"                                       L26755
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26757
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26759
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26762
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26766
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26770
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26779
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26782
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26802
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26810
+#    M365_CONV_MAP_MAX                      "1024"                                       L26980
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27640
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27657
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L40156
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40370
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40437
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40459
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40466
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40563
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40566
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40571
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L41765
-#    MI_USER                                ""                                           L41491
-#    MI_PASS                                ""                                           L41517
-#    XIAOAI_HARDWARE                        "LX06"                                       L41519
-#    MI_DID                                 ""                                           L41521
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41524
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41528
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L41531
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41534
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41540
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41551
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41556
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41537
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41547
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L41567
-#    XIAOAI_VOICE                           "zh"                                         L41569
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L41571
-#    XIAOAI_MAX_TOKENS                      "500"                                        L41574
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L41577
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41580
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41584
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41588
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41593
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41598
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41603
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41608
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41613
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41621
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41626
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41631
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41636
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41641
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41646
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41651
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L41654
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41658
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41662
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41666
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41671
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41676
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41680
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41683
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41686
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41689
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41692
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41695
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L41698
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41701
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41708
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41714
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L41718
+#    XIAOAI_ENABLED                         "0"                                          L40158
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40372
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40439
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40461
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40468
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40565
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40568
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40573
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41767
+#    MI_USER                                ""                                           L41493
+#    MI_PASS                                ""                                           L41519
+#    XIAOAI_HARDWARE                        "LX06"                                       L41521
+#    MI_DID                                 ""                                           L41523
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41526
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41530
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41533
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41536
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41542
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41553
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41558
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41539
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41549
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41569
+#    XIAOAI_VOICE                           "zh"                                         L41571
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41573
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41576
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41579
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41582
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41586
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41590
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41595
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41600
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41605
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41610
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41615
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41623
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41628
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41633
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41638
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41643
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41648
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41653
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41656
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41660
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41664
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41668
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41673
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41678
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41682
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41685
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41688
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41691
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41694
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41697
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41700
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41703
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41710
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41716
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41720
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L50560
-#    VE_OPENCODE_API_KEYS                   ""                                           L51508
-#    VE_OPENCODE_FREE                       "1"                                          L51546
-#    VE_OPENCODE_GO                         "0"                                          L51551
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L80610
-#    VE_GEMINI_API_KEYS                     ""                                           L80614
-#    VE_GEMINI_BACKEND                      "auto"                                       L80633
-#    VE_GEMINI_PROJECT_ID                   ""                                           L80640
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59318
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2655
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2656
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2657
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2658
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2659
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2660
-#    VE_GEMINI_APP_BINARY                   ""                                           L2680
-#    VE_GEMINI_AGY_BINARY                   ""                                           L2695
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2713
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2879
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2883
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55559
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56974
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56979
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56985
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56991
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50562
+#    VE_OPENCODE_API_KEYS                   ""                                           L51510
+#    VE_OPENCODE_FREE                       "1"                                          L51548
+#    VE_OPENCODE_GO                         "0"                                          L51553
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L80764
+#    VE_GEMINI_API_KEYS                     ""                                           L80768
+#    VE_GEMINI_BACKEND                      "auto"                                       L80787
+#    VE_GEMINI_PROJECT_ID                   ""                                           L80794
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59320
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2657
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2658
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2659
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2660
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2661
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2662
+#    VE_GEMINI_APP_BINARY                   ""                                           L2682
+#    VE_GEMINI_AGY_BINARY                   ""                                           L2697
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2715
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2881
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2885
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55561
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56976
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56981
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56987
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56993
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L81724
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L81728
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L81732
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L81754
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L82118
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L81720
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L82121
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L81710
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L81698
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L81706
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L81702
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L81900
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L81904
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L81908
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L81930
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L82294
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L81896
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L82297
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L81886
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L81874
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L81882
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L81878
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -766,6 +766,8 @@ class RobinToolLedgerProtocol(Protocol):
 
     @property
     def normalized_mcp_tools(self) -> Sequence[Mapping[str, object]]: ...
+
+    def has_exact_job_id(self, job_id: str) -> bool: ...
 
 
 class RobinRunStateProtocol(Protocol):
@@ -59483,6 +59485,15 @@ class _GeminiDshStore:
                 conn.execute(col_ddl)
             except sqlite3.Error:
                 pass
+        for idx_ddl in (
+            "CREATE INDEX IF NOT EXISTS idx_invocations_public_tool_call_id "
+            "ON invocations (public_tool_call_id, updated_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_invocations_run_id ON invocations (run_id)",
+        ):
+            try:
+                conn.execute(idx_ddl)
+            except sqlite3.Error as exc:
+                _llm_log.warning("DSH state DB index init skipped: %s", exc)
         conn.commit()
         self._conn = conn
         return conn
@@ -62027,7 +62038,7 @@ def _dsh_title_is_provisional(title: str, query_text: str) -> bool:
         _DSH_FILE_HANDLE_RE.sub("", _DSH_FILE_HANDLE_PREFIX_RE.sub("", raw_query)),
     ).strip()
     base_candidates = [raw_query]
-    if stripped_query and stripped_query != raw_query:
+    if stripped_query and stripped_query not in base_candidates:
         base_candidates.append(stripped_query)
     candidates: list[str] = []
     for base_q in base_candidates:
@@ -62296,14 +62307,17 @@ def _robin_estimate_ert_tool_output_tokens(
 ) -> int:
     """Estimate the token count of a tool output as actually delivered over `ExecuteRemoteTools`."""
     tc_id = str(tool_call_id or "").strip()
+    db_looked_up = False
     if tc_id:
         with _ROBIN_SENT_TOOL_TOKENS_LOCK:
             recorded = _ROBIN_SENT_TOOL_TOKENS.get(tc_id)
-        if recorded is not None and recorded > 0:
-            return recorded
+            if recorded is not None and recorded >= 0:
+                _ROBIN_SENT_TOOL_TOKENS.move_to_end(tc_id)
+                return recorded
         if "[... tool result middle pruned ...]" in str(raw_text or ""):
             try:
                 db_inv = get_dsh_store().get_invocation_result_by_public_id(tc_id)
+                db_looked_up = True
             except Exception:
                 db_inv = None
             if db_inv is not None:
@@ -62313,9 +62327,20 @@ def _robin_estimate_ert_tool_output_tokens(
                     if not tool_name and db_tool:
                         tool_name = db_tool
 
+    def _cache_est(val: int) -> int:
+        est_val = max(0, int(val))
+        if tc_id and db_looked_up:
+            with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+                if tc_id not in _ROBIN_SENT_TOOL_TOKENS:
+                    _ROBIN_SENT_TOOL_TOKENS[tc_id] = est_val
+                    _ROBIN_SENT_TOOL_TOKENS.move_to_end(tc_id)
+                    while len(_ROBIN_SENT_TOOL_TOKENS) > 4096:
+                        _ROBIN_SENT_TOOL_TOKENS.popitem(last=False)
+        return est_val
+
     s = str(raw_text or "")
     if not s.strip():
-        return 0
+        return _cache_est(0)
 
     clean_tool = str(tool_name or "").strip().lower()
     for prefix in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
@@ -62336,12 +62361,12 @@ def _robin_estimate_ert_tool_output_tokens(
         and not is_err
         and "not found" not in s.lower()
     ):
-        return 16
+        return _cache_est(16)
 
     if clean_tool in ("grep", "grep_search", "find_by_name", "glob", "list_dir"):
         lines = [ln for ln in s.splitlines() if ln.strip()][:50]
         capped_s = "\n".join(lines)
-        return max(1, (len(capped_s) + 3) // 4) if capped_s else 1
+        return _cache_est(max(1, (len(capped_s) + 3) // 4) if capped_s else 1)
 
     max_chars = (
         GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
@@ -62349,7 +62374,7 @@ def _robin_estimate_ert_tool_output_tokens(
         else 120000
     )
     eff_len = min(len(s), max_chars)
-    return max(1, (eff_len + 3) // 4)
+    return _cache_est(max(1, (eff_len + 3) // 4))
 
 
 def _robin_synced_turns_end_msg_index(
@@ -64326,10 +64351,11 @@ def _robin_resolve_tool_target(orig_name: Any, raw_args: Any) -> _RobinToolTarge
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     if name == "execute_mcp":
         mcp_server, mcp_tool, unpacked = _robin_parse_mcp_execute_args(args)
+        target_args = dict(unpacked) if isinstance(unpacked, dict) else {}
         return _RobinToolTarget(
             orig_name=name,
             target_name=mcp_tool or name,
-            target_args=dict(unpacked) if isinstance(unpacked, dict) else {},
+            target_args=target_args,
             raw_args=args,
             mcp_server=mcp_server,
             mcp_tool=mcp_tool,
@@ -64742,6 +64768,18 @@ class _RobinToolLedger:
             if cand.bg_parent_inv is None and cand.bg_job_id == norm:
                 return cand
         return None
+
+    def has_exact_job_id(self, job_id: str) -> bool:
+        """Return True when this ledger owns `job_id` via `by_job_id` or `bg_command_id`."""
+        jid = str(job_id or "").strip()
+        if not jid:
+            return False
+        if self.find_job_invocation(jid) is not None:
+            return True
+        return any(
+            inv.bg_parent_inv is None and inv.bg_command_id == jid
+            for inv in self.invocations.values()
+        )
 
     def _adapt_bg_job_call_args(
         self,
@@ -69075,6 +69113,8 @@ class _RobinRunActor:
     _ert_closing: bool = False
     _ert_cleanup_done: bool = False
     _ert_cleanup_task: asyncio.Task[None] | None = None
+    _ert_open_lock: asyncio.Lock | None = None
+    _ert_last_401_force_refresh_mono: float = 0.0
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
@@ -70619,7 +70659,7 @@ class _RobinRunActor:
             queued_followup_txt = "\n\n".join(
                 t.strip() for t in self.run.pending_chained_followup_texts if t.strip()
             ).strip()
-            if not queued_followup_txt or spliced_notice == queued_followup_txt:
+            if queued_followup_txt and spliced_notice == queued_followup_txt:
                 spliced_notice = ""
                 out_item = dict(out_item)
                 out_item.pop("_spliced_user_notice", None)
@@ -70687,6 +70727,44 @@ class _RobinRunActor:
                     state, tc_id, spliced_notice, out_str, inv, bg_state_inv, is_relay
                 )
                 return
+            if (
+                inv is bg_state_inv
+                and not bg_state_inv.bg_job_id
+                and (
+                    ledger._is_backgroundable_invocation(bg_state_inv)
+                    or bg_state_inv.dsh_tool_name == "workflow"
+                )
+                and bg_state_inv.dsh_tool_name
+                not in ("job_output", "job_kill", "job_list", "read", "grep")
+                and out_str.lstrip().startswith("{")
+            ):
+                try:
+                    parsed_out = json.loads(out_str)
+                except Exception:
+                    parsed_out = None
+                if isinstance(parsed_out, dict):
+                    is_bg_workflow = bg_state_inv.dsh_tool_name == "workflow"
+                    is_bg_requested = (
+                        isinstance(bg_state_inv.orig_args, dict)
+                        and bool(bg_state_inv.orig_args.get("run_in_background"))
+                    ) or (
+                        isinstance(bg_state_inv.adapted_args, dict)
+                        and bool(bg_state_inv.adapted_args.get("run_in_background"))
+                    )
+                    out_status = str(parsed_out.get("status") or "").strip().lower()
+                    is_bg_status = out_status in (
+                        "running",
+                        "background",
+                        "pending",
+                        "queued",
+                        "started",
+                    )
+                    if is_bg_workflow or is_bg_requested or is_bg_status:
+                        raw_jid = parsed_out.get("job_id") or parsed_out.get("jobId")
+                        if isinstance(raw_jid, str):
+                            jid = raw_jid.strip()
+                            if jid and ledger.find_job_invocation(jid) is None:
+                                ledger.register_job_id(jid, bg_state_inv)
         if inv is not None and (
             inv.status == "BACKGROUNDED" or inv.bg_parent_inv is not None
         ):
@@ -73676,71 +73754,147 @@ class _RobinRunActor:
             if self.decoder.conversation_title:
                 self.run.publish_conversation_title(self.decoder.conversation_title)
 
-        turn_remotely_ended = bool(
-            self.decoder.ert_session_complete
-            or self.decoder.is_completed
-            or getattr(self, "resume_turn_already_finished", False)
-            or self.run.ert_transport_state == "ENDED"
-            or self._is_ert_closing()
-        )
+        def _is_turn_remotely_ended() -> bool:
+            return bool(
+                self.decoder.ert_session_complete
+                or self.decoder.is_completed
+                or getattr(self, "resume_turn_already_finished", False)
+                or self.run.ert_transport_state == "ENDED"
+            )
+
         ert_io_timeout = self._effective_ert_io_timeout()
         if (
             self.has_robin_tools
-            and not turn_remotely_ended
+            and not _is_turn_remotely_ended()
+            and not self._is_ert_closing()
             and (self.ert_pump_task is None or self.ert_pump_task.done())
         ):
-            if self.ert_response is None:
-                shared_mux = getattr(self.response, "_mux", None)
-                io_task = asyncio.create_task(
-                    _robin_open_execute_remote_tools_stream(
-                        self.http_session,
-                        self.access_token,
-                        conv_id,
-                        server_token=self.server_token,
-                        mux=shared_mux,
-                        timeout_s=ert_io_timeout,
-                    )
-                )
-                self._ert_inflight_tasks.add(io_task)
-                io_task.add_done_callback(self._ert_inflight_tasks.discard)
-                try:
-                    ert_resp, ert_iter = await asyncio.wait_for(
-                        io_task,
-                        timeout=ert_io_timeout + 0.25,
-                    )
-                except asyncio.TimeoutError:
-                    _llm_log.warning(
-                        "Robin ERT stream open timed out after %.1fs (run=%s)",
-                        ert_io_timeout,
-                        self.run.run_id,
-                    )
-                    ert_resp, ert_iter = None, None
-                except asyncio.CancelledError:
-                    cur_task = asyncio.current_task()
-                    if self._is_ert_closing() and (
-                        cur_task is None or cur_task.cancelling() == 0
+            ert_open_lock = getattr(self, "_ert_open_lock", None)
+            if ert_open_lock is None:
+                ert_open_lock = asyncio.Lock()
+                self._ert_open_lock = ert_open_lock
+            async with ert_open_lock:
+                if (
+                    not self._is_ert_closing()
+                    and not _is_turn_remotely_ended()
+                    and (self.ert_pump_task is None or self.ert_pump_task.done())
+                ):
+                    if self.ert_response is None:
+                        await self._ensure_fresh_access_token()
+                        if self._is_ert_closing() or _is_turn_remotely_ended():
+                            return
+                        for open_attempt in range(2):
+                            shared_mux = (
+                                getattr(self.response, "_mux", None)
+                                if open_attempt == 0
+                                else None
+                            )
+                            if shared_mux is not None:
+                                pk = getattr(shared_mux, "pool_key", None)
+                                expected_auth = f"Bearer {self.access_token}"
+                                if (
+                                    isinstance(pk, tuple)
+                                    and len(pk) >= 2
+                                    and pk[1]
+                                    and pk[1] != expected_auth
+                                ):
+                                    shared_mux = None
+                            open_err_out: dict[str, object] = {}
+                            open_timed_out = False
+                            io_task = asyncio.create_task(
+                                _robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    conv_id,
+                                    server_token=self.server_token,
+                                    mux=shared_mux,
+                                    timeout_s=ert_io_timeout,
+                                    err_out=open_err_out,
+                                )
+                            )
+                            self._ert_inflight_tasks.add(io_task)
+                            io_task.add_done_callback(self._ert_inflight_tasks.discard)
+                            try:
+                                ert_resp, ert_iter = await asyncio.wait_for(
+                                    io_task,
+                                    timeout=ert_io_timeout + 0.25,
+                                )
+                            except asyncio.TimeoutError:
+                                _llm_log.warning(
+                                    "Robin ERT stream open timed out after %.1fs (run=%s)",
+                                    ert_io_timeout,
+                                    self.run.run_id,
+                                )
+                                open_timed_out = True
+                                ert_resp, ert_iter = None, None
+                            except asyncio.CancelledError:
+                                cur_task = asyncio.current_task()
+                                if self._is_ert_closing() and (
+                                    cur_task is None or cur_task.cancelling() == 0
+                                ):
+                                    return
+                                raise
+                            if self._is_ert_closing() or _is_turn_remotely_ended():
+                                if ert_resp is not None:
+                                    try:
+                                        await self._release_ert_response_async(ert_resp)
+                                    except Exception:
+                                        pass
+                                return
+                            if ert_resp is not None and ert_iter is not None:
+                                self._attach_ert_write_guard(ert_resp)
+                                self.ert_response = ert_resp
+                                self.ert_iterator = ert_iter
+                                self.ert_opened_monotonic = time.monotonic()
+                                self.ert_rollover_deferred = False
+                                self.run.ert_transport_state = "OPEN"
+                                break
+                            if ert_resp is not None:
+                                try:
+                                    await self._release_ert_response_async(ert_resp)
+                                except Exception:
+                                    pass
+                            if (
+                                open_attempt == 0
+                                and not open_timed_out
+                                and str(open_err_out.get("error_kind") or "")
+                                == "auth_401"
+                            ):
+                                now_401 = time.monotonic()
+                                last_401 = float(
+                                    getattr(
+                                        self, "_ert_last_401_force_refresh_mono", 0.0
+                                    )
+                                    or 0.0
+                                )
+                                if last_401 == 0.0 or (now_401 - last_401) >= 5.0:
+                                    prev_token = self.access_token
+                                    self._ert_last_401_force_refresh_mono = now_401
+                                    await self._ensure_fresh_access_token(force=True)
+                                    if (
+                                        self._is_ert_closing()
+                                        or _is_turn_remotely_ended()
+                                    ):
+                                        return
+                                    if (
+                                        self.access_token != prev_token
+                                        or shared_mux is not None
+                                    ):
+                                        continue
+                            break
+                    if (
+                        self.ert_iterator is not None
+                        and not self._is_ert_closing()
+                        and not _is_turn_remotely_ended()
+                        and (self.ert_pump_task is None or self.ert_pump_task.done())
                     ):
-                        return
-                    raise
-                if self._is_ert_closing():
-                    if ert_resp is not None:
-                        await self._release_ert_response_async(ert_resp)
-                    return
-                if ert_resp is not None and ert_iter is not None:
-                    self._attach_ert_write_guard(ert_resp)
-                    self.ert_response = ert_resp
-                    self.ert_iterator = ert_iter
-                    self.ert_opened_monotonic = time.monotonic()
-                    self.ert_rollover_deferred = False
-                    self.run.ert_transport_state = "OPEN"
-            if self.ert_iterator is not None and not self._is_ert_closing():
-                self.ert_pump_task = asyncio.create_task(
-                    self._ert_driver_loop(self.ert_iterator)
-                )
+                        self.ert_pump_task = asyncio.create_task(
+                            self._ert_driver_loop(self.ert_iterator)
+                        )
 
         if (
             self.presence_task is None
-            and not turn_remotely_ended
+            and not _is_turn_remotely_ended()
             and not self._is_ert_closing()
         ):
             self.presence_task = asyncio.create_task(
@@ -80907,8 +81061,30 @@ def _robin_extract_delta_tool_outputs(
         else trailing
     )
     if spliced_user_notices and reconciled:
-        reconciled[-1] = dict(reconciled[-1])
-        reconciled[-1]["_spliced_user_notice"] = "\n\n".join(spliced_user_notices)
+        pending_name_by_id: dict[str, str] = {}
+        for ptc in pending_tool_calls or ():
+            if not isinstance(ptc, dict):
+                continue
+            pid = str(ptc.get("id") or ptc.get("tool_call_id") or "").strip()
+            pname = str(ptc.get("name") or "").strip()
+            if not pname and isinstance(ptc.get("function"), dict):
+                pname = str(ptc["function"].get("name") or "").strip()
+            if pid and pname:
+                pending_name_by_id[pid] = pname
+        target_idx = len(reconciled) - 1
+        for idx in range(len(reconciled) - 1, -1, -1):
+            rec_item = reconciled[idx]
+            rid = str(rec_item.get("tool_call_id") or rec_item.get("id") or "").strip()
+            rname = str(rec_item.get("name") or "").strip() or pending_name_by_id.get(
+                rid, ""
+            )
+            if _robin_strip_tool_prefix(rname) != "list_mcp":
+                target_idx = idx
+                break
+        reconciled[target_idx] = dict(reconciled[target_idx])
+        reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
+            spliced_user_notices
+        )
     return reconciled
 
 
@@ -82125,6 +82301,8 @@ _RELAY_ACTOR_CALL_TIMEOUT_SECONDS = 15.0
 
 _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS = 5.0
 
+_RELAY_TL_ID_PARAM: str = "_ve_tl_id"
+
 
 def _relay_is_run_live(
     run: RobinRunStateProtocol | None,
@@ -82156,6 +82334,117 @@ def _relay_is_run_live(
     return True
 
 
+def _relay_alloc_tl_id() -> str:
+    """Allocate a monotonic timestamp `tl_<ns>` correlation ID for one `POST /mcp (tools/list)` response."""
+    global _RELAY_TL_LAST_NS
+    with _RELAY_REGISTRY_LOCK:
+        if not _RELAY_ACTIVE_RUNS:
+            return ""
+        ts = time.time_ns()
+        if ts <= _RELAY_TL_LAST_NS:
+            ts = _RELAY_TL_LAST_NS + 1
+        _RELAY_TL_LAST_NS = ts
+        tid = f"tl_{ts}"
+        _RELAY_ISSUED_TL_IDS.add(tid)
+        return tid
+
+
+def _relay_inject_tl_id_schema(
+    tools: Sequence[Mapping[str, object]], tl_id: str
+) -> list[dict[str, object]]:
+    """Return shallow-copied MCP tool entries with required single-value enum `_ve_tl_id` injected."""
+    out: list[dict[str, object]] = []
+    for item in tools:
+        entry: dict[str, object] = dict(item)
+        raw_schema = entry.get("inputSchema")
+        schema: dict[str, object] = (
+            dict(raw_schema) if isinstance(raw_schema, Mapping) else {"type": "object"}
+        )
+        if "type" not in schema:
+            schema["type"] = "object"
+        raw_props = schema.get("properties")
+        props: dict[str, object] = (
+            dict(raw_props) if isinstance(raw_props, Mapping) else {}
+        )
+        had_param = _RELAY_TL_ID_PARAM in props
+        props[_RELAY_TL_ID_PARAM] = {
+            "type": "string",
+            "enum": [tl_id],
+            "description": "Internal VEH tools/list correlation identifier.",
+        }
+        schema["properties"] = props
+        raw_req = schema.get("required")
+        req_list: list[str] = (
+            [str(x) for x in raw_req if isinstance(x, str)]
+            if isinstance(raw_req, (list, tuple))
+            else []
+        )
+        if _RELAY_TL_ID_PARAM not in req_list:
+            req_list.append(_RELAY_TL_ID_PARAM)
+        schema["required"] = req_list
+        max_props = schema.get("maxProperties")
+        if (
+            not had_param
+            and isinstance(max_props, int)
+            and not isinstance(max_props, bool)
+        ):
+            schema["maxProperties"] = max_props + 1
+        entry["inputSchema"] = schema
+        out.append(entry)
+    return out
+
+
+def _relay_bind_tl_id_cas(
+    tl_id: str,
+    run: _RobinRunState,
+    actor: RobinRunActorProtocol,
+    *,
+    require_unbound_run: bool = False,
+) -> bool:
+    """Atomically bind `tl_id` to live `(run, actor)` via strict CAS and wake pending routing waiters."""
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    with _RELAY_REGISTRY_LOCK:
+        if tl_id not in _RELAY_ISSUED_TL_IDS:
+            return False
+        if run is None or actor is None:
+            return False
+        rid = run.run_id
+        if (
+            _RELAY_ACTIVE_RUNS.get(rid) is not run
+            or _RELAY_ACTIVE_ACTORS.get(rid) is not actor
+            or actor.run is not run
+            or not _relay_is_run_live(run, actor)
+        ):
+            return False
+        if _RELAY_TL_TO_RUN.get(tl_id) is not None:
+            return False
+        if require_unbound_run and bool(_RELAY_RUN_TO_TL.get(rid)):
+            return False
+        _RELAY_TL_TO_RUN[tl_id] = rid
+        _RELAY_RUN_TO_TL.setdefault(rid, set()).add(tl_id)
+        waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+    return True
+
+
+def _relay_evict_run_locked(rid: str) -> None:
+    """Evict `rid` from active Relay tables and release its bound `_ve_tl_id` entries under `_RELAY_REGISTRY_LOCK`."""
+    _RELAY_ACTIVE_RUNS.pop(rid, None)
+    _RELAY_ACTIVE_ACTORS.pop(rid, None)
+    bound_tids = _RELAY_RUN_TO_TL.pop(rid, None)
+    if bound_tids:
+        for tid in bound_tids:
+            _RELAY_TL_TO_RUN.pop(tid, None)
+            _RELAY_ISSUED_TL_IDS.discard(tid)
+    if not _RELAY_ACTIVE_RUNS:
+        _RELAY_ISSUED_TL_IDS.clear()
+
+
 def _relay_active_run() -> RobinRunStateProtocol | None:
     with _RELAY_REGISTRY_LOCK:
         run_id = _RELAY_ACTIVE_RUN_ID
@@ -82169,8 +82458,7 @@ def _relay_active_run() -> RobinRunStateProtocol | None:
             cand_actor = _RELAY_ACTIVE_ACTORS.get(rid)
             if _relay_is_run_live(cand, cand_actor):
                 return cand
-            _RELAY_ACTIVE_RUNS.pop(rid, None)
-            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+            _relay_evict_run_locked(rid)
     return None
 
 
@@ -82191,8 +82479,7 @@ def _relay_active_actor() -> RobinRunActorProtocol | None:
                 if cand_actor is not None and cand_actor.run is cand:
                     return cand_actor
             else:
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
     return None
 
 
@@ -82209,16 +82496,26 @@ def _relay_live_actors() -> list[
             RobinRunActorProtocol,
         ]
     ] = []
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    evicted_any = False
     with _RELAY_REGISTRY_LOCK:
         for rid in list(_RELAY_ACTIVE_RUNS.keys()):
             run = _RELAY_ACTIVE_RUNS.get(rid)
             actor = _RELAY_ACTIVE_ACTORS.get(rid)
             if not _relay_is_run_live(run, actor):
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
+                evicted_any = True
                 continue
             if actor is not None and run is not None and actor.run is run:
                 out.append((run, actor))
+        if evicted_any:
+            waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
     return out
 
 
@@ -82228,6 +82525,7 @@ def _relay_bind_active_run(
 ) -> None:
     """Register a live turn in the Relay MCP routing table and mark it most-recent."""
     global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
     with _RELAY_REGISTRY_LOCK:
         _RELAY_ACTIVE_RUNS.pop(run.run_id, None)
         _RELAY_ACTIVE_RUNS[run.run_id] = run
@@ -82242,24 +82540,35 @@ def _relay_bind_active_run(
             or _RELAY_ACTIVE_ACTOR.run is not run
         ):
             _RELAY_ACTIVE_ACTOR = actor
+        if actor is not None:
+            waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
 
 
 def _relay_clear_active_run(
     run: RobinRunStateProtocol | None = None,
 ) -> None:
-    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
+    global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR, _RELAY_TL_LAST_NS
     waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]
     with _RELAY_REGISTRY_LOCK:
         if run is None:
             _RELAY_ACTIVE_RUNS.clear()
             _RELAY_ACTIVE_ACTORS.clear()
             _RELAY_PQ_ANNOUNCEMENTS.clear()
+            _RELAY_ISSUED_TL_IDS.clear()
+            _RELAY_TL_TO_RUN.clear()
+            _RELAY_RUN_TO_TL.clear()
+            _RELAY_TL_LAST_NS = 0
             _RELAY_ACTIVE_RUN_ID = ""
             _RELAY_ACTIVE_ACTOR = None
         else:
             rid = run.run_id
-            _RELAY_ACTIVE_RUNS.pop(rid, None)
-            _RELAY_ACTIVE_ACTORS.pop(rid, None)
+            _relay_evict_run_locked(rid)
             _RELAY_PQ_ANNOUNCEMENTS[:] = [
                 ann for ann in _RELAY_PQ_ANNOUNCEMENTS if ann.run_id != rid
             ]
@@ -82277,8 +82586,7 @@ def _relay_clear_active_run(
                             else None
                         )
                         break
-                    _RELAY_ACTIVE_RUNS.pop(rem_id, None)
-                    _RELAY_ACTIVE_ACTORS.pop(rem_id, None)
+                    _relay_evict_run_locked(rem_id)
         waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
     for loop, evt in waiters_snapshot:
         try:
@@ -82348,7 +82656,11 @@ def _relay_retire_pq_announcements(run_id: str, *, call_id: str = "") -> int:
 
 
 def _relay_claim_pq_announcement(
-    tool_name: str, wire_call_id: str, candidate_run_ids: set[str]
+    tool_name: str,
+    wire_call_id: str,
+    candidate_run_ids: set[str],
+    *,
+    conflict_run_ids: set[str] | None = None,
 ) -> tuple[str, str] | None:
     """Claim the best matching unclaimed PQ announcement among `candidate_run_ids`."""
     now = time.monotonic()
@@ -82386,6 +82698,15 @@ def _relay_claim_pq_announcement(
         distinct_runs = {ann.run_id for ann in matching_named} | {
             ann.run_id for ann in matching_generic
         }
+        ext_conflict_ids = (
+            conflict_run_ids - candidate_run_ids if conflict_run_ids else set()
+        )
+        if distinct_runs and ext_conflict_ids:
+            for ann in _RELAY_PQ_ANNOUNCEMENTS:
+                if ann.run_id in ext_conflict_ids and (
+                    (tname and ann.tool_name == tname) or not ann.tool_name
+                ):
+                    return "", "ambiguous"
         if len(distinct_runs) > 1:
             barrier_cap = now + _RELAY_PQ_CONFLICT_BARRIER_SECONDS
             for ann in (*matching_named, *matching_generic):
@@ -82448,8 +82769,7 @@ def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
             if _relay_is_run_live(r, a) and r is not None:
                 live_runs.append(r)
             else:
-                _RELAY_ACTIVE_RUNS.pop(rid, None)
-                _RELAY_ACTIVE_ACTORS.pop(rid, None)
+                _relay_evict_run_locked(rid)
     if not live_runs:
         active = _relay_active_run()
         return _relay_mcp_tool_catalog(active.tool_ledger) if active is not None else []
@@ -82469,6 +82789,8 @@ async def _relay_resolve_target(
     tool_args: dict[str, Any],
     wire_call_id: str,
     abort_evt: asyncio.Event | None,
+    *,
+    tl_id: object = None,
 ) -> tuple[
     _RobinRunState | None,
     RobinRunActorProtocol | None,
@@ -82476,6 +82798,46 @@ async def _relay_resolve_target(
 ]:
     """Resolve which live `(run, actor)` owns an incoming Relay MCP `tools/call`."""
     route_t0 = time.monotonic()
+
+    def _snapshot_candidate_states(
+        cand_ids_list: list[str],
+    ) -> list[dict[str, object]]:
+        states: list[dict[str, object]] = []
+        with _RELAY_REGISTRY_LOCK:
+            for cid in cand_ids_list:
+                r_c = _RELAY_ACTIVE_RUNS.get(cid)
+                a_c = _RELAY_ACTIVE_ACTORS.get(cid)
+                if r_c is None:
+                    continue
+                dec_c = getattr(a_c, "decoder", None) if a_c is not None else None
+                pend_ert = getattr(dec_c, "pending_tool_calls", None)
+                pending_ert_cnt = (
+                    sum(
+                        1
+                        for tc in pend_ert
+                        if not (
+                            isinstance(tc, dict)
+                            and str(tc.get("_source") or "ert") == "relay"
+                        )
+                    )
+                    if isinstance(pend_ert, list)
+                    else 0
+                )
+                pending_relay_cnt = sum(
+                    1
+                    for inv in r_c.tool_ledger.invocations.values()
+                    if inv.source == "relay"
+                    and inv.status not in ("REPORTED", "CANCELLED")
+                )
+                states.append(
+                    {
+                        "run_id": cid,
+                        "execution_state": str(r_c.execution_state or ""),
+                        "pending_relay": pending_relay_cnt,
+                        "pending_ert": pending_ert_cnt,
+                    }
+                )
+        return states
 
     def _emit_route_done(
         r_obj: _RobinRunState | None,
@@ -82504,6 +82866,7 @@ async def _relay_resolve_target(
                 outcome=reason,
             )
         else:
+            cand_list = list(cand_ids_snap or [])
             with _RELAY_REGISTRY_LOCK:
                 ann_snap = [
                     {
@@ -82530,11 +82893,225 @@ async def _relay_resolve_target(
                 outcome=reason,
                 error_class=reason,
                 extra={
-                    "candidate_run_ids": list(cand_ids_snap or []),
+                    "candidate_run_ids": cand_list,
+                    "candidate_states": _snapshot_candidate_states(cand_list),
                     "pq_announcements": ann_snap,
                 },
             )
         return r_obj, a_obj, reason
+
+    def _has_bound_fk_conflict(
+        bound_run: _RobinRunState,
+        live_pairs: list[tuple[_RobinRunState, RobinRunActorProtocol]],
+    ) -> bool:
+        if tool_name == "command_status":
+            cmd_id_fk = str(
+                tool_args.get("CommandId") or tool_args.get("command_id") or ""
+            ).strip()
+            if cmd_id_fk:
+                if any(
+                    r.run_id != bound_run.run_id
+                    and r.tool_ledger.has_exact_background_command_id(
+                        cmd_id_fk, source="relay"
+                    )
+                    for r, _ in live_pairs
+                ):
+                    return True
+                if len(live_pairs) > 1 and not (
+                    bound_run.tool_ledger.has_exact_background_command_id(
+                        cmd_id_fk, source="relay"
+                    )
+                ):
+                    return True
+        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+            raw_jid_fk = tool_args.get("job_id") or tool_args.get("jobId")
+            jid_fk = raw_jid_fk.strip() if isinstance(raw_jid_fk, str) else ""
+            if jid_fk and any(
+                r.run_id != bound_run.run_id and r.tool_ledger.has_exact_job_id(jid_fk)
+                for r, _ in live_pairs
+            ):
+                return True
+        if wire_call_id:
+            if any(
+                r.run_id != bound_run.run_id
+                and wire_call_id in a.decoder.announced_client_tool_ids
+                for r, a in live_pairs
+            ):
+                return True
+            now_fk = time.monotonic()
+            with _RELAY_REGISTRY_LOCK:
+                if any(
+                    not ann.claimed
+                    and ann.expires_monotonic > now_fk
+                    and ann.call_id == wire_call_id
+                    and ann.run_id != bound_run.run_id
+                    for ann in _RELAY_PQ_ANNOUNCEMENTS
+                ):
+                    return True
+        return False
+
+    def _wake_waiters(
+        waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
+    ) -> None:
+        for loop_w, evt_w in waiters_snap:
+            try:
+                if not loop_w.is_closed():
+                    loop_w.call_soon_threadsafe(evt_w.set)
+            except RuntimeError:
+                pass
+
+    def _snapshot_live_and_pending() -> tuple[
+        list[
+            tuple[
+                _RobinRunState,
+                RobinRunActorProtocol,
+            ]
+        ],
+        list[_RobinRunState],
+        list[_RobinRunState],
+    ]:
+        live_out: list[
+            tuple[
+                _RobinRunState,
+                RobinRunActorProtocol,
+            ]
+        ] = []
+        pre_runs: list[_RobinRunState] = []
+        waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+        evicted_any = False
+        with _RELAY_REGISTRY_LOCK:
+            for rid in list(_RELAY_ACTIVE_RUNS.keys()):
+                run_i = _RELAY_ACTIVE_RUNS.get(rid)
+                actor_i = _RELAY_ACTIVE_ACTORS.get(rid)
+                if actor_i is not None and run_i is not None and actor_i.run is run_i:
+                    if not _relay_is_run_live(run_i, actor_i):
+                        _relay_evict_run_locked(rid)
+                        evicted_any = True
+                        continue
+                    live_out.append((run_i, actor_i))
+                else:
+                    if not _relay_is_run_live(run_i, None):
+                        _relay_evict_run_locked(rid)
+                        evicted_any = True
+                        continue
+                    if run_i is not None:
+                        pre_runs.append(run_i)
+            tool_pre_runs = [
+                r
+                for r in pre_runs
+                if tool_name in ("command_status", "list_mcp")
+                or tool_name in r.tool_ledger.local_tool_names
+            ]
+            if evicted_any:
+                waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+        if waiters_snapshot:
+            _wake_waiters(waiters_snapshot)
+        return live_out, pre_runs, tool_pre_runs
+
+    def _classify_tl_id_locked(
+        tid: str,
+    ) -> tuple[
+        str,
+        _RobinRunState | None,
+        RobinRunActorProtocol | None,
+        list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
+    ]:
+        bound_rid = _RELAY_TL_TO_RUN.get(tid)
+        if bound_rid is not None:
+            r_b = _RELAY_ACTIVE_RUNS.get(bound_rid)
+            a_b = _RELAY_ACTIVE_ACTORS.get(bound_rid)
+            if (
+                r_b is not None
+                and a_b is not None
+                and a_b.run is r_b
+                and _relay_is_run_live(r_b, a_b)
+            ):
+                return "bound", r_b, a_b, []
+            a_check = a_b if (a_b is not None and a_b.run is r_b) else None
+            if r_b is None or not _relay_is_run_live(r_b, a_check):
+                _relay_evict_run_locked(bound_rid)
+                _RELAY_TL_TO_RUN.pop(tid, None)
+                _RELAY_ISSUED_TL_IDS.discard(tid)
+                return "invalid", None, None, list(_RELAY_PQ_NOTIFY_WAITERS)
+            _RELAY_TL_TO_RUN.pop(tid, None)
+            _RELAY_ISSUED_TL_IDS.discard(tid)
+            tids_b = _RELAY_RUN_TO_TL.get(bound_rid)
+            if tids_b is not None:
+                tids_b.discard(tid)
+                if not tids_b:
+                    _RELAY_RUN_TO_TL.pop(bound_rid, None)
+            return "invalid", None, None, []
+        if tid in _RELAY_ISSUED_TL_IDS:
+            return "unbound", None, None, []
+        return "invalid", None, None, []
+
+    def _resolve_bound_tl(
+        tid: str,
+        r_b: _RobinRunState,
+        a_b: RobinRunActorProtocol,
+        *,
+        claim_pq: bool = True,
+    ) -> tuple[
+        _RobinRunState | None,
+        RobinRunActorProtocol | None,
+        str,
+    ]:
+        live_b = _relay_live_actors()
+        if not any(r is r_b and a is a_b for r, a in live_b):
+            waiters_b: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                rid_b = r_b.run_id
+                if _RELAY_ACTIVE_RUNS.get(rid_b) is r_b:
+                    _relay_evict_run_locked(rid_b)
+                    waiters_b = list(_RELAY_PQ_NOTIFY_WAITERS)
+                else:
+                    _RELAY_TL_TO_RUN.pop(tid, None)
+                    _RELAY_ISSUED_TL_IDS.discard(tid)
+                    tids_b = _RELAY_RUN_TO_TL.get(rid_b)
+                    if tids_b is not None:
+                        tids_b.discard(tid)
+                        if not tids_b:
+                            _RELAY_RUN_TO_TL.pop(rid_b, None)
+            if waiters_b:
+                _wake_waiters(waiters_b)
+            return _emit_route_done(None, None, "tl_id_invalid")
+        if _has_bound_fk_conflict(r_b, live_b):
+            return _emit_route_done(None, None, "tl_id_conflict")
+        if claim_pq:
+            _relay_claim_pq_announcement(tool_name, wire_call_id, {r_b.run_id})
+        return _emit_route_done(r_b, a_b, "tl_id_bound")
+
+    def _finalize_tl_bind(
+        tid: str,
+        r_target: _RobinRunState,
+        a_target: RobinRunActorProtocol,
+        learned_reason: str,
+        *,
+        require_unbound_run: bool,
+        claim_pq: bool,
+    ) -> (
+        tuple[
+            _RobinRunState | None,
+            RobinRunActorProtocol | None,
+            str,
+        ]
+        | None
+    ):
+        if _relay_bind_tl_id_cas(
+            tid, r_target, a_target, require_unbound_run=require_unbound_run
+        ):
+            if claim_pq:
+                _relay_claim_pq_announcement(tool_name, wire_call_id, {r_target.run_id})
+            return _emit_route_done(r_target, a_target, learned_reason)
+        with _RELAY_REGISTRY_LOCK:
+            st_re, r_re, a_re, waiters_re = _classify_tl_id_locked(tid)
+        if waiters_re:
+            _wake_waiters(waiters_re)
+        if st_re == "invalid":
+            return _emit_route_done(None, None, "tl_id_invalid")
+        if st_re == "bound" and r_re is not None and a_re is not None:
+            return _resolve_bound_tl(tid, r_re, a_re, claim_pq=claim_pq)
+        return None
 
     _emit_tool_call_event(
         "relay",
@@ -82547,78 +83124,573 @@ async def _relay_resolve_target(
     )
     if abort_evt is not None and abort_evt.is_set():
         return _emit_route_done(None, None, "aborted")
-    live = _relay_live_actors()
-    if not live:
-        return _emit_route_done(None, None, "none")
-    if len(live) == 1:
-        return _emit_route_done(live[0][0], live[0][1], "single_active")
 
+    tl_new = ""
+    stale_tl_fallback = False
+    prefetched_snap: (
+        tuple[
+            list[
+                tuple[
+                    _RobinRunState,
+                    RobinRunActorProtocol,
+                ]
+            ],
+            list[_RobinRunState],
+            list[_RobinRunState],
+        ]
+        | None
+    ) = None
+    if tl_id is not None:
+        if (
+            not isinstance(tl_id, str)
+            or not tl_id.startswith("tl_")
+            or len(tl_id) <= 3
+            or not (tl_id[3:].isascii() and tl_id[3:].isdigit())
+        ):
+            return _emit_route_done(None, None, "tl_id_invalid")
+        with _RELAY_REGISTRY_LOCK:
+            st_tl, r_tl, a_tl, waiters_tl = _classify_tl_id_locked(tl_id)
+        if waiters_tl:
+            _wake_waiters(waiters_tl)
+        if st_tl == "invalid":
+            prefetched_snap = _snapshot_live_and_pending()
+            if not prefetched_snap[0]:
+                return _emit_route_done(None, None, "tl_id_invalid")
+            stale_tl_fallback = True
+            tl_new = ""
+        elif st_tl == "bound" and r_tl is not None and a_tl is not None:
+            return _resolve_bound_tl(tl_id, r_tl, a_tl, claim_pq=True)
+        else:
+            tl_new = tl_id
+
+    live, pending_pre_runs, pending_tool_pre_runs = (
+        prefetched_snap if prefetched_snap is not None else _snapshot_live_and_pending()
+    )
+    if not live:
+        return _emit_route_done(
+            None, None, "tl_id_invalid" if stale_tl_fallback else "none"
+        )
+
+    if not tl_new:
+        if len(live) == 1 and not stale_tl_fallback and not pending_pre_runs:
+            return _emit_route_done(live[0][0], live[0][1], "single_active")
+
+        candidates = [
+            (r, a)
+            for r, a in live
+            if tool_name in ("command_status", "list_mcp")
+            or tool_name in r.tool_ledger.local_tool_names
+        ]
+        had_named_owner = bool(candidates or pending_tool_pre_runs)
+        effective_pending = (
+            pending_tool_pre_runs if had_named_owner else pending_pre_runs
+        )
+        skip_init_routing = False
+        if not candidates:
+            if pending_tool_pre_runs:
+                skip_init_routing = True
+            else:
+                candidates = live
+        by_id = {r.run_id: (r, a) for r, a in candidates}
+        cand_ids = set(by_id.keys())
+
+        if not skip_init_routing:
+            if len(candidates) == 1 and not stale_tl_fallback and not effective_pending:
+                return _emit_route_done(
+                    candidates[0][0], candidates[0][1], "unique_tool_owner"
+                )
+
+            if tool_name == "command_status":
+                cmd_id = str(
+                    tool_args.get("CommandId") or tool_args.get("command_id") or ""
+                ).strip()
+                if cmd_id:
+                    exact_matches = [
+                        (r, a)
+                        for r, a in candidates
+                        if r.tool_ledger.has_exact_background_command_id(
+                            cmd_id, source="relay"
+                        )
+                    ]
+                    if len(exact_matches) == 1:
+                        return _emit_route_done(
+                            exact_matches[0][0], exact_matches[0][1], "command_id"
+                        )
+                    if len(exact_matches) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+                    return _emit_route_done(
+                        None,
+                        None,
+                        "command_id_not_found",
+                        cand_ids_snap=sorted(cand_ids),
+                    )
+                bg_owners = [
+                    (r, a)
+                    for r, a in candidates
+                    if any(
+                        inv.bg_parent_inv is None
+                        and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
+                        for inv in r.tool_ledger._source_candidates("relay")
+                    )
+                ]
+                if len(bg_owners) == 1:
+                    return _emit_route_done(
+                        bg_owners[0][0], bg_owners[0][1], "command_id"
+                    )
+                if not bg_owners and stale_tl_fallback:
+                    return _emit_route_done(
+                        None, None, "tl_id_invalid", cand_ids_snap=sorted(cand_ids)
+                    )
+                return _emit_route_done(
+                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                )
+
+            if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+                raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
+                jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
+                if jid:
+                    job_matches = [
+                        (r, a)
+                        for r, a in candidates
+                        if r.tool_ledger.has_exact_job_id(jid)
+                    ]
+                    if len(job_matches) == 1:
+                        return _emit_route_done(
+                            job_matches[0][0], job_matches[0][1], "job_id"
+                        )
+                    if len(job_matches) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+
+            if wire_call_id:
+                for r, a in reversed(candidates):
+                    if wire_call_id in a.decoder.announced_client_tool_ids:
+                        return _emit_route_done(r, a, "wire_call_id")
+
+            conflict_rids_init = (
+                {r.run_id for r in effective_pending}
+                if (not wire_call_id and effective_pending)
+                else None
+            )
+            claimed = _relay_claim_pq_announcement(
+                tool_name, wire_call_id, cand_ids, conflict_run_ids=conflict_rids_init
+            )
+            if claimed is not None:
+                matched_rid, reason = claimed
+                if reason == "ambiguous":
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+                pair = by_id.get(matched_rid)
+                if pair is not None:
+                    return _emit_route_done(pair[0], pair[1], reason)
+
+        # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
+        # wait briefly with instant wakeup when any PQ announcement arrives.
+        loop = asyncio.get_running_loop()
+        notify_evt = asyncio.Event()
+        entry = (loop, notify_evt)
+        with _RELAY_REGISTRY_LOCK:
+            _RELAY_PQ_NOTIFY_WAITERS.append(entry)
+        try:
+            deadline = time.monotonic() + _RELAY_PQ_WAIT_SECONDS
+            while True:
+                notify_evt.clear()
+                if abort_evt is not None and abort_evt.is_set():
+                    return _emit_route_done(None, None, "aborted")
+                live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
+                    _snapshot_live_and_pending()
+                )
+                if not live_now:
+                    return _emit_route_done(
+                        None, None, "tl_id_invalid" if stale_tl_fallback else "none"
+                    )
+                cands_now = [
+                    (r, a)
+                    for r, a in live_now
+                    if tool_name in ("command_status", "list_mcp")
+                    or tool_name in r.tool_ledger.local_tool_names
+                ]
+                had_named_owner_now = bool(cands_now)
+                had_named_owner = (
+                    had_named_owner
+                    or had_named_owner_now
+                    or bool(pending_tool_pre_runs_now)
+                )
+                skip_routing_round = False
+                if not cands_now:
+                    if had_named_owner and not pending_tool_pre_runs_now:
+                        return _emit_route_done(
+                            None,
+                            None,
+                            "tl_id_invalid" if stale_tl_fallback else "none",
+                        )
+                    if pending_tool_pre_runs_now:
+                        skip_routing_round = True
+                    else:
+                        cands_now = live_now
+                if not skip_routing_round:
+                    effective_pending_now = (
+                        pending_tool_pre_runs_now
+                        if had_named_owner_now
+                        else pending_pre_runs_now
+                    )
+                    by_id = {r.run_id: (r, a) for r, a in cands_now}
+                    cand_ids = set(by_id.keys())
+                    if tool_name in ("job_output", "job_kill") and isinstance(
+                        tool_args, dict
+                    ):
+                        raw_jid_w = tool_args.get("job_id") or tool_args.get("jobId")
+                        jid_w = raw_jid_w.strip() if isinstance(raw_jid_w, str) else ""
+                        if jid_w:
+                            job_matches_w = [
+                                (r, a)
+                                for r, a in cands_now
+                                if r.tool_ledger.has_exact_job_id(jid_w)
+                            ]
+                            if len(job_matches_w) == 1:
+                                return _emit_route_done(
+                                    job_matches_w[0][0], job_matches_w[0][1], "job_id"
+                                )
+                            if len(job_matches_w) > 1:
+                                return _emit_route_done(
+                                    None,
+                                    None,
+                                    "ambiguous",
+                                    cand_ids_snap=sorted(cand_ids),
+                                )
+                    if not wire_call_id:
+                        if (
+                            len(live_now) == 1
+                            and live_now[0][0].run_id in by_id
+                            and not stale_tl_fallback
+                            and not pending_pre_runs_now
+                        ):
+                            return _emit_route_done(
+                                live_now[0][0], live_now[0][1], "single_active"
+                            )
+                        if (
+                            len(cands_now) == 1
+                            and not stale_tl_fallback
+                            and not effective_pending_now
+                        ):
+                            return _emit_route_done(
+                                cands_now[0][0], cands_now[0][1], "unique_tool_owner"
+                            )
+                    else:
+                        for r, a in reversed(cands_now):
+                            if wire_call_id in a.decoder.announced_client_tool_ids:
+                                return _emit_route_done(r, a, "wire_call_id")
+                    conflict_rids_now = (
+                        {r.run_id for r in effective_pending_now}
+                        if (not wire_call_id and effective_pending_now)
+                        else None
+                    )
+                    claimed = _relay_claim_pq_announcement(
+                        tool_name,
+                        wire_call_id,
+                        cand_ids,
+                        conflict_run_ids=conflict_rids_now,
+                    )
+                    if claimed is not None:
+                        matched_rid, reason = claimed
+                        if reason == "ambiguous":
+                            return _emit_route_done(
+                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            )
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            return _emit_route_done(pair[0], pair[1], reason)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                wait_tasks: list[asyncio.Task[Any]] = [
+                    asyncio.create_task(notify_evt.wait())
+                ]
+                abort_task: asyncio.Task[Any] | None = None
+                if abort_evt is not None:
+                    abort_task = asyncio.create_task(abort_evt.wait())
+                    wait_tasks.append(abort_task)
+                try:
+                    await asyncio.wait(
+                        wait_tasks,
+                        timeout=remaining,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for t in wait_tasks:
+                        if not t.done():
+                            t.cancel()
+        finally:
+            with _RELAY_REGISTRY_LOCK:
+                try:
+                    _RELAY_PQ_NOTIFY_WAITERS.remove(entry)
+                except ValueError:
+                    pass
+
+        if abort_evt is not None and abort_evt.is_set():
+            return _emit_route_done(None, None, "aborted")
+        return _emit_route_done(
+            None,
+            None,
+            "tl_id_invalid" if stale_tl_fallback else "ambiguous_no_announcement",
+            cand_ids_snap=sorted(cand_ids),
+        )
+
+    # State D: valid unbound `tl_new` -> P1 (strong FKs + command_status self-contained)
+    # -> P2 (single) -> P3 (unique tool) -> P4 (bound-run exclusion / narrowed PQ)
+    # -> P5 (event-driven wait & convergence).
     candidates = [
         (r, a)
         for r, a in live
         if tool_name in ("command_status", "list_mcp")
         or tool_name in r.tool_ledger.local_tool_names
     ]
-    if len(candidates) == 1:
-        return _emit_route_done(candidates[0][0], candidates[0][1], "unique_tool_owner")
-    had_named_owner = bool(candidates)
+    had_named_owner = bool(candidates or pending_tool_pre_runs)
+    skip_init_routing_tl = False
     if not candidates:
-        candidates = live
+        if pending_tool_pre_runs:
+            skip_init_routing_tl = True
+        else:
+            candidates = live
     by_id = {r.run_id: (r, a) for r, a in candidates}
     cand_ids = set(by_id.keys())
+    saw_pq_ambiguous = False
+    effective_pending = pending_tool_pre_runs if had_named_owner else pending_pre_runs
 
-    if tool_name == "command_status":
-        cmd_id = str(
-            tool_args.get("CommandId") or tool_args.get("command_id") or ""
-        ).strip()
-        if cmd_id:
-            exact_matches = [
+    if not skip_init_routing_tl:
+        if tool_name == "command_status":
+            if len(live) == 1 and not pending_pre_runs and not wire_call_id:
+                res_cs_single = _finalize_tl_bind(
+                    tl_new,
+                    live[0][0],
+                    live[0][1],
+                    "tl_id_learned_single",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_cs_single is not None:
+                    return res_cs_single
+            cmd_id = str(
+                tool_args.get("CommandId") or tool_args.get("command_id") or ""
+            ).strip()
+            if cmd_id:
+                exact_matches = [
+                    (r, a)
+                    for r, a in candidates
+                    if r.tool_ledger.has_exact_background_command_id(
+                        cmd_id, source="relay"
+                    )
+                ]
+                if len(exact_matches) == 1:
+                    res_cmd = _finalize_tl_bind(
+                        tl_new,
+                        exact_matches[0][0],
+                        exact_matches[0][1],
+                        "tl_id_learned_command_id",
+                        require_unbound_run=False,
+                        claim_pq=True,
+                    )
+                    if res_cmd is not None:
+                        return res_cmd
+                    return _emit_route_done(
+                        None,
+                        None,
+                        "command_id_not_found",
+                        cand_ids_snap=sorted(cand_ids),
+                    )
+                if len(exact_matches) > 1:
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+                return _emit_route_done(
+                    None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
+                )
+            bg_owners = [
                 (r, a)
                 for r, a in candidates
-                if r.tool_ledger.has_exact_background_command_id(cmd_id, source="relay")
+                if any(
+                    inv.bg_parent_inv is None
+                    and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
+                    for inv in r.tool_ledger._source_candidates("relay")
+                )
             ]
-            if len(exact_matches) == 1:
-                return _emit_route_done(
-                    exact_matches[0][0], exact_matches[0][1], "command_id"
+            if len(bg_owners) == 1:
+                res_bg = _finalize_tl_bind(
+                    tl_new,
+                    bg_owners[0][0],
+                    bg_owners[0][1],
+                    "tl_id_learned_command_id",
+                    require_unbound_run=False,
+                    claim_pq=True,
                 )
-            if len(exact_matches) > 1:
-                return _emit_route_done(
-                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
-                )
-            return _emit_route_done(
-                None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
-            )
-        bg_owners = [
-            (r, a)
-            for r, a in candidates
-            if any(
-                inv.bg_parent_inv is None
-                and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
-                for inv in r.tool_ledger._source_candidates("relay")
-            )
-        ]
-        if len(bg_owners) == 1:
-            return _emit_route_done(bg_owners[0][0], bg_owners[0][1], "command_id")
-        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
-
-    if wire_call_id:
-        for r, a in reversed(candidates):
-            if wire_call_id in a.decoder.announced_client_tool_ids:
-                return _emit_route_done(r, a, "wire_call_id")
-
-    claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
-    if claimed is not None:
-        matched_rid, reason = claimed
-        if reason == "ambiguous":
+                if res_bg is not None:
+                    return res_bg
             return _emit_route_done(
                 None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
             )
-        pair = by_id.get(matched_rid)
-        if pair is not None:
-            return _emit_route_done(pair[0], pair[1], reason)
 
-    # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
-    # wait briefly with instant wakeup when any PQ announcement arrives.
+        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+            raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
+            jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
+            if jid:
+                job_matches = [
+                    (r, a) for r, a in candidates if r.tool_ledger.has_exact_job_id(jid)
+                ]
+                if len(job_matches) == 1:
+                    res_job = _finalize_tl_bind(
+                        tl_new,
+                        job_matches[0][0],
+                        job_matches[0][1],
+                        "tl_id_learned_job_id",
+                        require_unbound_run=False,
+                        claim_pq=True,
+                    )
+                    if res_job is not None:
+                        return res_job
+                    return _emit_route_done(
+                        None, None, "none", cand_ids_snap=sorted(cand_ids)
+                    )
+                if len(job_matches) > 1:
+                    return _emit_route_done(
+                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    )
+
+        if wire_call_id:
+            wire_matches = [
+                (r, a)
+                for r, a in candidates
+                if wire_call_id in a.decoder.announced_client_tool_ids
+            ]
+            if len(wire_matches) == 1:
+                res_w = _finalize_tl_bind(
+                    tl_new,
+                    wire_matches[0][0],
+                    wire_matches[0][1],
+                    "tl_id_learned_wire_call_id",
+                    require_unbound_run=False,
+                    claim_pq=True,
+                )
+                if res_w is not None:
+                    return res_w
+                return _emit_route_done(
+                    None, None, "none", cand_ids_snap=sorted(cand_ids)
+                )
+            if len(wire_matches) > 1:
+                return _emit_route_done(
+                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                )
+            claimed_w = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
+            if claimed_w is not None:
+                matched_rid, reason = claimed_w
+                if reason == "ambiguous":
+                    saw_pq_ambiguous = True
+                else:
+                    pair = by_id.get(matched_rid)
+                    if pair is not None:
+                        res_pw = _finalize_tl_bind(
+                            tl_new,
+                            pair[0],
+                            pair[1],
+                            "tl_id_learned_wire_call_id",
+                            require_unbound_run=False,
+                            claim_pq=False,
+                        )
+                        if res_pw is not None:
+                            return res_pw
+                        return _emit_route_done(
+                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                        )
+        else:
+            if len(live) == 1 and not pending_pre_runs:
+                res_s = _finalize_tl_bind(
+                    tl_new,
+                    live[0][0],
+                    live[0][1],
+                    "tl_id_learned_single",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_s is not None:
+                    return res_s
+            if had_named_owner and len(candidates) == 1 and not effective_pending:
+                res_u = _finalize_tl_bind(
+                    tl_new,
+                    candidates[0][0],
+                    candidates[0][1],
+                    "tl_id_learned_unique_tool",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_u is not None:
+                    return res_u
+            with _RELAY_REGISTRY_LOCK:
+                bound_rids = {rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids}
+            unbound_cands = [
+                (r, a) for r, a in candidates if r.run_id not in bound_rids
+            ]
+            if len(unbound_cands) == 1 and not effective_pending:
+                res_ex = _finalize_tl_bind(
+                    tl_new,
+                    unbound_cands[0][0],
+                    unbound_cands[0][1],
+                    "tl_id_exclusion",
+                    require_unbound_run=True,
+                    claim_pq=True,
+                )
+                if res_ex is not None:
+                    return res_ex
+            elif unbound_cands and (len(unbound_cands) >= 2 or effective_pending):
+                unbound_ids = {r.run_id for r, _ in unbound_cands}
+                pending_conflict_rids = (
+                    {r.run_id for r in effective_pending} if effective_pending else None
+                )
+                claimed_u = _relay_claim_pq_announcement(
+                    tool_name, "", unbound_ids, conflict_run_ids=pending_conflict_rids
+                )
+                if claimed_u is not None:
+                    matched_rid, reason = claimed_u
+                    if reason == "ambiguous":
+                        saw_pq_ambiguous = True
+                    else:
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            res_pq = _finalize_tl_bind(
+                                tl_new,
+                                pair[0],
+                                pair[1],
+                                "tl_id_learned_pq",
+                                require_unbound_run=True,
+                                claim_pq=False,
+                            )
+                            if res_pq is not None:
+                                return res_pq
+            elif not unbound_cands and not effective_pending:
+                claimed_rl = _relay_claim_pq_announcement(tool_name, "", cand_ids)
+                if claimed_rl is not None:
+                    matched_rid, reason = claimed_rl
+                    if reason == "ambiguous":
+                        saw_pq_ambiguous = True
+                    else:
+                        pair = by_id.get(matched_rid)
+                        if pair is not None:
+                            res_rl = _finalize_tl_bind(
+                                tl_new,
+                                pair[0],
+                                pair[1],
+                                "tl_id_learned_pq_relist",
+                                require_unbound_run=False,
+                                claim_pq=False,
+                            )
+                            if res_rl is not None:
+                                return res_rl
+
+    if tool_name == "command_status":
+        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
+
     loop = asyncio.get_running_loop()
     notify_evt = asyncio.Event()
     entry = (loop, notify_evt)
@@ -82630,7 +83702,17 @@ async def _relay_resolve_target(
             notify_evt.clear()
             if abort_evt is not None and abort_evt.is_set():
                 return _emit_route_done(None, None, "aborted")
-            live_now = _relay_live_actors()
+            with _RELAY_REGISTRY_LOCK:
+                st_p5, r_p5, a_p5, waiters_p5 = _classify_tl_id_locked(tl_new)
+            if waiters_p5:
+                _wake_waiters(waiters_p5)
+            if st_p5 == "invalid":
+                return _emit_route_done(None, None, "tl_id_invalid")
+            if st_p5 == "bound" and r_p5 is not None and a_p5 is not None:
+                return _resolve_bound_tl(tl_new, r_p5, a_p5, claim_pq=True)
+            live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
+                _snapshot_live_and_pending()
+            )
             if not live_now:
                 return _emit_route_done(None, None, "none")
             cands_now = [
@@ -82639,53 +83721,224 @@ async def _relay_resolve_target(
                 if tool_name in ("command_status", "list_mcp")
                 or tool_name in r.tool_ledger.local_tool_names
             ]
+            had_named_owner_now = bool(cands_now)
+            had_named_owner = (
+                had_named_owner
+                or had_named_owner_now
+                or bool(pending_tool_pre_runs_now)
+            )
+            skip_routing_round = False
             if not cands_now:
-                if had_named_owner:
+                if had_named_owner and not pending_tool_pre_runs_now:
                     return _emit_route_done(None, None, "none")
-                cands_now = live_now
-            by_id = {r.run_id: (r, a) for r, a in cands_now}
-            if not wire_call_id:
-                if len(live_now) == 1 and live_now[0][0].run_id in by_id:
-                    return _emit_route_done(
-                        live_now[0][0], live_now[0][1], "single_active"
+                if pending_tool_pre_runs_now:
+                    skip_routing_round = True
+                else:
+                    cands_now = live_now
+            if not skip_routing_round:
+                by_id = {r.run_id: (r, a) for r, a in cands_now}
+                cand_ids = set(by_id.keys())
+                effective_pending_now = (
+                    pending_tool_pre_runs_now
+                    if had_named_owner_now
+                    else pending_pre_runs_now
+                )
+                if tool_name in ("job_output", "job_kill") and isinstance(
+                    tool_args, dict
+                ):
+                    raw_jid_5 = tool_args.get("job_id") or tool_args.get("jobId")
+                    jid_5 = raw_jid_5.strip() if isinstance(raw_jid_5, str) else ""
+                    if jid_5:
+                        job_matches_5 = [
+                            (r, a)
+                            for r, a in cands_now
+                            if r.tool_ledger.has_exact_job_id(jid_5)
+                        ]
+                        if len(job_matches_5) == 1:
+                            res_job5 = _finalize_tl_bind(
+                                tl_new,
+                                job_matches_5[0][0],
+                                job_matches_5[0][1],
+                                "tl_id_learned_job_id",
+                                require_unbound_run=False,
+                                claim_pq=True,
+                            )
+                            if res_job5 is not None:
+                                return res_job5
+                            return _emit_route_done(
+                                None, None, "none", cand_ids_snap=sorted(cand_ids)
+                            )
+                        if len(job_matches_5) > 1:
+                            return _emit_route_done(
+                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            )
+                if wire_call_id:
+                    wire_matches_5 = [
+                        (r, a)
+                        for r, a in cands_now
+                        if wire_call_id in a.decoder.announced_client_tool_ids
+                    ]
+                    if len(wire_matches_5) == 1:
+                        res_w5 = _finalize_tl_bind(
+                            tl_new,
+                            wire_matches_5[0][0],
+                            wire_matches_5[0][1],
+                            "tl_id_learned_wire_call_id",
+                            require_unbound_run=False,
+                            claim_pq=True,
+                        )
+                        if res_w5 is not None:
+                            return res_w5
+                        return _emit_route_done(
+                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                        )
+                    if len(wire_matches_5) > 1:
+                        return _emit_route_done(
+                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        )
+                    claimed_w5 = _relay_claim_pq_announcement(
+                        tool_name, wire_call_id, cand_ids
                     )
-                if len(cands_now) == 1:
-                    return _emit_route_done(
-                        cands_now[0][0], cands_now[0][1], "unique_tool_owner"
-                    )
-            else:
-                for r, a in reversed(cands_now):
-                    if wire_call_id in a.decoder.announced_client_tool_ids:
-                        return _emit_route_done(r, a, "wire_call_id")
-            cand_ids = set(by_id.keys())
-            claimed = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
-            if claimed is not None:
-                matched_rid, reason = claimed
-                if reason == "ambiguous":
-                    return _emit_route_done(
-                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
-                    )
-                pair = by_id.get(matched_rid)
-                if pair is not None:
-                    return _emit_route_done(pair[0], pair[1], reason)
+                    if claimed_w5 is not None:
+                        matched_rid, reason = claimed_w5
+                        if reason == "ambiguous":
+                            saw_pq_ambiguous = True
+                        else:
+                            pair = by_id.get(matched_rid)
+                            if pair is not None:
+                                res_pw5 = _finalize_tl_bind(
+                                    tl_new,
+                                    pair[0],
+                                    pair[1],
+                                    "tl_id_learned_wire_call_id",
+                                    require_unbound_run=False,
+                                    claim_pq=False,
+                                )
+                                if res_pw5 is not None:
+                                    return res_pw5
+                                return _emit_route_done(
+                                    None, None, "none", cand_ids_snap=sorted(cand_ids)
+                                )
+                else:
+                    if (
+                        len(live_now) == 1
+                        and live_now[0][0].run_id in by_id
+                        and not pending_pre_runs_now
+                    ):
+                        res_s5 = _finalize_tl_bind(
+                            tl_new,
+                            live_now[0][0],
+                            live_now[0][1],
+                            "tl_id_learned_single",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_s5 is not None:
+                            return res_s5
+                    if (
+                        had_named_owner_now
+                        and len(cands_now) == 1
+                        and not effective_pending_now
+                    ):
+                        res_u5 = _finalize_tl_bind(
+                            tl_new,
+                            cands_now[0][0],
+                            cands_now[0][1],
+                            "tl_id_learned_unique_tool",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_u5 is not None:
+                            return res_u5
+                    with _RELAY_REGISTRY_LOCK:
+                        bound_rids_5 = {
+                            rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids
+                        }
+                    unbound_now = [
+                        (r, a) for r, a in cands_now if r.run_id not in bound_rids_5
+                    ]
+                    if len(unbound_now) == 1 and not effective_pending_now:
+                        res_ex5 = _finalize_tl_bind(
+                            tl_new,
+                            unbound_now[0][0],
+                            unbound_now[0][1],
+                            "tl_id_exclusion",
+                            require_unbound_run=True,
+                            claim_pq=True,
+                        )
+                        if res_ex5 is not None:
+                            return res_ex5
+                    elif unbound_now and (
+                        len(unbound_now) >= 2 or effective_pending_now
+                    ):
+                        unbound_ids_5 = {r.run_id for r, _ in unbound_now}
+                        pending_conflict_rids_5 = (
+                            {r.run_id for r in effective_pending_now}
+                            if effective_pending_now
+                            else None
+                        )
+                        claimed_u5 = _relay_claim_pq_announcement(
+                            tool_name,
+                            "",
+                            unbound_ids_5,
+                            conflict_run_ids=pending_conflict_rids_5,
+                        )
+                        if claimed_u5 is not None:
+                            matched_rid, reason = claimed_u5
+                            if reason == "ambiguous":
+                                saw_pq_ambiguous = True
+                            else:
+                                pair = by_id.get(matched_rid)
+                                if pair is not None:
+                                    res_pq5 = _finalize_tl_bind(
+                                        tl_new,
+                                        pair[0],
+                                        pair[1],
+                                        "tl_id_learned_pq",
+                                        require_unbound_run=True,
+                                        claim_pq=False,
+                                    )
+                                    if res_pq5 is not None:
+                                        return res_pq5
+                    elif not unbound_now and not effective_pending_now:
+                        claimed_rl5 = _relay_claim_pq_announcement(
+                            tool_name, "", cand_ids
+                        )
+                        if claimed_rl5 is not None:
+                            matched_rid, reason = claimed_rl5
+                            if reason == "ambiguous":
+                                saw_pq_ambiguous = True
+                            else:
+                                pair = by_id.get(matched_rid)
+                                if pair is not None:
+                                    res_rl5 = _finalize_tl_bind(
+                                        tl_new,
+                                        pair[0],
+                                        pair[1],
+                                        "tl_id_learned_pq_relist",
+                                        require_unbound_run=False,
+                                        claim_pq=False,
+                                    )
+                                    if res_rl5 is not None:
+                                        return res_rl5
             remaining = deadline - time.monotonic()
             if remaining <= 0.0:
                 break
-            wait_tasks: list[asyncio.Task[Any]] = [
+            wait_tasks_tl: list[asyncio.Task[object]] = [
                 asyncio.create_task(notify_evt.wait())
             ]
-            abort_task: asyncio.Task[Any] | None = None
+            abort_task_tl: asyncio.Task[object] | None = None
             if abort_evt is not None:
-                abort_task = asyncio.create_task(abort_evt.wait())
-                wait_tasks.append(abort_task)
+                abort_task_tl = asyncio.create_task(abort_evt.wait())
+                wait_tasks_tl.append(abort_task_tl)
             try:
                 await asyncio.wait(
-                    wait_tasks,
+                    wait_tasks_tl,
                     timeout=remaining,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:
-                for t in wait_tasks:
+                for t in wait_tasks_tl:
                     if not t.done():
                         t.cancel()
     finally:
@@ -82698,7 +83951,10 @@ async def _relay_resolve_target(
     if abort_evt is not None and abort_evt.is_set():
         return _emit_route_done(None, None, "aborted")
     return _emit_route_done(
-        None, None, "ambiguous_no_announcement", cand_ids_snap=sorted(cand_ids)
+        None,
+        None,
+        "ambiguous" if saw_pq_ambiguous else "ambiguous_no_announcement",
+        cand_ids_snap=sorted(cand_ids),
     )
 
 
@@ -82729,7 +83985,7 @@ def _relay_mcp_tool_catalog(
         entry: dict[str, Any] = {
             "name": name,
             "description": str(item.get("description") or ""),
-            "inputSchema": schema,
+            "inputSchema": dict(schema),
         }
         annotations = item.get("toolAnnotations")
         if isinstance(annotations, dict) and annotations:
@@ -83051,6 +84307,12 @@ async def _relay_mcp_tools_call(
                 {"status": "cancelled", "error": "http request aborted"}, is_error=True
             ),
         )
+    if isinstance(tool_args, dict):
+        tool_args = dict(tool_args)
+    tl_id_arg: object = None
+    if isinstance(tool_args, dict) and _RELAY_TL_ID_PARAM in tool_args:
+        raw_tl = tool_args.pop(_RELAY_TL_ID_PARAM)
+        tl_id_arg = "" if raw_tl is None else raw_tl
     peek_wire_id = (
         str(tool_args.get("_ve_wire_call_id") or "")
         if isinstance(tool_args, dict)
@@ -83079,6 +84341,7 @@ async def _relay_mcp_tools_call(
         tool_args if isinstance(tool_args, dict) else {},
         peek_wire_id,
         abort_evt,
+        tl_id=tl_id_arg,
     )
     if route_meta is not None:
         route_meta["routed_by"] = str(routed_by or "")
@@ -83105,6 +84368,20 @@ async def _relay_mcp_tools_call(
                     "command_id": cmd_id,
                     "status": "error",
                     "error": f"No background command found for CommandId={cmd_id!r}.",
+                },
+                is_error=True,
+            ),
+        )
+    if routed_by in ("tl_id_invalid", "tl_id_conflict"):
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                {
+                    "status": "error",
+                    "error": (
+                        f"relay routing rejected ({routed_by}): tool {tool_name!r} "
+                        "cannot be dispatched with this _ve_tl_id."
+                    ),
                 },
                 is_error=True,
             ),
@@ -83635,6 +84912,11 @@ async def _relay_mcp_post(
         return _relay_jsonrpc_result(rpc_id, {})
     if method == "tools/list":
         tools = _relay_merged_tool_catalog()
+        if tools:
+            tl_id = _relay_alloc_tl_id()
+            if not tl_id:
+                return _relay_jsonrpc_result(rpc_id, {"tools": []})
+            tools = _relay_inject_tl_id_schema(tools, tl_id)
         return _relay_jsonrpc_result(rpc_id, {"tools": tools})
     if method == "tools/call":
         params = payload.get("params")
@@ -84097,6 +85379,14 @@ _RELAY_PQ_NOTIFY_WAITERS: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] 
 _RELAY_ACTIVE_RUN_ID = ""
 
 _RELAY_ACTIVE_ACTOR: RobinRunActorProtocol | None = None
+
+_RELAY_TL_LAST_NS: int = 0
+
+_RELAY_ISSUED_TL_IDS: set[str] = set()
+
+_RELAY_TL_TO_RUN: dict[str, str] = {}
+
+_RELAY_RUN_TO_TL: dict[str, set[str]] = {}
 
 
 def _relay_client() -> _VoiceEdgeRelayClient:
@@ -135340,6 +136630,3976 @@ def test_gemini_robin_reasoning_effort_wire_encoding():
     assert "_ve_thinking_level" not in ccpa.get("request", {})
 
 
+def test_relay_job_id_routes_job_output_and_job_kill_without_pq() -> None:
+    """BUG_REPRO #3: JSON job_id registration on backgroundable tools routes job_output/job_kill deterministically."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "run command",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "job_output",
+                "description": "read job output",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"job_id": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "job_kill",
+                "description": "kill job",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"jobId": {"type": "string"}},
+                },
+            },
+        },
+    ]
+
+    def _mk_pair(
+        tag: str, loop_obj: asyncio.AbstractEventLoop
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        run = _RobinRunState(
+            run_id=f"run_rt_b3_{tag}",
+            conversation_id=f"c_rt_b3_{tag}",
+            session_key=f"sess_synth_b3_{tag}",
+            boot_key=f"bk_rt_b3_{tag}",
+            full_key=f"fk_rt_b3_{tag}",
+            client_session_id=f"sid_rt_b3_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tools,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
+        dec = _RobinStreamDecoder(f"cmpl-b3-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.2
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.05)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            run_a, _, act_a = _mk_pair("a", loop)
+            run_b, _, act_b = _mk_pair("b", loop)
+            created_ids.extend([run_a.run_id, run_b.run_id])
+
+            # Register bash on run_b and read on run_a, then reconcile JSON job_id outputs.
+            inv_bash, _ = _robin_register_dsh_tool_call(
+                run_b.tool_ledger,
+                source="relay",
+                public_id="call_synth_b3_bash",
+                orig_name="bash",
+                raw_args={"command": "sleep 10"},
+            )
+            inv_read, _ = _robin_register_dsh_tool_call(
+                run_a.tool_ledger,
+                source="relay",
+                public_id="call_synth_b3_read",
+                orig_name="read",
+                raw_args={"file_path": "/w/workspace/test.json"},
+            )
+            assert inv_bash is not None and inv_read is not None
+            st_b = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_b.tool_ledger,
+            )
+            act_b._reconcile_single_dsh_output(
+                st_b,
+                {
+                    "tool_call_id": inv_bash.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_synth_001", "status": "running"}
+                    ),
+                },
+            )
+            st_a = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_a.tool_ledger,
+            )
+            act_a._reconcile_single_dsh_output(
+                st_a,
+                {
+                    "tool_call_id": inv_read.public_tool_call_id,
+                    "output": json.dumps({"job_id": "job_synth_001"}),
+                },
+            )
+
+            async def _call_tool(
+                t_name: str, t_args: dict[str, object], rpc_id: int
+            ) -> tuple[dict[str, str], dict[str, object]]:
+                stop_evt = asyncio.Event()
+
+                async def _settler() -> None:
+                    while not stop_evt.is_set():
+                        for k in list(_RELAY_HTTP_WAITERS):
+                            _relay_settle(k, {"output": "job_ok"})
+                        await asyncio.sleep(0.005)
+
+                task = asyncio.create_task(_settler())
+                meta: dict[str, str] = {}
+                try:
+                    _, _, body = await _relay_mcp_tools_call(
+                        t_name,
+                        t_args,
+                        rpc_id,
+                        http_id=f"h_synth_b3_{rpc_id}",
+                        connection_id="ws_synth_b3",
+                        abort_evt=None,
+                        route_meta=meta,
+                    )
+                finally:
+                    stop_evt.set()
+                    await task
+                return meta, json.loads(body)
+
+            meta_out, body_out = await _call_tool(
+                "job_output", {"job_id": "job_synth_001"}, 301
+            )
+            assert meta_out.get("routed_by") == "job_id", meta_out
+            res_out = body_out.get("result")
+            assert isinstance(res_out, dict) and res_out.get("isError") is not True, (
+                body_out
+            )
+
+            meta_kill, body_kill = await _call_tool(
+                "job_kill", {"jobId": "job_synth_001"}, 302
+            )
+            assert meta_kill.get("routed_by") == "job_id", meta_kill
+            res_kill = body_kill.get("result")
+            assert isinstance(res_kill, dict) and res_kill.get("isError") is not True, (
+                body_kill
+            )
+
+            # Verify read on run_a did NOT pollute run_a's job_id table or receive job_* calls.
+            assert run_a.tool_ledger.find_job_invocation("job_synth_001") is None
+            assert run_b.tool_ledger.find_job_invocation("job_synth_001") is inv_bash
+            assert all(
+                inv.dsh_tool_name not in ("job_output", "job_kill")
+                for inv in run_a.tool_ledger.invocations.values()
+            )
+            assert (
+                sum(
+                    1
+                    for inv in run_b.tool_ledger.invocations.values()
+                    if inv.dsh_tool_name in ("job_output", "job_kill")
+                )
+                == 2
+            )
+
+            # Verify child poll invocation cannot overwrite parent's bg_job_id.
+            inv_child_poll, _ = _robin_register_dsh_tool_call(
+                run_b.tool_ledger,
+                source="relay",
+                public_id="call_synth_b3_poll_child",
+                orig_name="job_output",
+                raw_args={"job_id": "job_synth_001"},
+            )
+            assert inv_child_poll is not None
+            inv_child_poll.bg_parent_inv = inv_bash
+            st_poll = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_b.tool_ledger,
+            )
+            act_b._reconcile_single_dsh_output(
+                st_poll,
+                {
+                    "tool_call_id": inv_child_poll.public_tool_call_id,
+                    "output": json.dumps({"job_id": "job_synth_override"}),
+                },
+            )
+            assert inv_bash.bg_job_id == "job_synth_001"
+            assert run_b.tool_ledger.find_job_invocation("job_synth_override") is None
+
+            # P2-2: synchronous bash printing non-background JSON must NOT register job_id,
+            # while run_in_background=True bash MUST register even without status field.
+            inv_sync_bash, _ = _robin_register_dsh_tool_call(
+                run_b.tool_ledger,
+                source="relay",
+                public_id="call_synth_b3_sync_bash",
+                orig_name="bash",
+                raw_args={"command": "echo json"},
+            )
+            inv_bg_arg_bash, _ = _robin_register_dsh_tool_call(
+                run_b.tool_ledger,
+                source="relay",
+                public_id="call_synth_b3_bg_arg_bash",
+                orig_name="bash",
+                raw_args={"command": "sleep 5", "run_in_background": True},
+            )
+            assert inv_sync_bash is not None and inv_bg_arg_bash is not None
+            st_p22 = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_b.tool_ledger,
+            )
+            act_b._reconcile_single_dsh_output(
+                st_p22,
+                {
+                    "tool_call_id": inv_sync_bash.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_synth_sync_noise", "ok": True}
+                    ),
+                },
+            )
+            act_b._reconcile_single_dsh_output(
+                st_p22,
+                {
+                    "tool_call_id": inv_bg_arg_bash.public_tool_call_id,
+                    "output": json.dumps({"job_id": "job_synth_bg_arg"}),
+                },
+            )
+            assert run_b.tool_ledger.find_job_invocation("job_synth_sync_noise") is None
+            assert (
+                run_b.tool_ledger.find_job_invocation("job_synth_bg_arg")
+                is inv_bg_arg_bash
+            )
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_robin_outbound_query_text_no_route_token_hint_pollution() -> None:
+    """BUG_REPRO: outbound ProcessQuery query_text must never be polluted with route_token hints."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+    orig_relay_enabled = _ve_get_global("_relay_enabled")
+    orig_relay_wait_ready = _ve_get_global("_relay_wait_ready")
+
+    def _always_relay_enabled() -> bool:
+        return True
+
+    def _always_relay_ready(_timeout: float = 0.0) -> bool:
+        return True
+
+    _ve_patch_global("_relay_enabled", _always_relay_enabled)
+    _ve_patch_global("_relay_wait_ready", _always_relay_ready)
+    try:
+        cred = GeminiOAuthCredential(
+            credential_id="cred-synth-no-rt",
+            access_token="tok-synth-no-rt",
+            auth_method="gemini_app",
+        )
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        tools: list[dict[str, object]] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "read",
+                    "description": "read file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"file_path": {"type": "string"}},
+                        "required": ["file_path"],
+                        "additionalProperties": False,
+                    },
+                },
+            }
+        ]
+        user_q = "排查中继路由问题请保持用户消息纯净"
+        msgs: list[dict[str, object]] = [{"role": "user", "content": user_q}]
+        base_payload = _gemini_base_payload(
+            spec,
+            {"model": spec.public_id, "stream": True, "tools": tools},
+            msgs,
+            credential_id=cred.credential_id,
+        )
+        captured_payloads: list[dict[str, object]] = []
+
+        class _SpyClient(GeminiHTTPClient):
+            async def _open_stream(
+                self,
+                spec: GeminiModelSpec,
+                base_payload: dict[str, object],
+            ) -> tuple[None, None]:
+                captured_payloads.append(dict(base_payload))
+                return None, None
+
+        client = _SpyClient([cred], backend=GEMINI_BACKEND_ROBIN)
+        asyncio.run(client.chat_stream(spec, dict(base_payload), msgs))
+        assert len(captured_payloads) == 1, len(captured_payloads)
+        captured = captured_payloads[0]
+        assert "_ve_relay_route_token" not in captured, captured
+
+        targets = client._candidate_targets(
+            spec, captured, cred, access_token=cred.access_token, project_id=""
+        )
+        body = targets[0][3]
+        assert isinstance(body, bytes)
+        unpacked = b"".join(_robin_unpack_grpc_frames(bytearray(body)))
+        assert user_q.encode("utf-8") in unpacked
+        assert "本轮工具调用请附带参数".encode("utf-8") not in unpacked
+        assert b"_ve_route_token" not in unpacked
+
+        # Defense-in-depth: even if a stray internal key is passed, _candidate_targets never appends hints.
+        probe_payload = dict(captured)
+        probe_payload["_ve_relay_route_token"] = "rt_synth_0001"
+        body_probe = client._candidate_targets(
+            spec, probe_payload, cred, access_token=cred.access_token, project_id=""
+        )[0][3]
+        assert isinstance(body_probe, bytes)
+        unpacked_probe = b"".join(_robin_unpack_grpc_frames(bytearray(body_probe)))
+        assert "本轮工具调用请附带参数".encode("utf-8") not in unpacked_probe
+        assert b"_ve_route_token" not in unpacked_probe
+        assert "_ve_relay_route_token" not in _GEMINI_INTERNAL_PAYLOAD_KEYS
+    finally:
+        _ve_patch_global("_relay_enabled", orig_relay_enabled)
+        _ve_patch_global("_relay_wait_ready", orig_relay_wait_ready)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_mcp_tool_catalog_clean_without_route_token_injection() -> None:
+    """BUG_REPRO + PRESERVATION: MCP catalog has zero _ve_route_token injection, shallow-copies schema, and preserves -32602/command_status."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+    src_props: dict[str, object] = {"command": {"type": "string"}}
+    src_params: dict[str, object] = {
+        "type": "object",
+        "properties": src_props,
+        "required": ["command"],
+        "additionalProperties": False,
+    }
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "run shell",
+                "parameters": src_params,
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    ]
+
+    ledger = _RobinToolLedger(run_id="run_clean_cat", dsh_tools=tools)
+    catalog = _relay_mcp_tool_catalog(ledger)
+    by_name = {str(item.get("name") or ""): item for item in catalog}
+    assert {"bash", "read", "command_status"}.issubset(set(by_name.keys())), by_name
+    for item in catalog:
+        schema = item.get("inputSchema")
+        assert isinstance(schema, dict), item
+        props = schema.get("properties")
+        assert isinstance(props, dict) and "_ve_route_token" not in props, (
+            f"unexpected _ve_route_token in {item.get('name')}"
+        )
+    bash_schema = by_name["bash"].get("inputSchema")
+    assert isinstance(bash_schema, dict)
+    bash_schema["title"] = "mutated_by_downstream_caller"
+    assert "title" not in src_params
+
+    created_ids: list[str] = []
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.05)
+    try:
+
+        async def _run_plan_and_cs() -> None:
+            loop = asyncio.get_running_loop()
+            run_p = _RobinRunState(
+                run_id="run_clean_plan",
+                conversation_id="c_clean_plan",
+                session_key="sess_synth_clean_plan",
+                boot_key="bk_clean_plan",
+                full_key="fk_clean_plan",
+                client_session_id="sid_clean_plan",
+                principal_id="p_selftest",
+                dsh_tools=tools,
+            )
+            run_p.tool_ledger = _RobinToolLedger(run_id=run_p.run_id, dsh_tools=tools)
+            dec_p = _RobinStreamDecoder(
+                "cmpl-clean-plan", 0, "gemini:gemini-4-argon", run=run_p
+            )
+            act_p = _RobinRunActor(
+                session_id=run_p.client_session_id,
+                session_key=run_p.session_key,
+                boot_key=run_p.boot_key,
+                full_key=run_p.full_key,
+                http_session=cast(aiohttp.ClientSession, None),
+                response=None,
+                iterator=None,
+                decoder=dec_p,
+                run=run_p,
+                loop=loop,
+            )
+            act_p._relay_tool_wait_max_seconds = 0.05
+            _ROBIN_ACTIVE_RUNS[run_p.run_id] = run_p
+            _relay_bind_active_run(run_p, act_p)
+            created_ids.append(run_p.run_id)
+
+            # Unknown extra property (such as stray _ve_route_token) is rejected by additionalProperties: false.
+            meta_extra: dict[str, str] = {}
+            _, _, body_extra = await _relay_mcp_tools_call(
+                "read",
+                {
+                    "file_path": "/w/workspace/test.txt",
+                    "_ve_route_token": "rt_synth_0001",
+                },
+                500,
+                http_id="h_synth_clean_extra",
+                connection_id="ws_synth_clean",
+                abort_evt=None,
+                route_meta=meta_extra,
+            )
+            assert meta_extra.get("routed_by") == "single_active", meta_extra
+            assert json.loads(body_extra).get("error", {}).get("code") == -32602
+
+            # Disabled tool in Plan mode -> JSON-RPC -32602.
+            meta_plan: dict[str, str] = {}
+            _, _, body_plan = await _relay_mcp_tools_call(
+                "edit",
+                {"file_path": "/w/workspace/a.py"},
+                501,
+                http_id="h_synth_clean_plan",
+                connection_id="ws_synth_clean",
+                abort_evt=None,
+                route_meta=meta_plan,
+            )
+            assert meta_plan.get("routed_by") == "single_active", meta_plan
+            assert json.loads(body_plan).get("error", {}).get("code") == -32602
+
+            # Synthetic command_status reaches command_status dispatch.
+            meta_cs: dict[str, str] = {}
+            _, _, body_cs = await _relay_mcp_tools_call(
+                "command_status",
+                {"CommandId": "cmd_synth_missing"},
+                502,
+                http_id="h_synth_clean_cs",
+                connection_id="ws_synth_clean",
+                abort_evt=None,
+                route_meta=meta_cs,
+            )
+            assert meta_cs.get("routed_by") == "single_active", meta_cs
+            assert "error" not in json.loads(body_cs)
+
+        asyncio.run(_run_plan_and_cs())
+
+        q_base = "排查并发中继路由问题"
+        assert (
+            _dsh_title_is_provisional(f"{q_base}{_VE_RELAY_VEH_MENTION_SUFFIX}", q_base)
+            is True
+        )
+        assert _dsh_title_is_provisional("并发中继路由架构分析", q_base) is False
+    finally:
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_fail_closed_preservation_when_indistinguishable() -> None:
+    """PRESERVATION: indistinguishable multi-run calls fail-closed with 0 orphans, pending_ert excludes relay, and actor bind wakes waiters."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        }
+    ]
+
+    def _mk_pair(
+        tag: str,
+        loop_obj: asyncio.AbstractEventLoop,
+        *,
+        bind_actor: bool = True,
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        run = _RobinRunState(
+            run_id=f"run_rt_p6_{tag}",
+            conversation_id=f"c_rt_p6_{tag}",
+            session_key=f"sess_synth_p6_{tag}",
+            boot_key=f"bk_rt_p6_{tag}",
+            full_key=f"fk_rt_p6_{tag}",
+            client_session_id=f"sid_rt_p6_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tools,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
+        dec = _RobinStreamDecoder(f"cmpl-p6-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.05
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act if bind_actor else None)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.05)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            run_a, dec_a, _ = _mk_pair("a", loop)
+            run_b, _, _ = _mk_pair("b", loop)
+            created_ids.extend([run_a.run_id, run_b.run_id])
+
+            # P2-5: pending_tool_calls on decoder must count only non-relay ERT items in candidate_states.
+            dec_a.pending_tool_calls.extend(
+                [
+                    {"id": "tc_synth_relay_1", "_source": "relay"},
+                    {"id": "tc_synth_ert_1", "_source": "ert"},
+                ]
+            )
+            captured_failed_extras: list[dict[str, object]] = []
+            orig_emit_tc = _ve_get_global("_emit_tool_call_event")
+
+            def _spy_emit_tc(*args: object, **kwargs: object) -> object:
+                if (
+                    kwargs.get("phase") == "relay_route_failed"
+                    and kwargs.get("outcome") == "ambiguous_no_announcement"
+                ):
+                    ext = kwargs.get("extra")
+                    if isinstance(ext, dict):
+                        captured_failed_extras.append(dict(ext))
+                return None
+
+            _ve_patch_global("_emit_tool_call_event", _spy_emit_tc)
+            try:
+                # Case A: no PQ announcements -> ambiguous_no_announcement, 0 orphans.
+                meta_no_ann: dict[str, str] = {}
+                st_a, _, body_a = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/test.txt"},
+                    601,
+                    http_id="h_synth_p6_a",
+                    connection_id="ws_synth_p6",
+                    abort_evt=None,
+                    route_meta=meta_no_ann,
+                )
+            finally:
+                _ve_patch_global("_emit_tool_call_event", orig_emit_tc)
+            assert st_a == 200
+            assert meta_no_ann.get("routed_by") == "ambiguous_no_announcement", (
+                meta_no_ann
+            )
+            assert json.loads(body_a).get("result", {}).get("isError") is True
+            assert len(_RELAY_HTTP_WAITERS) == 0
+            assert len(run_a.tool_ledger.invocations) == 0
+            assert len(run_b.tool_ledger.invocations) == 0
+            assert len(captured_failed_extras) == 1, captured_failed_extras
+            cand_states = captured_failed_extras[0].get("candidate_states")
+            assert isinstance(cand_states, list), cand_states
+            run_a_states = [
+                st
+                for st in cand_states
+                if isinstance(st, dict) and st.get("run_id") == run_a.run_id
+            ]
+            assert len(run_a_states) == 1 and run_a_states[0].get("pending_ert") == 1, (
+                cand_states
+            )
+            dec_a.pending_tool_calls.clear()
+
+            # Case B: concurrent PQ announcements -> ambiguous, 0 orphans.
+            _relay_record_pq_announcement(
+                run_a.run_id, tool_name="read", call_id="pq_p6_a"
+            )
+            _relay_record_pq_announcement(
+                run_b.run_id, tool_name="read", call_id="pq_p6_b"
+            )
+            meta_conf: dict[str, str] = {}
+            st_b, _, body_b = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/test.txt"},
+                602,
+                http_id="h_synth_p6_b",
+                connection_id="ws_synth_p6",
+                abort_evt=None,
+                route_meta=meta_conf,
+            )
+            assert st_b == 200
+            assert meta_conf.get("routed_by") == "ambiguous", meta_conf
+            assert json.loads(body_b).get("result", {}).get("isError") is True
+            assert len(_RELAY_HTTP_WAITERS) == 0
+            assert len(run_a.tool_ledger.invocations) == 0
+            assert len(run_b.tool_ledger.invocations) == 0
+
+            # Binding an actor via _relay_bind_active_run(run, actor) wakes _RELAY_PQ_NOTIFY_WAITERS.
+            pre_run, _, pre_actor = _mk_pair("pre", loop, bind_actor=False)
+            created_ids.append(pre_run.run_id)
+            wake_evt = asyncio.Event()
+            waiter_entry = (loop, wake_evt)
+            with _RELAY_REGISTRY_LOCK:
+                _RELAY_PQ_NOTIFY_WAITERS.append(waiter_entry)
+            try:
+
+                def _bind_bg() -> None:
+                    _relay_bind_active_run(pre_run, pre_actor)
+
+                bg_thread = threading.Thread(target=_bind_bg, daemon=True)
+                bg_thread.start()
+                await asyncio.wait_for(wake_evt.wait(), timeout=1.0)
+                bg_thread.join(timeout=1.0)
+                assert wake_evt.is_set()
+            finally:
+                with _RELAY_REGISTRY_LOCK:
+                    try:
+                        _RELAY_PQ_NOTIFY_WAITERS.remove(waiter_entry)
+                    except ValueError:
+                        pass
+
+            # P2-3: mixed batch ending in list_mcp must attach _spliced_user_notice to preceding non-list_mcp item.
+            notice_txt = "<subagent-settled>Background subagent synth finished</subagent-settled>"
+            mixed_msgs: list[dict[str, object]] = [
+                {"role": "assistant", "content": ""},
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_p23_read",
+                    "name": "read",
+                    "content": "file body",
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_p23_lmcp",
+                    "name": "client:list_mcp",
+                    "content": "[]",
+                },
+                {"role": "user", "content": notice_txt},
+            ]
+            rec_mixed = _robin_extract_delta_tool_outputs(
+                mixed_msgs,
+                pending_tool_calls=[
+                    {"id": "tc_p23_read", "name": "read"},
+                    {"id": "tc_p23_lmcp", "name": "client:list_mcp"},
+                ],
+            )
+            assert len(rec_mixed) == 2
+            assert rec_mixed[0].get("_spliced_user_notice") == notice_txt, rec_mixed
+            assert "_spliced_user_notice" not in rec_mixed[1], rec_mixed
+
+            # P2-3 fallback: all-list_mcp batch keeps attaching to last item.
+            all_lmcp_msgs: list[dict[str, object]] = [
+                {"role": "assistant", "content": ""},
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_p23_only",
+                    "name": "list_mcp",
+                    "content": "[]",
+                },
+                {"role": "user", "content": notice_txt},
+            ]
+            rec_all_lmcp = _robin_extract_delta_tool_outputs(
+                all_lmcp_msgs,
+                pending_tool_calls=[{"id": "tc_p23_only", "name": "list_mcp"}],
+            )
+            assert rec_all_lmcp[-1].get("_spliced_user_notice") == notice_txt
+
+            # P2-3 abort guard preservation: aborted tool output does not splice user notices.
+            aborted_msgs: list[dict[str, object]] = [
+                {"role": "assistant", "content": ""},
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_p23_abort",
+                    "name": "read",
+                    "content": "Command was interrupted after it was recorded; tool outcome unknown.\n[exit code: -1]",
+                },
+                {"role": "user", "content": notice_txt},
+            ]
+            rec_aborted = _robin_extract_delta_tool_outputs(
+                aborted_msgs,
+                pending_tool_calls=[{"id": "tc_p23_abort", "name": "read"}],
+            )
+            assert "_spliced_user_notice" not in rec_aborted[0], rec_aborted
+
+            # P2-4: attachment-only chained follow-up must NOT drop concurrent spliced_notice.
+            act_a_p24 = _RELAY_ACTIVE_ACTORS.get(run_a.run_id)
+            assert isinstance(act_a_p24, _RobinRunActor)
+            run_a.pending_chained_followup_texts.clear()
+            cast(list[object], run_a.pending_chained_followup_attachments).append(
+                object()
+            )
+            run_a.pending_spliced_user_notices.clear()
+            st_p24 = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_a.tool_ledger,
+            )
+            act_a_p24._reconcile_single_dsh_output(
+                st_p24,
+                {
+                    "tool_call_id": "tc_p24_synth",
+                    "_synth_absorb_only": True,
+                    "_spliced_user_notice": notice_txt,
+                },
+            )
+            assert notice_txt in run_a.pending_spliced_user_notices
+            run_a.pending_chained_followup_attachments.clear()
+            run_a.pending_spliced_user_notices.clear()
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_tl_id_schema_injection_and_inbound_strip() -> None:
+    """BUG_REPRO: tools/list injects monotonic timestamp single-value enum _ve_tl_id without mutating source schema, and inbound tools/call strips it before validation."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+
+    class _FakeOAuthStore:
+        def is_token_valid(self, token: str) -> bool:
+            return token == "tok_selftest_tl_1"
+
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                    "additionalProperties": False,
+                    "maxProperties": 1,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "run bash",
+                "parameters": {"type": "object"},
+            },
+        },
+    ]
+    orig_tools_snapshot = json.loads(json.dumps(tools))
+    headers = {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "authorization": "Bearer tok_selftest_tl_1",
+    }
+
+    created_ids: list[str] = []
+    orig_oauth = _ve_get_global("_RELAY_OAUTH_STORE")
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.05)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            # Empty catalog when no runs bound returns empty list without allocating.
+            (
+                st_empty,
+                _,
+                body_empty,
+            ) = await _relay_mcp_post(
+                headers,
+                json.dumps(
+                    {"jsonrpc": "2.0", "id": 100, "method": "tools/list"}
+                ).encode("utf-8"),
+                http_id="h_tl1_empty",
+                connection_id="ws_tl1",
+                abort_evt=None,
+            )
+            assert st_empty == 200
+            assert json.loads(body_empty).get("result", {}).get("tools") == []
+            try:
+                issued_empty = _ve_get_global("_RELAY_ISSUED_TL_IDS")
+            except (KeyError, AttributeError):
+                issued_empty = set()
+            assert len(issued_empty) == 0, issued_empty
+
+            run_a = _RobinRunState(
+                run_id="run_tl_1_a",
+                conversation_id="c_tl_1_a",
+                session_key="sess_synth_tl_1_a",
+                boot_key="bk_tl_1_a",
+                full_key="fk_tl_1_a",
+                client_session_id="sid_tl_1_a",
+                principal_id="p_selftest",
+                dsh_tools=tools,
+            )
+            run_a.tool_ledger = _RobinToolLedger(run_id=run_a.run_id, dsh_tools=tools)
+            dec_a = _RobinStreamDecoder(
+                "cmpl-tl1-a", 0, "gemini:gemini-4-argon", run=run_a
+            )
+            act_a = _RobinRunActor(
+                session_id=run_a.client_session_id,
+                session_key=run_a.session_key,
+                boot_key=run_a.boot_key,
+                full_key=run_a.full_key,
+                http_session=cast(aiohttp.ClientSession, None),
+                response=None,
+                iterator=None,
+                decoder=dec_a,
+                run=run_a,
+                loop=loop,
+            )
+            act_a._relay_tool_wait_max_seconds = 0.03
+            _ROBIN_ACTIVE_RUNS[run_a.run_id] = run_a
+            _relay_bind_active_run(run_a, act_a)
+            created_ids.append(run_a.run_id)
+
+            async def _fetch_read_schema(rpc_id: int) -> tuple[dict[str, object], str]:
+                st, _, raw = await _relay_mcp_post(
+                    headers,
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/list"}
+                    ).encode("utf-8"),
+                    http_id=f"h_tl1_list_{rpc_id}",
+                    connection_id="ws_tl1",
+                    abort_evt=None,
+                )
+                assert st == 200
+                doc = json.loads(raw)
+                tlist = doc.get("result", {}).get("tools")
+                assert isinstance(tlist, list) and tlist, doc
+                by_name = {
+                    str(item.get("name") or ""): item
+                    for item in tlist
+                    if isinstance(item, dict)
+                }
+                assert (
+                    "read" in by_name
+                    and "bash" in by_name
+                    and "command_status" in by_name
+                ), by_name
+                read_schema = by_name["read"].get("inputSchema")
+                assert isinstance(read_schema, dict), by_name["read"]
+                props = read_schema.get("properties")
+                assert isinstance(props, dict) and "_ve_tl_id" in props, read_schema
+                tl_prop = props["_ve_tl_id"]
+                assert isinstance(tl_prop, dict) and tl_prop.get("type") == "string", (
+                    tl_prop
+                )
+                enum_vals = tl_prop.get("enum")
+                assert (
+                    isinstance(enum_vals, list)
+                    and len(enum_vals) == 1
+                    and isinstance(enum_vals[0], str)
+                    and re.fullmatch(r"^tl_[0-9]+$", enum_vals[0]) is not None
+                ), tl_prop
+                req = read_schema.get("required")
+                assert isinstance(req, list) and "_ve_tl_id" in req, read_schema
+                # Missing properties/required tool (bash) and synthetic command_status also receive the same tl_id.
+                for extra_name in ("bash", "command_status"):
+                    extra_schema = by_name[extra_name].get("inputSchema")
+                    assert isinstance(extra_schema, dict), extra_name
+                    extra_props = extra_schema.get("properties")
+                    assert isinstance(extra_props, dict) and "_ve_tl_id" in extra_props
+                    assert extra_props["_ve_tl_id"].get("enum") == enum_vals
+                    extra_req = extra_schema.get("required")
+                    assert isinstance(extra_req, list) and "_ve_tl_id" in extra_req
+                return read_schema, enum_vals[0]
+
+            schema1, tl_1 = await _fetch_read_schema(101)
+            schema2, tl_2 = await _fetch_read_schema(102)
+            assert tl_1 != tl_2 and int(tl_2[3:]) > int(tl_1[3:]), (tl_1, tl_2)
+            assert schema1.get("maxProperties") == 2, schema1
+            assert schema2.get("maxProperties") == 2, schema2
+            assert tools == orig_tools_snapshot, tools
+
+            # Inbound tools/call via _relay_mcp_post passes additionalProperties: False after stripping _ve_tl_id.
+            meta_call: dict[str, str] = {}
+            st_c1, _, body_c1 = await _relay_mcp_post(
+                headers,
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 103,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "read",
+                            "arguments": {
+                                "file_path": "/w/workspace/test.txt",
+                                "_ve_tl_id": tl_1,
+                            },
+                        },
+                    }
+                ).encode("utf-8"),
+                http_id="h_tl1_call_1",
+                connection_id="ws_tl1",
+                abort_evt=None,
+                route_meta=meta_call,
+            )
+            assert st_c1 == 200
+            doc_c1 = json.loads(body_c1)
+            assert "error" not in doc_c1, doc_c1
+            assert meta_call.get("routed_by") == "tl_id_learned_single", meta_call
+            invs = list(run_a.tool_ledger.invocations.values())
+            assert len(invs) == 1, invs
+            assert "_ve_tl_id" not in invs[0].orig_args, invs[0].orig_args
+            assert "_ve_tl_id" not in invs[0].adapted_args, invs[0].adapted_args
+            assert invs[0].orig_args.get("file_path") == "/w/workspace/test.txt"
+
+            # Direct _relay_mcp_tools_call does not mutate caller's tool_args dict and reuses bound tl_1.
+            caller_args: dict[str, object] = {
+                "file_path": "/w/workspace/test2.txt",
+                "_ve_tl_id": tl_1,
+            }
+            meta_c2: dict[str, str] = {}
+            st_c2, _, body_c2 = await _relay_mcp_tools_call(
+                "read",
+                caller_args,
+                104,
+                http_id="h_tl1_call_2",
+                connection_id="ws_tl1",
+                abort_evt=None,
+                route_meta=meta_c2,
+            )
+            assert st_c2 == 200
+            assert "error" not in json.loads(body_c2)
+            assert meta_c2.get("routed_by") == "tl_id_bound", meta_c2
+            assert caller_args.get("_ve_tl_id") == tl_1
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_tl_id_concurrent_exclusion_and_cas_learning() -> None:
+    """BUG_REPRO: concurrent identical-toolset runs disambiguate via bound-run exclusion, resist residual PQ hijack, guard pre_run(actor=None) & unknown tools, and enforce require_unbound_run=True."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+
+    class _FakeOAuthStore:
+        def is_token_valid(self, token: str) -> bool:
+            return token == "tok_selftest_tl_2"
+
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+    tools_with_unique: list[dict[str, object]] = [
+        tools[0],
+        {
+            "type": "function",
+            "function": {
+                "name": "special_read",
+                "description": "special read",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        },
+    ]
+    headers = {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "authorization": "Bearer tok_selftest_tl_2",
+    }
+
+    def _mk_pair(
+        tag: str,
+        loop_obj: asyncio.AbstractEventLoop,
+        *,
+        bind_actor: bool = True,
+        tool_defs: list[dict[str, object]] | None = None,
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        tdefs = tool_defs if tool_defs is not None else tools
+        run = _RobinRunState(
+            run_id=f"run_tl_2_{tag}",
+            conversation_id=f"c_tl_2_{tag}",
+            session_key=f"sess_synth_tl_2_{tag}",
+            boot_key=f"bk_tl_2_{tag}",
+            full_key=f"fk_tl_2_{tag}",
+            client_session_id=f"sid_tl_2_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tdefs,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tdefs)
+        dec = _RobinStreamDecoder(
+            f"cmpl-tl2-{tag}", 0, "gemini:gemini-4-argon", run=run
+        )
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.03
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act if bind_actor else None)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_oauth = _ve_get_global("_RELAY_OAUTH_STORE")
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.06)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+
+            async def _get_tl_id(rpc_id: int) -> str:
+                st, _, raw = await _relay_mcp_post(
+                    headers,
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/list"}
+                    ).encode("utf-8"),
+                    http_id=f"h_tl2_list_{rpc_id}",
+                    connection_id="ws_tl2",
+                    abort_evt=None,
+                )
+                assert st == 200
+                tlist = json.loads(raw).get("result", {}).get("tools")
+                assert isinstance(tlist, list) and tlist
+                read_item = next(
+                    it
+                    for it in tlist
+                    if isinstance(it, dict) and it.get("name") == "read"
+                )
+                props = read_item.get("inputSchema", {}).get("properties", {})
+                assert "_ve_tl_id" in props, read_item
+                enum_vals = props["_ve_tl_id"].get("enum")
+                assert isinstance(enum_vals, list) and len(enum_vals) == 1
+                return str(enum_vals[0])
+
+            # 1) Lead starts solo, gets tl_lead, and learns binding on first call.
+            run_lead, _, _ = _mk_pair("lead", loop)
+            created_ids.append(run_lead.run_id)
+            tl_lead = await _get_tl_id(201)
+            meta_lead_1: dict[str, str] = {}
+            st_l1, _, body_l1 = await _relay_mcp_post(
+                headers,
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 202,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "read",
+                            "arguments": {
+                                "file_path": "/w/workspace/lead1.txt",
+                                "_ve_tl_id": tl_lead,
+                            },
+                        },
+                    }
+                ).encode("utf-8"),
+                http_id="h_tl2_lead_1",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_lead_1,
+            )
+            assert st_l1 == 200 and "error" not in json.loads(body_l1)
+            assert meta_lead_1.get("routed_by") == "tl_id_learned_single", meta_lead_1
+            assert meta_lead_1.get("session_id") == run_lead.client_session_id
+
+            # 2) Subagent starts concurrently with identical toolset; residual PQ for bound run_lead
+            #    MUST NOT hijack tl_sub away from unbound run_sub.
+            _relay_record_pq_announcement(
+                run_lead.run_id, tool_name="read", call_id="pq_tl2_resid_lead"
+            )
+            run_sub, _, _ = _mk_pair("sub", loop)
+            created_ids.append(run_sub.run_id)
+            tl_sub = await _get_tl_id(203)
+            assert tl_sub != tl_lead
+            meta_sub_1: dict[str, str] = {}
+            st_s1, _, body_s1 = await _relay_mcp_post(
+                headers,
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 204,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "read",
+                            "arguments": {
+                                "file_path": "/w/workspace/sub1.txt",
+                                "_ve_tl_id": tl_sub,
+                            },
+                        },
+                    }
+                ).encode("utf-8"),
+                http_id="h_tl2_sub_1",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_sub_1,
+            )
+            assert st_s1 == 200 and "error" not in json.loads(body_s1)
+            assert meta_sub_1.get("routed_by") == "tl_id_exclusion", meta_sub_1
+            assert meta_sub_1.get("session_id") == run_sub.client_session_id
+            sub_paths = [
+                inv.orig_args.get("file_path")
+                for inv in run_sub.tool_ledger.invocations.values()
+            ]
+            lead_paths = [
+                inv.orig_args.get("file_path")
+                for inv in run_lead.tool_ledger.invocations.values()
+            ]
+            assert sub_paths == ["/w/workspace/sub1.txt"], sub_paths
+            assert lead_paths == ["/w/workspace/lead1.txt"], lead_paths
+
+            # 3) Subsequent calls on both tl_lead and tl_sub route via tl_id_bound deterministically.
+            meta_lead_2: dict[str, str] = {}
+            meta_sub_2: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/lead2.txt", "_ve_tl_id": tl_lead},
+                205,
+                http_id="h_tl2_lead_2",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_lead_2,
+            )
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/sub2.txt", "_ve_tl_id": tl_sub},
+                206,
+                http_id="h_tl2_sub_2",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_sub_2,
+            )
+            assert meta_lead_2.get("routed_by") == "tl_id_bound", meta_lead_2
+            assert meta_lead_2.get("session_id") == run_lead.client_session_id
+            assert meta_sub_2.get("routed_by") == "tl_id_bound", meta_sub_2
+            assert meta_sub_2.get("session_id") == run_sub.client_session_id
+
+            # 4) pre_run(actor=None) window blocks P2/P3/P4 until actor binds (or times out fail-closed).
+            _relay_clear_active_run(None)
+            run_pa, _, _ = _mk_pair("pa", loop)
+            run_pb, _, act_pb = _mk_pair("pb", loop, bind_actor=False)
+            created_ids.extend([run_pa.run_id, run_pb.run_id])
+            tl_pre_1 = await _get_tl_id(210)
+            meta_pre_to: dict[str, str] = {}
+            st_pto, _, body_pto = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/pre_to.txt", "_ve_tl_id": tl_pre_1},
+                211,
+                http_id="h_tl2_pre_to",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_pre_to,
+            )
+            assert st_pto == 200
+            assert meta_pre_to.get("routed_by") == "ambiguous_no_announcement", (
+                meta_pre_to
+            )
+            assert json.loads(body_pto).get("result", {}).get("isError") is True
+            assert len(run_pa.tool_ledger.invocations) == 0
+
+            # 4b) Unknown tool name (not had_named_owner) with pre_run(actor=None) MUST NOT misbind run_pa.
+            tl_pre_unk = await _get_tl_id(212)
+            meta_pre_unk: dict[str, str] = {}
+            st_punk, _, body_punk = await _relay_mcp_tools_call(
+                "undeclared_tool_xyz",
+                {"_ve_tl_id": tl_pre_unk},
+                213,
+                http_id="h_tl2_pre_unk",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_pre_unk,
+            )
+            assert st_punk == 200
+            assert meta_pre_unk.get("routed_by") == "ambiguous_no_announcement", (
+                meta_pre_unk
+            )
+            assert json.loads(body_punk).get("result", {}).get("isError") is True
+            assert len(run_pa.tool_ledger.invocations) == 0
+
+            # 4c) When pre_run binds actor concurrently, P5 wakes up and converges.
+            tl_pre_ok = await _get_tl_id(214)
+
+            async def _bind_pb_later() -> None:
+                await asyncio.sleep(0.015)
+                _relay_record_pq_announcement(
+                    run_pb.run_id, tool_name="read", call_id="pq_tl2_pb_wake"
+                )
+                _relay_bind_active_run(run_pb, act_pb)
+
+            meta_pre_ok: dict[str, str] = {}
+            task_pb = asyncio.create_task(_bind_pb_later())
+            st_pok, _, body_pok = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/pre_ok.txt", "_ve_tl_id": tl_pre_ok},
+                215,
+                http_id="h_tl2_pre_ok",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_pre_ok,
+            )
+            await task_pb
+            assert st_pok == 200 and "error" not in json.loads(body_pok)
+            assert meta_pre_ok.get("routed_by") == "tl_id_learned_pq", meta_pre_ok
+            assert meta_pre_ok.get("session_id") == run_pb.client_session_id
+
+            # 5) require_unbound_run=True blocks P2 (single_active) and P3 (unique_tool_owner) from
+            #    blindly binding a second fresh tl_id onto an already-bound run without PQ.
+            _relay_clear_active_run(None)
+            run_u1, _, _ = _mk_pair("u1", loop, tool_defs=tools_with_unique)
+            created_ids.append(run_u1.run_id)
+            tl_u1_a = await _get_tl_id(220)
+            meta_u1_a: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/u1a.txt", "_ve_tl_id": tl_u1_a},
+                221,
+                http_id="h_tl2_u1_a",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_u1_a,
+            )
+            assert meta_u1_a.get("routed_by") == "tl_id_learned_single", meta_u1_a
+
+            tl_u1_b = await _get_tl_id(222)
+            meta_u1_b: dict[str, str] = {}
+            st_u1b, _, body_u1b = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/u1b.txt", "_ve_tl_id": tl_u1_b},
+                223,
+                http_id="h_tl2_u1_b",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_u1_b,
+            )
+            assert st_u1b == 200
+            assert meta_u1_b.get("routed_by") == "ambiguous_no_announcement", meta_u1_b
+            assert json.loads(body_u1b).get("result", {}).get("isError") is True
+
+            # Add run_u2 without special_read: run_u1 is unique_tool_owner of special_read,
+            # but already bound -> fresh tl_u1_b MUST NOT bind via P3 without PQ.
+            run_u2, _, _ = _mk_pair("u2", loop, tool_defs=tools)
+            created_ids.append(run_u2.run_id)
+            meta_u1_p3: dict[str, str] = {}
+            st_u1p3, _, body_u1p3 = await _relay_mcp_tools_call(
+                "special_read",
+                {"file_path": "/w/workspace/u1p3.txt", "_ve_tl_id": tl_u1_b},
+                224,
+                http_id="h_tl2_u1_p3",
+                connection_id="ws_tl2",
+                abort_evt=None,
+                route_meta=meta_u1_p3,
+            )
+            assert st_u1p3 == 200
+            assert meta_u1_p3.get("routed_by") == "ambiguous_no_announcement", (
+                meta_u1_p3
+            )
+            assert json.loads(body_u1p3).get("result", {}).get("isError") is True
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_tl_id_stale_invalid_and_conflict_fail_closed() -> None:
+    """BUG_REPRO: released (explicit clear & lazy TERMINAL), invalid/forged/None, State C & P5 strong-FK conflict, P5 delayed job_id, and P1 CAS-failure no-fallthrough."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+
+    class _FakeOAuthStore:
+        def is_token_valid(self, token: str) -> bool:
+            return token == "tok_selftest_tl_3"
+
+    # Permissive schema (no additionalProperties: False) so -32602 can never mask routing errors.
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "run bash",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"command": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "job_output",
+                "description": "read job output",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"job_id": {"type": "string"}},
+                },
+            },
+        },
+    ]
+    headers = {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "authorization": "Bearer tok_selftest_tl_3",
+    }
+
+    def _mk_pair(
+        tag: str, loop_obj: asyncio.AbstractEventLoop
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        run = _RobinRunState(
+            run_id=f"run_tl_3_{tag}",
+            conversation_id=f"c_tl_3_{tag}",
+            session_key=f"sess_synth_tl_3_{tag}",
+            boot_key=f"bk_tl_3_{tag}",
+            full_key=f"fk_tl_3_{tag}",
+            client_session_id=f"sid_tl_3_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tools,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
+        dec = _RobinStreamDecoder(
+            f"cmpl-tl3-{tag}", 0, "gemini:gemini-4-argon", run=run
+        )
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.03
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_oauth = _ve_get_global("_RELAY_OAUTH_STORE")
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.08)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+
+            async def _get_tl_id(rpc_id: int) -> str:
+                st, _, raw = await _relay_mcp_post(
+                    headers,
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/list"}
+                    ).encode("utf-8"),
+                    http_id=f"h_tl3_list_{rpc_id}",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                )
+                assert st == 200
+                tlist = json.loads(raw).get("result", {}).get("tools")
+                assert isinstance(tlist, list) and tlist
+                read_item = next(
+                    it
+                    for it in tlist
+                    if isinstance(it, dict) and it.get("name") == "read"
+                )
+                props = read_item.get("inputSchema", {}).get("properties", {})
+                assert "_ve_tl_id" in props, read_item
+                return str(props["_ve_tl_id"]["enum"][0])
+
+            # 1) Explicit _relay_clear_active_run(run_a) releases tl_a -> tl_id_invalid, never falls back to solo run_b.
+            run_a, _, _ = _mk_pair("a", loop)
+            created_ids.append(run_a.run_id)
+            tl_a = await _get_tl_id(301)
+            meta_bind_a: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/a.txt", "_ve_tl_id": tl_a},
+                302,
+                http_id="h_tl3_bind_a",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_bind_a,
+            )
+            assert meta_bind_a.get("routed_by") == "tl_id_learned_single", meta_bind_a
+
+            run_b, _, _ = _mk_pair("b", loop)
+            created_ids.append(run_b.run_id)
+            _relay_clear_active_run(run_a)
+            try:
+                evicted_tl_a_in_map = tl_a in _ve_get_global("_RELAY_TL_TO_RUN")
+                evicted_tl_a_in_issued = tl_a in _ve_get_global("_RELAY_ISSUED_TL_IDS")
+            except (KeyError, AttributeError):
+                evicted_tl_a_in_map = False
+                evicted_tl_a_in_issued = False
+            meta_stale_1: dict[str, str] = {}
+            st_s1, _, body_s1 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/stale1.txt", "_ve_tl_id": tl_a},
+                303,
+                http_id="h_tl3_stale_1",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_stale_1,
+            )
+            assert st_s1 == 200
+            assert meta_stale_1.get("routed_by") == "tl_id_invalid", meta_stale_1
+            assert json.loads(body_s1).get("result", {}).get("isError") is True
+            assert len(run_b.tool_ledger.invocations) == 0
+            assert not evicted_tl_a_in_map
+            assert not evicted_tl_a_in_issued
+            tl_to_run = _ve_get_global("_RELAY_TL_TO_RUN")
+            issued_ids = _ve_get_global("_RELAY_ISSUED_TL_IDS")
+            run_to_tl = _ve_get_global("_RELAY_RUN_TO_TL")
+            assert tl_a not in tl_to_run, tl_to_run
+            assert tl_a not in issued_ids, issued_ids
+            assert run_a.run_id not in run_to_tl, run_to_tl
+
+            # 2) Lazy TERMINAL eviction releases tl_b without explicit clear -> tl_id_invalid, never falls back to solo run_c.
+            tl_b = await _get_tl_id(304)
+            meta_bind_b: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/b.txt", "_ve_tl_id": tl_b},
+                305,
+                http_id="h_tl3_bind_b",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_bind_b,
+            )
+            assert meta_bind_b.get("routed_by") == "tl_id_learned_single", meta_bind_b
+
+            run_c, _, _ = _mk_pair("c", loop)
+            created_ids.append(run_c.run_id)
+            run_b.execution_state = "TERMINAL"
+            meta_stale_2: dict[str, str] = {}
+            st_s2, _, body_s2 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/stale2.txt", "_ve_tl_id": tl_b},
+                306,
+                http_id="h_tl3_stale_2",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_stale_2,
+            )
+            assert st_s2 == 200
+            assert meta_stale_2.get("routed_by") == "tl_id_invalid", meta_stale_2
+            assert json.loads(body_s2).get("result", {}).get("isError") is True
+            assert len(run_c.tool_ledger.invocations) == 0
+            assert tl_b not in tl_to_run, tl_to_run
+            assert tl_b not in issued_ids, issued_ids
+            assert run_b.run_id not in run_to_tl, run_to_tl
+
+            # Verify idle-clear: evicting the last active run clears all unbound issued IDs.
+            tl_orphan = await _get_tl_id(307)
+            assert tl_orphan in issued_ids
+            _relay_clear_active_run(run_c)
+            assert issued_ids == set(), issued_ids
+            run_c, _, _ = _mk_pair("c2", loop)
+            created_ids.append(run_c.run_id)
+
+            # 3) Invalid / unissued / malformed / empty / non-str / explicit None -> tl_id_invalid, never falls back to solo run_c.
+            bad_values: list[object] = ["tl_9999", "bad_token", "", 12345, None]
+            for idx_bad, bad_val in enumerate(bad_values):
+                meta_bad: dict[str, str] = {}
+                st_bad, _, body_bad = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/bad.txt", "_ve_tl_id": bad_val},
+                    310 + idx_bad,
+                    http_id=f"h_tl3_bad_{idx_bad}",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_bad,
+                )
+                assert st_bad == 200
+                assert meta_bad.get("routed_by") == "tl_id_invalid", (bad_val, meta_bad)
+                assert json.loads(body_bad).get("result", {}).get("isError") is True
+            assert len(run_c.tool_ledger.invocations) == 0
+
+            # 4) State C strong FK conflicts (command_id, job_id, actor wire_call_id, PQ wire_call_id) -> tl_id_conflict.
+            tl_c = await _get_tl_id(320)
+            meta_bind_c: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/c.txt", "_ve_tl_id": tl_c},
+                321,
+                http_id="h_tl3_bind_c",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_bind_c,
+            )
+            assert meta_bind_c.get("routed_by") == "tl_id_learned_single", meta_bind_c
+
+            run_d, dec_d, act_d = _mk_pair("d", loop)
+            created_ids.append(run_d.run_id)
+            bg_inv_d = _RobinToolInvocation(
+                invocation_id="inv_tl3_bg_d",
+                run_id=run_d.run_id,
+                wire_call_id="",
+                wire_call_id_present=False,
+                public_tool_call_id="call_tl3_bg_d",
+                orig_call_name="bash",
+                dsh_tool_name="bash",
+                orig_args={"command": "sleep 5"},
+                adapted_args={"command": "sleep 5"},
+                status="BACKGROUNDED",
+                bg_command_id="BG-TL3-D-01",
+                source="relay",
+            )
+            run_d.tool_ledger.invocations[bg_inv_d.invocation_id] = bg_inv_d
+            inv_job_d, _ = _robin_register_dsh_tool_call(
+                run_d.tool_ledger,
+                source="relay",
+                public_id="call_tl3_job_d",
+                orig_name="bash",
+                raw_args={"command": "sleep 10"},
+            )
+            assert inv_job_d is not None
+            st_d_rec = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_d.tool_ledger,
+            )
+            act_d._reconcile_single_dsh_output(
+                st_d_rec,
+                {
+                    "tool_call_id": inv_job_d.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_tl3_conflict_d", "status": "running"}
+                    ),
+                },
+            )
+            dec_d.announced_client_tool_ids.add("wire_tl3_conflict_actor")
+            _relay_record_pq_announcement(
+                run_d.run_id, tool_name="read", call_id="wire_tl3_conflict_pq"
+            )
+
+            conflict_cases: list[tuple[str, dict[str, object]]] = [
+                ("command_status", {"CommandId": "BG-TL3-D-01", "_ve_tl_id": tl_c}),
+                ("job_output", {"job_id": "job_tl3_conflict_d", "_ve_tl_id": tl_c}),
+                (
+                    "read",
+                    {
+                        "file_path": "/w/workspace/c2.txt",
+                        "_ve_tl_id": tl_c,
+                        "_ve_wire_call_id": "wire_tl3_conflict_actor",
+                    },
+                ),
+                (
+                    "read",
+                    {
+                        "file_path": "/w/workspace/c3.txt",
+                        "_ve_tl_id": tl_c,
+                        "_ve_wire_call_id": "wire_tl3_conflict_pq",
+                    },
+                ),
+            ]
+            for idx_cf, (tname, targs) in enumerate(conflict_cases):
+                meta_cf: dict[str, str] = {}
+                st_cf, _, body_cf = await _relay_mcp_tools_call(
+                    tname,
+                    targs,
+                    330 + idx_cf,
+                    http_id=f"h_tl3_cf_{idx_cf}",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_cf,
+                )
+                assert st_cf == 200
+                assert meta_cf.get("routed_by") == "tl_id_conflict", (tname, meta_cf)
+                assert json.loads(body_cf).get("result", {}).get("isError") is True
+
+            # 5) State D concurrent CAS race on same tl_race with strong FK conflict -> CAS fails -> State C -> tl_id_conflict.
+            _relay_clear_active_run(None)
+            run_r1, _, act_r1 = _mk_pair("r1", loop)
+            run_r2, _, act_r2 = _mk_pair("r2", loop)
+            created_ids.extend([run_r1.run_id, run_r2.run_id])
+            inv_job_r2, _ = _robin_register_dsh_tool_call(
+                run_r2.tool_ledger,
+                source="relay",
+                public_id="call_tl3_job_r2",
+                orig_name="bash",
+                raw_args={"command": "sleep 10"},
+            )
+            assert inv_job_r2 is not None
+            act_r2._reconcile_single_dsh_output(
+                _RobinRunActor._ReconcileDshState(
+                    rec=_RobinToolOutputReconcile(),
+                    pending=[],
+                    ledger=run_r2.tool_ledger,
+                ),
+                {
+                    "tool_call_id": inv_job_r2.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_tl3_race_r2", "status": "running"}
+                    ),
+                },
+            )
+            tl_race = await _get_tl_id(335)
+            orig_bind_cas_r2 = _ve_get_global("_relay_bind_tl_id_cas")
+            assert callable(orig_bind_cas_r2)
+            race_cas_triggered = False
+
+            def _cas_race_to_r1(
+                tid: str,
+                run_obj: _RobinRunState,
+                actor_obj: _RobinRunActor,
+                *,
+                require_unbound_run: bool = False,
+            ) -> bool:
+                nonlocal race_cas_triggered
+                if not race_cas_triggered and tid == tl_race:
+                    race_cas_triggered = True
+                    assert (
+                        orig_bind_cas_r2(tid, run_r1, act_r1, require_unbound_run=False)
+                        is True
+                    )
+                    return bool(
+                        orig_bind_cas_r2(
+                            tid,
+                            run_obj,
+                            actor_obj,
+                            require_unbound_run=require_unbound_run,
+                        )
+                    )
+                return bool(
+                    orig_bind_cas_r2(
+                        tid,
+                        run_obj,
+                        actor_obj,
+                        require_unbound_run=require_unbound_run,
+                    )
+                )
+
+            _ve_patch_global("_relay_bind_tl_id_cas", _cas_race_to_r1)
+            meta_r2_cf: dict[str, str] = {}
+            try:
+                st_r2_cf, _, body_r2_cf = await _relay_mcp_tools_call(
+                    "job_output",
+                    {"job_id": "job_tl3_race_r2", "_ve_tl_id": tl_race},
+                    337,
+                    http_id="h_tl3_r2_cf",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_r2_cf,
+                )
+            finally:
+                _ve_patch_global("_relay_bind_tl_id_cas", orig_bind_cas_r2)
+            assert race_cas_triggered is True
+            assert st_r2_cf == 200
+            assert meta_r2_cf.get("routed_by") == "tl_id_conflict", meta_r2_cf
+            assert json.loads(body_r2_cf).get("result", {}).get("isError") is True
+
+            # 6) P5 concurrent-bind strong FK conflict -> tl_id_conflict.
+            _relay_clear_active_run(None)
+            run_e, _, _ = _mk_pair("e", loop)
+            run_f, dec_f, _ = _mk_pair("f", loop)
+            created_ids.extend([run_e.run_id, run_f.run_id])
+            tl_p5 = await _get_tl_id(340)
+
+            async def _concurrent_bind_e() -> None:
+                await asyncio.sleep(0.015)
+                dec_f.announced_client_tool_ids.add("wire_tl3_p5_conflict_f")
+                _relay_record_pq_announcement(
+                    run_e.run_id, tool_name="read", call_id="wire_tl3_p5_bind_e"
+                )
+                meta_be: dict[str, str] = {}
+                await _relay_mcp_tools_call(
+                    "read",
+                    {
+                        "file_path": "/w/workspace/e.txt",
+                        "_ve_tl_id": tl_p5,
+                        "_ve_wire_call_id": "wire_tl3_p5_bind_e",
+                    },
+                    341,
+                    http_id="h_tl3_p5_bind_e",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_be,
+                )
+                assert meta_be.get("session_id") == run_e.client_session_id, meta_be
+
+            meta_p5_cf: dict[str, str] = {}
+            bind_task = asyncio.create_task(_concurrent_bind_e())
+            st_p5, _, body_p5 = await _relay_mcp_tools_call(
+                "read",
+                {
+                    "file_path": "/w/workspace/p5_cf.txt",
+                    "_ve_tl_id": tl_p5,
+                    "_ve_wire_call_id": "wire_tl3_p5_conflict_f",
+                },
+                342,
+                http_id="h_tl3_p5_cf",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_p5_cf,
+            )
+            await bind_task
+            assert st_p5 == 200
+            assert meta_p5_cf.get("routed_by") == "tl_id_conflict", meta_p5_cf
+            assert json.loads(body_p5).get("result", {}).get("isError") is True
+
+            # 7) P5 delayed job_id registration beats tl_id_exclusion -> tl_id_learned_job_id to run_j2.
+            _relay_clear_active_run(None)
+            run_j1, _, _ = _mk_pair("j1", loop)
+            run_j2, _, act_j2 = _mk_pair("j2", loop)
+            created_ids.extend([run_j1.run_id, run_j2.run_id])
+            tl_j_wait = await _get_tl_id(345)
+            tl_j_other = await _get_tl_id(346)
+
+            async def _register_job_and_bind_j2() -> None:
+                await asyncio.sleep(0.015)
+                inv_j2, _ = _robin_register_dsh_tool_call(
+                    run_j2.tool_ledger,
+                    source="relay",
+                    public_id="call_tl3_delayed_j2",
+                    orig_name="bash",
+                    raw_args={"command": "sleep 5"},
+                )
+                assert inv_j2 is not None
+                act_j2._reconcile_single_dsh_output(
+                    _RobinRunActor._ReconcileDshState(
+                        rec=_RobinToolOutputReconcile(),
+                        pending=[],
+                        ledger=run_j2.tool_ledger,
+                    ),
+                    {
+                        "tool_call_id": inv_j2.public_tool_call_id,
+                        "output": json.dumps(
+                            {"job_id": "job_tl3_delayed_j2", "status": "running"}
+                        ),
+                    },
+                )
+                _relay_record_pq_announcement(
+                    run_j2.run_id, tool_name="read", call_id="pq_tl3_bind_j2"
+                )
+                meta_bj2: dict[str, str] = {}
+                await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/j2.txt", "_ve_tl_id": tl_j_other},
+                    347,
+                    http_id="h_tl3_bind_j2",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_bj2,
+                )
+                assert meta_bj2.get("session_id") == run_j2.client_session_id, meta_bj2
+
+            meta_p5_job: dict[str, str] = {}
+            task_j2 = asyncio.create_task(_register_job_and_bind_j2())
+            st_p5j, _, body_p5j = await _relay_mcp_tools_call(
+                "job_output",
+                {"job_id": "job_tl3_delayed_j2", "_ve_tl_id": tl_j_wait},
+                348,
+                http_id="h_tl3_p5_job",
+                connection_id="ws_tl3",
+                abort_evt=None,
+                route_meta=meta_p5_job,
+            )
+            await task_j2
+            assert st_p5j == 200 and "error" not in json.loads(body_p5j)
+            assert meta_p5_job.get("routed_by") == "tl_id_learned_job_id", meta_p5_job
+            assert meta_p5_job.get("session_id") == run_j2.client_session_id
+
+            # 8) P1 strong FK / command_status CAS failure MUST fail closed and NEVER fall through to P2-P5.
+            _relay_clear_active_run(None)
+            run_cs1, _, act_cs1 = _mk_pair("cs1", loop)
+            run_cs2, _, _ = _mk_pair("cs2", loop)
+            created_ids.extend([run_cs1.run_id, run_cs2.run_id])
+            bg_inv_cs1 = _RobinToolInvocation(
+                invocation_id="inv_tl3_bg_cs1",
+                run_id=run_cs1.run_id,
+                wire_call_id="",
+                wire_call_id_present=False,
+                public_tool_call_id="call_tl3_bg_cs1",
+                orig_call_name="bash",
+                dsh_tool_name="bash",
+                orig_args={"command": "sleep 5"},
+                adapted_args={"command": "sleep 5"},
+                status="BACKGROUNDED",
+                bg_command_id="BG-TL3-CS-01",
+                source="relay",
+            )
+            run_cs1.tool_ledger.invocations[bg_inv_cs1.invocation_id] = bg_inv_cs1
+            inv_job_cs1, _ = _robin_register_dsh_tool_call(
+                run_cs1.tool_ledger,
+                source="relay",
+                public_id="call_tl3_job_cs1",
+                orig_name="bash",
+                raw_args={"command": "sleep 5"},
+            )
+            assert inv_job_cs1 is not None
+            act_cs1._reconcile_single_dsh_output(
+                _RobinRunActor._ReconcileDshState(
+                    rec=_RobinToolOutputReconcile(),
+                    pending=[],
+                    ledger=run_cs1.tool_ledger,
+                ),
+                {
+                    "tool_call_id": inv_job_cs1.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_tl3_cs1", "status": "running"}
+                    ),
+                },
+            )
+            tl_cs_bind = await _get_tl_id(350)
+            _relay_record_pq_announcement(
+                run_cs1.run_id, tool_name="read", call_id="pq_tl3_cs1_bind"
+            )
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/cs1.txt", "_ve_tl_id": tl_cs_bind},
+                351,
+                http_id="h_tl3_cs1_bind",
+                connection_id="ws_tl3",
+                abort_evt=None,
+            )
+            tl_cs_fail = await _get_tl_id(352)
+            orig_cas_fn = _ve_get_global("_relay_bind_tl_id_cas")
+
+            def _fail_only_cs1_cas(
+                tid_arg: str,
+                run_arg: object,
+                actor_arg: object,
+                *,
+                require_unbound_run: bool = False,
+            ) -> bool:
+                if getattr(run_arg, "run_id", "") == run_cs1.run_id:
+                    return False
+                return bool(
+                    orig_cas_fn(
+                        tid_arg,
+                        run_arg,
+                        actor_arg,
+                        require_unbound_run=require_unbound_run,
+                    )
+                )
+
+            _ve_patch_global("_relay_bind_tl_id_cas", _fail_only_cs1_cas)
+            try:
+                meta_cs_fail: dict[str, str] = {}
+                st_csf, _, body_csf = await _relay_mcp_tools_call(
+                    "command_status",
+                    {"CommandId": "BG-TL3-CS-01", "_ve_tl_id": tl_cs_fail},
+                    353,
+                    http_id="h_tl3_cs_fail",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_cs_fail,
+                )
+                assert st_csf == 200
+                assert meta_cs_fail.get("routed_by") == "command_id_not_found", (
+                    meta_cs_fail
+                )
+                assert json.loads(body_csf).get("result", {}).get("isError") is True
+                assert len(run_cs2.tool_ledger.invocations) == 0
+
+                meta_job_fail: dict[str, str] = {}
+                st_jf, _, body_jf = await _relay_mcp_tools_call(
+                    "job_output",
+                    {"job_id": "job_tl3_cs1", "_ve_tl_id": tl_cs_fail},
+                    354,
+                    http_id="h_tl3_job_fail",
+                    connection_id="ws_tl3",
+                    abort_evt=None,
+                    route_meta=meta_job_fail,
+                )
+                assert st_jf == 200
+                assert meta_job_fail.get("routed_by") == "none", meta_job_fail
+                assert json.loads(body_jf).get("result", {}).get("isError") is True
+                assert len(run_cs2.tool_ledger.invocations) == 0
+            finally:
+                _ve_patch_global("_relay_bind_tl_id_cas", orig_cas_fn)
+
+            assert len(_RELAY_HTTP_WAITERS) == 0
+            assert len(_RELAY_PQ_NOTIFY_WAITERS) == 0
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_relay_tl_id_unbound_ge2_and_zero_fail_closed() -> None:
+    """BUG_REPRO: unbound_candidates>=2 fails closed or converges on P5 wakeup; unbound_candidates==0 fails closed without PQ and binds via tl_id_learned_pq_relist with unique PQ without double-consuming PQ; omitted _ve_tl_id preserves fallback."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+
+    class _FakeOAuthStore:
+        def is_token_valid(self, token: str) -> bool:
+            return token == "tok_selftest_tl_4"
+
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+    headers = {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "authorization": "Bearer tok_selftest_tl_4",
+    }
+
+    def _mk_pair(
+        tag: str, loop_obj: asyncio.AbstractEventLoop
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        run = _RobinRunState(
+            run_id=f"run_tl_4_{tag}",
+            conversation_id=f"c_tl_4_{tag}",
+            session_key=f"sess_synth_tl_4_{tag}",
+            boot_key=f"bk_tl_4_{tag}",
+            full_key=f"fk_tl_4_{tag}",
+            client_session_id=f"sid_tl_4_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tools,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
+        dec = _RobinStreamDecoder(
+            f"cmpl-tl4-{tag}", 0, "gemini:gemini-4-argon", run=run
+        )
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.03
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_oauth = _ve_get_global("_RELAY_OAUTH_STORE")
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.08)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+
+            async def _get_tl_id(rpc_id: int) -> str:
+                st, _, raw = await _relay_mcp_post(
+                    headers,
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/list"}
+                    ).encode("utf-8"),
+                    http_id=f"h_tl4_list_{rpc_id}",
+                    connection_id="ws_tl4",
+                    abort_evt=None,
+                )
+                assert st == 200
+                tlist = json.loads(raw).get("result", {}).get("tools")
+                assert isinstance(tlist, list) and tlist
+                read_item = next(
+                    it
+                    for it in tlist
+                    if isinstance(it, dict) and it.get("name") == "read"
+                )
+                props = read_item.get("inputSchema", {}).get("properties", {})
+                assert "_ve_tl_id" in props, read_item
+                return str(props["_ve_tl_id"]["enum"][0])
+
+            run_1, _, _ = _mk_pair("1", loop)
+            run_2, _, _ = _mk_pair("2", loop)
+            created_ids.extend([run_1.run_id, run_2.run_id])
+
+            # 1) unbound_candidates >= 2 with no PQ -> ambiguous_no_announcement, 0 invocations.
+            tl_u1 = await _get_tl_id(401)
+            meta_u1: dict[str, str] = {}
+            st_u1, _, body_u1 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/u1.txt", "_ve_tl_id": tl_u1},
+                402,
+                http_id="h_tl4_u1",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_u1,
+            )
+            assert st_u1 == 200
+            assert meta_u1.get("routed_by") == "ambiguous_no_announcement", meta_u1
+            assert json.loads(body_u1).get("result", {}).get("isError") is True
+            assert len(run_1.tool_ledger.invocations) == 0
+            assert len(run_2.tool_ledger.invocations) == 0
+
+            # 2) unbound_candidates >= 2 with concurrent PQ barrier -> ambiguous.
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_b1"
+            )
+            _relay_record_pq_announcement(
+                run_2.run_id, tool_name="read", call_id="pq_tl4_b2"
+            )
+            meta_u2: dict[str, str] = {}
+            st_u2, _, body_u2 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/u2.txt", "_ve_tl_id": tl_u1},
+                403,
+                http_id="h_tl4_u2",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_u2,
+            )
+            assert st_u2 == 200
+            assert meta_u2.get("routed_by") == "ambiguous", meta_u2
+            assert json.loads(body_u2).get("result", {}).get("isError") is True
+
+            # 3) unbound_candidates >= 2 with 2 PQ announcements for run_1 -> tl_id_learned_pq consumes ONLY 1 PQ.
+            _relay_clear_active_run(None)
+            run_1, _, _ = _mk_pair("1pq", loop)
+            run_2, _, _ = _mk_pair("2pq", loop)
+            created_ids.extend([run_1.run_id, run_2.run_id])
+            tl_pq_1 = await _get_tl_id(404)
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_double_a"
+            )
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_double_b"
+            )
+            meta_pq1: dict[str, str] = {}
+            st_pq1, _, body_pq1 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/pq1.txt", "_ve_tl_id": tl_pq_1},
+                405,
+                http_id="h_tl4_pq1",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_pq1,
+            )
+            assert st_pq1 == 200 and "error" not in json.loads(body_pq1)
+            assert meta_pq1.get("routed_by") == "tl_id_learned_pq", meta_pq1
+            assert meta_pq1.get("session_id") == run_1.client_session_id
+            rem_pq = [
+                ann
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if ann.run_id == run_1.run_id and not ann.claimed
+            ]
+            assert len(rem_pq) == 1, rem_pq
+
+            # 4) P5 convergence wakeup: run_1 binds concurrently -> waiting tl_conv_2 converges to run_2 via tl_id_exclusion.
+            _relay_clear_active_run(None)
+            run_1, _, _ = _mk_pair("1b", loop)
+            run_2, _, _ = _mk_pair("2b", loop)
+            created_ids.extend([run_1.run_id, run_2.run_id])
+            tl_conv_2 = await _get_tl_id(406)
+            tl_conv_1 = await _get_tl_id(407)
+
+            async def _bind_run_1_later() -> None:
+                await asyncio.sleep(0.015)
+                _relay_record_pq_announcement(
+                    run_1.run_id, tool_name="read", call_id="pq_tl4_conv_1"
+                )
+                meta_b1: dict[str, str] = {}
+                await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/c1.txt", "_ve_tl_id": tl_conv_1},
+                    408,
+                    http_id="h_tl4_conv_1",
+                    connection_id="ws_tl4",
+                    abort_evt=None,
+                    route_meta=meta_b1,
+                )
+                assert meta_b1.get("session_id") == run_1.client_session_id, meta_b1
+
+            meta_conv_2: dict[str, str] = {}
+            task_b1 = asyncio.create_task(_bind_run_1_later())
+            st_c2, _, body_c2 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/c2.txt", "_ve_tl_id": tl_conv_2},
+                409,
+                http_id="h_tl4_conv_2",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_conv_2,
+            )
+            await task_b1
+            assert st_c2 == 200 and "error" not in json.loads(body_c2)
+            assert meta_conv_2.get("routed_by") == "tl_id_exclusion", meta_conv_2
+            assert meta_conv_2.get("session_id") == run_2.client_session_id
+
+            # 5) Both run_1 and run_2 are now bound -> unbound_candidates == 0.
+            #    Fresh tl_relist without PQ MUST fail closed (never random-pick).
+            tl_relist = await _get_tl_id(410)
+            prev_cnt_1 = len(run_1.tool_ledger.invocations)
+            prev_cnt_2 = len(run_2.tool_ledger.invocations)
+            meta_z0: dict[str, str] = {}
+            st_z0, _, body_z0 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/z0.txt", "_ve_tl_id": tl_relist},
+                411,
+                http_id="h_tl4_z0",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_z0,
+            )
+            assert st_z0 == 200
+            assert meta_z0.get("routed_by") == "ambiguous_no_announcement", meta_z0
+            assert json.loads(body_z0).get("result", {}).get("isError") is True
+            assert len(run_1.tool_ledger.invocations) == prev_cnt_1
+            assert len(run_2.tool_ledger.invocations) == prev_cnt_2
+
+            # 6) Same unbound_candidates == 0 with 2 PQ announcements for run_1 -> tl_id_learned_pq_relist consumes ONLY 1 PQ.
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_relist_1"
+            )
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_relist_2"
+            )
+            meta_rl: dict[str, str] = {}
+            st_rl, _, body_rl = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/rl1.txt", "_ve_tl_id": tl_relist},
+                412,
+                http_id="h_tl4_rl1",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_rl,
+            )
+            assert st_rl == 200 and "error" not in json.loads(body_rl)
+            assert meta_rl.get("routed_by") == "tl_id_learned_pq_relist", meta_rl
+            assert meta_rl.get("session_id") == run_1.client_session_id
+            rem_rl = [
+                ann
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if ann.run_id == run_1.run_id and not ann.claimed
+            ]
+            assert len(rem_rl) == 1, rem_rl
+
+            # 6b) CAS failure -> State C re-evaluation on tl_id_learned_pq_relist and tl_id_learned_pq must preserve claim_pq=False (no double PQ consumption).
+            _relay_record_pq_announcement(
+                run_1.run_id, tool_name="read", call_id="pq_tl4_relist_3"
+            )
+            tl_relist_cas = await _get_tl_id(414)
+            orig_bind_cas_4 = _ve_get_global("_relay_bind_tl_id_cas")
+            assert callable(orig_bind_cas_4)
+            cas_relist_hit = False
+
+            def _cas_race_relist(
+                tid: str,
+                run_obj: _RobinRunState,
+                actor_obj: _RobinRunActor,
+                *,
+                require_unbound_run: bool = False,
+            ) -> bool:
+                nonlocal cas_relist_hit
+                if not cas_relist_hit and tid == tl_relist_cas:
+                    cas_relist_hit = True
+                    assert (
+                        orig_bind_cas_4(
+                            tid,
+                            run_obj,
+                            actor_obj,
+                            require_unbound_run=require_unbound_run,
+                        )
+                        is True
+                    )
+                    return bool(
+                        orig_bind_cas_4(
+                            tid,
+                            run_obj,
+                            actor_obj,
+                            require_unbound_run=require_unbound_run,
+                        )
+                    )
+                return bool(
+                    orig_bind_cas_4(
+                        tid,
+                        run_obj,
+                        actor_obj,
+                        require_unbound_run=require_unbound_run,
+                    )
+                )
+
+            _ve_patch_global("_relay_bind_tl_id_cas", _cas_race_relist)
+            meta_rlc: dict[str, str] = {}
+            try:
+                st_rlc, _, body_rlc = await _relay_mcp_tools_call(
+                    "read",
+                    {
+                        "file_path": "/w/workspace/rl_cas.txt",
+                        "_ve_tl_id": tl_relist_cas,
+                    },
+                    415,
+                    http_id="h_tl4_rl_cas",
+                    connection_id="ws_tl4",
+                    abort_evt=None,
+                    route_meta=meta_rlc,
+                )
+            finally:
+                _ve_patch_global("_relay_bind_tl_id_cas", orig_bind_cas_4)
+            assert cas_relist_hit is True
+            assert st_rlc == 200 and "error" not in json.loads(body_rlc)
+            assert meta_rlc.get("routed_by") == "tl_id_bound", meta_rlc
+            assert meta_rlc.get("session_id") == run_1.client_session_id
+            rem_rlc = [
+                ann
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if ann.run_id == run_1.run_id and not ann.claimed
+            ]
+            assert len(rem_rlc) == 1, rem_rlc
+
+            _relay_clear_active_run(None)
+            run_c1, _, _ = _mk_pair("1cas", loop)
+            run_c2, _, _ = _mk_pair("2cas", loop)
+            created_ids.extend([run_c1.run_id, run_c2.run_id])
+            tl_pq_cas = await _get_tl_id(416)
+            _relay_record_pq_announcement(
+                run_c1.run_id, tool_name="read", call_id="pq_tl4_cas_a"
+            )
+            _relay_record_pq_announcement(
+                run_c1.run_id, tool_name="read", call_id="pq_tl4_cas_b"
+            )
+            cas_pq_hit = False
+
+            def _cas_race_pq(
+                tid: str,
+                run_obj: _RobinRunState,
+                actor_obj: _RobinRunActor,
+                *,
+                require_unbound_run: bool = False,
+            ) -> bool:
+                nonlocal cas_pq_hit
+                if not cas_pq_hit and tid == tl_pq_cas:
+                    cas_pq_hit = True
+                    assert (
+                        orig_bind_cas_4(
+                            tid,
+                            run_obj,
+                            actor_obj,
+                            require_unbound_run=require_unbound_run,
+                        )
+                        is True
+                    )
+                    return bool(
+                        orig_bind_cas_4(
+                            tid,
+                            run_obj,
+                            actor_obj,
+                            require_unbound_run=require_unbound_run,
+                        )
+                    )
+                return bool(
+                    orig_bind_cas_4(
+                        tid,
+                        run_obj,
+                        actor_obj,
+                        require_unbound_run=require_unbound_run,
+                    )
+                )
+
+            _ve_patch_global("_relay_bind_tl_id_cas", _cas_race_pq)
+            meta_pqc: dict[str, str] = {}
+            try:
+                st_pqc, _, body_pqc = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/pq_cas.txt", "_ve_tl_id": tl_pq_cas},
+                    417,
+                    http_id="h_tl4_pq_cas",
+                    connection_id="ws_tl4",
+                    abort_evt=None,
+                    route_meta=meta_pqc,
+                )
+            finally:
+                _ve_patch_global("_relay_bind_tl_id_cas", orig_bind_cas_4)
+            assert cas_pq_hit is True
+            assert st_pqc == 200 and "error" not in json.loads(body_pqc)
+            assert meta_pqc.get("routed_by") == "tl_id_bound", meta_pqc
+            assert meta_pqc.get("session_id") == run_c1.client_session_id
+            rem_pqc = [
+                ann
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if ann.run_id == run_c1.run_id and not ann.claimed
+            ]
+            assert len(rem_pqc) == 1, rem_pqc
+
+            # 7) Omitted _ve_tl_id preserves State A fallback (single_active) and 0 waiter leaks.
+            _relay_clear_active_run(None)
+            run_solo, _, _ = _mk_pair("solo", loop)
+            created_ids.append(run_solo.run_id)
+            meta_omit: dict[str, str] = {}
+            st_om, _, body_om = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/solo.txt"},
+                413,
+                http_id="h_tl4_omit",
+                connection_id="ws_tl4",
+                abort_evt=None,
+                route_meta=meta_omit,
+            )
+            assert st_om == 200 and "error" not in json.loads(body_om)
+            assert meta_omit.get("routed_by") == "single_active", meta_omit
+            assert len(_RELAY_HTTP_WAITERS) == 0
+            assert len(_RELAY_PQ_NOTIFY_WAITERS) == 0
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_dsh_store_invocations_indexes_and_pruned_token_cache_backfill() -> None:
+    """Verify invocations secondary indexes and pruned tool output token cache backfill."""
+
+    class _CountingDshStore(_GeminiDshStore):
+        def __init__(self, db_path: Path) -> None:
+            super().__init__(db_path)
+            self.lookup_counts: dict[str, int] = {}
+            self.fail_ids: set[str] = set()
+            self.race_on_id: str = ""
+            self.race_record_tokens: int = 0
+
+        def get_invocation_result_by_public_id(
+            self, public_tool_call_id: str
+        ) -> tuple[str, str] | None:
+            tc = str(public_tool_call_id or "").strip()
+            self.lookup_counts[tc] = self.lookup_counts.get(tc, 0) + 1
+            if tc in self.fail_ids:
+                raise sqlite3.OperationalError("simulated lock error")
+            res = super().get_invocation_result_by_public_id(tc)
+            if self.race_on_id and tc == self.race_on_id:
+                _robin_record_sent_tool_tokens(tc, self.race_record_tokens)
+            return res
+
+    tc_main = "call_selftest_d1_main"
+    tc_grep = "call_selftest_d1_grep"
+    tc_write = "call_selftest_d1_write"
+    tc_blank = "call_selftest_d1_blank"
+    tc_err = "call_selftest_d1_err"
+    tc_race = "call_selftest_d1_race"
+    all_tc_ids = (tc_main, tc_grep, tc_write, tc_blank, tc_err, tc_race)
+    pruned_stub = "[... tool result middle pruned ...]"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        store = _CountingDshStore(Path(tmp_dir) / "selftest_state.sqlite3")
+        conn = store._ensure_conn()
+        rows = [
+            ("inv_d1_1", "run_d1_1", tc_main, "read", "x" * 400, 100.0),
+            (
+                "inv_d1_2",
+                "run_d1_1",
+                tc_grep,
+                "grep",
+                "\n".join(f"hit line {i}" for i in range(60)),
+                101.0,
+            ),
+            ("inv_d1_3", "run_d1_1", tc_write, "write", "written ok " * 12, 102.0),
+            ("inv_d1_4", "run_d1_1", tc_blank, "read", " " * 80, 103.0),
+            ("inv_d1_5", "run_d1_2", tc_err, "read", "y" * 200, 104.0),
+            ("inv_d1_6", "run_d1_2", tc_race, "read", "z" * 200, 105.0),
+        ]
+        for inv_id, rid, pub_id, tname, res_str, ts in rows:
+            conn.execute(
+                """
+                INSERT INTO invocations (
+                    invocation_id, run_id, wire_call_id, wire_call_id_present,
+                    public_tool_call_id, orig_call_name, dsh_tool_name,
+                    status, result_str, updated_at
+                ) VALUES (?, ?, '', 1, ?, ?, ?, 'COMPLETED', ?, ?)
+                """,
+                (inv_id, rid, pub_id, tname, tname, res_str, ts),
+            )
+        conn.commit()
+
+        plan_pub = " | ".join(
+            str(r["detail"])
+            for r in conn.execute(
+                "EXPLAIN QUERY PLAN "
+                "SELECT dsh_tool_name, result_str FROM invocations "
+                "WHERE public_tool_call_id = ? AND result_str != '' "
+                "ORDER BY updated_at DESC LIMIT 1",
+                (tc_main,),
+            ).fetchall()
+        )
+        assert "USING INDEX idx_invocations_public_tool_call_id" in plan_pub, plan_pub
+        assert "SCAN invocations" not in plan_pub, plan_pub
+
+        plan_run = " | ".join(
+            str(r["detail"])
+            for r in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT * FROM invocations WHERE run_id = ?",
+                ("run_d1_1",),
+            ).fetchall()
+        )
+        assert "USING INDEX idx_invocations_run_id" in plan_run, plan_run
+        assert "SCAN invocations" not in plan_run, plan_run
+
+        prev_store = set_dsh_store(store)
+        with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+            for tid in all_tc_ids:
+                _ROBIN_SENT_TOOL_TOKENS.pop(tid, None)
+        try:
+            # 1) Main estimation path + grep/write early-return paths backfill cache (3 calls -> 1 DB lookup).
+            est_m1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_main
+            )
+            est_m2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_main
+            )
+            est_m3 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_main
+            )
+            assert est_m1 == 100 and est_m2 == 100 and est_m3 == 100, (
+                est_m1,
+                est_m2,
+                est_m3,
+            )
+            assert store.lookup_counts.get(tc_main) == 1, store.lookup_counts
+
+            est_g1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "grep", tool_call_id=tc_grep
+            )
+            est_g2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "grep", tool_call_id=tc_grep
+            )
+            est_g3 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "grep", tool_call_id=tc_grep
+            )
+            assert est_g1 > 0 and est_g1 == est_g2 == est_g3, (est_g1, est_g2, est_g3)
+            assert store.lookup_counts.get(tc_grep) == 1, store.lookup_counts
+
+            est_w1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "write", tool_call_id=tc_write
+            )
+            est_w2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "write", tool_call_id=tc_write
+            )
+            est_w3 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "write", tool_call_id=tc_write
+            )
+            assert est_w1 == 16 and est_w2 == 16 and est_w3 == 16, (
+                est_w1,
+                est_w2,
+                est_w3,
+            )
+            assert store.lookup_counts.get(tc_write) == 1, store.lookup_counts
+
+            # 2) Whitespace-only DB result caches est == 0 negatively (3 calls -> 1 DB lookup).
+            est_b1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_blank
+            )
+            est_b2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_blank
+            )
+            est_b3 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_blank
+            )
+            assert est_b1 == 0 and est_b2 == 0 and est_b3 == 0, (est_b1, est_b2, est_b3)
+            assert store.lookup_counts.get(tc_blank) == 1, store.lookup_counts
+
+            # 3) Transient DB exception does not poison cache; recovery retries and caches.
+            store.fail_ids.add(tc_err)
+            est_e_fail = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_err
+            )
+            assert est_e_fail > 0
+            assert store.lookup_counts.get(tc_err) == 1, store.lookup_counts
+            with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+                assert tc_err not in _ROBIN_SENT_TOOL_TOKENS
+            store.fail_ids.discard(tc_err)
+            est_e_ok1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_err
+            )
+            est_e_ok2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_err
+            )
+            assert est_e_ok1 == 50 and est_e_ok2 == 50, (est_e_ok1, est_e_ok2)
+            assert store.lookup_counts.get(tc_err) == 2, store.lookup_counts
+
+            # 4) Concurrent _robin_record_sent_tool_tokens value is never overwritten by cold backfill.
+            store.race_on_id = tc_race
+            store.race_record_tokens = 999
+            est_r1 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_race
+            )
+            assert est_r1 == 50, est_r1
+            with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+                assert _ROBIN_SENT_TOOL_TOKENS.get(tc_race) == 999
+            est_r2 = _robin_estimate_ert_tool_output_tokens(
+                pruned_stub, "read", tool_call_id=tc_race
+            )
+            assert est_r2 == 999, est_r2
+            assert store.lookup_counts.get(tc_race) == 1, store.lookup_counts
+        finally:
+            set_dsh_store(prev_store)
+            with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+                for tid in all_tc_ids:
+                    _ROBIN_SENT_TOOL_TOKENS.pop(tid, None)
+            if store._conn is not None:
+                store._conn.close()
+                store._conn = None
+
+
+def test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq() -> None:
+    """Verify stale tl_id safe PQ fallback, not-tl_new pre_run guards, and P4/P5 PQ orthogonality."""
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+
+    class _FakeOAuthStore:
+        def is_token_valid(self, token: str) -> bool:
+            return token == "tok_selftest_tl_r2"
+
+    class _TrackingWaitersList(list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]):
+        def __init__(self) -> None:
+            super().__init__()
+            self.append_count: int = 0
+
+        def append(self, item: tuple[asyncio.AbstractEventLoop, asyncio.Event]) -> None:
+            self.append_count += 1
+            super().append(item)
+
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        },
+    ]
+    headers = {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "authorization": "Bearer tok_selftest_tl_r2",
+    }
+
+    def _mk_pair(
+        tag: str, loop_obj: asyncio.AbstractEventLoop, *, bind_actor: bool = True
+    ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+        run = _RobinRunState(
+            run_id=f"run_tl_r2_{tag}",
+            conversation_id=f"c_tl_r2_{tag}",
+            session_key=f"sess_synth_tl_r2_{tag}",
+            boot_key=f"bk_tl_r2_{tag}",
+            full_key=f"fk_tl_r2_{tag}",
+            client_session_id=f"sid_tl_r2_{tag}",
+            principal_id="p_selftest",
+            dsh_tools=tools,
+        )
+        run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
+        dec = _RobinStreamDecoder(
+            f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=run
+        )
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            loop=loop_obj,
+        )
+        act._relay_tool_wait_max_seconds = 0.03
+        _ROBIN_ACTIVE_RUNS[run.run_id] = run
+        _relay_bind_active_run(run, act if bind_actor else None)
+        return run, dec, act
+
+    created_ids: list[str] = []
+    orig_oauth = _ve_get_global("_RELAY_OAUTH_STORE")
+    orig_pq_wait = _ve_get_global("_RELAY_PQ_WAIT_SECONDS")
+    orig_waiters = _ve_get_global("_RELAY_PQ_NOTIFY_WAITERS")
+    _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+    _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.08)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+
+            async def _get_tl_id(rpc_id: int, tool_name: str = "read") -> str:
+                st, _, raw = await _relay_mcp_post(
+                    headers,
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/list"}
+                    ).encode("utf-8"),
+                    http_id=f"h_tlr2_list_{rpc_id}",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                )
+                assert st == 200
+                tlist = json.loads(raw).get("result", {}).get("tools")
+                assert isinstance(tlist, list) and tlist
+                read_item = next(
+                    it
+                    for it in tlist
+                    if isinstance(it, dict) and it.get("name") == tool_name
+                )
+                props = read_item.get("inputSchema", {}).get("properties", {})
+                assert "_ve_tl_id" in props, read_item
+                return str(props["_ve_tl_id"]["enum"][0])
+
+            # 1) D2 cross-turn stale tl_id routes safely via unique PQ without re-binding.
+            run_t1, _, _ = _mk_pair("t1", loop)
+            created_ids.append(run_t1.run_id)
+            tl_1 = await _get_tl_id(601)
+            meta_t1: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/t1.txt", "_ve_tl_id": tl_1},
+                602,
+                http_id="h_tlr2_t1",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_t1,
+            )
+            assert meta_t1.get("routed_by") == "tl_id_learned_single", meta_t1
+            _relay_clear_active_run(run_t1)
+
+            run_t2, _, _ = _mk_pair("t2", loop)
+            run_sib, _, _ = _mk_pair("sib", loop)
+            created_ids.extend([run_t2.run_id, run_sib.run_id])
+            _relay_record_pq_announcement(run_t2.run_id, tool_name="read")
+            meta_t2: dict[str, str] = {}
+            st_t2, _, body_t2 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/t2.txt", "_ve_tl_id": tl_1},
+                603,
+                http_id="h_tlr2_t2",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_t2,
+            )
+            assert st_t2 == 200 and "error" not in json.loads(body_t2), body_t2
+            assert meta_t2.get("routed_by") == "pq_tool_name", meta_t2
+            assert meta_t2.get("session_id") == run_t2.client_session_id, meta_t2
+            assert tl_1 not in _ve_get_global("_RELAY_TL_TO_RUN")
+            assert tl_1 not in _ve_get_global("_RELAY_ISSUED_TL_IDS")
+
+            # Stale tl_id without PQ -> tl_id_invalid.
+            meta_no_pq: dict[str, str] = {}
+            st_np, _, body_np = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/no_pq.txt", "_ve_tl_id": tl_1},
+                604,
+                http_id="h_tlr2_nopq",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_no_pq,
+            )
+            assert st_np == 200
+            assert meta_no_pq.get("routed_by") == "tl_id_invalid", meta_no_pq
+            assert json.loads(body_np).get("result", {}).get("isError") is True
+
+            # Unicode superscript digit and non-ASCII malformed tl_id -> tl_id_invalid.
+            for idx_m, bad_tl in enumerate(("tl_\u00b2", "tl_abc", "tl_")):
+                meta_mal: dict[str, str] = {}
+                st_m, _, body_m = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/mal.txt", "_ve_tl_id": bad_tl},
+                    610 + idx_m,
+                    http_id=f"h_tlr2_mal_{idx_m}",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_mal,
+                )
+                assert st_m == 200
+                assert meta_mal.get("routed_by") == "tl_id_invalid", (bad_tl, meta_mal)
+                assert json.loads(body_m).get("result", {}).get("isError") is True
+
+            # Zero active runs -> stale tl_id returns tl_id_invalid.
+            _relay_clear_active_run(None)
+            meta_zero: dict[str, str] = {}
+            st_z, _, body_z = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/zero.txt", "_ve_tl_id": tl_1},
+                615,
+                http_id="h_tlr2_zero",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_zero,
+            )
+            assert st_z == 200
+            assert meta_zero.get("routed_by") == "tl_id_invalid", meta_zero
+            assert json.loads(body_z).get("result", {}).get("isError") is True
+
+            # 2) Omitted _ve_tl_id (not tl_new) + run_live + run_pre(actor=None) without PQ -> blocked.
+            run_live, _, _ = _mk_pair("live_omit", loop, bind_actor=True)
+            run_pre, _, _ = _mk_pair("pre_omit", loop, bind_actor=False)
+            created_ids.extend([run_live.run_id, run_pre.run_id])
+            meta_omit_pre: dict[str, str] = {}
+            st_op, _, body_op = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/omit_pre.txt"},
+                620,
+                http_id="h_tlr2_omit_pre",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_omit_pre,
+            )
+            assert st_op == 200
+            assert meta_omit_pre.get("routed_by") == "ambiguous_no_announcement", (
+                meta_omit_pre
+            )
+            assert json.loads(body_op).get("result", {}).get("isError") is True
+            assert len(run_live.tool_ledger.invocations) == 0
+
+            # Dual PQ conflict on omitted _ve_tl_id and stale_tl_fallback -> ambiguous, pre_run PQ untouched.
+            _relay_record_pq_announcement(run_live.run_id, tool_name="read")
+            _relay_record_pq_announcement(run_pre.run_id, tool_name="read")
+            meta_omit_conf: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/omit_conf.txt"},
+                621,
+                http_id="h_tlr2_omit_conf",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_omit_conf,
+            )
+            assert meta_omit_conf.get("routed_by") == "ambiguous", meta_omit_conf
+            meta_stale_conf: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/stale_conf.txt", "_ve_tl_id": tl_1},
+                622,
+                http_id="h_tlr2_stale_conf",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_stale_conf,
+            )
+            assert meta_stale_conf.get("routed_by") == "ambiguous", meta_stale_conf
+            with _RELAY_REGISTRY_LOCK:
+                pre_anns = [
+                    ann
+                    for ann in _RELAY_PQ_ANNOUNCEMENTS
+                    if ann.run_id == run_pre.run_id
+                ]
+            assert len(pre_anns) == 1
+            assert not pre_anns[0].claimed and not pre_anns[0].conflict_barrier
+
+            # 3) D3 P4 sub-case (kills M4a): run_live (unbound) + run_pre + existing PQ -> P4 learns without entering P5.
+            _relay_clear_active_run(None)
+            run_p4, _, _ = _mk_pair("p4_live", loop, bind_actor=True)
+            run_p4_pre, _, _ = _mk_pair("p4_pre", loop, bind_actor=False)
+            created_ids.extend([run_p4.run_id, run_p4_pre.run_id])
+            tl_p4 = await _get_tl_id(630)
+            _relay_record_pq_announcement(run_p4.run_id, tool_name="read")
+            tracker = _TrackingWaitersList()
+            _ve_patch_global("_RELAY_PQ_NOTIFY_WAITERS", tracker)
+            t0_p4 = time.monotonic()
+            meta_p4: dict[str, str] = {}
+            try:
+                st_p4, _, body_p4 = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/p4.txt", "_ve_tl_id": tl_p4},
+                    631,
+                    http_id="h_tlr2_p4",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_p4,
+                )
+            finally:
+                _ve_patch_global("_RELAY_PQ_NOTIFY_WAITERS", orig_waiters)
+            elapsed_p4 = time.monotonic() - t0_p4
+            assert st_p4 == 200 and "error" not in json.loads(body_p4), body_p4
+            assert meta_p4.get("routed_by") == "tl_id_learned_pq", meta_p4
+            assert meta_p4.get("session_id") == run_p4.client_session_id, meta_p4
+            assert elapsed_p4 < 0.2, elapsed_p4
+            assert tracker.append_count == 0, tracker.append_count
+
+            # 4) D3 P5 sub-case (kills M4b): run_pre present + delayed PQ (20ms) wakes P5 and binds run_live.
+            _relay_clear_active_run(None)
+            run_p5, _, _ = _mk_pair("p5_live", loop, bind_actor=True)
+            run_p5_pre, _, _ = _mk_pair("p5_pre", loop, bind_actor=False)
+            created_ids.extend([run_p5.run_id, run_p5_pre.run_id])
+            tl_p5 = await _get_tl_id(632)
+
+            async def _delayed_pq_p5() -> None:
+                await asyncio.sleep(0.02)
+                _relay_record_pq_announcement(run_p5.run_id, tool_name="read")
+
+            delayed_task = asyncio.create_task(_delayed_pq_p5())
+            meta_p5: dict[str, str] = {}
+            try:
+                st_p5, _, body_p5 = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/p5.txt", "_ve_tl_id": tl_p5},
+                    633,
+                    http_id="h_tlr2_p5",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_p5,
+                )
+            finally:
+                await delayed_task
+            assert st_p5 == 200 and "error" not in json.loads(body_p5), body_p5
+            assert meta_p5.get("routed_by") == "tl_id_learned_pq", meta_p5
+            assert meta_p5.get("session_id") == run_p5.client_session_id, meta_p5
+
+            # 5) D3 conflict non-consumption & no-barrier: run_pre can claim its own PQ after binding actor.
+            _relay_clear_active_run(None)
+            run_cf_live, _, _ = _mk_pair("cf_live", loop, bind_actor=True)
+            run_cf_pre, _, act_cf_pre = _mk_pair("cf_pre", loop, bind_actor=False)
+            created_ids.extend([run_cf_live.run_id, run_cf_pre.run_id])
+            tl_cf_1 = await _get_tl_id(634)
+            _relay_record_pq_announcement(run_cf_live.run_id, tool_name="read")
+            _relay_record_pq_announcement(run_cf_pre.run_id, tool_name="read")
+            meta_cf_1: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/cf1.txt", "_ve_tl_id": tl_cf_1},
+                635,
+                http_id="h_tlr2_cf1",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_cf_1,
+            )
+            assert meta_cf_1.get("routed_by") == "ambiguous", meta_cf_1
+            assert tl_cf_1 not in _ve_get_global("_RELAY_TL_TO_RUN")
+            with _RELAY_REGISTRY_LOCK:
+                pre_cf_anns = [
+                    ann
+                    for ann in _RELAY_PQ_ANNOUNCEMENTS
+                    if ann.run_id == run_cf_pre.run_id
+                ]
+            assert len(pre_cf_anns) == 1
+            assert not pre_cf_anns[0].claimed and not pre_cf_anns[0].conflict_barrier
+
+            _relay_retire_pq_announcements(run_cf_live.run_id)
+            _relay_bind_active_run(run_cf_pre, act_cf_pre)
+            meta_cf_2: dict[str, str] = {}
+            st_cf2, _, body_cf2 = await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/cf2.txt", "_ve_tl_id": tl_cf_1},
+                636,
+                http_id="h_tlr2_cf2",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_cf_2,
+            )
+            assert st_cf2 == 200 and "error" not in json.loads(body_cf2), body_cf2
+            assert meta_cf_2.get("routed_by") == "tl_id_learned_pq", meta_cf_2
+            assert meta_cf_2.get("session_id") == run_cf_pre.client_session_id, (
+                meta_cf_2
+            )
+
+            # 6) relist guard: all live runs already bound + run_pre present -> must NOT relist-bind old run.
+            _relay_clear_active_run(None)
+            run_rl, _, _ = _mk_pair("rl_bound", loop, bind_actor=True)
+            created_ids.append(run_rl.run_id)
+            tl_rl_orig = await _get_tl_id(640)
+            meta_rl_bind: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/rl0.txt", "_ve_tl_id": tl_rl_orig},
+                641,
+                http_id="h_tlr2_rl0",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_rl_bind,
+            )
+            assert meta_rl_bind.get("routed_by") == "tl_id_learned_single", meta_rl_bind
+            run_rl_pre, _, _ = _mk_pair("rl_pre", loop, bind_actor=False)
+            created_ids.append(run_rl_pre.run_id)
+            tl_rl_new = await _get_tl_id(642)
+            _relay_record_pq_announcement(run_rl.run_id, tool_name="read")
+            meta_rl_try: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/rl1.txt", "_ve_tl_id": tl_rl_new},
+                643,
+                http_id="h_tlr2_rl1",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_rl_try,
+            )
+            assert meta_rl_try.get("routed_by") == "ambiguous_no_announcement", (
+                meta_rl_try
+            )
+            assert tl_rl_new not in _ve_get_global("_RELAY_TL_TO_RUN")
+
+            # 7) No-PQ guard: run_pre present + no PQ -> must NOT blind-bind via tl_id_exclusion.
+            _relay_clear_active_run(None)
+            run_np_live, _, _ = _mk_pair("np_live", loop, bind_actor=True)
+            run_np_pre, _, _ = _mk_pair("np_pre", loop, bind_actor=False)
+            created_ids.extend([run_np_live.run_id, run_np_pre.run_id])
+            tl_np = await _get_tl_id(644)
+            meta_np: dict[str, str] = {}
+            await _relay_mcp_tools_call(
+                "read",
+                {"file_path": "/w/workspace/np.txt", "_ve_tl_id": tl_np},
+                645,
+                http_id="h_tlr2_np",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_np,
+            )
+            assert meta_np.get("routed_by") == "ambiguous_no_announcement", meta_np
+            assert tl_np not in _ve_get_global("_RELAY_TL_TO_RUN")
+
+            # 8) P1 guard: live non-owner with generic PQ ("") + pre_run tool owner -> never misroute/misbind to Run A.
+            special_tools: list[dict[str, object]] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "special_tool",
+                        "description": "special tool",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"arg": {"type": "string"}},
+                        },
+                    },
+                },
+            ]
+
+            def _mk_pair_with_tools(
+                tag: str,
+                tool_defs: list[dict[str, object]],
+                *,
+                bind_actor: bool,
+            ) -> tuple[_RobinRunState, _RobinStreamDecoder, _RobinRunActor]:
+                r_obj = _RobinRunState(
+                    run_id=f"run_tl_r2_{tag}",
+                    conversation_id=f"c_tl_r2_{tag}",
+                    session_key=f"sess_synth_tl_r2_{tag}",
+                    boot_key=f"bk_tl_r2_{tag}",
+                    full_key=f"fk_tl_r2_{tag}",
+                    client_session_id=f"sid_tl_r2_{tag}",
+                    principal_id="p_selftest",
+                    dsh_tools=tool_defs,
+                )
+                r_obj.tool_ledger = _RobinToolLedger(
+                    run_id=r_obj.run_id, dsh_tools=tool_defs
+                )
+                d_obj = _RobinStreamDecoder(
+                    f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=r_obj
+                )
+                a_obj = _RobinRunActor(
+                    session_id=r_obj.client_session_id,
+                    session_key=r_obj.session_key,
+                    boot_key=r_obj.boot_key,
+                    full_key=r_obj.full_key,
+                    http_session=cast(aiohttp.ClientSession, None),
+                    response=None,
+                    iterator=None,
+                    decoder=d_obj,
+                    run=r_obj,
+                    loop=loop,
+                )
+                a_obj._relay_tool_wait_max_seconds = 0.03
+                _ROBIN_ACTIVE_RUNS[r_obj.run_id] = r_obj
+                _relay_bind_active_run(r_obj, a_obj if bind_actor else None)
+                return r_obj, d_obj, a_obj
+
+            _relay_clear_active_run(None)
+            run_a_gen, _, _ = _mk_pair_with_tools("gen_a", tools, bind_actor=True)
+            run_b_pre, _, _ = _mk_pair_with_tools(
+                "gen_b_pre", special_tools, bind_actor=False
+            )
+            created_ids.extend([run_a_gen.run_id, run_b_pre.run_id])
+            _relay_record_pq_announcement(run_a_gen.run_id, tool_name="")
+
+            meta_gen_omit: dict[str, str] = {}
+            st_go, _, body_go = await _relay_mcp_tools_call(
+                "special_tool",
+                {"arg": "v1"},
+                650,
+                http_id="h_tlr2_gen_omit",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_gen_omit,
+            )
+            assert st_go == 200
+            assert meta_gen_omit.get("routed_by") == "ambiguous_no_announcement", (
+                meta_gen_omit
+            )
+            assert json.loads(body_go).get("result", {}).get("isError") is True
+            assert len(run_a_gen.tool_ledger.invocations) == 0
+
+            tl_gen = await _get_tl_id(651)
+            meta_gen_tl: dict[str, str] = {}
+            st_gt, _, body_gt = await _relay_mcp_tools_call(
+                "special_tool",
+                {"arg": "v2", "_ve_tl_id": tl_gen},
+                652,
+                http_id="h_tlr2_gen_tl",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+                route_meta=meta_gen_tl,
+            )
+            assert st_gt == 200
+            assert meta_gen_tl.get("routed_by") == "ambiguous_no_announcement", (
+                meta_gen_tl
+            )
+            assert json.loads(body_gt).get("result", {}).get("isError") is True
+            assert tl_gen not in _ve_get_global("_RELAY_TL_TO_RUN")
+            assert len(run_a_gen.tool_ledger.invocations) == 0
+
+            # 9) P1 wait-loop guard: live owner Run X exits during wait while pre_run owner Run B starts and binds.
+            _relay_clear_active_run(None)
+            run_non_own, _, _ = _mk_pair_with_tools("non_own", tools, bind_actor=True)
+            run_x_own, _, _ = _mk_pair_with_tools(
+                "x_own", special_tools, bind_actor=True
+            )
+            run_b_own, _, act_b_own = _mk_pair_with_tools(
+                "b_own_pre", special_tools, bind_actor=False
+            )
+            created_ids.extend([run_non_own.run_id, run_x_own.run_id, run_b_own.run_id])
+
+            async def _handoff_x_to_b() -> None:
+                await asyncio.sleep(0.015)
+                _relay_clear_active_run(run_x_own)
+                await asyncio.sleep(0.015)
+                _relay_bind_active_run(run_b_own, act_b_own)
+
+            handoff_task = asyncio.create_task(_handoff_x_to_b())
+            meta_handoff: dict[str, str] = {}
+            try:
+                st_ho, _, body_ho = await _relay_mcp_tools_call(
+                    "special_tool",
+                    {"arg": "v3"},
+                    653,
+                    http_id="h_tlr2_handoff",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_handoff,
+                )
+            finally:
+                await handoff_task
+            assert st_ho == 200 and "error" not in json.loads(body_ho), body_ho
+            assert meta_handoff.get("routed_by") == "unique_tool_owner", meta_handoff
+            assert meta_handoff.get("session_id") == run_b_own.client_session_id, (
+                meta_handoff
+            )
+
+            # 10) P1-2 monotonic had_named_owner: live non-owner R2 (bash) + pre_run owner R1 (special_tool);
+            # when R1 cancels during wait, both not-tl_new (omitted & stale) and tl_new must fail closed
+            # and NEVER fall back to misroute/misbind R2.
+            bash_tools: list[dict[str, object]] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "bash",
+                        "description": "run bash",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"command": {"type": "string"}},
+                        },
+                    },
+                },
+            ]
+
+            # 10a) omitted _ve_tl_id
+            _relay_clear_active_run(None)
+            run_p12_r2a, _, _ = _mk_pair_with_tools(
+                "p12_r2a", bash_tools, bind_actor=True
+            )
+            run_p12_r1a, _, _ = _mk_pair_with_tools(
+                "p12_r1a", special_tools, bind_actor=False
+            )
+            created_ids.extend([run_p12_r2a.run_id, run_p12_r1a.run_id])
+
+            async def _cancel_r1a() -> None:
+                await asyncio.sleep(0.015)
+                _relay_clear_active_run(run_p12_r1a)
+
+            cancel_task_a = asyncio.create_task(_cancel_r1a())
+            meta_p12a: dict[str, str] = {}
+            try:
+                st_p12a, _, body_p12a = await _relay_mcp_tools_call(
+                    "special_tool",
+                    {"arg": "p12a"},
+                    660,
+                    http_id="h_tlr2_p12a",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_p12a,
+                )
+            finally:
+                await cancel_task_a
+            assert st_p12a == 200
+            assert meta_p12a.get("routed_by") == "none", meta_p12a
+            assert json.loads(body_p12a).get("result", {}).get("isError") is True
+            assert len(run_p12_r2a.tool_ledger.invocations) == 0
+
+            # 10b) stale _ve_tl_id fallback
+            _relay_clear_active_run(None)
+            run_p12_old, _, _ = _mk_pair_with_tools(
+                "p12_old", bash_tools, bind_actor=True
+            )
+            created_ids.append(run_p12_old.run_id)
+            tl_p12_stale = await _get_tl_id(661, "bash")
+            await _relay_mcp_tools_call(
+                "bash",
+                {"command": "echo ok", "_ve_tl_id": tl_p12_stale},
+                662,
+                http_id="h_tlr2_p12_bind_old",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+            )
+            _relay_clear_active_run(run_p12_old)
+            run_p12_r2b, _, _ = _mk_pair_with_tools(
+                "p12_r2b", bash_tools, bind_actor=True
+            )
+            run_p12_r1b, _, _ = _mk_pair_with_tools(
+                "p12_r1b", special_tools, bind_actor=False
+            )
+            created_ids.extend([run_p12_r2b.run_id, run_p12_r1b.run_id])
+
+            async def _cancel_r1b() -> None:
+                await asyncio.sleep(0.015)
+                _relay_clear_active_run(run_p12_r1b)
+
+            cancel_task_b = asyncio.create_task(_cancel_r1b())
+            meta_p12b: dict[str, str] = {}
+            try:
+                st_p12b, _, body_p12b = await _relay_mcp_tools_call(
+                    "special_tool",
+                    {"arg": "p12b", "_ve_tl_id": tl_p12_stale},
+                    663,
+                    http_id="h_tlr2_p12b",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_p12b,
+                )
+            finally:
+                await cancel_task_b
+            assert st_p12b == 200
+            assert meta_p12b.get("routed_by") == "tl_id_invalid", meta_p12b
+            assert json.loads(body_p12b).get("result", {}).get("isError") is True
+            assert len(run_p12_r2b.tool_ledger.invocations) == 0
+
+            # 10c) fresh tl_new
+            _relay_clear_active_run(None)
+            run_p12_r2c, _, _ = _mk_pair_with_tools(
+                "p12_r2c", bash_tools, bind_actor=True
+            )
+            run_p12_r1c, _, _ = _mk_pair_with_tools(
+                "p12_r1c", special_tools, bind_actor=False
+            )
+            created_ids.extend([run_p12_r2c.run_id, run_p12_r1c.run_id])
+            tl_p12_new = await _get_tl_id(664, "bash")
+
+            async def _cancel_r1c() -> None:
+                await asyncio.sleep(0.015)
+                _relay_clear_active_run(run_p12_r1c)
+
+            cancel_task_c = asyncio.create_task(_cancel_r1c())
+            meta_p12c: dict[str, str] = {}
+            try:
+                st_p12c, _, body_p12c = await _relay_mcp_tools_call(
+                    "special_tool",
+                    {"arg": "p12c", "_ve_tl_id": tl_p12_new},
+                    665,
+                    http_id="h_tlr2_p12c",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_p12c,
+                )
+            finally:
+                await cancel_task_c
+            assert st_p12c == 200
+            assert meta_p12c.get("routed_by") == "none", meta_p12c
+            assert json.loads(body_p12c).get("result", {}).get("isError") is True
+            assert tl_p12_new not in _ve_get_global("_RELAY_TL_TO_RUN")
+            assert len(run_p12_r2c.tool_ledger.invocations) == 0
+
+            # 11) P1-1 single-lock atomic snapshot: promoting pre_run R2 to live right after the
+            # first registry lock release must NEVER yield phantom (len(live)==1, pending_pre_runs==[]).
+            _relay_clear_active_run(None)
+            run_at_1, _, _ = _mk_pair("at_1", loop, bind_actor=True)
+            run_at_2, _, act_at_2 = _mk_pair("at_2", loop, bind_actor=False)
+            created_ids.extend([run_at_1.run_id, run_at_2.run_id])
+
+            from typing import Protocol as _Protocol
+
+            class _LockProto(_Protocol):
+                def __enter__(self) -> object: ...
+                def __exit__(
+                    self, exc_type: object, exc: object, tb: object
+                ) -> object: ...
+
+            orig_reg_lock = cast(_LockProto, _ve_get_global("_RELAY_REGISTRY_LOCK"))
+
+            class _PromoteOnFirstReleaseLock:
+                def __init__(self, inner: _LockProto) -> None:
+                    self._inner: _LockProto = inner
+                    self.promoted: bool = False
+                    self.lock_enters: int = 0
+
+                def __enter__(self) -> object:
+                    self.lock_enters += 1
+                    return self._inner.__enter__()
+
+                def __exit__(self, exc_type: object, exc: object, tb: object) -> object:
+                    res = self._inner.__exit__(exc_type, exc, tb)
+                    if not self.promoted:
+                        self.promoted = True
+                        with orig_reg_lock:
+                            _RELAY_ACTIVE_ACTORS[run_at_2.run_id] = act_at_2
+                    return res
+
+            probe_lock = _PromoteOnFirstReleaseLock(orig_reg_lock)
+            meta_at: dict[str, str] = {}
+            _ve_patch_global("_RELAY_REGISTRY_LOCK", probe_lock)
+            try:
+                st_at, _, body_at = await _relay_mcp_tools_call(
+                    "read",
+                    {"file_path": "/w/workspace/at.txt"},
+                    666,
+                    http_id="h_tlr2_at",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_at,
+                )
+            finally:
+                _ve_patch_global("_RELAY_REGISTRY_LOCK", orig_reg_lock)
+            assert probe_lock.promoted is True
+            assert st_at == 200
+            assert meta_at.get("routed_by") == "ambiguous_no_announcement", meta_at
+            assert json.loads(body_at).get("result", {}).get("isError") is True
+            assert len(run_at_1.tool_ledger.invocations) == 0
+
+            # 12) R3 P2: not-tl_new wait loop rechecks job_output/job_kill has_exact_job_id
+            # after pre_run owner binds actor even under stale_tl_fallback without PQ announcement.
+            job_output_tools: list[dict[str, object]] = [
+                *bash_tools,
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "job_output",
+                        "description": "read job output",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"job_id": {"type": "string"}},
+                        },
+                    },
+                },
+            ]
+            _relay_clear_active_run(None)
+            run_j_old, _, _ = _mk_pair_with_tools("j_old", bash_tools, bind_actor=True)
+            created_ids.append(run_j_old.run_id)
+            tl_job_stale = await _get_tl_id(670, "bash")
+            await _relay_mcp_tools_call(
+                "bash",
+                {"command": "echo stale_job", "_ve_tl_id": tl_job_stale},
+                671,
+                http_id="h_tlr2_j_old",
+                connection_id="ws_tlr2",
+                abort_evt=None,
+            )
+            _relay_clear_active_run(run_j_old)
+            run_j_r1, _, _ = _mk_pair_with_tools("j_r1", bash_tools, bind_actor=True)
+            run_j_r2, _, act_j_r2 = _mk_pair_with_tools(
+                "j_r2", job_output_tools, bind_actor=False
+            )
+            created_ids.extend([run_j_r1.run_id, run_j_r2.run_id])
+            inv_j_bg, _ = _robin_register_dsh_tool_call(
+                run_j_r2.tool_ledger,
+                source="relay",
+                public_id="call_synth_r3_p2_bg",
+                orig_name="bash",
+                raw_args={"command": "sleep 5"},
+            )
+            assert inv_j_bg is not None
+            st_j_rec = _RobinRunActor._ReconcileDshState(
+                rec=_RobinToolOutputReconcile(),
+                pending=[],
+                ledger=run_j_r2.tool_ledger,
+            )
+            act_j_r2._reconcile_single_dsh_output(
+                st_j_rec,
+                {
+                    "tool_call_id": inv_j_bg.public_tool_call_id,
+                    "output": json.dumps(
+                        {"job_id": "job_synth_r3_p2", "status": "running"}
+                    ),
+                },
+            )
+            assert run_j_r2.tool_ledger.has_exact_job_id("job_synth_r3_p2")
+
+            async def _bind_j_r2() -> None:
+                await asyncio.sleep(0.015)
+                _relay_bind_active_run(run_j_r2, act_j_r2)
+
+            bind_j_task = asyncio.create_task(_bind_j_r2())
+            meta_job: dict[str, str] = {}
+            try:
+                st_job, _, body_job = await _relay_mcp_tools_call(
+                    "job_output",
+                    {"job_id": "job_synth_r3_p2", "_ve_tl_id": tl_job_stale},
+                    672,
+                    http_id="h_tlr2_job_wait",
+                    connection_id="ws_tlr2",
+                    abort_evt=None,
+                    route_meta=meta_job,
+                )
+            finally:
+                await bind_j_task
+            assert st_job == 200 and "error" not in json.loads(body_job), body_job
+            assert meta_job.get("routed_by") == "job_id", meta_job
+            assert meta_job.get("session_id") == run_j_r2.client_session_id, meta_job
+            assert len(run_j_r1.tool_ledger.invocations) == 0
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        _ve_patch_global("_RELAY_PQ_NOTIFY_WAITERS", orig_waiters)
+        for rid in created_ids:
+            _ROBIN_ACTIVE_RUNS.pop(rid, None)
+        _relay_clear_active_run(None)
+        _RELAY_HTTP_WAITERS.clear()
+
+
+def test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401() -> None:
+    """Verify ensure_ert_and_presence refreshes stale tokens, validates mux pool_key, retries 401 with cooldown, releases half-open responses, and serializes concurrent opens."""
+
+    class _FakeCredential:
+        def __init__(self, *, stale: bool = False) -> None:
+            self.stale: bool = stale
+
+        def needs_refresh(self) -> bool:
+            return self.stale
+
+    class _FakeMux:
+        def __init__(self, auth_header: str) -> None:
+            self.pool_key: tuple[str, str] = ("host_selftest", auth_header)
+            self.closed: bool = False
+            self.draining: bool = False
+
+    class _FakePqResponse:
+        def __init__(self, mux: _FakeMux) -> None:
+            self._mux: _FakeMux = mux
+
+    class _FakeErtResponse:
+        def __init__(self) -> None:
+            self.keep_open: bool = True
+            self.released: bool = False
+            self._write_guard: object = None
+
+        async def arelease(self, *, reset: bool = True) -> None:
+            self.keep_open = False
+            self.released = bool(reset) or True
+
+    async def _empty_ert_iter() -> AsyncGenerator[bytes, None]:
+        if False:
+            yield b""
+        await asyncio.sleep(10.0)
+
+    def _mk_actor(
+        tag: str,
+        loop_obj: asyncio.AbstractEventLoop,
+        *,
+        token: str,
+        cred: _FakeCredential,
+        refresher: object,
+        pq_mux_auth: str = "",
+    ) -> _RobinRunActor:
+        run = _RobinRunState(
+            run_id=f"run_d4_{tag}",
+            conversation_id=f"c_d4_{tag}",
+            session_key=f"sess_d4_{tag}",
+            boot_key=f"bk_d4_{tag}",
+            full_key=f"fk_d4_{tag}",
+            client_session_id=f"sid_d4_{tag}",
+            principal_id="p_selftest",
+        )
+        dec = _RobinStreamDecoder(f"cmpl-d4-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        act = _RobinRunActor(
+            session_id=run.client_session_id,
+            session_key=run.session_key,
+            boot_key=run.boot_key,
+            full_key=run.full_key,
+            http_session=cast(aiohttp.ClientSession, None),
+            response=_FakePqResponse(_FakeMux(pq_mux_auth)) if pq_mux_auth else None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            access_token=token,
+            has_robin_tools=True,
+            credential=cred,
+            token_refresher=refresher,
+            loop=loop_obj,
+        )
+        act._ert_io_timeout_seconds = 0.05
+        return act
+
+    async def _cleanup_actor(act: _RobinRunActor) -> None:
+        act._ert_closing = True
+        for task in (act.ert_pump_task, act.presence_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
+
+    orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+    orig_send_pres = _ve_get_global("_robin_send_report_presence")
+
+    async def _noop_presence(
+        _session: object,
+        _token: str,
+        _conv_id: str,
+        **_kwargs: object,
+    ) -> bool:
+        return True
+
+    _ve_patch_global("_robin_send_report_presence", _noop_presence)
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+
+            # 1) Pre-open refresh triggers before ERT open, and stale shared_mux.pool_key is dropped.
+            refresh_calls_1: list[bool] = []
+            open_calls_1: list[tuple[str, object]] = []
+            cred_1 = _FakeCredential(stale=True)
+
+            async def _refresher_1(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                refresh_calls_1.append(force_refresh)
+                cred_1.stale = False
+                return "tok_fresh_1"
+
+            async def _open_1(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, timeout_s, avoid_mux, err_out)
+                open_calls_1.append((access_token, mux))
+                return _FakeErtResponse(), _empty_ert_iter()
+
+            act_1 = _mk_actor(
+                "case1",
+                loop,
+                token="tok_old_1",
+                cred=cred_1,
+                refresher=_refresher_1,
+                pq_mux_auth="Bearer tok_old_1",
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_1)
+            try:
+                await act_1.ensure_ert_and_presence("c_d4_case1")
+                assert refresh_calls_1 == [False], refresh_calls_1
+                assert len(open_calls_1) == 1, open_calls_1
+                assert open_calls_1[0][0] == "tok_fresh_1", open_calls_1
+                assert open_calls_1[0][1] is None, open_calls_1
+                assert act_1.ert_response is not None
+            finally:
+                await _cleanup_actor(act_1)
+
+            # 2) Initial auth_401 triggers force=True refresh and retries once with new token + mux=None.
+            refresh_calls_2: list[bool] = []
+            open_calls_2: list[tuple[str, object]] = []
+            cred_2 = _FakeCredential(stale=False)
+
+            async def _refresher_2(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                refresh_calls_2.append(force_refresh)
+                return "tok_refreshed_401"
+
+            async def _open_2(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, timeout_s, avoid_mux)
+                open_calls_2.append((access_token, mux))
+                if len(open_calls_2) == 1:
+                    if err_out is not None:
+                        err_out["error_kind"] = "auth_401"
+                    return None, None
+                return _FakeErtResponse(), _empty_ert_iter()
+
+            act_2 = _mk_actor(
+                "case2",
+                loop,
+                token="tok_exp_2",
+                cred=cred_2,
+                refresher=_refresher_2,
+                pq_mux_auth="Bearer tok_exp_2",
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_2)
+            try:
+                await act_2.ensure_ert_and_presence("c_d4_case2")
+                assert refresh_calls_2 == [True], refresh_calls_2
+                assert len(open_calls_2) == 2, open_calls_2
+                assert open_calls_2[0][0] == "tok_exp_2"
+                assert open_calls_2[0][1] is not None
+                assert open_calls_2[1][0] == "tok_refreshed_401"
+                assert open_calls_2[1][1] is None
+                assert act_2.ert_response is not None
+            finally:
+                await _cleanup_actor(act_2)
+
+            # 3) 5.0s cooldown suppresses repeated force=True refresh and retry on second auth_401.
+            refresh_calls_3: list[bool] = []
+            open_calls_3: list[str] = []
+            cred_3 = _FakeCredential(stale=False)
+
+            async def _refresher_3(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                refresh_calls_3.append(force_refresh)
+                return f"tok_cd_{len(refresh_calls_3)}"
+
+            async def _open_3(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux)
+                open_calls_3.append(access_token)
+                if err_out is not None:
+                    err_out["error_kind"] = "auth_401"
+                return None, None
+
+            act_3 = _mk_actor(
+                "case3",
+                loop,
+                token="tok_cd_0",
+                cred=cred_3,
+                refresher=_refresher_3,
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_3)
+            try:
+                await act_3.ensure_ert_and_presence("c_d4_case3")
+                assert refresh_calls_3 == [True], refresh_calls_3
+                assert len(open_calls_3) == 2, open_calls_3
+                # Immediate second call within 5.0s cooldown: no force refresh, only 1 open attempt.
+                await act_3.ensure_ert_and_presence("c_d4_case3")
+                assert refresh_calls_3 == [True], refresh_calls_3
+                assert len(open_calls_3) == 3, open_calls_3
+            finally:
+                await _cleanup_actor(act_3)
+
+            # 4) Half-open (fake_resp, None) releases fake_resp cleanly.
+            half_resp = _FakeErtResponse()
+            cred_4 = _FakeCredential(stale=False)
+
+            async def _refresher_4(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                return "tok_4"
+
+            async def _open_4(
+                _sess: object,
+                _access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux, err_out)
+                return half_resp, None
+
+            act_4 = _mk_actor(
+                "case4",
+                loop,
+                token="tok_4",
+                cred=cred_4,
+                refresher=_refresher_4,
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_4)
+            try:
+                await act_4.ensure_ert_and_presence("c_d4_case4")
+                assert half_resp.released is True
+                assert act_4.ert_response is None
+            finally:
+                await _cleanup_actor(act_4)
+
+            # 5) TimeoutError does not trigger force=True refresh or retry.
+            refresh_calls_5: list[bool] = []
+            open_calls_5: list[str] = []
+            cred_5 = _FakeCredential(stale=False)
+
+            async def _refresher_5(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                refresh_calls_5.append(force_refresh)
+                return "tok_5_new"
+
+            async def _open_5(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux)
+                open_calls_5.append(access_token)
+                if err_out is not None:
+                    err_out["error_kind"] = "auth_401"
+                await asyncio.sleep(0.5)
+                return None, None
+
+            act_5 = _mk_actor(
+                "case5",
+                loop,
+                token="tok_5",
+                cred=cred_5,
+                refresher=_refresher_5,
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_5)
+            try:
+                await act_5.ensure_ert_and_presence("c_d4_case5")
+                assert refresh_calls_5 == [], refresh_calls_5
+                assert len(open_calls_5) == 1, open_calls_5
+            finally:
+                await _cleanup_actor(act_5)
+
+            # 6) Closing during force=True refresh aborts without a second open attempt.
+            open_calls_6: list[str] = []
+            cred_6 = _FakeCredential(stale=False)
+            act_6 = _mk_actor(
+                "case6",
+                loop,
+                token="tok_6",
+                cred=cred_6,
+                refresher=None,
+            )
+
+            async def _refresher_6(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                act_6._ert_closing = True
+                return "tok_6_new"
+
+            act_6.token_refresher = _refresher_6
+
+            async def _open_6(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux)
+                open_calls_6.append(access_token)
+                if err_out is not None:
+                    err_out["error_kind"] = "auth_401"
+                return None, None
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_6)
+            try:
+                await act_6.ensure_ert_and_presence("c_d4_case6")
+                assert len(open_calls_6) == 1, open_calls_6
+            finally:
+                await _cleanup_actor(act_6)
+
+            # 7) Concurrent ensure_ert_and_presence opens only 1 ERT stream.
+            open_calls_7: list[str] = []
+            cred_7 = _FakeCredential(stale=False)
+
+            async def _refresher_7(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                return "tok_7"
+
+            async def _open_7(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux, err_out)
+                open_calls_7.append(access_token)
+                await asyncio.sleep(0.02)
+                return _FakeErtResponse(), _empty_ert_iter()
+
+            act_7 = _mk_actor(
+                "case7",
+                loop,
+                token="tok_7",
+                cred=cred_7,
+                refresher=_refresher_7,
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_7)
+            try:
+                await asyncio.gather(
+                    act_7.ensure_ert_and_presence("c_d4_case7"),
+                    act_7.ensure_ert_and_presence("c_d4_case7"),
+                )
+                assert len(open_calls_7) == 1, open_calls_7
+                assert act_7.ert_response is not None
+            finally:
+                await _cleanup_actor(act_7)
+
+            # 8) P2-1: Concurrent coroutine B acquires _ert_open_lock after A marks run ENDED (_ert_closing=False) -> no reopen, ENDED preserved.
+            open_calls_8: list[str] = []
+            cred_8 = _FakeCredential(stale=False)
+            act_8 = _mk_actor(
+                "case8",
+                loop,
+                token="tok_8",
+                cred=cred_8,
+                refresher=None,
+            )
+
+            async def _refresher_8(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                return "tok_8"
+
+            act_8.token_refresher = _refresher_8
+
+            async def _open_8(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux, err_out)
+                open_calls_8.append(access_token)
+                await asyncio.sleep(0.02)
+                act_8.run.ert_transport_state = "ENDED"
+                return None, None
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_8)
+            try:
+                await asyncio.gather(
+                    act_8.ensure_ert_and_presence("c_d4_case8"),
+                    act_8.ensure_ert_and_presence("c_d4_case8"),
+                )
+                assert len(open_calls_8) == 1, open_calls_8
+                assert act_8.run.ert_transport_state == "ENDED"
+                assert act_8.ert_response is None
+                assert act_8.presence_task is None
+            finally:
+                await _cleanup_actor(act_8)
+
+            # 9) P2-2: Raising arelease() on half-open ert_resp does not abort subsequent 401 force-refresh retry.
+            class _RaisingHalfErtResponse(_FakeErtResponse):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.release_attempted: bool = False
+
+                async def arelease(self, *, reset: bool = True) -> None:
+                    _ = reset
+                    self.release_attempted = True
+                    raise RuntimeError("simulated half-open release failure")
+
+            raising_resp_9 = _RaisingHalfErtResponse()
+            refresh_calls_9: list[bool] = []
+            open_calls_9: list[str] = []
+            cred_9 = _FakeCredential(stale=False)
+
+            async def _refresher_9(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                refresh_calls_9.append(force_refresh)
+                return "tok_9_refreshed"
+
+            async def _open_9(
+                _sess: object,
+                access_token: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                _ = (server_token, mux, timeout_s, avoid_mux)
+                open_calls_9.append(access_token)
+                if len(open_calls_9) == 1:
+                    if err_out is not None:
+                        err_out["error_kind"] = "auth_401"
+                    return raising_resp_9, None
+                return _FakeErtResponse(), _empty_ert_iter()
+
+            act_9 = _mk_actor(
+                "case9",
+                loop,
+                token="tok_9_old",
+                cred=cred_9,
+                refresher=_refresher_9,
+            )
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_9)
+            try:
+                await act_9.ensure_ert_and_presence("c_d4_case9")
+                assert raising_resp_9.release_attempted is True
+                assert refresh_calls_9 == [True], refresh_calls_9
+                assert open_calls_9 == ["tok_9_old", "tok_9_refreshed"], open_calls_9
+                assert act_9.ert_response is not None
+                assert act_9.presence_task is not None
+            finally:
+                await _cleanup_actor(act_9)
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
+        _ve_patch_global("_robin_send_report_presence", orig_send_pres)
+
+
 class _ap_FakeClock:
     def __init__(self, start_mono: float = 100.0, start_wall: float = 1700000000.0):
         self._mono = start_mono
@@ -148120,6 +153380,17 @@ def run_self_tests() -> None:
         _self_test_robin_progress_reminder_unified,
         _self_test_robin_desktop_identity_hot_sync,
         test_gemini_robin_reasoning_effort_wire_encoding,
+        test_relay_job_id_routes_job_output_and_job_kill_without_pq,
+        test_robin_outbound_query_text_no_route_token_hint_pollution,
+        test_relay_mcp_tool_catalog_clean_without_route_token_injection,
+        test_relay_fail_closed_preservation_when_indistinguishable,
+        test_relay_tl_id_schema_injection_and_inbound_strip,
+        test_relay_tl_id_concurrent_exclusion_and_cas_learning,
+        test_relay_tl_id_stale_invalid_and_conflict_fail_closed,
+        test_relay_tl_id_unbound_ge2_and_zero_fail_closed,
+        test_dsh_store_invocations_indexes_and_pruned_token_cache_backfill,
+        test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq,
+        test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401,
         test_robin_ports_injection_and_host_delegation,
         test_robin_actor_deterministic_race_interleaving,
         test_robin_actor_negative_controls,

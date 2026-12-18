@@ -115,6 +115,8 @@ class RobinToolLedgerProtocol(Protocol):
     @property
     def normalized_mcp_tools(self) -> Sequence[Mapping[str, object]]: ...
 
+    def has_exact_job_id(self, job_id: str) -> bool: ...
+
 
 class RobinRunStateProtocol(Protocol):
     """Structural contract for ``_RobinRunState``."""

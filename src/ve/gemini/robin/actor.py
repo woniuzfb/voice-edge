@@ -160,6 +160,8 @@ class _RobinRunActor:
     _ert_closing: bool = False
     _ert_cleanup_done: bool = False
     _ert_cleanup_task: asyncio.Task[None] | None = None
+    _ert_open_lock: asyncio.Lock | None = None
+    _ert_last_401_force_refresh_mono: float = 0.0
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
@@ -1726,7 +1728,7 @@ class _RobinRunActor:
             queued_followup_txt = "\n\n".join(
                 t.strip() for t in self.run.pending_chained_followup_texts if t.strip()
             ).strip()
-            if not queued_followup_txt or spliced_notice == queued_followup_txt:
+            if queued_followup_txt and spliced_notice == queued_followup_txt:
                 spliced_notice = ""
                 out_item = dict(out_item)
                 out_item.pop("_spliced_user_notice", None)
@@ -1805,6 +1807,44 @@ class _RobinRunActor:
                     state, tc_id, spliced_notice, out_str, inv, bg_state_inv, is_relay
                 )
                 return
+            if (
+                inv is bg_state_inv
+                and not bg_state_inv.bg_job_id
+                and (
+                    ledger._is_backgroundable_invocation(bg_state_inv)
+                    or bg_state_inv.dsh_tool_name == "workflow"
+                )
+                and bg_state_inv.dsh_tool_name
+                not in ("job_output", "job_kill", "job_list", "read", "grep")
+                and out_str.lstrip().startswith("{")
+            ):
+                try:
+                    parsed_out = json.loads(out_str)
+                except Exception:
+                    parsed_out = None
+                if isinstance(parsed_out, dict):
+                    is_bg_workflow = bg_state_inv.dsh_tool_name == "workflow"
+                    is_bg_requested = (
+                        isinstance(bg_state_inv.orig_args, dict)
+                        and bool(bg_state_inv.orig_args.get("run_in_background"))
+                    ) or (
+                        isinstance(bg_state_inv.adapted_args, dict)
+                        and bool(bg_state_inv.adapted_args.get("run_in_background"))
+                    )
+                    out_status = str(parsed_out.get("status") or "").strip().lower()
+                    is_bg_status = out_status in (
+                        "running",
+                        "background",
+                        "pending",
+                        "queued",
+                        "started",
+                    )
+                    if is_bg_workflow or is_bg_requested or is_bg_status:
+                        raw_jid = parsed_out.get("job_id") or parsed_out.get("jobId")
+                        if isinstance(raw_jid, str):
+                            jid = raw_jid.strip()
+                            if jid and ledger.find_job_invocation(jid) is None:
+                                ledger.register_job_id(jid, bg_state_inv)
         if inv is not None and (
             inv.status == "BACKGROUNDED" or inv.bg_parent_inv is not None
         ):
@@ -4855,71 +4895,147 @@ class _RobinRunActor:
             if self.decoder.conversation_title:
                 self.run.publish_conversation_title(self.decoder.conversation_title)
 
-        turn_remotely_ended = bool(
-            self.decoder.ert_session_complete
-            or self.decoder.is_completed
-            or getattr(self, "resume_turn_already_finished", False)
-            or self.run.ert_transport_state == "ENDED"
-            or self._is_ert_closing()
-        )
+        def _is_turn_remotely_ended() -> bool:
+            return bool(
+                self.decoder.ert_session_complete
+                or self.decoder.is_completed
+                or getattr(self, "resume_turn_already_finished", False)
+                or self.run.ert_transport_state == "ENDED"
+            )
+
         ert_io_timeout = self._effective_ert_io_timeout()
         if (
             self.has_robin_tools
-            and not turn_remotely_ended
+            and not _is_turn_remotely_ended()
+            and not self._is_ert_closing()
             and (self.ert_pump_task is None or self.ert_pump_task.done())
         ):
-            if self.ert_response is None:
-                shared_mux = getattr(self.response, "_mux", None)
-                io_task = asyncio.create_task(
-                    _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                        self.http_session,
-                        self.access_token,
-                        conv_id,
-                        server_token=self.server_token,
-                        mux=shared_mux,
-                        timeout_s=ert_io_timeout,
-                    )
-                )
-                self._ert_inflight_tasks.add(io_task)
-                io_task.add_done_callback(self._ert_inflight_tasks.discard)
-                try:
-                    ert_resp, ert_iter = await asyncio.wait_for(
-                        io_task,
-                        timeout=ert_io_timeout + 0.25,
-                    )
-                except asyncio.TimeoutError:
-                    _llm_log.warning(
-                        "Robin ERT stream open timed out after %.1fs (run=%s)",
-                        ert_io_timeout,
-                        self.run.run_id,
-                    )
-                    ert_resp, ert_iter = None, None
-                except asyncio.CancelledError:
-                    cur_task = asyncio.current_task()
-                    if self._is_ert_closing() and (
-                        cur_task is None or cur_task.cancelling() == 0
+            ert_open_lock = getattr(self, "_ert_open_lock", None)
+            if ert_open_lock is None:
+                ert_open_lock = asyncio.Lock()
+                self._ert_open_lock = ert_open_lock
+            async with ert_open_lock:
+                if (
+                    not self._is_ert_closing()
+                    and not _is_turn_remotely_ended()
+                    and (self.ert_pump_task is None or self.ert_pump_task.done())
+                ):
+                    if self.ert_response is None:
+                        await self._ensure_fresh_access_token()
+                        if self._is_ert_closing() or _is_turn_remotely_ended():
+                            return
+                        for open_attempt in range(2):
+                            shared_mux = (
+                                getattr(self.response, "_mux", None)
+                                if open_attempt == 0
+                                else None
+                            )
+                            if shared_mux is not None:
+                                pk = getattr(shared_mux, "pool_key", None)
+                                expected_auth = f"Bearer {self.access_token}"
+                                if (
+                                    isinstance(pk, tuple)
+                                    and len(pk) >= 2
+                                    and pk[1]
+                                    and pk[1] != expected_auth
+                                ):
+                                    shared_mux = None
+                            open_err_out: dict[str, object] = {}
+                            open_timed_out = False
+                            io_task = asyncio.create_task(
+                                _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    conv_id,
+                                    server_token=self.server_token,
+                                    mux=shared_mux,
+                                    timeout_s=ert_io_timeout,
+                                    err_out=open_err_out,
+                                )
+                            )
+                            self._ert_inflight_tasks.add(io_task)
+                            io_task.add_done_callback(self._ert_inflight_tasks.discard)
+                            try:
+                                ert_resp, ert_iter = await asyncio.wait_for(
+                                    io_task,
+                                    timeout=ert_io_timeout + 0.25,
+                                )
+                            except asyncio.TimeoutError:
+                                _llm_log.warning(
+                                    "Robin ERT stream open timed out after %.1fs (run=%s)",
+                                    ert_io_timeout,
+                                    self.run.run_id,
+                                )
+                                open_timed_out = True
+                                ert_resp, ert_iter = None, None
+                            except asyncio.CancelledError:
+                                cur_task = asyncio.current_task()
+                                if self._is_ert_closing() and (
+                                    cur_task is None or cur_task.cancelling() == 0
+                                ):
+                                    return
+                                raise
+                            if self._is_ert_closing() or _is_turn_remotely_ended():
+                                if ert_resp is not None:
+                                    try:
+                                        await self._release_ert_response_async(ert_resp)
+                                    except Exception:
+                                        pass
+                                return
+                            if ert_resp is not None and ert_iter is not None:
+                                self._attach_ert_write_guard(ert_resp)
+                                self.ert_response = ert_resp
+                                self.ert_iterator = ert_iter
+                                self.ert_opened_monotonic = time.monotonic()
+                                self.ert_rollover_deferred = False
+                                self.run.ert_transport_state = "OPEN"
+                                break
+                            if ert_resp is not None:
+                                try:
+                                    await self._release_ert_response_async(ert_resp)
+                                except Exception:
+                                    pass
+                            if (
+                                open_attempt == 0
+                                and not open_timed_out
+                                and str(open_err_out.get("error_kind") or "")
+                                == "auth_401"
+                            ):
+                                now_401 = time.monotonic()
+                                last_401 = float(
+                                    getattr(
+                                        self, "_ert_last_401_force_refresh_mono", 0.0
+                                    )
+                                    or 0.0
+                                )
+                                if last_401 == 0.0 or (now_401 - last_401) >= 5.0:
+                                    prev_token = self.access_token
+                                    self._ert_last_401_force_refresh_mono = now_401
+                                    await self._ensure_fresh_access_token(force=True)
+                                    if (
+                                        self._is_ert_closing()
+                                        or _is_turn_remotely_ended()
+                                    ):
+                                        return
+                                    if (
+                                        self.access_token != prev_token
+                                        or shared_mux is not None
+                                    ):
+                                        continue
+                            break
+                    if (
+                        self.ert_iterator is not None
+                        and not self._is_ert_closing()
+                        and not _is_turn_remotely_ended()
+                        and (self.ert_pump_task is None or self.ert_pump_task.done())
                     ):
-                        return
-                    raise
-                if self._is_ert_closing():
-                    if ert_resp is not None:
-                        await self._release_ert_response_async(ert_resp)
-                    return
-                if ert_resp is not None and ert_iter is not None:
-                    self._attach_ert_write_guard(ert_resp)
-                    self.ert_response = ert_resp
-                    self.ert_iterator = ert_iter
-                    self.ert_opened_monotonic = time.monotonic()
-                    self.ert_rollover_deferred = False
-                    self.run.ert_transport_state = "OPEN"
-            if self.ert_iterator is not None and not self._is_ert_closing():
-                self.ert_pump_task = asyncio.create_task(
-                    self._ert_driver_loop(self.ert_iterator)
-                )
+                        self.ert_pump_task = asyncio.create_task(
+                            self._ert_driver_loop(self.ert_iterator)
+                        )
 
         if (
             self.presence_task is None
-            and not turn_remotely_ended
+            and not _is_turn_remotely_ended()
             and not self._is_ert_closing()
         ):
             self.presence_task = asyncio.create_task(
@@ -5332,8 +5448,33 @@ def _robin_extract_delta_tool_outputs(
         else trailing
     )
     if spliced_user_notices and reconciled:
-        reconciled[-1] = dict(reconciled[-1])
-        reconciled[-1]["_spliced_user_notice"] = "\n\n".join(spliced_user_notices)
+        pending_name_by_id: dict[str, str] = {}
+        for ptc in pending_tool_calls or ():
+            if not isinstance(ptc, dict):
+                continue
+            pid = str(ptc.get("id") or ptc.get("tool_call_id") or "").strip()
+            pname = str(ptc.get("name") or "").strip()
+            if not pname and isinstance(ptc.get("function"), dict):
+                pname = str(ptc["function"].get("name") or "").strip()
+            if pid and pname:
+                pending_name_by_id[pid] = pname
+        target_idx = len(reconciled) - 1
+        for idx in range(len(reconciled) - 1, -1, -1):
+            rec_item = reconciled[idx]
+            rid = str(rec_item.get("tool_call_id") or rec_item.get("id") or "").strip()
+            rname = str(rec_item.get("name") or "").strip() or pending_name_by_id.get(
+                rid, ""
+            )
+            if (
+                _m_ve_gemini_robin_tool_ledger._robin_strip_tool_prefix(rname)
+                != "list_mcp"
+            ):
+                target_idx = idx
+                break
+        reconciled[target_idx] = dict(reconciled[target_idx])
+        reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
+            spliced_user_notices
+        )
     return reconciled
 
 

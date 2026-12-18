@@ -1,5 +1,5 @@
 {
-  "total_nodes": 2614,
+  "total_nodes": 2634,
   "nodes": [
     {
       "idx": 0,
@@ -9999,3075 +9999,3190 @@
     {
       "idx": 1999,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_is_run_live"
+      "key": "_RELAY_TL_ID_PARAM"
     },
     {
       "idx": 2000,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_active_run"
+      "key": "_relay_is_run_live"
     },
     {
       "idx": 2001,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_active_actor"
+      "kind": "def",
+      "key": "_relay_alloc_tl_id"
     },
     {
       "idx": 2002,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_live_actors"
+      "kind": "def",
+      "key": "_relay_inject_tl_id_schema"
     },
     {
       "idx": 2003,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_bind_active_run"
+      "kind": "def",
+      "key": "_relay_bind_tl_id_cas"
     },
     {
       "idx": 2004,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_clear_active_run"
+      "kind": "def",
+      "key": "_relay_evict_run_locked"
     },
     {
       "idx": 2005,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_record_pq_announcement"
+      "key": "_relay_active_run"
     },
     {
       "idx": 2006,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_retire_pq_announcements"
+      "key": "_relay_active_actor"
     },
     {
       "idx": 2007,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_claim_pq_announcement"
+      "key": "_relay_live_actors"
     },
     {
       "idx": 2008,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_clear_session_runs"
+      "key": "_relay_bind_active_run"
     },
     {
       "idx": 2009,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_merged_tool_catalog"
+      "key": "_relay_clear_active_run"
     },
     {
       "idx": 2010,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_resolve_target"
+      "key": "_relay_record_pq_announcement"
     },
     {
       "idx": 2011,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_mcp_tool_catalog"
+      "key": "_relay_retire_pq_announcements"
     },
     {
       "idx": 2012,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_schema_type_ok"
+      "key": "_relay_claim_pq_announcement"
     },
     {
       "idx": 2013,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_validate_schema_value"
+      "key": "_relay_clear_session_runs"
     },
     {
       "idx": 2014,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_validate_tool_args"
+      "key": "_relay_merged_tool_catalog"
     },
     {
       "idx": 2015,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_mcp_tool_result"
+      "key": "_relay_resolve_target"
     },
     {
       "idx": 2016,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_wait_with_abort"
+      "key": "_relay_mcp_tool_catalog"
     },
     {
       "idx": 2017,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_call_on_actor"
+      "key": "_relay_schema_type_ok"
     },
     {
       "idx": 2018,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_mcp_tools_call"
+      "key": "_relay_validate_schema_value"
     },
     {
       "idx": 2019,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_mcp_reject_log"
+      "key": "_relay_validate_tool_args"
     },
     {
       "idx": 2020,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_mcp_post"
+      "key": "_relay_mcp_tool_result"
     },
     {
       "idx": 2021,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_http_handle"
+      "key": "_relay_wait_with_abort"
     },
     {
       "idx": 2022,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_VoiceEdgeRelayClient"
+      "key": "_relay_call_on_actor"
     },
     {
       "idx": 2023,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RelayAuthFailed"
+      "key": "_relay_mcp_tools_call"
     },
     {
       "idx": 2024,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_CLIENT"
+      "key": "_relay_mcp_reject_log"
     },
     {
       "idx": 2025,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_REGISTRY_LOCK"
+      "key": "_relay_mcp_post"
     },
     {
       "idx": 2026,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_ACTIVE_RUNS"
+      "key": "_relay_http_handle"
     },
     {
       "idx": 2027,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_ACTIVE_ACTORS"
+      "key": "_VoiceEdgeRelayClient"
     },
     {
       "idx": 2028,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_PQ_ANNOUNCEMENTS"
+      "key": "_RelayAuthFailed"
     },
     {
       "idx": 2029,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_PQ_NOTIFY_WAITERS"
+      "key": "_RELAY_CLIENT"
     },
     {
       "idx": 2030,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_ACTIVE_RUN_ID"
+      "key": "_RELAY_REGISTRY_LOCK"
     },
     {
       "idx": 2031,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_ACTIVE_ACTOR"
+      "key": "_RELAY_ACTIVE_RUNS"
     },
     {
       "idx": 2032,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_client"
+      "key": "_RELAY_ACTIVE_ACTORS"
     },
     {
       "idx": 2033,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_VEH_INJECTED_KEYS"
+      "key": "_RELAY_PQ_ANNOUNCEMENTS"
     },
     {
       "idx": 2034,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_RELAY_VEH_INJECT_LOCK"
+      "key": "_RELAY_PQ_NOTIFY_WAITERS"
     },
     {
       "idx": 2035,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_should_inject_veh"
+      "key": "_RELAY_ACTIVE_RUN_ID"
     },
     {
       "idx": 2036,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_reset_veh_injection_for_tests"
+      "key": "_RELAY_ACTIVE_ACTOR"
     },
     {
       "idx": 2037,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_start_client"
+      "key": "_RELAY_TL_LAST_NS"
     },
     {
       "idx": 2038,
       "module": "ve.gemini.robin.relay_client",
-      "key": "_relay_wait_ready"
+      "key": "_RELAY_ISSUED_TL_IDS"
     },
     {
       "idx": 2039,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_RELAY_TL_TO_RUN"
+    },
+    {
+      "idx": 2040,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_RELAY_RUN_TO_TL"
+    },
+    {
+      "idx": 2041,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_relay_client"
+    },
+    {
+      "idx": 2042,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_RELAY_VEH_INJECTED_KEYS"
+    },
+    {
+      "idx": 2043,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_RELAY_VEH_INJECT_LOCK"
+    },
+    {
+      "idx": 2044,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_relay_should_inject_veh"
+    },
+    {
+      "idx": 2045,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_relay_reset_veh_injection_for_tests"
+    },
+    {
+      "idx": 2046,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_relay_start_client"
+    },
+    {
+      "idx": 2047,
+      "module": "ve.gemini.robin.relay_client",
+      "key": "_relay_wait_ready"
+    },
+    {
+      "idx": 2048,
       "module": "ve.gemini.robin.client",
       "key": "_GEMINI_TITLE_MIN_WAIT_SECONDS"
     },
     {
-      "idx": 2040,
+      "idx": 2049,
       "module": "ve.gemini.robin.client",
       "key": "_DisconnectCheckable"
     },
     {
-      "idx": 2041,
+      "idx": 2050,
       "module": "ve.gemini.robin.client",
       "key": "GeminiHTTPClient"
     },
     {
-      "idx": 2042,
+      "idx": 2051,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_DEFAULT_ENTRY_URL"
     },
     {
-      "idx": 2043,
+      "idx": 2052,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_MAKERSUITE_RPC_BASE"
     },
     {
-      "idx": 2044,
+      "idx": 2053,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_GENERATE_CONTENT_URL"
     },
     {
-      "idx": 2045,
+      "idx": 2054,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_GENERATE_TITLE_URL"
     },
     {
-      "idx": 2046,
+      "idx": 2055,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_CREATE_PROMPT_URL"
     },
     {
-      "idx": 2047,
+      "idx": 2056,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_UPDATE_PROMPT_URL"
     },
     {
-      "idx": 2048,
+      "idx": 2057,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_LIST_PROMPTS_URL"
     },
     {
-      "idx": 2049,
+      "idx": 2058,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_LIST_MODELS_URL"
     },
     {
-      "idx": 2050,
+      "idx": 2059,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_CREATE_APPLET_URL"
     },
     {
-      "idx": 2051,
+      "idx": 2060,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_GET_APPLET_URL"
     },
     {
-      "idx": 2052,
+      "idx": 2061,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_LIST_APPLETS_URL"
     },
     {
-      "idx": 2053,
+      "idx": 2062,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_CODE_ASSISTANT_OFFLINE_URL"
     },
     {
-      "idx": 2054,
+      "idx": 2063,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_STREAM_CODE_ASSISTANT_URL"
     },
     {
-      "idx": 2055,
+      "idx": 2064,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_CANCEL_CODE_ASSISTANT_URL"
     },
     {
-      "idx": 2056,
+      "idx": 2065,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_DELETE_APPLET_URL"
     },
     {
-      "idx": 2057,
+      "idx": 2066,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_SKIP_THOUGHT_SIGNATURE"
     },
     {
-      "idx": 2058,
+      "idx": 2067,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_FIRST_BYTE_TIMEOUT"
     },
     {
-      "idx": 2059,
+      "idx": 2068,
       "module": "ve.gemini.aistudio.common",
       "key": "AISTUDIO_STREAM_IDLE_TIMEOUT"
     },
     {
-      "idx": 2060,
+      "idx": 2069,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_DEFAULT_SAFETY_SETTINGS"
     },
     {
-      "idx": 2061,
+      "idx": 2070,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_THINKING_LEVEL_CODES"
     },
     {
-      "idx": 2062,
+      "idx": 2071,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_THINKING_INTENSITY_ORDER"
     },
     {
-      "idx": 2063,
+      "idx": 2072,
       "module": "ve.gemini.aistudio.common",
       "key": "_AisModelInfo"
     },
     {
-      "idx": 2064,
+      "idx": 2073,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_BUILTIN_MODELS"
     },
     {
-      "idx": 2065,
+      "idx": 2074,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_DYNAMIC_MODELS"
     },
     {
-      "idx": 2066,
+      "idx": 2075,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_DYNAMIC_MODELS_LOCK"
     },
     {
-      "idx": 2067,
+      "idx": 2076,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_get_model_info"
     },
     {
-      "idx": 2068,
+      "idx": 2077,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_update_dynamic_models"
     },
     {
-      "idx": 2069,
+      "idx": 2078,
       "module": "ve.gemini.aistudio.common",
       "key": "_GEMINI_ATTRIBUTION_BANNER_RE"
     },
     {
-      "idx": 2070,
+      "idx": 2079,
       "module": "ve.gemini.common.models",
       "key": "_GEMINI_ANY_ATTRIBUTION_BANNER_RE"
     },
     {
-      "idx": 2071,
+      "idx": 2080,
       "module": "ve.gemini.aistudio.common",
       "key": "_GEMINI_PROGRESS_REMINDER_RE"
     },
     {
-      "idx": 2072,
+      "idx": 2081,
       "module": "ve.gemini.aistudio.common",
       "key": "_robin_format_duration_cn"
     },
     {
-      "idx": 2073,
+      "idx": 2082,
       "module": "ve.gemini.aistudio.common",
       "key": "_robin_render_progress_reminder_text"
     },
     {
-      "idx": 2074,
+      "idx": 2083,
       "module": "ve.gemini.aistudio.common",
       "key": "_robin_make_progress_reminder_chunk"
     },
     {
-      "idx": 2075,
+      "idx": 2084,
       "module": "ve.gemini.aistudio.common",
       "key": "_robin_is_progress_reminder_chunk"
     },
     {
-      "idx": 2076,
+      "idx": 2085,
       "module": "ve.gemini.common.models",
       "key": "_VE_CHAINED_TURN_SEP"
     },
     {
-      "idx": 2077,
+      "idx": 2086,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_model_attribution_banner"
     },
     {
-      "idx": 2078,
+      "idx": 2087,
       "module": "ve.gemini.common.models",
       "key": "_dsh_assistant_hop_key"
     },
     {
-      "idx": 2079,
+      "idx": 2088,
       "module": "ve.gemini.common.models",
       "key": "_dsh_user_msg_has_media_blocks"
     },
     {
-      "idx": 2080,
+      "idx": 2089,
       "module": "ve.gemini.common.models",
       "key": "_IMAGE_PATH_EXT_RE"
     },
     {
-      "idx": 2081,
+      "idx": 2090,
       "module": "ve.gemini.common.models",
       "key": "_DSH_TOOL_INJECTED_IMAGE_CAPTION_RE"
     },
     {
-      "idx": 2082,
+      "idx": 2091,
       "module": "ve.gemini.common.models",
       "key": "_DSH_PTC_RENDERED_IMAGE_CAPTION_RE"
     },
     {
-      "idx": 2083,
+      "idx": 2092,
       "module": "ve.gemini.common.store",
       "key": "_dsh_is_tool_injected_media_user_msg"
     },
     {
-      "idx": 2084,
+      "idx": 2093,
       "module": "ve.gemini.common.models",
       "key": "_dsh_count_tool_injected_media_quota"
     },
     {
-      "idx": 2085,
+      "idx": 2094,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_find_existing_session"
     },
     {
-      "idx": 2086,
+      "idx": 2095,
       "module": "ve.gemini.common.models",
       "key": "_ROBIN_TOOL_HOP_USER_COUNTS"
     },
     {
-      "idx": 2087,
+      "idx": 2096,
       "module": "ve.gemini.common.models",
       "key": "_AIS_TOOL_HOP_USER_COUNTS"
     },
     {
-      "idx": 2088,
+      "idx": 2097,
       "module": "ve.gemini.common.store",
       "key": "_robin_record_tool_hop_user_count"
     },
     {
-      "idx": 2089,
+      "idx": 2098,
       "module": "ve.gemini.common.store",
       "key": "_robin_get_tool_hop_user_count"
     },
     {
-      "idx": 2090,
+      "idx": 2099,
       "module": "ve.gemini.common.store",
       "key": "_ais_record_tool_hop_user_count"
     },
     {
-      "idx": 2091,
+      "idx": 2100,
       "module": "ve.gemini.common.store",
       "key": "_ais_get_tool_hop_user_count"
     },
     {
-      "idx": 2092,
+      "idx": 2101,
       "module": "ve.gemini.common.store",
       "key": "_robin_tool_hop_has_live_run"
     },
     {
-      "idx": 2093,
+      "idx": 2102,
       "module": "ve.gemini.common.store",
       "key": "_dsh_scan_tool_hop_mid_turn_indices"
     },
     {
-      "idx": 2094,
+      "idx": 2103,
       "module": "ve.gemini.common.store",
       "key": "_robin_identify_mid_turn_user_indices"
     },
     {
-      "idx": 2095,
+      "idx": 2104,
       "module": "ve.gemini.common.store",
       "key": "_ais_identify_mid_turn_user_indices"
     },
     {
-      "idx": 2096,
+      "idx": 2105,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_is_tool_continuation_step"
     },
     {
-      "idx": 2097,
+      "idx": 2106,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_closest_supported_thinking_level"
     },
     {
-      "idx": 2098,
+      "idx": 2107,
       "module": "ve.gemini.aistudio.common",
       "key": "_AisThoughtSignatureStore"
     },
     {
-      "idx": 2099,
+      "idx": 2108,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_THOUGHT_SIG_STORE"
     },
     {
-      "idx": 2100,
+      "idx": 2109,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_value"
     },
     {
-      "idx": 2101,
+      "idx": 2110,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_struct"
     },
     {
-      "idx": 2102,
+      "idx": 2111,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_decode_value"
     },
     {
-      "idx": 2103,
+      "idx": 2112,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_decode_struct"
     },
     {
-      "idx": 2104,
+      "idx": 2113,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_SCHEMA_TYPE_CODES"
     },
     {
-      "idx": 2105,
+      "idx": 2114,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_INT_CONSTRAINT_KEYS"
     },
     {
-      "idx": 2106,
+      "idx": 2115,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_SUPPORTED_SCHEMA_KEYS"
     },
     {
-      "idx": 2107,
+      "idx": 2116,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_clean_schema_node"
     },
     {
-      "idx": 2108,
+      "idx": 2117,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_clean_schema_input"
     },
     {
-      "idx": 2109,
+      "idx": 2118,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_normalize_function_parameters"
     },
     {
-      "idx": 2110,
+      "idx": 2119,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_inline_schema_refs"
     },
     {
-      "idx": 2111,
+      "idx": 2120,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_open_schema_dict"
     },
     {
-      "idx": 2112,
+      "idx": 2121,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_tool_schema_shape"
     },
     {
-      "idx": 2113,
+      "idx": 2122,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_playground_schema"
     },
     {
-      "idx": 2114,
+      "idx": 2123,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_schema_wire_needs_build"
     },
     {
-      "idx": 2115,
+      "idx": 2124,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_project_tool_schema"
     },
     {
-      "idx": 2116,
+      "idx": 2125,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_function_parameters"
     },
     {
-      "idx": 2117,
+      "idx": 2126,
       "module": "ve.gemini.aistudio.common",
       "key": "_AisToolContract"
     },
     {
-      "idx": 2118,
+      "idx": 2127,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_prepare_tools_and_contract"
     },
     {
-      "idx": 2119,
+      "idx": 2128,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_YOUTUBE_URL_RE"
     },
     {
-      "idx": 2120,
+      "idx": 2129,
       "module": "ve.gemini.common.models",
       "key": "_GEMINI_DATA_URI_RE"
     },
     {
-      "idx": 2121,
+      "idx": 2130,
       "module": "ve.gemini.common.models",
       "key": "_DSH_FILE_HANDLE_RE"
     },
     {
-      "idx": 2122,
+      "idx": 2131,
       "module": "ve.gemini.aistudio.common",
       "key": "_DSH_IMAGE_HANDLE_RE"
     },
     {
-      "idx": 2123,
+      "idx": 2132,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_INLINE_FILE_MAX_BYTES"
     },
     {
-      "idx": 2124,
+      "idx": 2133,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_ATTACHMENT_FILENAMES"
     },
     {
-      "idx": 2125,
+      "idx": 2134,
       "module": "ve.gemini.common.models",
       "key": "_gemini_guess_file_mime"
     },
     {
-      "idx": 2126,
+      "idx": 2135,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_extract_dsh_file_handle_inline_parts"
     },
     {
-      "idx": 2127,
+      "idx": 2136,
       "module": "ve.gemini.common.models",
       "key": "_gemini_parse_data_uri"
     },
     {
-      "idx": 2128,
+      "idx": 2137,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_text_with_youtube_parts"
     },
     {
-      "idx": 2129,
+      "idx": 2138,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_user_content_parts"
     },
     {
-      "idx": 2130,
+      "idx": 2139,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_normalize_tool_result_parts"
     },
     {
-      "idx": 2131,
+      "idx": 2140,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_extract_stale_edit_retries"
     },
     {
-      "idx": 2132,
+      "idx": 2141,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_fold_mid_turn_user_into_tool_turn"
     },
     {
-      "idx": 2133,
+      "idx": 2142,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_build_contents_and_system"
     },
     {
-      "idx": 2134,
+      "idx": 2143,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_binding_and_page_prompt"
     },
     {
-      "idx": 2135,
+      "idx": 2144,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_encode_playground_request"
     },
     {
-      "idx": 2136,
+      "idx": 2145,
       "module": "ve.gemini.aistudio.common",
       "key": "_ais_sparse_json_normalize"
     },
     {
-      "idx": 2137,
+      "idx": 2146,
       "module": "ve.gemini.aistudio.common",
       "key": "_AisStopSequenceMatcher"
     },
     {
-      "idx": 2138,
+      "idx": 2147,
       "module": "ve.gemini.aistudio.decoder",
       "key": "_AisSparseStreamDecoder"
     },
     {
-      "idx": 2139,
+      "idx": 2148,
       "module": "ve.gemini.aistudio.runtime",
       "key": "AisBrowserRuntime"
     },
     {
-      "idx": 2140,
+      "idx": 2149,
       "module": "ve.gemini.aistudio.runtime",
       "key": "AIS_BROWSER_RUNTIME"
     },
     {
-      "idx": 2141,
+      "idx": 2150,
       "module": "ve.gemini.aistudio.common",
       "key": "_AisSessionState"
     },
     {
-      "idx": 2142,
+      "idx": 2151,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_SESSIONS_BY_KEY"
     },
     {
-      "idx": 2143,
+      "idx": 2152,
       "module": "ve.gemini.aistudio.common",
       "key": "_AIS_SESSIONS_LOCK"
     },
     {
-      "idx": 2144,
+      "idx": 2153,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_persist_session_state"
     },
     {
-      "idx": 2145,
+      "idx": 2154,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_lookup_persisted_prompt_id_for_auth"
     },
     {
-      "idx": 2146,
+      "idx": 2155,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_clear_playground_sessions"
     },
     {
-      "idx": 2147,
+      "idx": 2156,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_reset_sessions_for_tests"
     },
     {
-      "idx": 2148,
+      "idx": 2157,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_resolve_or_create_session"
     },
     {
-      "idx": 2149,
+      "idx": 2158,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_find_session_by_boot_key"
     },
     {
-      "idx": 2150,
+      "idx": 2159,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_prompt_run_settings"
     },
     {
-      "idx": 2151,
+      "idx": 2160,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_prompt_turn_chunk"
     },
     {
-      "idx": 2152,
+      "idx": 2161,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_rebuild_history_turns_from_messages"
     },
     {
-      "idx": 2153,
+      "idx": 2162,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_sync_playground_history"
     },
     {
-      "idx": 2154,
+      "idx": 2163,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_extract_title_from_list_prompts"
     },
     {
-      "idx": 2155,
+      "idx": 2164,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_resolve_playground_history_title"
     },
     {
-      "idx": 2156,
+      "idx": 2165,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_PLEASE_RETRY_IN_RE"
     },
     {
-      "idx": 2157,
+      "idx": 2166,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_RETRY_BACKOFF_BASE_SECONDS"
     },
     {
-      "idx": 2158,
+      "idx": 2167,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_429_MIN_RETRY_DELAY_SECONDS"
     },
     {
-      "idx": 2159,
+      "idx": 2168,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_classify_429_rate_limit"
     },
     {
-      "idx": 2160,
+      "idx": 2169,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_is_transient_retryable_rpc_error"
     },
     {
-      "idx": 2161,
+      "idx": 2170,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_compute_transient_retry_delay"
     },
     {
-      "idx": 2162,
+      "idx": 2171,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_extract_user_query_and_prompt_context"
     },
     {
-      "idx": 2163,
+      "idx": 2172,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_WORKSPACE_TOOLS"
     },
     {
-      "idx": 2164,
+      "idx": 2173,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_CALL_QUESTION"
     },
     {
-      "idx": 2165,
+      "idx": 2174,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_BUILD_HISTORY_RULE"
     },
     {
-      "idx": 2166,
+      "idx": 2175,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_BUILD_CONTINUE_HISTORY_PROMPT"
     },
     {
-      "idx": 2167,
+      "idx": 2176,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_BUILD_EMPTY_REPLY_PROMPT"
     },
     {
-      "idx": 2168,
+      "idx": 2177,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_TURN_TOKEN_LIMIT"
     },
     {
-      "idx": 2169,
+      "idx": 2178,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_AIS_BUILD_PARTIAL_REPLY_MAX_CHARS"
     },
     {
-      "idx": 2170,
+      "idx": 2179,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_FENCE_CANDIDATES"
     },
     {
-      "idx": 2171,
+      "idx": 2180,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_workspace_rule"
     },
     {
-      "idx": 2172,
+      "idx": 2181,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_tool_protocol"
     },
     {
-      "idx": 2173,
+      "idx": 2182,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_interrupted_prompt"
     },
     {
-      "idx": 2174,
+      "idx": 2183,
       "module": "ve.gemini.aistudio.runtime",
       "key": "_ais_build_tool_retry_prompt"
     },
     {
-      "idx": 2175,
+      "idx": 2184,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AisBuildLink"
     },
     {
-      "idx": 2176,
+      "idx": 2185,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AisBuildSession"
     },
     {
-      "idx": 2177,
+      "idx": 2186,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AisBuildSessionStore"
     },
     {
-      "idx": 2178,
+      "idx": 2187,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_SESSION_STORE"
     },
     {
-      "idx": 2179,
+      "idx": 2188,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_extract_title_from_applet_payload"
     },
     {
-      "idx": 2180,
+      "idx": 2189,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_resolve_build_history_title"
     },
     {
-      "idx": 2181,
+      "idx": 2190,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_status_summary"
     },
     {
-      "idx": 2182,
+      "idx": 2191,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_clear_build_sessions"
     },
     {
-      "idx": 2183,
+      "idx": 2192,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_delete_applet"
     },
     {
-      "idx": 2184,
+      "idx": 2193,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_canonical_json"
     },
     {
-      "idx": 2185,
+      "idx": 2194,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_part_digest_items"
     },
     {
-      "idx": 2186,
+      "idx": 2195,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_link_digest"
     },
     {
-      "idx": 2187,
+      "idx": 2196,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_links"
     },
     {
-      "idx": 2188,
+      "idx": 2197,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_strip_dsh_attachment_handles"
     },
     {
-      "idx": 2189,
+      "idx": 2198,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_transcribe_turn_parts"
     },
     {
-      "idx": 2190,
+      "idx": 2199,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_format_conversation_history"
     },
     {
-      "idx": 2191,
+      "idx": 2200,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_upload_submit_attachments"
     },
     {
-      "idx": 2192,
+      "idx": 2201,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_extract_client_declarations"
     },
     {
-      "idx": 2193,
+      "idx": 2202,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_encode_build_request"
     },
     {
-      "idx": 2194,
+      "idx": 2203,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_repair_json_strings"
     },
     {
-      "idx": 2195,
+      "idx": 2204,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_CLOSING_FENCE_RE"
     },
     {
-      "idx": 2196,
+      "idx": 2205,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_TRAILING_PARTIAL_FENCE_RE"
     },
     {
-      "idx": 2197,
+      "idx": 2206,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_BUILD_TOOL_CALL_ALLOWED_KEYS"
     },
     {
-      "idx": 2198,
+      "idx": 2207,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_build_parse_function_calls_json"
     },
     {
-      "idx": 2199,
+      "idx": 2208,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AisBuildStreamDecoder"
     },
     {
-      "idx": 2200,
+      "idx": 2209,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_merge_continued_usage"
     },
     {
-      "idx": 2201,
+      "idx": 2210,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_AIS_AUTH_EXPIRED_MESSAGE"
     },
     {
-      "idx": 2202,
+      "idx": 2211,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_normalize_auth_error"
     },
     {
-      "idx": 2203,
+      "idx": 2212,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_bg_cancel_code_assistant"
     },
     {
-      "idx": 2204,
+      "idx": 2213,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_ais_bg_cleanup_uninitialized_applet"
     },
     {
-      "idx": 2205,
+      "idx": 2214,
       "module": "ve.gemini.aistudio.build_store",
       "key": "_gemini_resolve_aistudio_turn_plan"
     },
     {
-      "idx": 2206,
+      "idx": 2215,
       "module": "ve.gemini.aistudio.build_client",
       "key": "_direct_aistudio_build_chat_response"
     },
     {
-      "idx": 2207,
+      "idx": 2216,
       "module": "ve.gemini.aistudio.playground_client",
       "key": "_direct_aistudio_chat_response"
     },
     {
-      "idx": 2208,
+      "idx": 2217,
       "module": "ve.gemini.robin.harness_mirror",
       "key": "_gemini_prepare_harness_mirror"
     },
     {
-      "idx": 2209,
+      "idx": 2218,
       "module": "ve.gemini.robin.harness_mirror",
       "key": "_gemini_harness_ensure_user_synced"
     },
     {
-      "idx": 2210,
+      "idx": 2219,
       "module": "ve.gemini.robin.harness_mirror",
       "key": "_gemini_wrap_response_with_harness_mirror"
     },
     {
-      "idx": 2211,
+      "idx": 2220,
       "module": "ve.gemini.robin.client",
       "key": "_direct_gemini_chat_response"
     },
     {
-      "idx": 2212,
+      "idx": 2221,
       "module": "ve.gateway.routes.chat",
       "key": "chat_api"
     },
     {
-      "idx": 2213,
+      "idx": 2222,
       "module": "ve.gateway.routes.chat",
       "key": "systemone_api"
     },
     {
-      "idx": 2214,
+      "idx": 2223,
       "module": "ve.gateway.routes.chat",
       "key": "embeddings_api"
     },
     {
-      "idx": 2215,
+      "idx": 2224,
       "module": "ve.gateway.routes.chat",
       "key": "rerank_api"
     },
     {
-      "idx": 2216,
+      "idx": 2225,
       "module": "ve.providers.web_search",
       "key": "search_web_sync"
     },
     {
-      "idx": 2217,
+      "idx": 2226,
       "module": "ve.gateway.routes.models_debug",
       "key": "web_search_api"
     },
     {
-      "idx": 2218,
+      "idx": 2227,
       "module": "ve.gateway.routes.models_debug",
       "key": "home"
     },
     {
-      "idx": 2219,
+      "idx": 2228,
       "module": "ve.gateway.routes.models_debug",
       "key": "_validated_browser_model_metadata"
     },
     {
-      "idx": 2220,
+      "idx": 2229,
       "module": "ve.gateway.routes.models_debug",
       "key": "models_list"
     },
     {
-      "idx": 2221,
+      "idx": 2230,
       "module": "ve.gateway.routes.models_debug",
       "key": "models_retrieve"
     },
     {
-      "idx": 2222,
+      "idx": 2231,
       "module": "ve.core.http_utils",
       "key": "_safe_unlink"
     },
     {
-      "idx": 2223,
+      "idx": 2232,
       "module": "ve.lifecycle.service",
       "key": "_force_close_uvicorn_connections"
     },
     {
-      "idx": 2224,
+      "idx": 2233,
       "module": "ve.gateway.routes.models_debug",
       "key": "_build_mcp_asgi_app"
     },
     {
-      "idx": 2225,
+      "idx": 2234,
       "module": "ve.core.http_utils",
       "key": "_wait_for_server_shutdown"
     },
     {
-      "idx": 2226,
+      "idx": 2235,
       "module": "ve.gateway.routes.models_debug",
       "key": "ShutdownSafeASGI"
     },
     {
-      "idx": 2227,
+      "idx": 2236,
       "module": "ve.providers.web_search",
       "key": "_get_tavily_client"
     },
     {
-      "idx": 2228,
+      "idx": 2237,
       "module": "ve.core.diagnostics",
       "key": "log_memory_state"
     },
     {
-      "idx": 2229,
+      "idx": 2238,
       "module": "ve.core.env_registry",
       "key": "_fix_env_registry_line_numbers"
     },
     {
-      "idx": 2230,
+      "idx": 2239,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_reasoning_and_channel_do_not_leak"
     },
     {
-      "idx": 2231,
+      "idx": 2240,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_channel_name_split_across_chunks_does_not_leak"
     },
     {
-      "idx": 2232,
+      "idx": 2241,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_channel_name_split_emits_reasoning_when_enabled"
     },
     {
-      "idx": 2233,
+      "idx": 2242,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_standard_json_tool_call_split_by_character"
     },
     {
-      "idx": 2234,
+      "idx": 2243,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_native_tool_call_with_private_quote_tokens"
     },
     {
-      "idx": 2235,
+      "idx": 2244,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_disabled_mode_suppresses_tool_call"
     },
     {
-      "idx": 2236,
+      "idx": 2245,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_repair_missing_outer_json_brace"
     },
     {
-      "idx": 2237,
+      "idx": 2246,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_parse_bool_field_rejects_false_string_truthiness"
     },
     {
-      "idx": 2238,
+      "idx": 2247,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_parse_bool_field_rejects_unknown_value"
     },
     {
-      "idx": 2239,
+      "idx": 2248,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_repair_missing_native_argument_brace"
     },
     {
-      "idx": 2240,
+      "idx": 2249,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_repair_multiple_missing_closers"
     },
     {
-      "idx": 2241,
+      "idx": 2250,
       "module": "ve.protocol.test.test_model_parser",
       "key": "test_does_not_repair_unterminated_string"
     },
     {
-      "idx": 2242,
+      "idx": 2251,
       "module": "ve.audio.test.test_audio_utils",
       "key": "test_chunk_text"
     },
     {
-      "idx": 2243,
+      "idx": 2252,
       "module": "ve.speech.test.test_dictation",
       "key": "test_question_recording_single_escape_skips"
     },
     {
-      "idx": 2244,
+      "idx": 2253,
       "module": "ve.speech.test.test_dictation",
       "key": "test_question_recording_double_escape_cancels_all"
     },
     {
-      "idx": 2245,
+      "idx": 2254,
       "module": "ve.speech.test.test_dictation",
       "key": "test_question_recording_enter_stops"
     },
     {
-      "idx": 2246,
+      "idx": 2255,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_old_operation_cleanup_cannot_clear_new_cancel"
     },
     {
-      "idx": 2247,
+      "idx": 2256,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_current_operation_finish_rotates_token"
     },
     {
-      "idx": 2248,
+      "idx": 2257,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_callback_fault_is_accepted_once"
     },
     {
-      "idx": 2249,
+      "idx": 2258,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_old_stream_fault_is_seen_not_accepted"
     },
     {
-      "idx": 2250,
+      "idx": 2259,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_future_stream_fault_is_invariant"
     },
     {
-      "idx": 2251,
+      "idx": 2260,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_recovering_absorbs_new_fault"
     },
     {
-      "idx": 2252,
+      "idx": 2261,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_audio_item_terminal_is_idempotent"
     },
     {
-      "idx": 2253,
+      "idx": 2262,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_audio_item_telemetry_counts_first_finish_only"
     },
     {
-      "idx": 2254,
+      "idx": 2263,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_plain_cancel_changes_only_playback_epoch"
     },
     {
-      "idx": 2255,
+      "idx": 2264,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_stream_recreate_changes_stream_epoch"
     },
     {
-      "idx": 2256,
+      "idx": 2265,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_queue_clear_releases_end_fence"
     },
     {
-      "idx": 2257,
+      "idx": 2266,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_end_item_releases_playback_fence"
     },
     {
-      "idx": 2258,
+      "idx": 2267,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_old_callback_context_cannot_replace_current_fault"
     },
     {
-      "idx": 2259,
+      "idx": 2268,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_pcm_queue_rejects_legacy_tuple"
     },
     {
-      "idx": 2260,
+      "idx": 2269,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_end_item_requires_playback_fence"
     },
     {
-      "idx": 2261,
+      "idx": 2270,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "_make_audio_runtime_for_test"
     },
     {
-      "idx": 2262,
+      "idx": 2271,
       "module": "ve.audio.test.test_audio_state_machine",
       "key": "test_audio_shutdown_requires_all_resources_closed"
     },
     {
-      "idx": 2263,
+      "idx": 2272,
       "module": "ve.protocol.test.test_browser_relay",
       "key": "test_prequeue_partial_downgrades_only_completed"
     },
     {
-      "idx": 2264,
+      "idx": 2273,
       "module": "ve.audio.test.test_audio_utils",
       "key": "test_xiaoai_segmenter_streaming_boundaries"
     },
     {
-      "idx": 2265,
+      "idx": 2274,
       "module": "ve.audio.test.test_audio_utils",
       "key": "test_xiaoai_segmenter_is_bounded_without_punctuation"
     },
     {
-      "idx": 2266,
+      "idx": 2275,
       "module": "ve.xiaoai.test.test_bridge",
       "key": "test_xiaoai_defaults_to_doubao"
     },
     {
-      "idx": 2267,
+      "idx": 2276,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_browser_alias_fails_closed_in_local_resolver"
     },
     {
-      "idx": 2268,
+      "idx": 2277,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_session_reuse_preserves_cursor_and_account"
     },
     {
-      "idx": 2269,
+      "idx": 2278,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_new_payload_matches_web_shape"
     },
     {
-      "idx": 2270,
+      "idx": 2279,
       "module": "ve.browser.test.test_deepseek",
       "key": "test_deepseek_minus_one_fragment_targets_current_last_fragment"
     },
     {
-      "idx": 2271,
+      "idx": 2280,
       "module": "ve.browser.test.test_deepseek",
       "key": "test_deepseek_reasoning_effort_toggle_mapping"
     },
     {
-      "idx": 2272,
+      "idx": 2281,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_text_merge_accepts_mixed_event_sources"
     },
     {
-      "idx": 2273,
+      "idx": 2282,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_text_merge_preserves_repeated_boundary_characters"
     },
     {
-      "idx": 2274,
+      "idx": 2283,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_cursor_updates_are_monotonic"
     },
     {
-      "idx": 2275,
+      "idx": 2284,
       "module": "ve.protocol.test.test_browser_state_store",
       "key": "test_browser_model_metadata_is_defined_and_consistent"
     },
     {
-      "idx": 2276,
+      "idx": 2285,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_tool_fields_are_ignored_for_plain_chat"
     },
     {
-      "idx": 2277,
+      "idx": 2286,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_sse_event_is_constructible_and_parser_emits_events"
     },
     {
-      "idx": 2278,
+      "idx": 2287,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_result_models_and_new_cursor_match_web_shape"
     },
     {
-      "idx": 2279,
+      "idx": 2288,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_completion_request_shape_exposes_only_query_names"
     },
     {
-      "idx": 2280,
+      "idx": 2289,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_passport_security_cookies_are_supported"
     },
     {
-      "idx": 2281,
+      "idx": 2290,
       "module": "ve.gateway.routes.test.test_chat_routes",
       "key": "test_chat_max_completion_tokens_precedence_and_validation"
     },
     {
-      "idx": 2282,
+      "idx": 2291,
       "module": "ve.gateway.routes.test.test_chat_routes",
       "key": "test_chat_api_reasoning_effort_validation_and_local_mlx_options"
     },
     {
-      "idx": 2283,
+      "idx": 2292,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_stream_does_not_retry_after_commit"
     },
     {
-      "idx": 2284,
+      "idx": 2293,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_stream_respects_explicit_non_retryable_error"
     },
     {
-      "idx": 2285,
+      "idx": 2294,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_stream_retry_is_bounded"
     },
     {
-      "idx": 2286,
+      "idx": 2295,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_runtime_forwards_retrying_stream_events"
     },
     {
-      "idx": 2287,
+      "idx": 2296,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_runtime_emits_bridge_done_without_terminal_event"
     },
     {
-      "idx": 2288,
+      "idx": 2297,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_runtime_exception_emits_only_error_terminal"
     },
     {
-      "idx": 2289,
+      "idx": 2298,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_retry_closes_previous_stream_before_retry"
     },
     {
-      "idx": 2290,
+      "idx": 2299,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_committed_stream_end_returns_partial_error"
     },
     {
-      "idx": 2291,
+      "idx": 2300,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_terminal_queue_replaces_oldest_when_full"
     },
     {
-      "idx": 2292,
+      "idx": 2301,
       "module": "ve.protocol.test.test_sse",
       "key": "test_sse_done_frame_uses_real_newlines"
     },
     {
-      "idx": 2293,
+      "idx": 2302,
       "module": "ve.protocol.test.test_sse",
       "key": "test_reasoning_effort_parsing_normalization_and_mapping"
     },
     {
-      "idx": 2294,
+      "idx": 2303,
       "module": "ve.protocol.test.test_sse",
       "key": "test_resolve_thinking_enabled_from_body_precedence"
     },
     {
-      "idx": 2295,
+      "idx": 2304,
       "module": "ve.browser.test.test_qwen",
       "key": "test_qwen_emit_binding_name_is_stable_per_page"
     },
     {
-      "idx": 2296,
+      "idx": 2305,
       "module": "ve.browser.test.test_qwen",
       "key": "test_qwen_only_content_events_reset_idle_deadline"
     },
     {
-      "idx": 2297,
+      "idx": 2306,
       "module": "ve.browser.test.test_browser_common",
       "key": "test_stale_conversation_detector_is_conservative"
     },
     {
-      "idx": 2298,
+      "idx": 2307,
       "module": "ve.browser.test.test_browser_common",
       "key": "test_stale_recovery_is_limited_to_automatic_restore"
     },
     {
-      "idx": 2299,
+      "idx": 2308,
       "module": "ve.protocol.test.test_browser_state_store",
       "key": "test_browser_state_remove_conversation_values"
     },
     {
-      "idx": 2300,
+      "idx": 2309,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_stale_conversation_is_classified_and_recoverable"
     },
     {
-      "idx": 2301,
+      "idx": 2310,
       "module": "ve.browser.test.test_browser_common",
       "key": "test_browser_nav_landed_on_root_is_reliable"
     },
     {
-      "idx": 2302,
+      "idx": 2311,
       "module": "ve.browser.test.test_browser_common",
       "key": "test_browser_stale_conversation_error_carries_context"
     },
     {
-      "idx": 2303,
+      "idx": 2312,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_engine_stale_error_survives_to_recovery_flag"
     },
     {
-      "idx": 2304,
+      "idx": 2313,
       "module": "ve.browser.doubao.test.test_doubao",
       "key": "test_doubao_reasoning_effort_payload_and_routing"
     },
     {
-      "idx": 2305,
+      "idx": 2314,
       "module": "ve.browser.test.test_qwen",
       "key": "test_qwen_stale_redirect_probe_detects_root_landing"
     },
     {
-      "idx": 2306,
+      "idx": 2315,
       "module": "ve.browser.test.test_qwen",
       "key": "test_qwen_reasoning_effort_payload_and_stale_recovery_propagation"
     },
     {
-      "idx": 2307,
+      "idx": 2316,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_strip_cite_final_strips_truncated_refid_cite_only"
     },
     {
-      "idx": 2308,
+      "idx": 2317,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_strip_cite_keeps_markdown_links_and_code_literal"
     },
     {
-      "idx": 2309,
+      "idx": 2318,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_markdown_fixture_snapshots_are_monotonic"
     },
     {
-      "idx": 2310,
+      "idx": 2319,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_stream_pinned_rewrite_frames_stay_monotonic"
     },
     {
-      "idx": 2311,
+      "idx": 2320,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_done_requires_authoritative_completion_signal"
     },
     {
-      "idx": 2312,
+      "idx": 2321,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_files_match_standalone_literal_markers"
     },
     {
-      "idx": 2313,
+      "idx": 2322,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_files_match_consecutive_attachments"
     },
     {
-      "idx": 2314,
+      "idx": 2323,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_files_ignore_non_standalone_and_html_entity_markers"
     },
     {
-      "idx": 2315,
+      "idx": 2324,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_file_without_standalone_closing_marker_fails_closed"
     },
     {
-      "idx": 2316,
+      "idx": 2325,
       "module": "ve.browser.test.test_m365",
       "key": "_m365_harness_message_from_cuts"
     },
     {
-      "idx": 2317,
+      "idx": 2326,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_file_survives_every_single_split_boundary"
     },
     {
-      "idx": 2318,
+      "idx": 2327,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_files_survive_all_line_boundary_splits"
     },
     {
-      "idx": 2319,
+      "idx": 2328,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_offload_large_tool_result_replaces_body_with_pointer"
     },
     {
-      "idx": 2320,
+      "idx": 2329,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_offload_disabled_and_scoped_to_pending_results"
     },
     {
-      "idx": 2321,
+      "idx": 2330,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_continue_attachment_notice_deleted_when_glued"
     },
     {
-      "idx": 2322,
+      "idx": 2331,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_continue_attachment_notice_deleted_with_leading_newline"
     },
     {
-      "idx": 2323,
+      "idx": 2332,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_continue_attachment_notice_literal_mention_not_overstripped"
     },
     {
-      "idx": 2324,
+      "idx": 2333,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_continue_attachment_notice_deleted_multi_files"
     },
     {
-      "idx": 2325,
+      "idx": 2334,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_large_payload_random_fragment_harness"
     },
     {
-      "idx": 2326,
+      "idx": 2335,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_inline_final_attachment_without_trailing_newline_fragmented"
     },
     {
-      "idx": 2327,
+      "idx": 2336,
       "module": "ve.protocol.test.test_browser_relay",
       "key": "test_parse_json_tool_block_recovers_truncated_missing_closers_safely"
     },
     {
-      "idx": 2328,
+      "idx": 2337,
       "module": "ve.protocol.test.test_browser_relay",
       "key": "test_extract_balanced_json_handles_nesting_strings_and_escapes"
     },
     {
-      "idx": 2329,
+      "idx": 2338,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_cline_envelope_strips_model_emitted_envelope_stream_and_nonstream"
     },
     {
-      "idx": 2330,
+      "idx": 2339,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_stream_classic_cline_self_wrap_yields_single_envelope"
     },
     {
-      "idx": 2331,
+      "idx": 2340,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_compose_turn_text_no_wrap_instruction_only_for_relayed_cline"
     },
     {
-      "idx": 2332,
+      "idx": 2341,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_cline_envelope_suppress_returns_close_when_opened"
     },
     {
-      "idx": 2333,
+      "idx": 2342,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_browser_inline_files_reappended_for_no_egress_families"
     },
     {
-      "idx": 2334,
+      "idx": 2343,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_conversation_key_ignores_file_body_and_whitespace"
     },
     {
-      "idx": 2335,
+      "idx": 2344,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_conversation_key_strips_inline_data_images"
     },
     {
-      "idx": 2336,
+      "idx": 2345,
       "module": "ve.protocol.test.test_browser_relay",
       "key": "test_browser_relay"
     },
     {
-      "idx": 2337,
+      "idx": 2346,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_metadata_opt_in_is_m365_only"
     },
     {
-      "idx": 2338,
+      "idx": 2347,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_enabled_requires_flag_and_endpoint"
     },
     {
-      "idx": 2339,
+      "idx": 2348,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_tools_to_openai_conversion_and_collision"
     },
     {
-      "idx": 2340,
+      "idx": 2349,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_split_calls_partitions_by_name"
     },
     {
-      "idx": 2341,
+      "idx": 2350,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_user_message_mirrors_user_turn_text_verbatim"
     },
     {
-      "idx": 2342,
+      "idx": 2351,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_prepared_user_text_excludes_framing_and_continuations"
     },
     {
-      "idx": 2343,
+      "idx": 2352,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_inline_image_markdown_rebuilds_user_images"
     },
     {
-      "idx": 2344,
+      "idx": 2353,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_ordered_user_content_preserves_image_positions"
     },
     {
-      "idx": 2345,
+      "idx": 2354,
       "module": "ve.browser.test.test_m365",
       "key": "test_harness_client_refusal_marks_the_call"
     },
     {
-      "idx": 2346,
+      "idx": 2355,
       "module": "ve.browser.test.test_m365",
       "key": "test_m365_reasoning_effort_gating_streaming_and_non_streaming"
     },
     {
-      "idx": 2347,
+      "idx": 2356,
       "module": "ve.protocol.test.test_client_extract",
       "key": "test_harness_tool_results_block_matches_relay_wire_format"
     },
     {
-      "idx": 2348,
+      "idx": 2357,
       "module": "ve.audio.test.test_edge_tts",
       "key": "test_edge_tts_endpoint_patch"
     },
     {
-      "idx": 2349,
+      "idx": 2358,
       "module": "ve.providers.test.test_opencode",
       "key": "test_opencode_catalog_protocol_resolution"
     },
     {
-      "idx": 2350,
+      "idx": 2359,
       "module": "ve.providers.test.test_opencode",
       "key": "test_openrouter_and_opencode_reasoning_effort_mapping"
     },
     {
-      "idx": 2351,
+      "idx": 2360,
       "module": "ve.gemini.robin.test.support",
       "key": "_GOLDEN_TURN1_ZLIB_B64"
     },
     {
-      "idx": 2352,
+      "idx": 2361,
       "module": "ve.gemini.robin.test.support",
       "key": "_GOLDEN_TURN2_ZLIB_B64"
     },
     {
-      "idx": 2353,
+      "idx": 2362,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_gemini_stored_token_and_keyring_decoding"
     },
     {
-      "idx": 2354,
+      "idx": 2363,
       "module": "ve.gemini.robin.test.support",
       "key": "_SELFTEST_WORKSPACE"
     },
     {
-      "idx": 2355,
+      "idx": 2364,
       "module": "ve.gemini.robin.test.support",
       "key": "_SELFTEST_WORKSPACE_FILE"
     },
     {
-      "idx": 2356,
+      "idx": 2365,
       "module": "ve.gemini.robin.test.support",
       "key": "_SELFTEST_DSH_CHECKOUT"
     },
     {
-      "idx": 2357,
+      "idx": 2366,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_gemini_model_spec_and_envelopes"
     },
     {
-      "idx": 2358,
+      "idx": 2367,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_ert_dispatch_and_tool_result_resume"
     },
     {
-      "idx": 2359,
+      "idx": 2368,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_action_card_marker_is_closed"
     },
     {
-      "idx": 2360,
+      "idx": 2369,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_mcp_catalog_declares_nothing_destructive"
     },
     {
-      "idx": 2361,
+      "idx": 2370,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_session_title_ignores_provisional_query_echo"
     },
     {
-      "idx": 2362,
+      "idx": 2371,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_title_wait_yields_event_loop"
     },
     {
-      "idx": 2363,
+      "idx": 2372,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_session_resume_after_cache_clear"
     },
     {
-      "idx": 2364,
+      "idx": 2373,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_remy_goals_titles_map_recent_task_conversations"
     },
     {
-      "idx": 2365,
+      "idx": 2374,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_boot_key_matches_between_title_and_chat_requests"
     },
     {
-      "idx": 2366,
+      "idx": 2375,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_title_lookup_uses_creation_window"
     },
     {
-      "idx": 2367,
+      "idx": 2376,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_desktop_identity_reads_installed_bundle"
     },
     {
-      "idx": 2368,
+      "idx": 2377,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_bard_mode_id_is_resolved_from_user_status"
     },
     {
-      "idx": 2369,
+      "idx": 2378,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_tool_handoff_never_emits_empty_tool_use"
     },
     {
-      "idx": 2370,
+      "idx": 2379,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_mid_turn_continuation_never_forks_a_new_pq"
     },
     {
-      "idx": 2371,
+      "idx": 2380,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_background_output_accumulates_across_polls"
     },
     {
-      "idx": 2372,
+      "idx": 2381,
       "module": "ve.gemini.robin.test.support",
       "key": "_relay_test_actor"
     },
     {
-      "idx": 2373,
+      "idx": 2382,
       "module": "ve.gemini.robin.test.support",
       "key": "_relay_test_http_request"
     },
     {
-      "idx": 2374,
+      "idx": 2383,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_channel_isolation_and_relay_only_submit"
     },
     {
-      "idx": 2375,
+      "idx": 2384,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_mixed_batch_keeps_ert_and_relay_answers_separate"
     },
     {
-      "idx": 2376,
+      "idx": 2385,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_carrier_never_binds_ert_invocation"
     },
     {
-      "idx": 2377,
+      "idx": 2386,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_oauth_mcp_endpoints"
     },
     {
-      "idx": 2378,
+      "idx": 2387,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_catalog_handoff_and_veh_injection"
     },
     {
-      "idx": 2379,
+      "idx": 2388,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_long_running_tool_background_and_command_status"
     },
     {
-      "idx": 2380,
+      "idx": 2389,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_gemini_stream_converter_unwraps_ccpa_and_aicode"
     },
     {
-      "idx": 2381,
+      "idx": 2390,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_gemini_end_to_end_oauth_refresh_and_ccpa_relay"
     },
     {
-      "idx": 2382,
+      "idx": 2391,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_state_seq_rollover_and_compaction_provisional_binding"
     },
     {
-      "idx": 2383,
+      "idx": 2392,
       "module": "ve.gemini.aistudio.test.test_runtime",
       "key": "test_aistudio_playground_protocol_and_routing"
     },
     {
-      "idx": 2384,
+      "idx": 2393,
       "module": "ve.gemini.aistudio.test.test_runtime",
       "key": "test_aistudio_reasoning_effort_playground_history_and_build"
     },
     {
-      "idx": 2385,
+      "idx": 2394,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_unplanned_eof_resume_fork_account_and_cache_usage"
     },
     {
-      "idx": 2386,
+      "idx": 2395,
       "module": "ve.gemini.robin.test.support",
       "key": "_selftest_consume_sse_chunks"
     },
     {
-      "idx": 2387,
+      "idx": 2396,
       "module": "ve.gemini.robin.test.support",
       "key": "_selftest_drive_turn"
     },
     {
-      "idx": 2388,
+      "idx": 2397,
       "module": "ve.gemini.robin.test.support",
       "key": "_selftest_drive_aistudio_turn"
     },
     {
-      "idx": 2389,
+      "idx": 2398,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_gemini_multi_client_refactor_and_stream_driver"
     },
     {
-      "idx": 2390,
+      "idx": 2399,
       "module": "ve.gemini.robin.test.support",
       "key": "_selftest_mk_pq_frame"
     },
     {
-      "idx": 2391,
+      "idx": 2400,
       "module": "ve.gemini.robin.test.support",
       "key": "_selftest_mk_list_turns_payload"
     },
     {
-      "idx": 2392,
+      "idx": 2401,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_pq_recovery_contract"
     },
     {
-      "idx": 2393,
+      "idx": 2402,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_liveness_contract"
     },
     {
-      "idx": 2394,
+      "idx": 2403,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_protocol_alignment_contract"
     },
     {
-      "idx": 2395,
+      "idx": 2404,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_invalid_url_boundary_and_negative_matrix"
     },
     {
-      "idx": 2396,
+      "idx": 2405,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_invalid_url_cross_path_consistency_contract"
     },
     {
-      "idx": 2397,
+      "idx": 2406,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_continuation_lifecycle_and_closure_contract"
     },
     {
-      "idx": 2398,
+      "idx": 2407,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_relay_routing_liveness_and_barrier_contract"
     },
     {
-      "idx": 2399,
+      "idx": 2408,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_large_frame_keepalive_and_combo_matrix_contract"
     },
     {
-      "idx": 2400,
+      "idx": 2409,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_tool_call_event_observability_contract"
     },
     {
-      "idx": 2401,
+      "idx": 2410,
       "module": "ve.gemini.common.test.test_common",
       "key": "test_gemini_exposed_models_and_legacy_suffix_compat"
     },
     {
-      "idx": 2402,
+      "idx": 2411,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_thought_segmentation_bug_repro_contract"
     },
     {
-      "idx": 2403,
+      "idx": 2412,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_thought_segmentation_preservation_contract"
     },
     {
-      "idx": 2404,
+      "idx": 2413,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_thought_segmentation_cross_path_consistency_contract"
     },
     {
-      "idx": 2405,
+      "idx": 2414,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_u1_u2_u3_idempotent_and_strip_repro"
     },
     {
-      "idx": 2406,
+      "idx": 2415,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_m1_m2_concurrent_subagent_and_startup_repro"
     },
     {
-      "idx": 2407,
+      "idx": 2416,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro"
     },
     {
-      "idx": 2408,
+      "idx": 2417,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_action_card_internal_retry_and_bounded_closure_repro"
     },
     {
-      "idx": 2409,
+      "idx": 2418,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_and_action_card_preservation_contract"
     },
     {
-      "idx": 2410,
+      "idx": 2419,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_cached_flush_drains_mux_after_reconcile_repro"
     },
     {
-      "idx": 2411,
+      "idx": 2420,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_409_cached_handoff_subagent_and_readonly_probe_repro"
     },
     {
-      "idx": 2412,
+      "idx": 2421,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_ask_user_question_chained_followup_repro_and_preservation"
     },
     {
-      "idx": 2413,
+      "idx": 2422,
       "module": "ve.xiaoai.test.test_bridge",
       "key": "_self_test_xiaoai_bridge_auto_recovery"
     },
     {
-      "idx": 2414,
+      "idx": 2423,
       "module": "ve.lifecycle.test.test_service",
       "key": "_self_test_background_services_auto_recovery"
     },
     {
-      "idx": 2415,
+      "idx": 2424,
       "module": "ve.browser.test.test_browser_common",
       "key": "_self_test_playwright_future_exception_guard"
     },
     {
-      "idx": 2416,
+      "idx": 2425,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "_self_test_robin_progress_reminder_unified"
     },
     {
-      "idx": 2417,
+      "idx": 2426,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "_self_test_robin_desktop_identity_hot_sync"
     },
     {
-      "idx": 2418,
+      "idx": 2427,
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_gemini_robin_reasoning_effort_wire_encoding"
     },
     {
-      "idx": 2419,
+      "idx": 2428,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_job_id_routes_job_output_and_job_kill_without_pq"
+    },
+    {
+      "idx": 2429,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_robin_outbound_query_text_no_route_token_hint_pollution"
+    },
+    {
+      "idx": 2430,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_mcp_tool_catalog_clean_without_route_token_injection"
+    },
+    {
+      "idx": 2431,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_fail_closed_preservation_when_indistinguishable"
+    },
+    {
+      "idx": 2432,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_tl_id_schema_injection_and_inbound_strip"
+    },
+    {
+      "idx": 2433,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_tl_id_concurrent_exclusion_and_cas_learning"
+    },
+    {
+      "idx": 2434,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_tl_id_stale_invalid_and_conflict_fail_closed"
+    },
+    {
+      "idx": 2435,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_tl_id_unbound_ge2_and_zero_fail_closed"
+    },
+    {
+      "idx": 2436,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_dsh_store_invocations_indexes_and_pruned_token_cache_backfill"
+    },
+    {
+      "idx": 2437,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq"
+    },
+    {
+      "idx": 2438,
+      "module": "ve.gemini.robin.test.test_robin",
+      "kind": "def",
+      "key": "test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401"
+    },
+    {
+      "idx": 2439,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "_ap_FakeClock"
     },
     {
-      "idx": 2420,
+      "idx": 2440,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "_ap_FakeCredentialProvider"
     },
     {
-      "idx": 2421,
+      "idx": 2441,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "_ap_FakeStreamTransport"
     },
     {
-      "idx": 2422,
+      "idx": 2442,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "_ap_FakeRelayTransport"
     },
     {
-      "idx": 2423,
+      "idx": 2443,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "test_robin_ports_injection_and_host_delegation"
     },
     {
-      "idx": 2424,
+      "idx": 2444,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "test_robin_actor_deterministic_race_interleaving"
     },
     {
-      "idx": 2425,
+      "idx": 2445,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "test_robin_actor_negative_controls"
     },
     {
-      "idx": 2426,
+      "idx": 2446,
       "module": "ve.gemini.robin.test.test_actor_ports",
       "key": "test_structural_contracts_match_concrete_implementations"
     },
     {
-      "idx": 2427,
+      "idx": 2447,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_DummyHttpSession"
     },
     {
-      "idx": 2428,
+      "idx": 2448,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_DummyEmptyIter"
     },
     {
-      "idx": 2429,
+      "idx": 2449,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_DummyResp"
     },
     {
-      "idx": 2430,
+      "idx": 2450,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_setattr"
     },
     {
-      "idx": 2431,
+      "idx": 2451,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_run_async_with_task_guard"
     },
     {
-      "idx": 2432,
+      "idx": 2452,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "_dr_make_submit_actor"
     },
     {
-      "idx": 2433,
+      "idx": 2453,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "test_dynamic_reminder_delivered_in_multi_step_tool_loop"
     },
     {
-      "idx": 2434,
+      "idx": 2454,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "test_dynamic_reminder_mixed_order_dedup_and_bare_runtime_immunity"
     },
     {
-      "idx": 2435,
+      "idx": 2455,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "test_dynamic_reminder_background_and_ert_send_failed_partial_rollback"
     },
     {
-      "idx": 2436,
+      "idx": 2456,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation"
     },
     {
-      "idx": 2437,
+      "idx": 2457,
       "module": "ve.gemini.robin.test.test_dynamic_reminder",
       "key": "test_static_runtime_time_blocks_filtered_and_aborted_tool_guard"
     },
     {
-      "idx": 2438,
+      "idx": 2458,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_FakeHttpSession"
     },
     {
-      "idx": 2439,
+      "idx": 2459,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_StubPqResp"
     },
     {
-      "idx": 2440,
+      "idx": 2460,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_EmptyAsyncIter"
     },
     {
-      "idx": 2441,
+      "idx": 2461,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_set_actor_time"
     },
     {
-      "idx": 2442,
+      "idx": 2462,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_run_async_with_task_guard"
     },
     {
-      "idx": 2443,
+      "idx": 2463,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "_sw_make_test_actor"
     },
     {
-      "idx": 2444,
+      "idx": 2464,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_ert_wakeup_partial_redelivery_rearms_residual_deficit"
     },
     {
-      "idx": 2445,
+      "idx": 2465,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_ert_wakeup_partial_redelivery_caps_at_two_attempts"
     },
     {
-      "idx": 2446,
+      "idx": 2466,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_ert_wakeup_non_wakeup_and_relay_takeover_preservation"
     },
     {
-      "idx": 2447,
+      "idx": 2467,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_spliced_notice_structured_top_level_and_runtime_rule"
     },
     {
-      "idx": 2448,
+      "idx": 2468,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_repeated_human_steer_preserves_count_signal"
     },
     {
-      "idx": 2449,
+      "idx": 2469,
       "module": "ve.gemini.robin.test.test_robin_steer_and_wakeup",
       "key": "test_spliced_notice_debug_observability_and_cleanup"
     },
     {
-      "idx": 2450,
+      "idx": 2470,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_set_actor_time"
     },
     {
-      "idx": 2451,
+      "idx": 2471,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_setattr"
     },
     {
-      "idx": 2452,
+      "idx": 2472,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_run_async_with_task_guard"
     },
     {
-      "idx": 2453,
+      "idx": 2473,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_yield_loop_tick"
     },
     {
-      "idx": 2454,
+      "idx": 2474,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_FakeHttpSession"
     },
     {
-      "idx": 2455,
+      "idx": 2475,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_BlockingReader"
     },
     {
-      "idx": 2456,
+      "idx": 2476,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_FakeWriter"
     },
     {
-      "idx": 2457,
+      "idx": 2477,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_StubH2Conn"
     },
     {
-      "idx": 2458,
+      "idx": 2478,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_make_stub_mux"
     },
     {
-      "idx": 2459,
+      "idx": 2479,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_EmptyAsyncIter"
     },
     {
-      "idx": 2460,
+      "idx": 2480,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_BlockingAsyncIter"
     },
     {
-      "idx": 2461,
+      "idx": 2481,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_StubResp"
     },
     {
-      "idx": 2462,
+      "idx": 2482,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_make_actor"
     },
     {
-      "idx": 2463,
+      "idx": 2483,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "_rr_cleanup_global_robin_state"
     },
     {
-      "idx": 2464,
+      "idx": 2484,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_pq_recovery_rollover_escapes_stalled_shared_mux"
     },
     {
-      "idx": 2465,
+      "idx": 2485,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ert_flush_open_timeout_and_504_preserve_error_and_retry_fresh_mux"
     },
     {
-      "idx": 2466,
+      "idx": 2486,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_pq_recovery_exhausted_closes_ert_and_zero_task_leak"
     },
     {
-      "idx": 2467,
+      "idx": 2487,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_pq_exhausted_during_ert_open_or_send_aborts_without_late_frame"
     },
     {
-      "idx": 2468,
+      "idx": 2488,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e"
     },
     {
-      "idx": 2469,
+      "idx": 2489,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_mux_shared_draining_preserves_healthy_silent_stream_and_natural_drain"
     },
     {
-      "idx": 2470,
+      "idx": 2490,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_mux_response_arelease_shield_and_release_stream_flush_timeout"
     },
     {
-      "idx": 2471,
+      "idx": 2491,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_actor_ert_cleanup_single_flight_shield_and_error_resilience"
     },
     {
-      "idx": 2472,
+      "idx": 2492,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_shutdown_closes_both_active_and_draining_muxes"
     },
     {
-      "idx": 2473,
+      "idx": 2493,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ensure_access_token_offloads_keychain_read_off_event_loop"
     },
     {
-      "idx": 2474,
+      "idx": 2494,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_healthy_pq_and_ert_continue_sharing_single_mux"
     },
     {
-      "idx": 2475,
+      "idx": 2495,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_orphaned_tool_continuation_still_returns_409"
     },
     {
-      "idx": 2476,
+      "idx": 2496,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_continuation_send_blocked_cancelled_on_pq_exhausted_no_post_terminal_write"
     },
     {
-      "idx": 2477,
+      "idx": 2497,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_user_abort_during_ert_open_prevents_pump_and_presence_creation"
     },
     {
-      "idx": 2478,
+      "idx": 2498,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_send_failed"
     },
     {
-      "idx": 2479,
+      "idx": 2499,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_mux_response_cross_thread_and_cross_loop_release_single_flight"
     },
     {
-      "idx": 2480,
+      "idx": 2500,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_flush_locked_timeout_and_oserror_close_after_unlock_all_five_call_sites"
     },
     {
-      "idx": 2481,
+      "idx": 2501,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen"
     },
     {
-      "idx": 2482,
+      "idx": 2502,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_refresh"
     },
     {
-      "idx": 2483,
+      "idx": 2503,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial"
     },
     {
-      "idx": 2484,
+      "idx": 2504,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ensure_ert_and_presence_non_blocking_and_presence_timeout_resilient"
     },
     {
-      "idx": 2485,
+      "idx": 2505,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_ert_wakeup_deficit_respects_recent_ert_outbound_activity"
     },
     {
-      "idx": 2486,
+      "idx": 2506,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux"
     },
     {
-      "idx": 2487,
+      "idx": 2507,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_presence_open_stream_timeout_and_token_rotation_repro"
     },
     {
-      "idx": 2488,
+      "idx": 2508,
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_presence_non_escapable_timeout_and_pool_key_none_preservation"
     },
     {
-      "idx": 2489,
+      "idx": 2509,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_WORKSPACE"
     },
     {
-      "idx": 2490,
+      "idx": 2510,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_setattr"
     },
     {
-      "idx": 2491,
+      "idx": 2511,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_run_async_with_task_guard"
     },
     {
-      "idx": 2492,
+      "idx": 2512,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_tool_def"
     },
     {
-      "idx": 2493,
+      "idx": 2513,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_ptc_tools"
     },
     {
-      "idx": 2494,
+      "idx": 2514,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_minimal_bash_tools"
     },
     {
-      "idx": 2495,
+      "idx": 2515,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_minimal_pwsh_tools"
     },
     {
-      "idx": 2496,
+      "idx": 2516,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_standard_tools"
     },
     {
-      "idx": 2497,
+      "idx": 2517,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_cordis_tools"
     },
     {
-      "idx": 2498,
+      "idx": 2518,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_grpc_frame"
     },
     {
-      "idx": 2499,
+      "idx": 2519,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "_vm_pq_frame"
     },
     {
-      "idx": 2500,
+      "idx": 2520,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_ptc_dialect_detection"
     },
     {
-      "idx": 2501,
+      "idx": 2521,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_ptc_mcp_description_and_action_card"
     },
     {
-      "idx": 2502,
+      "idx": 2522,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_head_tail_monotonic_truncation"
     },
     {
-      "idx": 2503,
+      "idx": 2523,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_ptc_media_continuation_and_reset_notice"
     },
     {
-      "idx": 2504,
+      "idx": 2524,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_minimal_dialect_and_mcp_description"
     },
     {
-      "idx": 2505,
+      "idx": 2525,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_minimal_persistent_shell_all_branches_and_pwsh"
     },
     {
-      "idx": 2506,
+      "idx": 2526,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_persistent_shell_exit_code_and_oom"
     },
     {
-      "idx": 2507,
+      "idx": 2527,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_tools_signature_schema_awareness"
     },
     {
-      "idx": 2508,
+      "idx": 2528,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_ptc_sdk_hash_and_timestamp_invariance"
     },
     {
-      "idx": 2509,
+      "idx": 2529,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_minimal_view_file_and_param_normalization"
     },
     {
-      "idx": 2510,
+      "idx": 2530,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_ptc_non_run_code_correction_and_backgroundable"
     },
     {
-      "idx": 2511,
+      "idx": 2531,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_bug_repro_cordis_dialect_detection"
     },
     {
-      "idx": 2512,
+      "idx": 2532,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_preservation_standard_mode"
     },
     {
-      "idx": 2513,
+      "idx": 2533,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_preservation_cordis_mode"
     },
     {
-      "idx": 2514,
+      "idx": 2534,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_preservation_continue_and_generic_isolation"
     },
     {
-      "idx": 2515,
+      "idx": 2535,
       "module": "ve.gemini.robin.test.test_veh_modes",
       "key": "test_vm_preservation_human_image_after_run_code_not_swallowed"
     },
     {
-      "idx": 2516,
+      "idx": 2536,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_setattr"
     },
     {
-      "idx": 2517,
+      "idx": 2537,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_run_async_with_task_guard"
     },
     {
-      "idx": 2518,
+      "idx": 2538,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_DummyResp"
     },
     {
-      "idx": 2519,
+      "idx": 2539,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_DummySession"
     },
     {
-      "idx": 2520,
+      "idx": 2540,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_grpc_frame"
     },
     {
-      "idx": 2521,
+      "idx": 2541,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_pq_answer_frame"
     },
     {
-      "idx": 2522,
+      "idx": 2542,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_pq_eod_frame"
     },
     {
-      "idx": 2523,
+      "idx": 2543,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_make_cred"
     },
     {
-      "idx": 2524,
+      "idx": 2544,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_make_spec"
     },
     {
-      "idx": 2525,
+      "idx": 2545,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_make_tool_messages"
     },
     {
-      "idx": 2526,
+      "idx": 2546,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_build_continuation_payload"
     },
     {
-      "idx": 2527,
+      "idx": 2547,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_make_resumable_actor"
     },
     {
-      "idx": 2528,
+      "idx": 2548,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_register_tool_on_actor"
     },
     {
-      "idx": 2529,
+      "idx": 2549,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_make_tool_delta_item"
     },
     {
-      "idx": 2530,
+      "idx": 2550,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_SseDetails"
     },
     {
-      "idx": 2531,
+      "idx": 2551,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_collect_sse_details"
     },
     {
-      "idx": 2532,
+      "idx": 2552,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_noop_reconcile"
     },
     {
-      "idx": 2533,
+      "idx": 2553,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "_era_noop_ensure_fresh"
     },
     {
-      "idx": 2534,
+      "idx": 2554,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_bug_repro_1"
     },
     {
-      "idx": 2535,
+      "idx": 2555,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_bug_repro_2"
     },
     {
-      "idx": 2536,
+      "idx": 2556,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_1a"
     },
     {
-      "idx": 2537,
+      "idx": 2557,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_1b"
     },
     {
-      "idx": 2538,
+      "idx": 2558,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_1c"
     },
     {
-      "idx": 2539,
+      "idx": 2559,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_2"
     },
     {
-      "idx": 2540,
+      "idx": 2560,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_3"
     },
     {
-      "idx": 2541,
+      "idx": 2561,
       "module": "ve.gemini.robin.test.test_ert_relay_abort",
       "key": "test_era_preservation_4"
     },
     {
-      "idx": 2542,
+      "idx": 2562,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_setattr"
     },
     {
-      "idx": 2543,
+      "idx": 2563,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_run_async_with_task_guard"
     },
     {
-      "idx": 2544,
+      "idx": 2564,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_DummyResp"
     },
     {
-      "idx": 2545,
+      "idx": 2565,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_DummySession"
     },
     {
-      "idx": 2546,
+      "idx": 2566,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_make_spec"
     },
     {
-      "idx": 2547,
+      "idx": 2567,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_sample_tools"
     },
     {
-      "idx": 2548,
+      "idx": 2568,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_make_actor"
     },
     {
-      "idx": 2549,
+      "idx": 2569,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_pb_fields_map"
     },
     {
-      "idx": 2550,
+      "idx": 2570,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_decode_ert_response_struct"
     },
     {
-      "idx": 2551,
+      "idx": 2571,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_add_pending_ert_call"
     },
     {
-      "idx": 2552,
+      "idx": 2572,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_add_pending_relay_call"
     },
     {
-      "idx": 2553,
+      "idx": 2573,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_tool_msg"
     },
     {
-      "idx": 2554,
+      "idx": 2574,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "_sg_with_env"
     },
     {
-      "idx": 2555,
+      "idx": 2575,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_bug_repro_1_step_counting_and_concurrency"
     },
     {
-      "idx": 2556,
+      "idx": 2576,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_bug_repro_2_tier1_wait_agent_window_and_lossless_json"
     },
     {
-      "idx": 2557,
+      "idx": 2577,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_bug_repro_3_tier2_high_watermark_no_wait_agent"
     },
     {
-      "idx": 2558,
+      "idx": 2578,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_bug_repro_4_wait_agent_blocking_three_layers"
     },
     {
-      "idx": 2559,
+      "idx": 2579,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_1_low_step_zero_notice_and_lossless_projection"
     },
     {
-      "idx": 2560,
+      "idx": 2580,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_2_staged_parallel_wait_agent_not_blocked"
     },
     {
-      "idx": 2561,
+      "idx": 2581,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_3_ert_replay_and_list_mcp_no_intercept"
     },
     {
-      "idx": 2562,
+      "idx": 2582,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_4_send_failed_rollback_and_rollover"
     },
     {
-      "idx": 2563,
+      "idx": 2583,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_5_spliced_notice_signature_and_budget"
     },
     {
-      "idx": 2564,
+      "idx": 2584,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_preservation_6_no_early_turn_exit_outside_step_threshold"
     },
     {
-      "idx": 2565,
+      "idx": 2585,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_suite_1_env_config_boundaries_and_inversion"
     },
     {
-      "idx": 2566,
+      "idx": 2586,
       "module": "ve.gemini.robin.test.test_step_governance",
       "key": "test_sg_suite_2_relay_tail_commit_mixed_send_failed_and_carrier"
     },
     {
-      "idx": 2567,
+      "idx": 2587,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_FakeHttpSession"
     },
     {
-      "idx": 2568,
+      "idx": 2588,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_FakeResponse"
     },
     {
-      "idx": 2569,
+      "idx": 2589,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_FakeRequest"
     },
     {
-      "idx": 2570,
+      "idx": 2590,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_QueuedAsyncIter"
     },
     {
-      "idx": 2571,
+      "idx": 2591,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_build_pq_frame"
     },
     {
-      "idx": 2572,
+      "idx": 2592,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_make_client"
     },
     {
-      "idx": 2573,
+      "idx": 2593,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_make_base_payload"
     },
     {
-      "idx": 2574,
+      "idx": 2594,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_snapshot_and_clear_globals"
     },
     {
-      "idx": 2575,
+      "idx": 2595,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_restore_globals"
     },
     {
-      "idx": 2576,
+      "idx": 2596,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_run_async_with_guards"
     },
     {
-      "idx": 2577,
+      "idx": 2597,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_close_store"
     },
     {
-      "idx": 2578,
+      "idx": 2598,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_query_run_states"
     },
     {
-      "idx": 2579,
+      "idx": 2599,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "_ms_query_outbound_actions"
     },
     {
-      "idx": 2580,
+      "idx": 2600,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_is_disconnected_cleanup_cancel_race"
     },
     {
-      "idx": 2581,
+      "idx": 2601,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_pre_first_chunk_unstarted_gen"
     },
     {
-      "idx": 2582,
+      "idx": 2602,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_open_stream_and_parked_cancel_leak"
     },
     {
-      "idx": 2583,
+      "idx": 2603,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_release_parked_closed_session"
     },
     {
-      "idx": 2584,
+      "idx": 2604,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_grpc_error_and_observability"
     },
     {
-      "idx": 2585,
+      "idx": 2605,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_cleanup_reaps_ert_inflight_tasks"
     },
     {
-      "idx": 2586,
+      "idx": 2606,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_same_session_next_turn_clean"
     },
     {
-      "idx": 2587,
+      "idx": 2607,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_abort_preservation_normal_and_concurrent"
     },
     {
-      "idx": 2588,
+      "idx": 2608,
       "module": "ve.gemini.robin.test.test_robin_manual_stop_abort",
       "key": "test_robin_pq_rollover_clears_buffer_and_handles_corrupt_gzip"
     },
     {
-      "idx": 2589,
+      "idx": 2609,
       "module": "ve.testing.runner",
       "key": "run_self_tests"
     },
     {
-      "idx": 2590,
+      "idx": 2610,
       "module": "ve.cli.main",
       "key": "_parse_mi_list_cli"
     },
     {
-      "idx": 2591,
+      "idx": 2611,
       "module": "ve.cli.main",
       "key": "_run_mi_list_cli"
     },
     {
-      "idx": 2592,
+      "idx": 2612,
       "module": "ve.cli.main",
       "key": "_HF_HUB_RESERVED_ENTRIES"
     },
     {
-      "idx": 2593,
+      "idx": 2613,
       "module": "ve.cli.main",
       "key": "_hf_cache_home"
     },
     {
-      "idx": 2594,
+      "idx": 2614,
       "module": "ve.cli.main",
       "key": "_resolve_hf_head_revision"
     },
     {
-      "idx": 2595,
+      "idx": 2615,
       "module": "ve.cli.main",
       "key": "_move_into_snapshot"
     },
     {
-      "idx": 2596,
+      "idx": 2616,
       "module": "ve.cli.main",
       "key": "_download_modelscope_into_hf_cache"
     },
     {
-      "idx": 2597,
+      "idx": 2617,
       "module": "ve.cli.main",
       "key": "_run_modelscope_from_argv"
     },
     {
-      "idx": 2598,
+      "idx": 2618,
       "module": "ve.cli.main",
       "key": "_run_mi_list_from_argv"
     },
     {
-      "idx": 2599,
+      "idx": 2619,
       "module": "ve.cli.main",
       "key": "_prompt_mi_login_value"
     },
     {
-      "idx": 2600,
+      "idx": 2620,
       "module": "ve.cli.main",
       "key": "_mi_login_otp_input"
     },
     {
-      "idx": 2601,
+      "idx": 2621,
       "module": "ve.cli.main",
       "key": "_run_mi_login_cli"
     },
     {
-      "idx": 2602,
+      "idx": 2622,
       "module": "ve.cli.main",
       "key": "_run_mi_login_from_argv"
     },
     {
-      "idx": 2603,
+      "idx": 2623,
       "module": "ve.cli.main",
       "key": "_PROCESS_INSTANCE_LOCK_FD"
     },
     {
-      "idx": 2604,
+      "idx": 2624,
       "module": "ve.cli.main",
       "key": "_validate_command_line"
     },
     {
-      "idx": 2605,
+      "idx": 2625,
       "module": "ve.cli.main",
       "key": "_acquire_process_instance_lock"
     },
     {
-      "idx": 2606,
+      "idx": 2626,
       "module": "ve.cli.main",
       "key": "_initialize_main_runtime"
     },
     {
-      "idx": 2607,
+      "idx": 2627,
       "module": "ve.cli.main",
       "key": "main"
     },
     {
-      "idx": 2608,
+      "idx": 2628,
       "module": "ve.gemini.common.flight_recorder",
       "key": "_redact_debug_event_for_api"
     },
     {
-      "idx": 2609,
+      "idx": 2629,
       "module": "ve.gemini.common.flight_recorder",
       "key": "_redact_ais_frame_for_api"
     },
     {
-      "idx": 2610,
+      "idx": 2630,
       "module": "ve.gateway.routes.models_debug",
       "key": "gemini_internal_debug_recent_api"
     },
     {
-      "idx": 2611,
+      "idx": 2631,
       "module": "ve.lifecycle.service",
       "key": "_VoiceEdgeAppLifespan"
     },
     {
-      "idx": 2612,
+      "idx": 2632,
       "module": "ve.lifecycle.service",
       "key": "app"
     },
     {
-      "idx": 2613,
+      "idx": 2633,
       "module": "ve.cli.main",
       "key": "__stmt_If_2425__"
     }

@@ -205,6 +205,15 @@ class _GeminiDshStore:
                 conn.execute(col_ddl)
             except sqlite3.Error:
                 pass
+        for idx_ddl in (
+            "CREATE INDEX IF NOT EXISTS idx_invocations_public_tool_call_id "
+            "ON invocations (public_tool_call_id, updated_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_invocations_run_id ON invocations (run_id)",
+        ):
+            try:
+                conn.execute(idx_ddl)
+            except sqlite3.Error as exc:
+                _llm_log.warning("DSH state DB index init skipped: %s", exc)
         conn.commit()
         self._conn = conn
         return conn
@@ -2762,7 +2771,7 @@ def _dsh_title_is_provisional(title: str, query_text: str) -> bool:
         ),
     ).strip()
     base_candidates = [raw_query]
-    if stripped_query and stripped_query != raw_query:
+    if stripped_query and stripped_query not in base_candidates:
         base_candidates.append(stripped_query)
     candidates: list[str] = []
     for base_q in base_candidates:
@@ -3035,14 +3044,17 @@ def _robin_estimate_ert_tool_output_tokens(
 ) -> int:
     """Estimate the token count of a tool output as actually delivered over `ExecuteRemoteTools`."""
     tc_id = str(tool_call_id or "").strip()
+    db_looked_up = False
     if tc_id:
         with _ROBIN_SENT_TOOL_TOKENS_LOCK:
             recorded = _ROBIN_SENT_TOOL_TOKENS.get(tc_id)
-        if recorded is not None and recorded > 0:
-            return recorded
+            if recorded is not None and recorded >= 0:
+                _ROBIN_SENT_TOOL_TOKENS.move_to_end(tc_id)
+                return recorded
         if "[... tool result middle pruned ...]" in str(raw_text or ""):
             try:
                 db_inv = get_dsh_store().get_invocation_result_by_public_id(tc_id)
+                db_looked_up = True
             except Exception:
                 db_inv = None
             if db_inv is not None:
@@ -3052,9 +3064,20 @@ def _robin_estimate_ert_tool_output_tokens(
                     if not tool_name and db_tool:
                         tool_name = db_tool
 
+    def _cache_est(val: int) -> int:
+        est_val = max(0, int(val))
+        if tc_id and db_looked_up:
+            with _ROBIN_SENT_TOOL_TOKENS_LOCK:
+                if tc_id not in _ROBIN_SENT_TOOL_TOKENS:
+                    _ROBIN_SENT_TOOL_TOKENS[tc_id] = est_val
+                    _ROBIN_SENT_TOOL_TOKENS.move_to_end(tc_id)
+                    while len(_ROBIN_SENT_TOOL_TOKENS) > 4096:
+                        _ROBIN_SENT_TOOL_TOKENS.popitem(last=False)
+        return est_val
+
     s = str(raw_text or "")
     if not s.strip():
-        return 0
+        return _cache_est(0)
 
     clean_tool = str(tool_name or "").strip().lower()
     for prefix in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
@@ -3075,12 +3098,12 @@ def _robin_estimate_ert_tool_output_tokens(
         and not is_err
         and "not found" not in s.lower()
     ):
-        return 16
+        return _cache_est(16)
 
     if clean_tool in ("grep", "grep_search", "find_by_name", "glob", "list_dir"):
         lines = [ln for ln in s.splitlines() if ln.strip()][:50]
         capped_s = "\n".join(lines)
-        return max(1, (len(capped_s) + 3) // 4) if capped_s else 1
+        return _cache_est(max(1, (len(capped_s) + 3) // 4) if capped_s else 1)
 
     max_chars = (
         _m_ve_gemini_common_models.GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
@@ -3088,7 +3111,7 @@ def _robin_estimate_ert_tool_output_tokens(
         else 120000
     )
     eff_len = min(len(s), max_chars)
-    return max(1, (eff_len + 3) // 4)
+    return _cache_est(max(1, (eff_len + 3) // 4))
 
 
 def _robin_synced_turns_end_msg_index(

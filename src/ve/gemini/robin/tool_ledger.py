@@ -1189,10 +1189,11 @@ def _robin_resolve_tool_target(orig_name: Any, raw_args: Any) -> _RobinToolTarge
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     if name == "execute_mcp":
         mcp_server, mcp_tool, unpacked = _robin_parse_mcp_execute_args(args)
+        target_args = dict(unpacked) if isinstance(unpacked, dict) else {}
         return _RobinToolTarget(
             orig_name=name,
             target_name=mcp_tool or name,
-            target_args=dict(unpacked) if isinstance(unpacked, dict) else {},
+            target_args=target_args,
             raw_args=args,
             mcp_server=mcp_server,
             mcp_tool=mcp_tool,
@@ -1609,6 +1610,18 @@ class _RobinToolLedger:
             if cand.bg_parent_inv is None and cand.bg_job_id == norm:
                 return cand
         return None
+
+    def has_exact_job_id(self, job_id: str) -> bool:
+        """Return True when this ledger owns `job_id` via `by_job_id` or `bg_command_id`."""
+        jid = str(job_id or "").strip()
+        if not jid:
+            return False
+        if self.find_job_invocation(jid) is not None:
+            return True
+        return any(
+            inv.bg_parent_inv is None and inv.bg_command_id == jid
+            for inv in self.invocations.values()
+        )
 
     def _adapt_bg_job_call_args(
         self,
