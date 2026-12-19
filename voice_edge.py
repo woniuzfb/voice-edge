@@ -379,10 +379,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L51510
 #    VE_OPENCODE_FREE                       "1"                                          L51548
 #    VE_OPENCODE_GO                         "0"                                          L51553
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L80764
-#    VE_GEMINI_API_KEYS                     ""                                           L80768
-#    VE_GEMINI_BACKEND                      "auto"                                       L80787
-#    VE_GEMINI_PROJECT_ID                   ""                                           L80794
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L80827
+#    VE_GEMINI_API_KEYS                     ""                                           L80831
+#    VE_GEMINI_BACKEND                      "auto"                                       L80850
+#    VE_GEMINI_PROJECT_ID                   ""                                           L80857
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59320
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2657
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2658
@@ -403,17 +403,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L81900
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L81904
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L81908
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L81930
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L82294
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L81896
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L82297
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L81886
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L81874
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L81882
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L81878
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L81963
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L81967
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L81971
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L81993
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L82357
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L81959
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L82360
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L81949
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L81937
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L81945
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L81941
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -60464,6 +60464,108 @@ def _dsh_extract_message_plain_text(msg: Any) -> str:
     return ""
 
 
+_DSH_SINGLE_SYSTEM_REMINDER_RE = re.compile(
+    r"\s*<system-reminder>(.*?)</system-reminder>\s*",
+    flags=re.DOTALL | re.IGNORECASE,
+)
+
+_DSH_REMINDER_BRACKET_HEADER_RE = re.compile(r"^\[([^\[\]\r\n]{3,120})\]$")
+
+_DSH_VE_WORD_BOUNDARY_RE = re.compile(r"\bve\b")
+
+
+def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
+    """Return True when a `<system-reminder>` block is static workspace/skill or runtime/time context."""
+    if _dsh_is_runtime_policy_or_context_block(blk):
+        return True
+    inner = re.sub(
+        r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
+        "",
+        blk,
+        flags=re.DOTALL | re.IGNORECASE,
+    ).strip()
+    if not inner:
+        return True
+    low = inner.lower()
+    first_line = inner.splitlines()[0].strip().lower()
+    if "time sampled while preparing turn" in low:
+        return True
+    if (
+        "the following workspace instructions may be relevant to your work" in low
+        or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
+        in low
+        or "workspace instructions were omitted or truncated to fit the configured byte budget"
+        in low
+        or first_line.startswith(
+            ("instructions from:", "additional instructions from:", "# agents.md")
+        )
+    ):
+        return True
+    if (
+        "<available_skills>" in low
+        or "</available_skills>" in low
+        or "a skill is a reusable set of task-specific instructions" in low
+        or "the available skill catalog changed" in low
+        or "skill discovery is incomplete" in low
+        or "no skills could be confirmed in this discovery attempt" in low
+        or "no skills are currently available through the" in low
+        or low == "available skills"
+    ):
+        return True
+    return False
+
+
+def _dsh_reminder_replace_key(blk: str) -> str | None:
+    """Return a last-wins slot key for a single non-static bracket-headed `<system-reminder>` block, or `None`."""
+    if not blk:
+        return None
+    m_blk = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(blk)
+    if m_blk is None:
+        return None
+    inner = m_blk.group(1)
+    inner_raw_low = inner.lower()
+    if "<system-reminder>" in inner_raw_low or "</system-reminder>" in inner_raw_low:
+        return None
+    if _dsh_is_static_or_runtime_reminder_block(blk):
+        return None
+    first_line = ""
+    for ln in inner.splitlines():
+        stripped = ln.strip()
+        if stripped:
+            first_line = stripped
+            break
+    if not first_line:
+        return None
+    m_hdr = _DSH_REMINDER_BRACKET_HEADER_RE.match(first_line)
+    if m_hdr is None:
+        return None
+    inner_low = re.sub(r"\s+", " ", m_hdr.group(1).strip().lower())
+    if not inner_low:
+        return None
+    if (
+        _DSH_VE_WORD_BOUNDARY_RE.search(inner_low)
+        and "rework" in inner_low
+        and ("impl-lead" in inner_low or "implementation team lead" in inner_low)
+    ):
+        return "ve-impl-rework"
+    return f"header:{inner_low}"
+
+
+def _dsh_upsert_reminder_block(reminder_blocks: list[str], c_blk: str) -> None:
+    """Insert `c_blk` into `reminder_blocks`, replacing any prior same-slot block and moving it to the tail."""
+    key = _dsh_reminder_replace_key(c_blk)
+    if key is not None:
+        reminder_blocks[:] = [
+            existing
+            for existing in reminder_blocks
+            if _dsh_reminder_replace_key(existing) != key
+        ]
+        reminder_blocks.append(c_blk)
+        return
+    if c_blk not in reminder_blocks:
+        reminder_blocks.append(c_blk)
+
+
 def _dsh_split_user_text_and_context(
     raw_text: str,
     *,
@@ -60476,52 +60578,13 @@ def _dsh_split_user_text_and_context(
     extracted: list[str] = []
     kept_dynamic: list[tuple[str, str]] = []
 
-    def _is_static_or_runtime_reminder_block(blk: str) -> bool:
-        if _dsh_is_runtime_policy_or_context_block(blk):
-            return True
-        inner = re.sub(
-            r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
-            "",
-            blk,
-            flags=re.DOTALL | re.IGNORECASE,
-        ).strip()
-        if not inner:
-            return True
-        low = inner.lower()
-        first_line = inner.splitlines()[0].strip().lower()
-        if "time sampled while preparing turn" in low:
-            return True
-        if (
-            "the following workspace instructions may be relevant to your work" in low
-            or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
-            in low
-            or "workspace instructions were omitted or truncated to fit the configured byte budget"
-            in low
-            or first_line.startswith(
-                ("instructions from:", "additional instructions from:", "# agents.md")
-            )
-        ):
-            return True
-        if (
-            "<available_skills>" in low
-            or "</available_skills>" in low
-            or "a skill is a reusable set of task-specific instructions" in low
-            or "the available skill catalog changed" in low
-            or "skill discovery is incomplete" in low
-            or "no skills could be confirmed in this discovery attempt" in low
-            or "no skills are currently available through the" in low
-            or low == "available skills"
-        ):
-            return True
-        return False
-
     if preserve_dynamic_reminders:
 
         def _replace_reminder(m: re.Match[str]) -> str:
             blk = m.group(0).strip()
             if not blk:
                 return "\n\n"
-            if _is_static_or_runtime_reminder_block(blk):
+            if _dsh_is_static_or_runtime_reminder_block(blk):
                 extracted.append(blk)
                 return "\n\n"
             placeholder = f"\x00VE_DYN_REM_{len(kept_dynamic)}\x00"
@@ -61561,8 +61624,8 @@ def _dsh_partition_messages(
                 != ""
             ):
                 continue
-            elif c_blk not in reminder_blocks:
-                reminder_blocks.append(c_blk)
+            else:
+                _dsh_upsert_reminder_block(reminder_blocks, c_blk)
 
     has_mid_turn_indices = mid_turn_user_indices is not None
     if mid_turn_user_indices is None:
@@ -93695,8 +93758,8 @@ def _ais_build_contents_and_system(
                 latest_runtime_context = c_blk
             elif "time sampled while preparing turn" in low_c:
                 continue
-            elif c_blk not in reminder_blocks:
-                reminder_blocks.append(c_blk)
+            else:
+                _dsh_upsert_reminder_block(reminder_blocks, c_blk)
 
     def _append_turn(role_wire: str, parts_to_add: list[list[Any]]) -> None:
         if not parts_to_add:
@@ -118886,6 +118949,91 @@ def test_aistudio_reasoning_effort_playground_history_and_build():
     assert b_wire_legacy[18] == [1, None, None, 1]
 
 
+def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
+    """AI Studio playground encoding applies last-wins replacement for bracket-headed reminders and preserves static/non-matching blocks."""
+    spec = GeminiModelSpec(
+        public_id="aistudio:gemini-3.1-pro",
+        model_slug="gemini-3.1-pro-preview",
+        upstream_id="gemini-3.1-pro-preview",
+    )
+    static_agents = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Static guidance.\n"
+        "</system-reminder>"
+    )
+    rework_old = (
+        "<system-reminder>\n"
+        "[VE Implementation Team Lead Rework & Multi-Turn Redline Reminder]\n"
+        "Old rework text.\n"
+        "</system-reminder>"
+    )
+    rework_new = (
+        "<system-reminder>\n"
+        "[VE impl-lead Post-Finalize Rework Protocol]\n"
+        "New rework text.\n"
+        "</system-reminder>"
+    )
+    custom_v1 = "<system-reminder>\n[Custom Header]\nCustom v1.\n</system-reminder>"
+    custom_v2 = "<system-reminder>\n[Custom   Header]\nCustom v2.\n</system-reminder>"
+    review_neg = (
+        "<system-reminder>\n"
+        "[Review impl-lead Rework Notes]\n"
+        "Non-VE word boundary block.\n"
+        "</system-reminder>"
+    )
+    runtime_ctx = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": f"{static_agents}\n\nTurn 1"},
+        {"role": "assistant", "content": "Ack 1."},
+        {
+            "role": "user",
+            "content": f"{rework_old}\n\n{custom_v1}\n\n{review_neg}\n\nTurn 2",
+        },
+        {"role": "assistant", "content": "Ack 2."},
+        {
+            "role": "user",
+            "content": f"{custom_v2}\n\n{rework_new}\n\n{runtime_ctx}\n\nTurn 3",
+        },
+    ]
+
+    req_wire, _, _, _, has_system = _ais_encode_playground_request(
+        spec, {"model": spec.public_id}, messages
+    )
+    assert has_system is True
+    sys_wire = req_wire[5]
+    assert isinstance(sys_wire, list) and sys_wire and isinstance(sys_wire[0], list)
+    sys_texts = [
+        str(part[1]) for part in sys_wire[0] if isinstance(part, list) and len(part) > 1
+    ]
+    assert static_agents in sys_texts
+    assert review_neg in sys_texts
+    assert custom_v2 in sys_texts
+    assert rework_new in sys_texts
+    assert runtime_ctx in sys_texts
+    assert rework_old not in sys_texts
+    assert custom_v1 not in sys_texts
+    assert sys_texts.index(review_neg) < sys_texts.index(custom_v2)
+    assert sys_texts.index(custom_v2) < sys_texts.index(rework_new)
+    assert sys_texts.index(rework_new) < sys_texts.index(runtime_ctx)
+
+    contents_wire = req_wire[1]
+    all_user_texts = [
+        str(part[1])
+        for turn in contents_wire
+        if isinstance(turn, list) and len(turn) > 1 and turn[1] == "user"
+        for part in (turn[0] if isinstance(turn[0], list) else [])
+        if isinstance(part, list) and len(part) > 1 and isinstance(part[1], str)
+    ]
+    assert all("New rework text." not in t for t in all_user_texts)
+    assert all("Old rework text." not in t for t in all_user_texts)
+
+
 def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     """Verify ListConversationTurns wire format, resumeTurn already-finished recovery, dangling tool turn recovery, cross-account turn sync, fork context recalculation, and cached_tokens reporting."""
     # 1. `ListConversationTurns` request/response wire layout (`{1: c_, 2: limit, 4: {1: 1}, 6: req_meta}`
@@ -141761,6 +141909,183 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
     )
 
 
+def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
+    """Bracket-headed non-static `<system-reminder>` blocks use last-wins replacement, stay out of query_text, and spare static/bare/nested blocks."""
+    static_agents = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Static workspace rule.\n"
+        "</system-reminder>"
+    )
+    static_skills = (
+        "<system-reminder>\n"
+        "A skill is a reusable set of task-specific instructions.\n"
+        "<available_skills>\n- `sample`: Sample skill\n</available_skills>\n"
+        "</system-reminder>"
+    )
+    static_bracketed_ws = (
+        "<system-reminder>\n"
+        "[Custom Header]\n"
+        "The following workspace instructions may be relevant to your work.\n"
+        "</system-reminder>"
+    )
+    rework_old = (
+        "<system-reminder>\n"
+        "[VE Implementation Team Lead Rework & Multi-Turn Redline Reminder]\n"
+        "Legacy rework body v1.\n"
+        "</system-reminder>"
+    )
+    rework_mid = (
+        "<system-reminder>\n"
+        "[VE impl-lead Rework Redline Reminder]\n"
+        "Mid rework body v2.\n"
+        "</system-reminder>"
+    )
+    rework_new = (
+        "<system-reminder>\n"
+        "[VE impl-lead Post-Finalize Rework Protocol]\n"
+        "Latest rework body v3.\n"
+        "</system-reminder>"
+    )
+    custom_v1 = (
+        "<system-reminder>\n[Custom Header]\nCustom body v1.\n</system-reminder>"
+    )
+    custom_v2 = (
+        "<system-reminder>\n[Custom   Header]\nCustom body v2.\n</system-reminder>"
+    )
+    save_neg = (
+        "<system-reminder>\n"
+        "[Save impl-lead Rework Notes]\n"
+        "Word-boundary negative sample 1.\n"
+        "</system-reminder>"
+    )
+    review_neg = (
+        "<system-reminder>\n"
+        "[Review impl-lead Rework Checklist]\n"
+        "Word-boundary negative sample 2.\n"
+        "</system-reminder>"
+    )
+    turn3_rt = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+
+    messages: list[dict[str, object]] = [
+        {
+            "role": "user",
+            "content": (
+                f"{static_agents}\n\n{static_skills}\n\n{static_bracketed_ws}\n\n"
+                "Turn 1 request"
+            ),
+        },
+        {"role": "assistant", "content": "Turn 1 answer."},
+        {
+            "role": "user",
+            "content": (
+                f"{rework_old}\n\n{custom_v1}\n\n{save_neg}\n\n{review_neg}\n\n"
+                "Turn 2 request"
+            ),
+        },
+        {"role": "assistant", "content": "Turn 2 answer."},
+        {
+            "role": "user",
+            "content": f"{rework_mid}\n\n{custom_v2}\n\nTurn 3 request",
+        },
+        {"role": "assistant", "content": "Turn 3 answer."},
+        {
+            "role": "user",
+            "content": f"{rework_new}\n\n{turn3_rt}\n\nTurn 4 request",
+        },
+    ]
+
+    clean_turns, prompt_blocks = _robin_partition_dsh_messages(messages)
+    assert clean_turns == [
+        ("user", "Turn 1 request"),
+        ("assistant", "Turn 1 answer."),
+        ("user", "Turn 2 request"),
+        ("assistant", "Turn 2 answer."),
+        ("user", "Turn 3 request"),
+        ("assistant", "Turn 3 answer."),
+        ("user", "Turn 4 request"),
+    ]
+    assert prompt_blocks[-1] == turn3_rt
+    assert prompt_blocks[-2] == rework_new, (
+        f"latest ve-impl-rework block must sit immediately before runtime context: {prompt_blocks!r}"
+    )
+    assert prompt_blocks[-3] == custom_v2, (
+        f"latest whitespace-normalized custom block must be moved to tail before rework_new: {prompt_blocks!r}"
+    )
+    joined_prompt = "\n\n".join(prompt_blocks)
+    assert "Legacy rework body v1." not in joined_prompt
+    assert "Mid rework body v2." not in joined_prompt
+    assert "Latest rework body v3." in joined_prompt
+    assert "Custom body v1." not in joined_prompt
+    assert "Custom body v2." in joined_prompt
+    assert "Static workspace rule." in joined_prompt
+    assert "<available_skills>" in joined_prompt
+    assert static_bracketed_ws in prompt_blocks
+    assert save_neg in prompt_blocks
+    assert review_neg in prompt_blocks
+
+    # Identical re-injection of a keyed block still moves it to the tail
+    re_inject_blocks: list[str] = [rework_mid, save_neg]
+    _dsh_upsert_reminder_block(re_inject_blocks, rework_mid)
+    assert re_inject_blocks == [save_neg, rework_mid]
+
+    # Payload path: reminder stays in prompt_context and never enters query_text
+    spec = GeminiModelSpec(
+        public_id="gemini:gemini-4-argon",
+        model_slug="gemini-4-argon",
+        upstream_id="gemini-4-argon",
+    )
+    payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
+    robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")
+    assert "Latest rework body v3." in robin_prompt_ctx
+    assert "Legacy rework body v1." not in robin_prompt_ctx
+    assert "Mid rework body v2." not in robin_prompt_ctx
+    assert "Custom body v2." in robin_prompt_ctx
+    assert "Custom body v1." not in robin_prompt_ctx
+    assert robin_prompt_ctx.index("Custom body v2.") < robin_prompt_ctx.index(
+        "Latest rework body v3."
+    )
+    assert robin_prompt_ctx.index("Latest rework body v3.") < robin_prompt_ctx.index(
+        "Current VEH file policy: danger-full-access."
+    )
+    payload_query = str(payload.get("query_text") or "")
+    assert "Latest rework body v3." not in payload_query
+    assert "[VE impl-lead Post-Finalize Rework Protocol]" not in payload_query
+
+    # Direct key-extraction boundary and immunity assertions
+    rk = _dsh_reminder_replace_key
+    assert rk(rework_old) == "ve-impl-rework"
+    assert rk(rework_mid) == "ve-impl-rework"
+    assert rk(rework_new) == "ve-impl-rework"
+    assert rk(custom_v1) == "header:custom header"
+    assert rk(custom_v2) == "header:custom header"
+    assert rk(save_neg) == "header:save impl-lead rework notes"
+    assert rk(review_neg) == "header:review impl-lead rework checklist"
+    assert rk(static_agents) is None
+    assert rk(static_skills) is None
+    assert rk(static_bracketed_ws) is None
+    assert rk("[Custom Header]\nBare non-reminder context") is None
+    assert (
+        rk(
+            "<system-reminder>\n[Custom Header]\nA\n</system-reminder>\n\n"
+            "<system-reminder>\n[Other Header]\nB\n</system-reminder>"
+        )
+        is None
+    )
+    assert (
+        rk(
+            "<system-reminder>\n[Custom Header]\n"
+            "<system-reminder>nested</system-reminder>\n</system-reminder>"
+        )
+        is None
+    )
+
+
 class _sw_FakeHttpSession:
     closed = False
 
@@ -153351,6 +153676,7 @@ def run_self_tests() -> None:
         test_robin_state_seq_rollover_and_compaction_provisional_binding,
         test_aistudio_playground_protocol_and_routing,
         test_aistudio_reasoning_effort_playground_history_and_build,
+        test_aistudio_reminder_last_wins_replacement_and_tail_order,
         test_robin_unplanned_eof_resume_fork_account_and_cache_usage,
         test_gemini_multi_client_refactor_and_stream_driver,
         test_pq_recovery_contract,
@@ -153400,6 +153726,7 @@ def run_self_tests() -> None:
         test_dynamic_reminder_background_and_ert_send_failed_partial_rollback,
         test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation,
         test_static_runtime_time_blocks_filtered_and_aborted_tool_guard,
+        test_dynamic_reminder_last_wins_slot_replacement_and_boundaries,
         test_ert_wakeup_partial_redelivery_rearms_residual_deficit,
         test_ert_wakeup_partial_redelivery_caps_at_two_attempts,
         test_ert_wakeup_non_wakeup_and_relay_takeover_preservation,

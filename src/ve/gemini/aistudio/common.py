@@ -1907,8 +1907,10 @@ def _ais_build_contents_and_system(
                 latest_runtime_context = c_blk
             elif "time sampled while preparing turn" in low_c:
                 continue
-            elif c_blk not in reminder_blocks:
-                reminder_blocks.append(c_blk)
+            else:
+                _m_ve_gemini_common_store._dsh_upsert_reminder_block(
+                    reminder_blocks, c_blk
+                )
 
     def _append_turn(role_wire: str, parts_to_add: list[list[Any]]) -> None:
         if not parts_to_add:

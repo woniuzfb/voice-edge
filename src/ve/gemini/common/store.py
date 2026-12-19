@@ -1184,6 +1184,108 @@ def _dsh_extract_message_plain_text(msg: Any) -> str:
     return ""
 
 
+_DSH_SINGLE_SYSTEM_REMINDER_RE = re.compile(
+    r"\s*<system-reminder>(.*?)</system-reminder>\s*",
+    flags=re.DOTALL | re.IGNORECASE,
+)
+
+_DSH_REMINDER_BRACKET_HEADER_RE = re.compile(r"^\[([^\[\]\r\n]{3,120})\]$")
+
+_DSH_VE_WORD_BOUNDARY_RE = re.compile(r"\bve\b")
+
+
+def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
+    """Return True when a `<system-reminder>` block is static workspace/skill or runtime/time context."""
+    if _dsh_is_runtime_policy_or_context_block(blk):
+        return True
+    inner = re.sub(
+        r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
+        "",
+        blk,
+        flags=re.DOTALL | re.IGNORECASE,
+    ).strip()
+    if not inner:
+        return True
+    low = inner.lower()
+    first_line = inner.splitlines()[0].strip().lower()
+    if "time sampled while preparing turn" in low:
+        return True
+    if (
+        "the following workspace instructions may be relevant to your work" in low
+        or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
+        in low
+        or "workspace instructions were omitted or truncated to fit the configured byte budget"
+        in low
+        or first_line.startswith(
+            ("instructions from:", "additional instructions from:", "# agents.md")
+        )
+    ):
+        return True
+    if (
+        "<available_skills>" in low
+        or "</available_skills>" in low
+        or "a skill is a reusable set of task-specific instructions" in low
+        or "the available skill catalog changed" in low
+        or "skill discovery is incomplete" in low
+        or "no skills could be confirmed in this discovery attempt" in low
+        or "no skills are currently available through the" in low
+        or low == "available skills"
+    ):
+        return True
+    return False
+
+
+def _dsh_reminder_replace_key(blk: str) -> str | None:
+    """Return a last-wins slot key for a single non-static bracket-headed `<system-reminder>` block, or `None`."""
+    if not blk:
+        return None
+    m_blk = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(blk)
+    if m_blk is None:
+        return None
+    inner = m_blk.group(1)
+    inner_raw_low = inner.lower()
+    if "<system-reminder>" in inner_raw_low or "</system-reminder>" in inner_raw_low:
+        return None
+    if _dsh_is_static_or_runtime_reminder_block(blk):
+        return None
+    first_line = ""
+    for ln in inner.splitlines():
+        stripped = ln.strip()
+        if stripped:
+            first_line = stripped
+            break
+    if not first_line:
+        return None
+    m_hdr = _DSH_REMINDER_BRACKET_HEADER_RE.match(first_line)
+    if m_hdr is None:
+        return None
+    inner_low = re.sub(r"\s+", " ", m_hdr.group(1).strip().lower())
+    if not inner_low:
+        return None
+    if (
+        _DSH_VE_WORD_BOUNDARY_RE.search(inner_low)
+        and "rework" in inner_low
+        and ("impl-lead" in inner_low or "implementation team lead" in inner_low)
+    ):
+        return "ve-impl-rework"
+    return f"header:{inner_low}"
+
+
+def _dsh_upsert_reminder_block(reminder_blocks: list[str], c_blk: str) -> None:
+    """Insert `c_blk` into `reminder_blocks`, replacing any prior same-slot block and moving it to the tail."""
+    key = _dsh_reminder_replace_key(c_blk)
+    if key is not None:
+        reminder_blocks[:] = [
+            existing
+            for existing in reminder_blocks
+            if _dsh_reminder_replace_key(existing) != key
+        ]
+        reminder_blocks.append(c_blk)
+        return
+    if c_blk not in reminder_blocks:
+        reminder_blocks.append(c_blk)
+
+
 def _dsh_split_user_text_and_context(
     raw_text: str,
     *,
@@ -1196,52 +1298,13 @@ def _dsh_split_user_text_and_context(
     extracted: list[str] = []
     kept_dynamic: list[tuple[str, str]] = []
 
-    def _is_static_or_runtime_reminder_block(blk: str) -> bool:
-        if _dsh_is_runtime_policy_or_context_block(blk):
-            return True
-        inner = re.sub(
-            r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
-            "",
-            blk,
-            flags=re.DOTALL | re.IGNORECASE,
-        ).strip()
-        if not inner:
-            return True
-        low = inner.lower()
-        first_line = inner.splitlines()[0].strip().lower()
-        if "time sampled while preparing turn" in low:
-            return True
-        if (
-            "the following workspace instructions may be relevant to your work" in low
-            or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
-            in low
-            or "workspace instructions were omitted or truncated to fit the configured byte budget"
-            in low
-            or first_line.startswith(
-                ("instructions from:", "additional instructions from:", "# agents.md")
-            )
-        ):
-            return True
-        if (
-            "<available_skills>" in low
-            or "</available_skills>" in low
-            or "a skill is a reusable set of task-specific instructions" in low
-            or "the available skill catalog changed" in low
-            or "skill discovery is incomplete" in low
-            or "no skills could be confirmed in this discovery attempt" in low
-            or "no skills are currently available through the" in low
-            or low == "available skills"
-        ):
-            return True
-        return False
-
     if preserve_dynamic_reminders:
 
         def _replace_reminder(m: re.Match[str]) -> str:
             blk = m.group(0).strip()
             if not blk:
                 return "\n\n"
-            if _is_static_or_runtime_reminder_block(blk):
+            if _dsh_is_static_or_runtime_reminder_block(blk):
                 extracted.append(blk)
                 return "\n\n"
             placeholder = f"\x00VE_DYN_REM_{len(kept_dynamic)}\x00"
@@ -2285,8 +2348,8 @@ def _dsh_partition_messages(
                 != ""
             ):
                 continue
-            elif c_blk not in reminder_blocks:
-                reminder_blocks.append(c_blk)
+            else:
+                _dsh_upsert_reminder_block(reminder_blocks, c_blk)
 
     has_mid_turn_indices = mid_turn_user_indices is not None
     if mid_turn_user_indices is None:

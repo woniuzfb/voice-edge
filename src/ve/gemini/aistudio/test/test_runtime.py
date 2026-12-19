@@ -2499,3 +2499,89 @@ def test_aistudio_reasoning_effort_playground_history_and_build():
         continued=False,
     )
     assert b_wire_legacy[18] == [1, None, None, 1]
+
+
+@selftest(domain="gemini.aistudio", inline=True)
+def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
+    """AI Studio playground encoding applies last-wins replacement for bracket-headed reminders and preserves static/non-matching blocks."""
+    spec = GeminiModelSpec(
+        public_id="aistudio:gemini-3.1-pro",
+        model_slug="gemini-3.1-pro-preview",
+        upstream_id="gemini-3.1-pro-preview",
+    )
+    static_agents = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Static guidance.\n"
+        "</system-reminder>"
+    )
+    rework_old = (
+        "<system-reminder>\n"
+        "[VE Implementation Team Lead Rework & Multi-Turn Redline Reminder]\n"
+        "Old rework text.\n"
+        "</system-reminder>"
+    )
+    rework_new = (
+        "<system-reminder>\n"
+        "[VE impl-lead Post-Finalize Rework Protocol]\n"
+        "New rework text.\n"
+        "</system-reminder>"
+    )
+    custom_v1 = "<system-reminder>\n[Custom Header]\nCustom v1.\n</system-reminder>"
+    custom_v2 = "<system-reminder>\n[Custom   Header]\nCustom v2.\n</system-reminder>"
+    review_neg = (
+        "<system-reminder>\n"
+        "[Review impl-lead Rework Notes]\n"
+        "Non-VE word boundary block.\n"
+        "</system-reminder>"
+    )
+    runtime_ctx = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": f"{static_agents}\n\nTurn 1"},
+        {"role": "assistant", "content": "Ack 1."},
+        {
+            "role": "user",
+            "content": f"{rework_old}\n\n{custom_v1}\n\n{review_neg}\n\nTurn 2",
+        },
+        {"role": "assistant", "content": "Ack 2."},
+        {
+            "role": "user",
+            "content": f"{custom_v2}\n\n{rework_new}\n\n{runtime_ctx}\n\nTurn 3",
+        },
+    ]
+
+    req_wire, _, _, _, has_system = _ais_encode_playground_request(
+        spec, {"model": spec.public_id}, messages
+    )
+    assert has_system is True
+    sys_wire = req_wire[5]
+    assert isinstance(sys_wire, list) and sys_wire and isinstance(sys_wire[0], list)
+    sys_texts = [
+        str(part[1]) for part in sys_wire[0] if isinstance(part, list) and len(part) > 1
+    ]
+    assert static_agents in sys_texts
+    assert review_neg in sys_texts
+    assert custom_v2 in sys_texts
+    assert rework_new in sys_texts
+    assert runtime_ctx in sys_texts
+    assert rework_old not in sys_texts
+    assert custom_v1 not in sys_texts
+    assert sys_texts.index(review_neg) < sys_texts.index(custom_v2)
+    assert sys_texts.index(custom_v2) < sys_texts.index(rework_new)
+    assert sys_texts.index(rework_new) < sys_texts.index(runtime_ctx)
+
+    contents_wire = req_wire[1]
+    all_user_texts = [
+        str(part[1])
+        for turn in contents_wire
+        if isinstance(turn, list) and len(turn) > 1 and turn[1] == "user"
+        for part in (turn[0] if isinstance(turn[0], list) else [])
+        if isinstance(part, list) and len(part) > 1 and isinstance(part[1], str)
+    ]
+    assert all("New rework text." not in t for t in all_user_texts)
+    assert all("Old rework text." not in t for t in all_user_texts)

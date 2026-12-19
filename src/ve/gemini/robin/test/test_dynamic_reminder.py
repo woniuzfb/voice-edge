@@ -820,3 +820,183 @@ def test_static_runtime_time_blocks_filtered_and_aborted_tool_guard() -> None:
         f"pure dynamic reminder after tool misclassified as human turn: "
         f"tail_tool={len(transcript.tail_tool_outputs)}, tail_human={transcript.tail_human_user_texts!r}"
     )
+
+
+@selftest("gemini.robin", inline=True)
+def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
+    """Bracket-headed non-static `<system-reminder>` blocks use last-wins replacement, stay out of query_text, and spare static/bare/nested blocks."""
+    static_agents = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Static workspace rule.\n"
+        "</system-reminder>"
+    )
+    static_skills = (
+        "<system-reminder>\n"
+        "A skill is a reusable set of task-specific instructions.\n"
+        "<available_skills>\n- `sample`: Sample skill\n</available_skills>\n"
+        "</system-reminder>"
+    )
+    static_bracketed_ws = (
+        "<system-reminder>\n"
+        "[Custom Header]\n"
+        "The following workspace instructions may be relevant to your work.\n"
+        "</system-reminder>"
+    )
+    rework_old = (
+        "<system-reminder>\n"
+        "[VE Implementation Team Lead Rework & Multi-Turn Redline Reminder]\n"
+        "Legacy rework body v1.\n"
+        "</system-reminder>"
+    )
+    rework_mid = (
+        "<system-reminder>\n"
+        "[VE impl-lead Rework Redline Reminder]\n"
+        "Mid rework body v2.\n"
+        "</system-reminder>"
+    )
+    rework_new = (
+        "<system-reminder>\n"
+        "[VE impl-lead Post-Finalize Rework Protocol]\n"
+        "Latest rework body v3.\n"
+        "</system-reminder>"
+    )
+    custom_v1 = (
+        "<system-reminder>\n[Custom Header]\nCustom body v1.\n</system-reminder>"
+    )
+    custom_v2 = (
+        "<system-reminder>\n[Custom   Header]\nCustom body v2.\n</system-reminder>"
+    )
+    save_neg = (
+        "<system-reminder>\n"
+        "[Save impl-lead Rework Notes]\n"
+        "Word-boundary negative sample 1.\n"
+        "</system-reminder>"
+    )
+    review_neg = (
+        "<system-reminder>\n"
+        "[Review impl-lead Rework Checklist]\n"
+        "Word-boundary negative sample 2.\n"
+        "</system-reminder>"
+    )
+    turn3_rt = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+
+    messages: list[dict[str, object]] = [
+        {
+            "role": "user",
+            "content": (
+                f"{static_agents}\n\n{static_skills}\n\n{static_bracketed_ws}\n\n"
+                "Turn 1 request"
+            ),
+        },
+        {"role": "assistant", "content": "Turn 1 answer."},
+        {
+            "role": "user",
+            "content": (
+                f"{rework_old}\n\n{custom_v1}\n\n{save_neg}\n\n{review_neg}\n\n"
+                "Turn 2 request"
+            ),
+        },
+        {"role": "assistant", "content": "Turn 2 answer."},
+        {
+            "role": "user",
+            "content": f"{rework_mid}\n\n{custom_v2}\n\nTurn 3 request",
+        },
+        {"role": "assistant", "content": "Turn 3 answer."},
+        {
+            "role": "user",
+            "content": f"{rework_new}\n\n{turn3_rt}\n\nTurn 4 request",
+        },
+    ]
+
+    clean_turns, prompt_blocks = (
+        _m_ve_gemini_common_store._robin_partition_dsh_messages(messages)
+    )
+    assert clean_turns == [
+        ("user", "Turn 1 request"),
+        ("assistant", "Turn 1 answer."),
+        ("user", "Turn 2 request"),
+        ("assistant", "Turn 2 answer."),
+        ("user", "Turn 3 request"),
+        ("assistant", "Turn 3 answer."),
+        ("user", "Turn 4 request"),
+    ]
+    assert prompt_blocks[-1] == turn3_rt
+    assert prompt_blocks[-2] == rework_new, (
+        f"latest ve-impl-rework block must sit immediately before runtime context: {prompt_blocks!r}"
+    )
+    assert prompt_blocks[-3] == custom_v2, (
+        f"latest whitespace-normalized custom block must be moved to tail before rework_new: {prompt_blocks!r}"
+    )
+    joined_prompt = "\n\n".join(prompt_blocks)
+    assert "Legacy rework body v1." not in joined_prompt
+    assert "Mid rework body v2." not in joined_prompt
+    assert "Latest rework body v3." in joined_prompt
+    assert "Custom body v1." not in joined_prompt
+    assert "Custom body v2." in joined_prompt
+    assert "Static workspace rule." in joined_prompt
+    assert "<available_skills>" in joined_prompt
+    assert static_bracketed_ws in prompt_blocks
+    assert save_neg in prompt_blocks
+    assert review_neg in prompt_blocks
+
+    # Identical re-injection of a keyed block still moves it to the tail
+    re_inject_blocks: list[str] = [rework_mid, save_neg]
+    _m_ve_gemini_common_store._dsh_upsert_reminder_block(re_inject_blocks, rework_mid)
+    assert re_inject_blocks == [save_neg, rework_mid]
+
+    # Payload path: reminder stays in prompt_context and never enters query_text
+    spec = _m_ve_gemini_common_models.GeminiModelSpec(
+        public_id="gemini:gemini-4-argon",
+        model_slug="gemini-4-argon",
+        upstream_id="gemini-4-argon",
+    )
+    payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
+    robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")
+    assert "Latest rework body v3." in robin_prompt_ctx
+    assert "Legacy rework body v1." not in robin_prompt_ctx
+    assert "Mid rework body v2." not in robin_prompt_ctx
+    assert "Custom body v2." in robin_prompt_ctx
+    assert "Custom body v1." not in robin_prompt_ctx
+    assert robin_prompt_ctx.index("Custom body v2.") < robin_prompt_ctx.index(
+        "Latest rework body v3."
+    )
+    assert robin_prompt_ctx.index("Latest rework body v3.") < robin_prompt_ctx.index(
+        "Current VEH file policy: danger-full-access."
+    )
+    payload_query = str(payload.get("query_text") or "")
+    assert "Latest rework body v3." not in payload_query
+    assert "[VE impl-lead Post-Finalize Rework Protocol]" not in payload_query
+
+    # Direct key-extraction boundary and immunity assertions
+    rk = _m_ve_gemini_common_store._dsh_reminder_replace_key
+    assert rk(rework_old) == "ve-impl-rework"
+    assert rk(rework_mid) == "ve-impl-rework"
+    assert rk(rework_new) == "ve-impl-rework"
+    assert rk(custom_v1) == "header:custom header"
+    assert rk(custom_v2) == "header:custom header"
+    assert rk(save_neg) == "header:save impl-lead rework notes"
+    assert rk(review_neg) == "header:review impl-lead rework checklist"
+    assert rk(static_agents) is None
+    assert rk(static_skills) is None
+    assert rk(static_bracketed_ws) is None
+    assert rk("[Custom Header]\nBare non-reminder context") is None
+    assert (
+        rk(
+            "<system-reminder>\n[Custom Header]\nA\n</system-reminder>\n\n"
+            "<system-reminder>\n[Other Header]\nB\n</system-reminder>"
+        )
+        is None
+    )
+    assert (
+        rk(
+            "<system-reminder>\n[Custom Header]\n"
+            "<system-reminder>nested</system-reminder>\n</system-reminder>"
+        )
+        is None
+    )
