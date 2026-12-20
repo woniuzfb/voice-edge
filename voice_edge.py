@@ -379,10 +379,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L51510
 #    VE_OPENCODE_FREE                       "1"                                          L51548
 #    VE_OPENCODE_GO                         "0"                                          L51553
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L81378
-#    VE_GEMINI_API_KEYS                     ""                                           L81382
-#    VE_GEMINI_BACKEND                      "auto"                                       L81401
-#    VE_GEMINI_PROJECT_ID                   ""                                           L81408
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L81992
+#    VE_GEMINI_API_KEYS                     ""                                           L81996
+#    VE_GEMINI_BACKEND                      "auto"                                       L82015
+#    VE_GEMINI_PROJECT_ID                   ""                                           L82022
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59320
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2657
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2658
@@ -403,17 +403,17 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L82524
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L82528
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L82532
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L82554
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L82918
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L82520
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L82921
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L82510
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L82498
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L82506
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L82502
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L83138
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L83142
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L83146
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L83168
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L83532
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L83134
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L83535
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L83124
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L83112
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L83120
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L83116
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -69177,6 +69177,15 @@ class _RobinRunActor:
     _non_watchdog_idle_timeout_seconds: float | None = None
     _token_refresh_timeout_seconds: float | None = None
     _LIVE_ERT_CLEANUP_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
+    _TOKEN_REFRESH_INNER_GRACE_MAX_S: ClassVar[float] = 0.25
+    _TOKEN_REFRESH_INNER_GRACE_RATIO: ClassVar[float] = 0.15
+    _TOKEN_REFRESH_OUTER_GRACE_MAX_S: ClassVar[float] = 0.35
+    _TOKEN_REFRESH_OUTER_GRACE_RATIO: ClassVar[float] = 0.2
+    _IO_WAIT_OUTER_GRACE_S: ClassVar[float] = 0.25
+    _ROLLOVER_MIN_BUDGET_S: ClassVar[float] = 0.05
+    _ROLLOVER_DEGRADABLE_REFRESH_RATIO: ClassVar[float] = 0.4
+    _ROLLOVER_OPEN_RESERVE_RATIO: ClassVar[float] = 0.25
+    _ROLLOVER_OPEN_STARVED_RATIO: ClassVar[float] = 0.5
 
     pq_recovery_exhausted: bool = False
     pq_recovery_exhausted_reason: str = ""
@@ -69188,6 +69197,7 @@ class _RobinRunActor:
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
+    _token_refresh_fail_seq: int = 0
     budget_policy: RobinActorBudgetPolicy = field(
         default_factory=RobinActorBudgetPolicy
     )
@@ -69883,7 +69893,25 @@ class _RobinRunActor:
             if bg_task is not None and not bg_task.done() and bg_task is not cur_task:
                 bg_task.cancel()
 
-    async def _ensure_fresh_access_token(self, *, force: bool = False) -> str:
+    @staticmethod
+    def _callable_supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    async def _ensure_fresh_access_token(
+        self,
+        *,
+        force: bool = False,
+        timeout_s: float | None = None,
+        err_out: dict[str, object] | None = None,
+    ) -> str:
         """Refresh `self.access_token` when expired, near expiry, or forced after an upstream 401."""
         cred = self.credential
         refresher = self.token_refresher
@@ -69898,29 +69926,120 @@ class _RobinRunActor:
         if not needs_refresh and self.access_token:
             return self.access_token
         old_token = self.access_token
-        refresh_timeout = (
-            max(0.02, float(self._token_refresh_timeout_seconds))
-            if self._token_refresh_timeout_seconds is not None
-            else 15.0
+        explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        if explicit_timeout:
+            assert timeout_s is not None
+            refresh_timeout = max(0.05, float(timeout_s))
+        elif (
+            self._token_refresh_timeout_seconds is not None
+            and float(self._token_refresh_timeout_seconds) > 0.0
+        ):
+            refresh_timeout = max(0.05, float(self._token_refresh_timeout_seconds))
+        else:
+            refresh_timeout = max(1.0, float(GEMINI_CONNECT_TIMEOUT_SECONDS))
+        supports_timeout_s = self._callable_supports_kwarg(refresher, "timeout_s")
+        wait_timeout = (
+            self._token_refresh_wait_timeout(refresh_timeout, outer=False)
+            if (explicit_timeout and supports_timeout_s)
+            else refresh_timeout
         )
         try:
-            refreshed = await asyncio.wait_for(
-                refresher(self.http_session, cred, force_refresh=force),
-                timeout=refresh_timeout,
-            )
+            if supports_timeout_s:
+                coro = refresher(
+                    self.http_session,
+                    cred,
+                    force_refresh=force,
+                    timeout_s=refresh_timeout,
+                )
+            else:
+                coro = refresher(self.http_session, cred, force_refresh=force)
+            refreshed = await asyncio.wait_for(coro, timeout=wait_timeout)
             if refreshed:
                 self.access_token = str(refreshed)
                 _robin_migrate_account_caches(
                     old_token, self.access_token, device_id=self.device_id
                 )
-        except Exception as exc:
+            elif force:
+                self._token_refresh_fail_seq += 1
+                if err_out is not None:
+                    err_out["failed"] = True
+        except asyncio.TimeoutError:
+            self._token_refresh_fail_seq += 1
+            if err_out is not None:
+                err_out["failed"] = True
+            if explicit_timeout:
+                _llm_log.debug(
+                    "Robin actor access_token refresh timed out (run=%s force=%s budget=%.2fs)",
+                    self.run.run_id,
+                    force,
+                    refresh_timeout,
+                )
+                raise
             _llm_log.warning(
-                "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                "Robin actor access_token refresh failed (run=%s force=%s): timed out after %.2fs",
                 self.run.run_id,
                 force,
-                exc,
+                refresh_timeout,
             )
+        except Exception as exc:
+            self._token_refresh_fail_seq += 1
+            if err_out is not None:
+                err_out["failed"] = True
+            if explicit_timeout:
+                _llm_log.debug(
+                    "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                    self.run.run_id,
+                    force,
+                    exc,
+                )
+            else:
+                _llm_log.warning(
+                    "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                    self.run.run_id,
+                    force,
+                    exc,
+                )
         return self.access_token
+
+    @classmethod
+    def _token_refresh_wait_timeout(cls, budget_s: float, *, outer: bool) -> float:
+        if outer:
+            grace = min(
+                cls._TOKEN_REFRESH_OUTER_GRACE_MAX_S,
+                budget_s * cls._TOKEN_REFRESH_OUTER_GRACE_RATIO,
+            )
+        else:
+            grace = min(
+                cls._TOKEN_REFRESH_INNER_GRACE_MAX_S,
+                budget_s * cls._TOKEN_REFRESH_INNER_GRACE_RATIO,
+            )
+        return budget_s + grace
+
+    def _compute_rollover_refresh_budget(
+        self, eff_timeout: float, rem: float, *, has_fallback_token: bool
+    ) -> float:
+        connect_cap = float(GEMINI_CONNECT_TIMEOUT_SECONDS)
+        if has_fallback_token:
+            return min(
+                rem,
+                max(
+                    self._ROLLOVER_MIN_BUDGET_S,
+                    min(
+                        eff_timeout * self._ROLLOVER_DEGRADABLE_REFRESH_RATIO,
+                        connect_cap,
+                    ),
+                ),
+            )
+        open_reserve = min(rem * self._ROLLOVER_OPEN_RESERVE_RATIO, connect_cap)
+        return max(self._ROLLOVER_MIN_BUDGET_S, rem - open_reserve)
+
+    def _is_open_budget_starved(
+        self, eff_timeout: float, open_timeout_s: float
+    ) -> bool:
+        connect_cap = float(GEMINI_CONNECT_TIMEOUT_SECONDS)
+        return open_timeout_s < min(
+            eff_timeout * self._ROLLOVER_OPEN_STARVED_RATIO, connect_cap
+        )
 
     def _record_pq_close_diagnostics(
         self, reason: str, *, seg_start_states: int | None = None
@@ -70050,7 +70169,7 @@ class _RobinRunActor:
                         try:
                             ert_resp, ert_iter = await asyncio.wait_for(
                                 open_task,
-                                timeout=ert_io_timeout + 0.25,
+                                timeout=ert_io_timeout + self._IO_WAIT_OUTER_GRACE_S,
                             )
                         except asyncio.CancelledError:
                             cur_task = asyncio.current_task()
@@ -72075,17 +72194,50 @@ class _RobinRunActor:
         self.decoder.on_ert_stream_rollover()
         self.run.ert_transport_state = "ROLLING_OVER"
         eff_timeout = (
-            max(0.02, float(timeout_s))
+            max(0.05, float(timeout_s))
             if timeout_s is not None
             else self._effective_pq_resume_timeout()
         )
+        deadline = time.monotonic() + eff_timeout
         try:
-            await asyncio.wait_for(
-                self._ensure_fresh_access_token(), timeout=eff_timeout
+            rem = max(0.05, deadline - time.monotonic())
+            refresh_budget = self._compute_rollover_refresh_budget(
+                eff_timeout, rem, has_fallback_token=bool(self.access_token)
             )
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            ensure_coro = (
+                ensure_fn(timeout_s=refresh_budget)
+                if supports_ensure_timeout
+                else ensure_fn()
+            )
+            ensure_wait_timeout = (
+                self._token_refresh_wait_timeout(refresh_budget, outer=True)
+                if supports_ensure_timeout
+                else refresh_budget
+            )
+            try:
+                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
+            except asyncio.TimeoutError:
+                if not self.access_token:
+                    raise
+                _llm_log.debug(
+                    "Robin ERT rollover token refresh timed out; degrading to existing token (run=%s budget=%.2fs)",
+                    self.run.run_id,
+                    refresh_budget,
+                )
             if self._is_ert_closing():
                 return False
+            if (
+                not self.access_token
+                and self.credential is not None
+                and self.token_refresher is not None
+            ):
+                return False
             shared_mux = getattr(self.response, "_mux", None)
+            open_rem = max(0.02, deadline - time.monotonic())
             open_task = asyncio.create_task(
                 _robin_open_execute_remote_tools_stream(
                     self.http_session,
@@ -72093,14 +72245,14 @@ class _RobinRunActor:
                     self.decoder.conversation_id,
                     server_token=self.server_token,
                     mux=shared_mux,
-                    timeout_s=eff_timeout,
+                    timeout_s=open_rem,
                 )
             )
             self._ert_inflight_tasks.add(open_task)
             open_task.add_done_callback(self._ert_inflight_tasks.discard)
             ert_resp, ert_iter = await asyncio.wait_for(
                 open_task,
-                timeout=eff_timeout + 0.25,
+                timeout=open_rem + self._IO_WAIT_OUTER_GRACE_S,
             )
         except asyncio.CancelledError:
             cur_task = asyncio.current_task()
@@ -73253,10 +73405,35 @@ class _RobinRunActor:
             if self.resume_turn_already_finished:
                 break
             rem_budget = budget_s - (time.monotonic() - recovery_started)
-            if rem_budget <= 0.0:
+            if rem_budget <= 0.05:
                 break
-            await self._ensure_fresh_access_token()
-            step_rec_t = min(rec_timeout, max(0.05, rem_budget))
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            refresh_cap = self._compute_rollover_refresh_budget(
+                rem_budget, rem_budget, has_fallback_token=True
+            )
+            try:
+                if supports_ensure_timeout:
+                    await asyncio.wait_for(
+                        ensure_fn(timeout_s=refresh_cap),
+                        timeout=self._token_refresh_wait_timeout(
+                            refresh_cap, outer=True
+                        ),
+                    )
+                else:
+                    await asyncio.wait_for(ensure_fn(), timeout=refresh_cap)
+            except asyncio.TimeoutError:
+                _llm_log.debug(
+                    "Robin PQ recovery reconcile token refresh timed out; continuing with existing token (run=%s budget=%.2fs)",
+                    self.run.run_id,
+                    refresh_cap,
+                )
+            rem_budget = budget_s - (time.monotonic() - recovery_started)
+            if rem_budget <= 0.05:
+                break
+            step_rec_t = min(rec_timeout, rem_budget)
             t_rec_fail = time.monotonic()
             rec_after_fail = await _robin_reconcile_via_list_turns(
                 self.http_session,
@@ -73313,9 +73490,98 @@ class _RobinRunActor:
         in_h2_post_phase = False
         rollover_reason = reason or "manual"
         avoid_mux_used = avoid_mux is not None
+        token_refresh_failed = False
+        token_refresh_timed_out = False
+        token_refresh_elapsed_s = 0.0
+        open_timeout_s = eff_timeout
         try:
-            rem = max(0.02, deadline - time.monotonic())
-            await asyncio.wait_for(self._ensure_fresh_access_token(), timeout=rem)
+            rem = max(0.05, deadline - time.monotonic())
+            refresh_budget = self._compute_rollover_refresh_budget(
+                eff_timeout, rem, has_fallback_token=bool(self.access_token)
+            )
+            fail_seq_before = self._token_refresh_fail_seq
+            refresh_started = time.monotonic()
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            supports_ensure_err_out = self._callable_supports_kwarg(
+                ensure_fn, "err_out"
+            )
+            refresh_err: dict[str, object] = {}
+            try:
+                if supports_ensure_timeout and supports_ensure_err_out:
+                    ensure_coro = ensure_fn(
+                        timeout_s=refresh_budget, err_out=refresh_err
+                    )
+                elif supports_ensure_timeout:
+                    ensure_coro = ensure_fn(timeout_s=refresh_budget)
+                elif supports_ensure_err_out:
+                    ensure_coro = ensure_fn(err_out=refresh_err)
+                else:
+                    ensure_coro = ensure_fn()
+                ensure_wait_timeout = (
+                    self._token_refresh_wait_timeout(refresh_budget, outer=True)
+                    if supports_ensure_timeout
+                    else refresh_budget
+                )
+                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
+            except asyncio.TimeoutError:
+                token_refresh_elapsed_s += max(0.0, time.monotonic() - refresh_started)
+                token_refresh_failed = True
+                token_refresh_timed_out = True
+                _llm_log.debug(
+                    "Robin PQ rollover token refresh timed out (run=%s budget=%.2fs elapsed=%.2fs)",
+                    self.run.run_id,
+                    refresh_budget,
+                    token_refresh_elapsed_s,
+                )
+                if not self.access_token:
+                    raise
+            else:
+                token_refresh_elapsed_s += max(0.0, time.monotonic() - refresh_started)
+                if (
+                    bool(refresh_err.get("failed"))
+                    if supports_ensure_err_out
+                    else (self._token_refresh_fail_seq != fail_seq_before)
+                ):
+                    token_refresh_failed = True
+                if (
+                    not self.access_token
+                    and self.credential is not None
+                    and self.token_refresher is not None
+                ):
+                    open_timeout_s = max(0.0, deadline - time.monotonic())
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
+                    _gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover_failed",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": conv_id,
+                            "request_id": req_id,
+                            "rollover_reason": rollover_reason,
+                            "http_status": 0,
+                            "grpc_status": "",
+                            "grpc_message": "",
+                            "error_kind": "token_refresh_failed",
+                            "phase": "token_refresh",
+                            "avoid_mux_used": avoid_mux_used,
+                            "triggered_avoid_mux": False,
+                            "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": True,
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
+                            "resume_turn_already_finished": bool(
+                                self.resume_turn_already_finished
+                            ),
+                        },
+                    )
+                    return None
             shared_mux = getattr(self.response, "_mux", None)
             if avoid_mux is not None and shared_mux is avoid_mux:
                 shared_mux = None
@@ -73324,7 +73590,9 @@ class _RobinRunActor:
             )
             if not account_mode_id and self.device_id:
                 cur_phase = "resolve_mode"
-                rem = max(0.02, deadline - time.monotonic())
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.0:
+                    raise asyncio.TimeoutError()
                 account_mode_id = await asyncio.wait_for(
                     _robin_resolve_bard_mode_id(
                         self.http_session,
@@ -73334,7 +73602,7 @@ class _RobinRunActor:
                         session_id=self.session_id,
                         category=self.mode_category,
                     ),
-                    timeout=rem,
+                    timeout=raw_rem,
                 )
             resume_frames = _robin_build_resume_turn_frames(
                 conversation_id=conv_id,
@@ -73358,7 +73626,13 @@ class _RobinRunActor:
             )
             if self.server_token:
                 headers["X-Server-Token"] = self.server_token
-            rem = max(0.02, deadline - time.monotonic())
+            raw_rem = deadline - time.monotonic()
+            if raw_rem <= 0.0:
+                cur_phase = "h2_post"
+                in_h2_post_phase = False
+                raise asyncio.TimeoutError()
+            rem = max(0.02, raw_rem)
+            open_timeout_s = rem
             post_err_out.clear()
             cur_phase = "h2_post"
             in_h2_post_phase = True
@@ -73373,7 +73647,7 @@ class _RobinRunActor:
                     err_out=post_err_out,
                     timeout_s=rem,
                 ),
-                timeout=rem + 0.25,
+                timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
             )
             in_h2_post_phase = False
             if (
@@ -73392,11 +73666,104 @@ class _RobinRunActor:
                 post_err_out.clear()
                 in_h2_post_phase = False
                 cur_phase = "auth_401_token_refresh"
-                rem = max(0.02, deadline - time.monotonic())
-                refreshed = await asyncio.wait_for(
-                    self._ensure_fresh_access_token(force=True), timeout=rem
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.05:
+                    open_timeout_s = max(0.0, raw_rem)
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
+                    _gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover_failed",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": conv_id,
+                            "request_id": req_id,
+                            "rollover_reason": rollover_reason,
+                            "http_status": 401,
+                            "grpc_status": first_401_gs,
+                            "grpc_message": first_401_gm,
+                            "error_kind": "auth_401_budget_exhausted",
+                            "phase": "auth_401_token_refresh",
+                            "avoid_mux_used": avoid_mux_used,
+                            "triggered_avoid_mux": False,
+                            "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": bool(token_refresh_failed),
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
+                            "resume_turn_already_finished": bool(
+                                self.resume_turn_already_finished
+                            ),
+                        },
+                    )
+                    return None
+                rem = raw_rem
+                force_refresh_budget = self._compute_rollover_refresh_budget(
+                    eff_timeout, rem, has_fallback_token=False
                 )
-                if not refreshed:
+                force_fail_seq_before = self._token_refresh_fail_seq
+                force_refresh_started = time.monotonic()
+                force_refresh_err: dict[str, object] = {}
+                try:
+                    if supports_ensure_timeout and supports_ensure_err_out:
+                        force_coro = ensure_fn(
+                            force=True,
+                            timeout_s=force_refresh_budget,
+                            err_out=force_refresh_err,
+                        )
+                    elif supports_ensure_timeout:
+                        force_coro = ensure_fn(
+                            force=True, timeout_s=force_refresh_budget
+                        )
+                    elif supports_ensure_err_out:
+                        force_coro = ensure_fn(force=True, err_out=force_refresh_err)
+                    else:
+                        force_coro = ensure_fn(force=True)
+                    force_wait_timeout = (
+                        self._token_refresh_wait_timeout(
+                            force_refresh_budget, outer=True
+                        )
+                        if supports_ensure_timeout
+                        else force_refresh_budget
+                    )
+                    refreshed = await asyncio.wait_for(
+                        force_coro,
+                        timeout=force_wait_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    token_refresh_elapsed_s += max(
+                        0.0, time.monotonic() - force_refresh_started
+                    )
+                    token_refresh_failed = True
+                    token_refresh_timed_out = True
+                    _llm_log.debug(
+                        "Robin PQ rollover 401 force token refresh timed out (run=%s budget=%.2fs)",
+                        self.run.run_id,
+                        force_refresh_budget,
+                    )
+                    refreshed = ""
+                else:
+                    token_refresh_elapsed_s += max(
+                        0.0, time.monotonic() - force_refresh_started
+                    )
+                    if (
+                        bool(force_refresh_err.get("failed"))
+                        if supports_ensure_err_out
+                        else (self._token_refresh_fail_seq != force_fail_seq_before)
+                    ):
+                        token_refresh_failed = True
+                force_failed_this_call = (
+                    bool(force_refresh_err.get("failed"))
+                    if supports_ensure_err_out
+                    else (self._token_refresh_fail_seq != force_fail_seq_before)
+                )
+                if not refreshed or force_failed_this_call:
+                    open_timeout_s = max(0.0, deadline - time.monotonic())
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
                     _gemini_debug_log_event(
                         self.session_id,
                         "pq_rollover_failed",
@@ -73413,6 +73780,11 @@ class _RobinRunActor:
                             "avoid_mux_used": avoid_mux_used,
                             "triggered_avoid_mux": False,
                             "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": bool(token_refresh_failed),
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
                             "resume_turn_already_finished": bool(
                                 self.resume_turn_already_finished
                             ),
@@ -73421,7 +73793,13 @@ class _RobinRunActor:
                     return None
                 headers = dict(headers)
                 headers["Authorization"] = f"Bearer {self.access_token}"
-                rem = max(0.02, deadline - time.monotonic())
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.0:
+                    cur_phase = "h2_post"
+                    in_h2_post_phase = False
+                    raise asyncio.TimeoutError()
+                rem = max(0.02, raw_rem)
+                open_timeout_s = rem
                 post_err_out.clear()
                 cur_phase = "h2_post"
                 in_h2_post_phase = True
@@ -73436,17 +73814,31 @@ class _RobinRunActor:
                         err_out=post_err_out,
                         timeout_s=rem,
                     ),
-                    timeout=rem + 0.25,
+                    timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
                 )
                 in_h2_post_phase = False
             if new_resp is None:
                 return None
             if new_resp.status >= 400:
                 synth_kind = str(getattr(new_resp, "_synthetic_error_kind", "") or "")
+                err_kind = (
+                    synth_kind
+                    or str(post_err_out.get("error_kind") or "")
+                    or f"http_{new_resp.status}"
+                )
+                budget_starved = self._is_open_budget_starved(
+                    eff_timeout, open_timeout_s
+                )
+                suppress_avoid_mux = budget_starved
+                is_timeout_error = new_resp.status == 504 or err_kind == "open_timeout"
                 triggered_avoid_mux = False
-                if synth_kind != "get_mux_timeout" and (
-                    new_resp.status in (502, 504)
-                    or synth_kind in ("open_timeout", "transport_error")
+                if (
+                    synth_kind not in ("get_mux_timeout", "mux_capacity_exhausted")
+                    and not (is_timeout_error and suppress_avoid_mux)
+                    and (
+                        new_resp.status in (502, 504)
+                        or synth_kind in ("open_timeout", "transport_error")
+                    )
                 ):
                     failed_mux = (
                         getattr(new_resp, "_mux", None)
@@ -73456,7 +73848,7 @@ class _RobinRunActor:
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
                         triggered_avoid_mux = True
-                else:
+                elif avoid_mux is None:
                     self._last_pq_rollover_failed_mux = None
                 err_detail = urllib.parse.unquote(
                     str(new_resp.headers.get("grpc-message") or "")
@@ -73474,11 +73866,6 @@ class _RobinRunActor:
                     or "requested turn to resume" in err_detail_low
                 ):
                     self.resume_turn_already_finished = True
-                err_kind = (
-                    synth_kind
-                    or str(post_err_out.get("error_kind") or "")
-                    or f"http_{new_resp.status}"
-                )
                 _gemini_debug_log_event(
                     self.session_id,
                     "pq_rollover_failed",
@@ -73495,6 +73882,11 @@ class _RobinRunActor:
                         "avoid_mux_used": avoid_mux_used,
                         "triggered_avoid_mux": triggered_avoid_mux,
                         "timeout_seconds": float(eff_timeout),
+                        "open_timeout_s": float(open_timeout_s),
+                        "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                        "token_refresh_failed": bool(token_refresh_failed),
+                        "token_refresh_timed_out": bool(token_refresh_timed_out),
+                        "budget_starved": bool(budget_starved),
                         "resume_turn_already_finished": bool(
                             self.resume_turn_already_finished
                         ),
@@ -73506,6 +73898,10 @@ class _RobinRunActor:
                 return None
             return new_resp
         except asyncio.TimeoutError:
+            if not in_h2_post_phase:
+                open_timeout_s = max(0.0, deadline - time.monotonic())
+            budget_starved = self._is_open_budget_starved(eff_timeout, open_timeout_s)
+            suppress_avoid_mux = budget_starved
             triggered_avoid_mux = False
             if in_h2_post_phase:
                 is_get_mux_timeout = post_err_out.get(
@@ -73514,14 +73910,14 @@ class _RobinRunActor:
                     post_err_out.get("phase") == "get_mux"
                     and post_err_out.get("attempted_mux") is None
                 )
-                if not is_get_mux_timeout:
+                if not is_get_mux_timeout and not suppress_avoid_mux:
                     failed_mux = post_err_out.get("attempted_mux") or (
                         None if avoid_mux is not None else shared_mux
                     )
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
                         triggered_avoid_mux = True
-                else:
+                elif avoid_mux is None:
                     self._last_pq_rollover_failed_mux = None
             phase_val = (
                 str(post_err_out.get("phase") or cur_phase)
@@ -73547,6 +73943,11 @@ class _RobinRunActor:
                     "avoid_mux_used": avoid_mux_used,
                     "triggered_avoid_mux": triggered_avoid_mux,
                     "timeout_seconds": float(eff_timeout),
+                    "open_timeout_s": float(open_timeout_s),
+                    "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                    "token_refresh_failed": bool(token_refresh_failed),
+                    "token_refresh_timed_out": bool(token_refresh_timed_out),
+                    "budget_starved": bool(budget_starved),
                     "resume_turn_already_finished": bool(
                         self.resume_turn_already_finished
                     ),
@@ -73716,7 +74117,7 @@ class _RobinRunActor:
                         avoid_mux=ert_avoid_mux,
                         err_out=open_err_out,
                     ),
-                    timeout=ert_open_timeout + 0.25,
+                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
                 )
             else:
                 ert_resp, ert_iter = await asyncio.wait_for(
@@ -73729,7 +74130,7 @@ class _RobinRunActor:
                         timeout_s=ert_open_timeout,
                         err_out=open_err_out,
                     ),
-                    timeout=ert_open_timeout + 0.25,
+                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
                 )
         except asyncio.TimeoutError:
             open_timed_out = True
@@ -74201,7 +74602,7 @@ class _RobinRunActor:
                             avoid_mux=presence_avoid_mux,
                             err_out=pres_err_out,
                         ),
-                        timeout=pres_timeout + 0.25,
+                        timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
                     )
                     presence_avoid_mux = None
                     return
@@ -74237,7 +74638,7 @@ class _RobinRunActor:
                                     avoid_mux=failed_mux,
                                     err_out=retry_err_out,
                                 ),
-                                timeout=pres_timeout + 0.25,
+                                timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
                             )
                             presence_avoid_mux = None
                             return
@@ -74409,7 +74810,8 @@ class _RobinRunActor:
                             try:
                                 ert_resp, ert_iter = await asyncio.wait_for(
                                     io_task,
-                                    timeout=ert_io_timeout + 0.25,
+                                    timeout=ert_io_timeout
+                                    + self._IO_WAIT_OUTER_GRACE_S,
                                 )
                             except asyncio.TimeoutError:
                                 _llm_log.warning(
@@ -77565,6 +77967,7 @@ class _RobinHTTP2StreamState:
     ended_event: asyncio.Event | None = None
     reset_error_code: int | None = None
     last_data_monotonic: float = 0.0
+    window_event: asyncio.Event | None = None
 
 
 class _RobinMuxContent:
@@ -77832,12 +78235,25 @@ _ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
 class _RobinHTTP2Mux:
     """Shared TLS/HTTP-2 connection multiplexing ProcessQuery and ExecuteRemoteTools."""
 
+    class _WindowEventProxy:
+        """Connection-level window event facade that fans out set() to per-stream events."""
+
+        def __init__(self, mux: _RobinHTTP2Mux) -> None:
+            self._mux = mux
+
+        def set(self) -> None:
+            for st in list(self._mux.streams.values()):
+                if st.window_event is not None:
+                    st.window_event.set()
+
     STATE_ACTIVE: ClassVar[str] = "ACTIVE"
     STATE_DRAINING: ClassVar[str] = "DRAINING"
     STATE_CLOSED: ClassVar[str] = "CLOSED"
     _LIVE_MUXES: ClassVar[set[_RobinHTTP2Mux]] = set()
     _LIVE_RELEASE_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
     DEFAULT_WRITE_TIMEOUT_SECONDS: float = 5.0
+    _STREAM_CAPACITY_MAX_HEADROOM: ClassVar[int] = 4
+    _STREAM_CAPACITY_HEADROOM_DIVISOR: ClassVar[int] = 5
 
     def __init__(
         self,
@@ -77858,7 +78274,7 @@ class _RobinHTTP2Mux:
         self._write_failed: bool = False
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
-        self._window_event = asyncio.Event()
+        self._window_event = self._WindowEventProxy(self)
         self._release_tasks: set[asyncio.Task[None]] = set()
         self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -77868,6 +78284,31 @@ class _RobinHTTP2Mux:
     @property
     def draining(self) -> bool:
         return self._mux_state == self.STATE_DRAINING
+
+    def has_stream_capacity(self) -> bool:
+        """Return True when active streams stay below safe headroom under remote max_concurrent_streams."""
+        remote_max = getattr(
+            getattr(self.conn, "remote_settings", None),
+            "max_concurrent_streams",
+            None,
+        )
+        if isinstance(remote_max, int) and not isinstance(remote_max, bool):
+            if remote_max <= 0:
+                return False
+            headroom = min(
+                self._STREAM_CAPACITY_MAX_HEADROOM,
+                remote_max // self._STREAM_CAPACITY_HEADROOM_DIVISOR,
+            )
+            safe_limit = max(1, remote_max - headroom)
+            raw_outbound = getattr(self.conn, "open_outbound_streams", 0)
+            outbound_streams = (
+                raw_outbound
+                if isinstance(raw_outbound, int) and not isinstance(raw_outbound, bool)
+                else 0
+            )
+            active_streams = max(len(self.streams), outbound_streams)
+            return active_streams < safe_limit
+        return True
 
     def enter_draining(self) -> None:
         """Transition an ACTIVE mux to DRAINING, displace it from the pool, and close if empty."""
@@ -77932,6 +78373,7 @@ class _RobinHTTP2Mux:
         self.closed = True
         self._mux_state = self.STATE_CLOSED
         self._LIVE_MUXES.discard(self)
+        self._window_event.set()
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         closed_loop_fallback = self._loop.is_closed()
@@ -78017,6 +78459,9 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
+            self._window_event.set()
             self.streams.clear()
             if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
                 _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
@@ -78054,6 +78499,8 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
         elif isinstance(event, h2.events.StreamReset):
             if state is not None:
                 state.reset_error_code = getattr(event, "error_code", None)
@@ -78064,10 +78511,16 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
         elif isinstance(event, h2.events.WindowUpdated):
-            self._window_event.set()
+            if sid == 0 or sid is None:
+                self._window_event.set()
+            elif state is not None and state.window_event is not None:
+                state.window_event.set()
         elif isinstance(event, h2.events.ConnectionTerminated):
             self.closed = True
+            self._window_event.set()
 
     async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()
@@ -78099,6 +78552,8 @@ class _RobinHTTP2Mux:
                 state.headers_ready.set_result(False)
             if state.ended_event is not None:
                 state.ended_event.set()
+            if state.window_event is not None:
+                state.window_event.set()
             state.queue.put_nowait(None)
 
     async def open_stream(
@@ -78132,6 +78587,7 @@ class _RobinHTTP2Mux:
             headers={"Content-Type": "application/grpc"},
             headers_ready=asyncio.get_running_loop().create_future(),
             ended_event=asyncio.Event(),
+            window_event=asyncio.Event(),
         )
         authority = f"{self.host}:443" if ":" not in self.host else self.host
         grpc_timeout = headers.get("grpc-timeout") or (
@@ -78208,6 +78664,13 @@ class _RobinHTTP2Mux:
                                 error_kind="transport_error",
                                 mux=self,
                             )
+                        if not self.has_stream_capacity():
+                            return _robin_synthetic_response(
+                                502,
+                                "RobinService HTTP/2 concurrent stream capacity reached",
+                                error_kind="mux_capacity_exhausted",
+                                mux=self,
+                            )
                         stream_id = self.conn.get_next_available_stream_id()
                         state.stream_id = stream_id
                         self.streams[stream_id] = state
@@ -78257,6 +78720,16 @@ class _RobinHTTP2Mux:
                 )
             except (H2Error, OSError) as exc:
                 self._drop_state_and_maybe_close_sync(state.stream_id)
+                if (
+                    isinstance(exc, H2Error)
+                    and type(exc).__name__ == "TooManyStreamsError"
+                ):
+                    return _robin_synthetic_response(
+                        502,
+                        f"RobinService HTTP/2 max concurrent streams reached: {exc}",
+                        error_kind="mux_capacity_exhausted",
+                        mux=self,
+                    )
                 return _robin_synthetic_response(
                     502,
                     f"RobinService HTTP/2 send failed: {exc}",
@@ -78392,7 +78865,7 @@ class _RobinHTTP2Mux:
             raise GeminiStreamError("RobinService HTTP/2 connection is closed")
         offset = 0
         while offset < len(data):
-            wait_for_window = False
+            wait_event: asyncio.Event | None = None
             try:
                 async with self._lock:
                     state = self.streams.get(stream_id)
@@ -78405,8 +78878,14 @@ class _RobinHTTP2Mux:
                         raise GeminiStreamError("RobinService HTTP/2 stream is closed")
                     window = self.conn.local_flow_control_window(stream_id)
                     if window <= 0:
-                        self._window_event.clear()
-                        wait_for_window = True
+                        if state.window_event is None:
+                            state.window_event = asyncio.Event()
+                        state.window_event.clear()
+                        if self.closed or state.closed or stream_id not in self.streams:
+                            raise GeminiStreamError(
+                                "RobinService HTTP/2 stream is closed"
+                            )
+                        wait_event = state.window_event
                     else:
                         chunk = data[
                             offset : offset
@@ -78418,10 +78897,10 @@ class _RobinHTTP2Mux:
             finally:
                 if self._write_failed and not self.closed:
                     self.close_nowait()
-            if wait_for_window:
+            if wait_event is not None:
                 try:
                     await asyncio.wait_for(
-                        self._window_event.wait(),
+                        wait_event.wait(),
                         GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
                     )
                 except asyncio.TimeoutError as exc:
@@ -78474,6 +78953,8 @@ class _RobinHTTP2Mux:
                 state.headers_ready.set_result(False)
             if state.ended_event is not None:
                 state.ended_event.set()
+            if state.window_event is not None:
+                state.window_event.set()
             state.queue.put_nowait(None)
         try:
             # Stage 2: bounded best-effort RST_STREAM + flush
@@ -78527,6 +79008,7 @@ async def _robin_get_http2_mux(
     *,
     avoid_mux: object | None = None,
     timeout_s: float | None = None,
+    force_overflow: bool = False,
 ) -> _RobinHTTP2Mux:
     key = (host, headers.get("Authorization") or "")
     cur_loop = asyncio.get_running_loop()
@@ -78544,12 +79026,16 @@ async def _robin_get_http2_mux(
         existing = _ROBIN_HTTP2_MUXES.get(key)
         if existing is not None:
             existing_draining = bool(getattr(existing, "draining", False))
+            has_cap_fn = getattr(existing, "has_stream_capacity", None)
+            existing_has_cap = not callable(has_cap_fn) or bool(has_cap_fn())
             if (
-                existing is not avoid_mux
+                not force_overflow
+                and existing is not avoid_mux
                 and not existing.closed
                 and not existing_draining
                 and existing._loop is cur_loop
                 and not existing._reader_task.done()
+                and existing_has_cap
             ):
                 return existing
             if existing._loop is not cur_loop or (
@@ -78581,19 +79067,33 @@ async def _robin_get_http2_mux(
             await asyncio.wait_for(writer.drain(), timeout=rem)
         async with mux_lock:
             prev = _ROBIN_HTTP2_MUXES.get(key)
-            if (
+            prev_healthy = (
                 prev is not None
                 and prev is not avoid_mux
                 and not prev.closed
                 and not bool(getattr(prev, "draining", False))
                 and prev._loop is cur_loop
                 and not prev._reader_task.done()
-            ):
+            )
+            if prev_healthy:
+                assert prev is not None
+                prev_has_cap_fn = getattr(prev, "has_stream_capacity", None)
+                prev_has_cap = not callable(prev_has_cap_fn) or bool(prev_has_cap_fn())
+                if not force_overflow and prev_has_cap:
+                    if avoid_mux is not None and avoid_mux is not prev:
+                        enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+                        if callable(enter_draining_fn):
+                            enter_draining_fn()
+                    return prev
+                # One-shot unpooled overflow mux: intentionally not registered in
+                # _ROBIN_HTTP2_MUXES; owned by the caller and closed once idle.
+                mux = _RobinHTTP2Mux(host, reader, writer, conn, pool_key=key)
+                writer_owned = False
                 if avoid_mux is not None and avoid_mux is not prev:
                     enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
                     if callable(enter_draining_fn):
                         enter_draining_fn()
-                return prev
+                return mux
             mux = _RobinHTTP2Mux(host, reader, writer, conn, pool_key=key)
             writer_owned = False
             _ROBIN_HTTP2_MUXES[key] = mux
@@ -78627,59 +79127,170 @@ async def _robin_post_http2_grpc(
     eff_timeout = max(0.02, float(timeout_s))
     deadline = time.monotonic() + eff_timeout
     attempted_mux: object | None = None
+    owned_muxes: list[object] = []
+
+    def _supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    def _close_if_unpooled_empty(candidate: object) -> None:
+        pool_key = getattr(candidate, "pool_key", None)
+        if (
+            pool_key is not None
+            and not getattr(candidate, "closed", True)
+            and not getattr(candidate, "streams", None)
+            and _ROBIN_HTTP2_MUXES.get(pool_key) is not candidate
+        ):
+            close_fn = getattr(candidate, "close_nowait", None)
+            if callable(close_fn):
+                close_fn()
+
+    async def _acquire_mux(
+        *, rem_s: float, use_force_overflow: bool = False
+    ) -> _RobinHTTP2Mux:
+        supports_fo = _supports_kwarg(_robin_get_http2_mux, "force_overflow")
+        if avoid_mux is not None:
+            if use_force_overflow and supports_fo:
+                coro = _robin_get_http2_mux(
+                    host,
+                    headers,
+                    avoid_mux=avoid_mux,
+                    timeout_s=rem_s,
+                    force_overflow=True,
+                )
+            else:
+                coro = _robin_get_http2_mux(
+                    host, headers, avoid_mux=avoid_mux, timeout_s=rem_s
+                )
+        else:
+            if use_force_overflow and supports_fo:
+                coro = _robin_get_http2_mux(
+                    host, headers, timeout_s=rem_s, force_overflow=True
+                )
+            else:
+                coro = _robin_get_http2_mux(host, headers, timeout_s=rem_s)
+        acq_task = asyncio.create_task(coro)
+        try:
+            acquired = await asyncio.wait_for(acq_task, timeout=rem_s)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            if acq_task.done():
+                if not acq_task.cancelled() and acq_task.exception() is None:
+                    owned_muxes.append(acq_task.result())
+            else:
+
+                def _reclaim_late_mux(
+                    done_task: asyncio.Task[_RobinHTTP2Mux],
+                ) -> None:
+                    if done_task.cancelled():
+                        return
+                    try:
+                        exc = done_task.exception()
+                    except asyncio.CancelledError:
+                        return
+                    if exc is not None:
+                        return
+                    _close_if_unpooled_empty(done_task.result())
+
+                acq_task.add_done_callback(_reclaim_late_mux)
+            raise
+        owned_muxes.append(acquired)
+        return acquired
+
     try:
+        has_cap_fn = (
+            getattr(mux, "has_stream_capacity", None) if mux is not None else None
+        )
+        mux_at_capacity = callable(has_cap_fn) and not bool(has_cap_fn())
         mux_unusable = (
             mux is None
             or mux.closed
             or bool(getattr(mux, "draining", False))
             or (avoid_mux is not None and mux is avoid_mux)
+            or mux_at_capacity
         )
         if mux_unusable:
             if err_out is not None:
                 err_out["phase"] = "get_mux"
             rem = max(0.02, deadline - time.monotonic())
-            if avoid_mux is not None:
-                mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(
-                        host, headers, avoid_mux=avoid_mux, timeout_s=rem
-                    ),
-                    timeout=rem,
-                )
-            else:
-                mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers, timeout_s=rem),
-                    timeout=rem,
+            mux = await _acquire_mux(rem_s=rem, use_force_overflow=False)
+            if deadline - time.monotonic() <= 0.0:
+                if err_out is not None:
+                    err_out["error_kind"] = "get_mux_timeout"
+                    err_out["attempted_mux"] = None
+                    err_out["phase"] = "get_mux"
+                return _robin_synthetic_response(
+                    504,
+                    f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s",
+                    error_kind="get_mux_timeout",
+                    mux=None,
                 )
         assert mux is not None
-        attempted_mux = mux
-        if err_out is not None:
-            err_out["phase"] = "open_stream"
-            err_out["attempted_mux"] = mux
-        rem = max(0.02, deadline - time.monotonic())
-        open_params = inspect.signature(mux.open_stream).parameters
-        supports_timeout_s = "timeout_s" in open_params or any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in open_params.values()
-        )
-        if supports_timeout_s:
-            inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
-            open_coro = mux.open_stream(
-                path,
-                headers,
-                payload,
-                end_stream=end_stream,
-                timeout_s=inner_timeout,
-            )
-        else:
-            open_coro = mux.open_stream(path, headers, payload, end_stream=end_stream)
-        resp = await asyncio.wait_for(open_coro, timeout=rem)
-        if resp.status >= 400 and getattr(resp, "_mux", None) is None:
-            resp._mux = mux
-        if err_out is not None and resp.status >= 400:
+        for overflow_attempt in range(2):
+            attempted_mux = mux
+            if err_out is not None:
+                err_out["phase"] = "open_stream"
+                err_out["attempted_mux"] = mux
+            rem = max(0.02, deadline - time.monotonic())
+            supports_timeout_s = _supports_kwarg(mux.open_stream, "timeout_s")
+            if supports_timeout_s:
+                inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
+                open_coro = mux.open_stream(
+                    path,
+                    headers,
+                    payload,
+                    end_stream=end_stream,
+                    timeout_s=inner_timeout,
+                )
+            else:
+                open_coro = mux.open_stream(
+                    path, headers, payload, end_stream=end_stream
+                )
+            resp = await asyncio.wait_for(open_coro, timeout=rem)
+            if resp.status >= 400 and getattr(resp, "_mux", None) is None:
+                resp._mux = mux
             synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
-            if synth_kind:
-                err_out["error_kind"] = synth_kind
-            err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
-        return resp
+            if (
+                overflow_attempt == 0
+                and resp.status >= 400
+                and synth_kind == "mux_capacity_exhausted"
+            ):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.05:
+                    if err_out is not None:
+                        err_out["error_kind"] = synth_kind
+                        err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
+                    return resp
+                attempted_mux = None
+                if err_out is not None:
+                    err_out.pop("error_kind", None)
+                    err_out.pop("attempted_mux", None)
+                    err_out["phase"] = "get_mux"
+                mux = await _acquire_mux(rem_s=remaining, use_force_overflow=True)
+                if deadline - time.monotonic() <= 0.0:
+                    if err_out is not None:
+                        err_out["error_kind"] = "get_mux_timeout"
+                        err_out["attempted_mux"] = None
+                        err_out["phase"] = "get_mux"
+                    return _robin_synthetic_response(
+                        504,
+                        f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s",
+                        error_kind="get_mux_timeout",
+                        mux=None,
+                    )
+                continue
+            if err_out is not None and resp.status >= 400:
+                if synth_kind:
+                    err_out["error_kind"] = synth_kind
+                err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
+            return resp
+        raise AssertionError("unreachable")
     except asyncio.CancelledError:
         if err_out is not None:
             if "error_kind" not in err_out:
@@ -78709,6 +79320,9 @@ async def _robin_post_http2_grpc(
             error_kind="transport_error",
             mux=attempted_mux,
         )
+    finally:
+        for owned_m in owned_muxes:
+            _close_if_unpooled_empty(owned_m)
 
 
 _ROBIN_REGISTERED_DEVICES: dict[str, tuple[str, ...]] = {}
@@ -86061,10 +86675,56 @@ class _DisconnectCheckable(Protocol):
     async def is_disconnected(self) -> bool: ...
 
 
+@dataclass(frozen=True)
+class _RobinTokenRefreshResult:
+    """Immutable snapshot of refreshed OAuth credential fields."""
+
+    access_token: str
+    expiry: float
+    auth_method: str
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    project_id: str
+    user_tier: str
+    generation: int = 0
+
+
+@dataclass
+class _RobinInflightTokenRefresh:
+    """Per-credential singleflight refresh state with active waiter count."""
+
+    task: asyncio.Task[_RobinTokenRefreshResult]
+    waiters: int = 0
+    force_refresh: bool = False
+    generation: int = 0
+    budget_s: float = 0.0
+
+
 class GeminiHTTPClient:
     """Async relay for Gemini RobinService (gRPC over HTTP/2), CCPA, AICode, and GenAI."""
 
     RETRYABLE: ClassVar[frozenset[int]] = frozenset({408, 429, 500, 502, 503, 504})
+    _ROBIN_INFLIGHT_TOKEN_REFRESHES: ClassVar[
+        weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop,
+            dict[str, _RobinInflightTokenRefresh],
+        ]
+    ] = weakref.WeakKeyDictionary()
+    _ROBIN_TOKEN_REFRESH_GEN_SEQ: ClassVar[int] = 0
+    _ROBIN_CRED_LATEST_GEN: ClassVar[dict[str, int]] = {}
+    _ROBIN_CRED_FILE_IO_LOCK: ClassVar[threading.Lock] = threading.Lock()
+    _TOKEN_REFRESH_MIN_BUDGET_S: ClassVar[float] = 0.05
+    _TOKEN_REFRESH_RETRY_SPLIT_RATIO: ClassVar[float] = 0.65
+    _TOKEN_REFRESH_MAX_JOIN_RETRIES: ClassVar[int] = 2
+    _TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S: ClassVar[float] = 1.0
+    _TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO: ClassVar[float] = 0.5
+
+    @classmethod
+    def _next_token_refresh_gen(cls) -> int:
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            cls._ROBIN_TOKEN_REFRESH_GEN_SEQ += 1
+            return cls._ROBIN_TOKEN_REFRESH_GEN_SEQ
 
     @dataclass
     class _StreamLoopState:
@@ -86203,91 +86863,245 @@ class GeminiHTTPClient:
         self._lock = asyncio.Lock()
         self.stream_coordinator = GeminiClientStreamCoordinator()
 
-    def _persist_refreshed_token(self, cred: GeminiOAuthCredential) -> None:
-        with _GEMINI_RUNTIME_TOKEN_LOCK:
-            _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
-                cred.access_token,
-                cred.expiry,
-                cred.project_id,
-                cred.user_tier,
-            )
+    def _persist_refreshed_token(
+        self,
+        cred: GeminiOAuthCredential,
+        *,
+        metadata_only: bool = False,
+        expected_generation: int | None = None,
+        update_runtime_cache: bool = True,
+    ) -> None:
+        if update_runtime_cache:
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                if (
+                    expected_generation is not None
+                    and expected_generation
+                    < self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0)
+                ):
+                    return
+                if metadata_only:
+                    cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+                    if cached is not None:
+                        c_tok, c_exp, c_proj, c_tier = cached
+                        _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                            c_tok,
+                            c_exp,
+                            cred.project_id or c_proj,
+                            cred.user_tier or c_tier,
+                        )
+                else:
+                    existing_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(
+                        cred.credential_id
+                    )
+                    _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                        cred.access_token,
+                        cred.expiry,
+                        cred.project_id
+                        or (existing_cached[2] if existing_cached else ""),
+                        cred.user_tier
+                        or (existing_cached[3] if existing_cached else ""),
+                    )
         if not cred.source_path or cred.source_path.startswith(
             ("env:", "keychain:", "gemini_app:")
         ):
             return
+        if metadata_only and not cred.project_id and not cred.user_tier:
+            return
         target = Path(cred.source_path)
-        try:
-            if not target.is_file():
+        with self._ROBIN_CRED_FILE_IO_LOCK:
+            if expected_generation is not None:
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    if expected_generation < self._ROBIN_CRED_LATEST_GEN.get(
+                        cred.credential_id, 0
+                    ):
+                        return
+            try:
+                if target.is_symlink():
+                    target = target.resolve()
+                if not target.is_file():
+                    return
+                existing = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
                 return
-            existing = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if not isinstance(existing, dict):
-            return
-        expiry_iso = (
-            datetime.fromtimestamp(
-                cred.expiry, tz=datetime.now().astimezone().tzinfo
-            ).isoformat()
-            if cred.expiry > 0
-            else ""
-        )
-        if isinstance(existing.get("token"), dict):
-            existing["token"]["access_token"] = cred.access_token
-            if expiry_iso:
-                existing["token"]["expiry"] = expiry_iso
-            if cred.project_id:
-                existing["project_id"] = cred.project_id
-            if cred.user_tier:
-                existing["user_tier"] = cred.user_tier
-        else:
-            existing["access_token"] = cred.access_token
-            if expiry_iso:
-                existing["expiry"] = expiry_iso
-        try:
-            target.write_text(json.dumps(existing, indent=2), encoding="utf-8")
-        except OSError:
-            pass
+            if not isinstance(existing, dict):
+                return
+            if metadata_only:
+                if cred.project_id:
+                    existing["project_id"] = cred.project_id
+                if cred.user_tier:
+                    existing["user_tier"] = cred.user_tier
+            else:
+                expiry_iso = (
+                    datetime.fromtimestamp(
+                        cred.expiry, tz=datetime.now().astimezone().tzinfo
+                    ).isoformat()
+                    if cred.expiry > 0
+                    else ""
+                )
+                if isinstance(existing.get("token"), dict):
+                    existing["token"]["access_token"] = cred.access_token
+                    if expiry_iso:
+                        existing["token"]["expiry"] = expiry_iso
+                    if cred.project_id:
+                        existing["project_id"] = cred.project_id
+                    if cred.user_tier:
+                        existing["user_tier"] = cred.user_tier
+                else:
+                    existing["access_token"] = cred.access_token
+                    if expiry_iso:
+                        existing["expiry"] = expiry_iso
+            tmp_path: str | None = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=f".{target.name}.",
+                    suffix=".tmp",
+                    dir=str(target.parent),
+                )
+                with os.fdopen(fd, "w", encoding="utf-8") as tmp_fp:
+                    tmp_fp.write(json.dumps(existing, indent=2))
+                    tmp_fp.flush()
+                    os.fsync(tmp_fp.fileno())
+                os.replace(tmp_path, target)
+                tmp_path = None
+            except OSError:
+                pass
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
 
-    async def ensure_access_token(
+    @staticmethod
+    def _callable_supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    def _commit_refreshed_token_if_latest(
+        self,
+        cred: GeminiOAuthCredential,
+        old_token: str,
+        device_id: str,
+        generation: int,
+    ) -> bool:
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            if generation < self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0):
+                return False
+            self._ROBIN_CRED_LATEST_GEN[cred.credential_id] = generation
+            existing_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                cred.access_token,
+                cred.expiry,
+                cred.project_id or (existing_cached[2] if existing_cached else ""),
+                cred.user_tier or (existing_cached[3] if existing_cached else ""),
+            )
+        _robin_migrate_account_caches(old_token, cred.access_token, device_id=device_id)
+        persist_fn = self._persist_refreshed_token
+        supports_expected_gen = self._callable_supports_kwarg(
+            persist_fn, "expected_generation"
+        )
+        supports_update_cache = self._callable_supports_kwarg(
+            persist_fn, "update_runtime_cache"
+        )
+        if supports_expected_gen and supports_update_cache:
+            persist_fn(
+                cred,
+                expected_generation=generation,
+                update_runtime_cache=False,
+            )
+        elif supports_expected_gen:
+            persist_fn(cred, expected_generation=generation)
+        else:
+            persist_fn(cred)
+        return True
+
+    async def _run_token_refresh_leader(
         self,
         session: aiohttp.ClientSession,
         cred: GeminiOAuthCredential,
         *,
-        force_refresh: bool = False,
-    ) -> str:
+        force_refresh: bool,
+        generation: int = 0,
+        timeout_s: float | None = None,
+    ) -> _RobinTokenRefreshResult:
         global _GEMINI_APP_CRED_CACHE
-        pass
-        if cred.is_api_key:
-            return ""
+        if generation <= 0:
+            generation = self._next_token_refresh_gen()
+
+        def _snapshot() -> _RobinTokenRefreshResult:
+            return _RobinTokenRefreshResult(
+                access_token=cred.access_token,
+                expiry=cred.expiry,
+                auth_method=cred.auth_method,
+                client_id=cred.client_id,
+                client_secret=cred.client_secret,
+                refresh_token=cred.refresh_token,
+                project_id=cred.project_id,
+                user_tier=cred.user_tier,
+                generation=generation,
+            )
+
+        explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        oauth_budget = (
+            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            if explicit_timeout and timeout_s is not None
+            else max(
+                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+            )
+        )
+        oauth_deadline = time.monotonic() + oauth_budget
+
         if force_refresh:
             with _GEMINI_RUNTIME_TOKEN_LOCK:
-                _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred.credential_id, None)
+                if generation >= self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0):
+                    self._ROBIN_CRED_LATEST_GEN[cred.credential_id] = generation
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred.credential_id, None)
             if cred.auth_method == "gemini_app":
                 with _GEMINI_APP_CRED_LOCK:
                     _GEMINI_APP_CRED_CACHE = (0.0, [])
-        else:
-            with _GEMINI_RUNTIME_TOKEN_LOCK:
-                cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
-            if cached is not None:
-                c_tok, c_exp, c_proj, c_tier = cached
-                if (not cred.access_token or c_exp > cred.expiry) and c_tok:
-                    cred.access_token = c_tok
-                    cred.expiry = c_exp
-                if not cred.project_id and c_proj:
-                    cred.project_id = c_proj
-                if not cred.user_tier and c_tier:
-                    cred.user_tier = c_tier
-        if not force_refresh and not cred.needs_refresh() and cred.access_token:
-            return cred.access_token
         old_token = str(cred.access_token or "")
         cred_dev_id = _robin_get_device_id(cred.credential_id)
         if cred.auth_method == "gemini_app":
-            with _GEMINI_APP_CRED_LOCK:
-                _GEMINI_APP_CRED_CACHE = (0.0, [])
-            for fresh in await asyncio.to_thread(_gemini_read_gemini_app_credentials):
-                # `email` is not part of the credential model; the fresh capture may
-                # carry one in the future, so read it defensively instead of assuming
-                # the attribute exists on either side.
+            rem_kc = oauth_deadline - time.monotonic()
+            if rem_kc <= 0.0:
+                if explicit_timeout:
+                    raise asyncio.TimeoutError()
+                fresh_list: list[GeminiOAuthCredential] = []
+            else:
+                kc_timeout = (
+                    max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc)
+                    if explicit_timeout
+                    else max(
+                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                        min(
+                            rem_kc,
+                            max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                oauth_budget
+                                * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                            ),
+                        ),
+                    )
+                )
+                try:
+                    fresh_list = await asyncio.wait_for(
+                        asyncio.to_thread(_gemini_read_gemini_app_credentials),
+                        timeout=kc_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    if explicit_timeout:
+                        raise
+                    fresh_list = []
+            matched_fresh = False
+            for fresh in fresh_list:
                 fresh_email = str(getattr(fresh, "email", "") or "")
                 cred_email = str(getattr(cred, "email", "") or "")
                 if fresh.credential_id == cred.credential_id or (
@@ -86302,15 +87116,77 @@ class GeminiHTTPClient:
                     ):
                         cred.access_token = fresh.access_token
                         cred.expiry = fresh.expiry
-                        _robin_migrate_account_caches(
-                            old_token, cred.access_token, device_id=cred_dev_id
+                        self._commit_refreshed_token_if_latest(
+                            cred, old_token, cred_dev_id, generation
                         )
-                        self._persist_refreshed_token(cred)
-                        return cred.access_token
+                        return _snapshot()
+                    matched_fresh = True
                     break
+            if not force_refresh and not matched_fresh:
+                cache_expired = False
+                with _GEMINI_APP_CRED_LOCK:
+                    cached_at, _ = _GEMINI_APP_CRED_CACHE
+                    if (
+                        cached_at > 0
+                        and (time.monotonic() - cached_at)
+                        >= GEMINI_CREDENTIAL_CACHE_TTL_SECONDS
+                    ):
+                        _GEMINI_APP_CRED_CACHE = (0.0, [])
+                        cache_expired = True
+                if cache_expired:
+                    rem_kc2 = oauth_deadline - time.monotonic()
+                    if rem_kc2 <= 0.0:
+                        if explicit_timeout:
+                            raise asyncio.TimeoutError()
+                        fresh_list_retry: list[GeminiOAuthCredential] = []
+                    else:
+                        kc_timeout2 = (
+                            max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc2)
+                            if explicit_timeout
+                            else max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                min(
+                                    rem_kc2,
+                                    max(
+                                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                        oauth_budget
+                                        * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                                    ),
+                                ),
+                            )
+                        )
+                        try:
+                            fresh_list_retry = await asyncio.wait_for(
+                                asyncio.to_thread(_gemini_read_gemini_app_credentials),
+                                timeout=kc_timeout2,
+                            )
+                        except asyncio.TimeoutError:
+                            if explicit_timeout:
+                                raise
+                            fresh_list_retry = []
+                    for fresh in fresh_list_retry:
+                        fresh_email = str(getattr(fresh, "email", "") or "")
+                        cred_email = str(getattr(cred, "email", "") or "")
+                        if fresh.credential_id == cred.credential_id or (
+                            fresh_email and fresh_email == cred_email
+                        ):
+                            if fresh.refresh_token:
+                                cred.refresh_token = fresh.refresh_token
+                            if (
+                                fresh.access_token
+                                and fresh.access_token != cred.access_token
+                                and not fresh.needs_refresh()
+                            ):
+                                cred.access_token = fresh.access_token
+                                cred.expiry = fresh.expiry
+                                self._commit_refreshed_token_if_latest(
+                                    cred, old_token, cred_dev_id, generation
+                                )
+                                return _snapshot()
+                            break
         if not cred.refresh_token:
             if cred.access_token and not force_refresh:
-                return cred.access_token
+                return _snapshot()
             raise RuntimeError(
                 "Gemini OAuth credential has neither access_token nor refresh_token"
             )
@@ -86328,61 +87204,384 @@ class GeminiHTTPClient:
                 ("gemini_app", eff_cid, eff_secret),
             ]
         else:
-            candidates = [(cred.auth_method, cred.client_id, cred.client_secret)]
+            candidates = []
+            seen_candidates: set[tuple[str, str, str]] = set()
+            raw_candidates: list[tuple[str, str, str]] = [
+                (cred.auth_method, cred.client_id, cred.client_secret)
+            ]
             for method, cid, csecret in GEMINI_OAUTH_CLIENT_CONFIGS:
                 if cid != cred.client_id:
+                    raw_candidates.append((method, cid, csecret))
+            for method, cid, csecret in raw_candidates:
+                dedup_key = (cid, csecret, cred.refresh_token)
+                if dedup_key not in seen_candidates:
+                    seen_candidates.add(dedup_key)
                     candidates.append((method, cid, csecret))
 
+        own_session: aiohttp.ClientSession | None = None
+        use_own_session = getattr(
+            session, "post", None
+        ) is not None and not _robin_session_post_is_custom(session)
         last_err = "OAuth token refresh failed"
-        for attempt_idx, (method, cid, csecret) in enumerate(candidates):
-            form: dict[str, str] = {
-                "client_id": cid,
-                "refresh_token": cred.refresh_token,
-                "grant_type": "refresh_token",
-            }
-            if csecret:
-                form["client_secret"] = csecret
-            try:
-                async with session.post(
-                    GEMINI_OAUTH_TOKEN_URL,
-                    data=form,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
-                ) as resp:
-                    raw = await resp.read()
-                    if resp.status == 200:
-                        data = json.loads(raw.decode("utf-8", errors="replace"))
-                        access_token = str(data.get("access_token") or "").strip()
-                        if access_token:
-                            expires_in = float(data.get("expires_in") or 3600.0)
-                            cred.access_token = access_token
-                            cred.expiry = time.time() + expires_in
-                            cred.auth_method = method
-                            cred.client_id = cid
-                            cred.client_secret = csecret
-                            _robin_migrate_account_caches(
-                                old_token, access_token, device_id=cred_dev_id
+        saw_timeout_or_exhausted = False
+        had_non_timeout_error = False
+        try:
+            # Use a dedicated ClientSession so leader teardown/cancellation is isolated from caller session lifecycle.
+            if use_own_session:
+                if bool(getattr(session, "trust_env", False)):
+                    own_session = aiohttp.ClientSession(trust_env=True)
+                else:
+                    own_session = aiohttp.ClientSession()
+                post_session = own_session
+            else:
+                post_session = session
+            post_fn = post_session.post
+            supports_timeout = self._callable_supports_kwarg(post_fn, "timeout")
+            for attempt_idx, (method, cid, csecret) in enumerate(candidates):
+                rem_budget = oauth_deadline - time.monotonic()
+                if rem_budget <= 0.0:
+                    saw_timeout_or_exhausted = True
+                    break
+                form: dict[str, str] = {
+                    "client_id": cid,
+                    "refresh_token": cred.refresh_token,
+                    "grant_type": "refresh_token",
+                }
+                if csecret:
+                    form["client_secret"] = csecret
+                try:
+                    if supports_timeout:
+                        has_more_attempts = attempt_idx + 1 < len(candidates)
+                        per_attempt_total = (
+                            max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                rem_budget * self._TOKEN_REFRESH_RETRY_SPLIT_RATIO,
                             )
-                            self._persist_refreshed_token(cred)
-                            return access_token
-                    last_err = _parse_http_error_fields(
-                        raw,
-                        resp.status,
-                        default_type="gemini_upstream_error",
-                        provider_label="Gemini",
-                    )[1]
-                    if (
-                        resp.status in (400, 401)
-                        and attempt_idx == 0
-                        and len(candidates) == 2
-                        and candidates[0] == candidates[1]
-                    ):
-                        break
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-                last_err = str(exc) or exc.__class__.__name__
+                            if has_more_attempts
+                            else max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_budget)
+                        )
+                        per_attempt_connect = per_attempt_total
+                        post_cm = post_fn(
+                            GEMINI_OAUTH_TOKEN_URL,
+                            data=form,
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded"
+                            },
+                            timeout=aiohttp.ClientTimeout(
+                                total=per_attempt_total,
+                                connect=per_attempt_connect,
+                            ),
+                        )
+                    else:
+                        post_cm = post_fn(
+                            GEMINI_OAUTH_TOKEN_URL,
+                            data=form,
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded"
+                            },
+                        )
+                    async with post_cm as resp:
+                        raw = await resp.read()
+                        if resp.status == 200:
+                            data = json.loads(raw.decode("utf-8", errors="replace"))
+                            access_token = str(data.get("access_token") or "").strip()
+                            if access_token:
+                                expires_in = float(data.get("expires_in") or 3600.0)
+                                cred.access_token = access_token
+                                cred.expiry = time.time() + expires_in
+                                cred.auth_method = method
+                                cred.client_id = cid
+                                cred.client_secret = csecret
+                                self._commit_refreshed_token_if_latest(
+                                    cred, old_token, cred_dev_id, generation
+                                )
+                                return _snapshot()
+                        had_non_timeout_error = True
+                        last_err = _parse_http_error_fields(
+                            raw,
+                            resp.status,
+                            default_type="gemini_upstream_error",
+                            provider_label="Gemini",
+                        )[1]
+                        if (
+                            resp.status in (400, 401)
+                            and attempt_idx == 0
+                            and len(candidates) == 2
+                            and candidates[0] == candidates[1]
+                        ):
+                            break
+                except asyncio.TimeoutError as exc:
+                    saw_timeout_or_exhausted = True
+                    last_err = str(exc) or exc.__class__.__name__
+                except (aiohttp.ClientError, ValueError) as exc:
+                    had_non_timeout_error = True
+                    last_err = str(exc) or exc.__class__.__name__
+        finally:
+            if own_session is not None:
+                await _close_aiohttp_session_shielded(own_session)
 
         if cred.access_token and not force_refresh and not cred.needs_refresh():
-            return cred.access_token
+            return _snapshot()
+        if explicit_timeout and saw_timeout_or_exhausted and not had_non_timeout_error:
+            raise asyncio.TimeoutError(last_err)
         raise RuntimeError(f"Failed to refresh Gemini OAuth token: {last_err}")
+
+    async def ensure_access_token(
+        self,
+        session: aiohttp.ClientSession,
+        cred: GeminiOAuthCredential,
+        *,
+        force_refresh: bool = False,
+        timeout_s: float | None = None,
+    ) -> str:
+        if cred.is_api_key:
+            return ""
+
+        has_explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        caller_budget = (
+            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            if has_explicit_timeout and timeout_s is not None
+            else max(
+                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+            )
+        )
+        caller_deadline: float | None = (
+            time.monotonic() + caller_budget if has_explicit_timeout else None
+        )
+        chase_deadline = (
+            caller_deadline
+            if caller_deadline is not None
+            else time.monotonic() + caller_budget
+        )
+        stale_tokens: set[str] = set()
+        if force_refresh:
+            initial_tok = str(cred.access_token or "").strip()
+            if initial_tok:
+                stale_tokens.add(initial_tok)
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                cached_init = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            if cached_init is not None:
+                init_c_tok = str(cached_init[0] or "").strip()
+                if init_c_tok:
+                    stale_tokens.add(init_c_tok)
+
+        loop = asyncio.get_running_loop()
+        bucket = self._ROBIN_INFLIGHT_TOKEN_REFRESHES.get(loop)
+        if bucket is None:
+            bucket = {}
+            self._ROBIN_INFLIGHT_TOKEN_REFRESHES[loop] = bucket
+        sf_key = cred.credential_id
+
+        def _remaining() -> float | None:
+            if caller_deadline is None:
+                return None
+            return caller_deadline - time.monotonic()
+
+        def _pop_if_same(target_entry: _RobinInflightTokenRefresh) -> None:
+            if bucket.get(sf_key) is target_entry:
+                bucket.pop(sf_key, None)
+
+        def _apply_cached(
+            cached: tuple[str, float, str, str], *, force_overwrite: bool
+        ) -> None:
+            c_tok, c_exp, c_proj, c_tier = cached
+            if force_overwrite:
+                if c_tok:
+                    cred.access_token = c_tok
+                    cred.expiry = c_exp
+                if c_proj:
+                    cred.project_id = c_proj
+                if c_tier:
+                    cred.user_tier = c_tier
+            else:
+                if (not cred.access_token or c_exp > cred.expiry) and c_tok:
+                    cred.access_token = c_tok
+                    cred.expiry = c_exp
+                if not cred.project_id and c_proj:
+                    cred.project_id = c_proj
+                if not cred.user_tier and c_tier:
+                    cred.user_tier = c_tier
+
+        def _spawn_leader(
+            *, lead_force: bool, lead_timeout: float | None, lead_budget: float
+        ) -> _RobinInflightTokenRefresh:
+            gen = self._next_token_refresh_gen()
+            cred_copy = replace(cred)
+            task = loop.create_task(
+                self._run_token_refresh_leader(
+                    session,
+                    cred_copy,
+                    force_refresh=lead_force,
+                    generation=gen,
+                    timeout_s=lead_timeout,
+                )
+            )
+            new_entry = _RobinInflightTokenRefresh(
+                task=task,
+                waiters=0,
+                force_refresh=lead_force,
+                generation=gen,
+                budget_s=lead_budget,
+            )
+            bucket[sf_key] = new_entry
+
+            def _cleanup_entry(
+                done_task: asyncio.Task[_RobinTokenRefreshResult],
+                _bucket: dict[str, _RobinInflightTokenRefresh] = bucket,
+                _key: str = sf_key,
+                _entry: _RobinInflightTokenRefresh = new_entry,
+            ) -> None:
+                if _bucket.get(_key) is _entry:
+                    _bucket.pop(_key, None)
+                if not done_task.cancelled():
+                    done_task.exception()
+
+            task.add_done_callback(_cleanup_entry)
+            return new_entry
+
+        async def _await_entry(
+            target_entry: _RobinInflightTokenRefresh,
+        ) -> _RobinTokenRefreshResult:
+            target_entry.waiters += 1
+            try:
+                rem_wait = _remaining()
+                if rem_wait is not None:
+                    if rem_wait <= 0.0:
+                        raise asyncio.TimeoutError()
+                    return await asyncio.wait_for(
+                        asyncio.shield(target_entry.task),
+                        timeout=max(0.01, rem_wait),
+                    )
+                return await asyncio.shield(target_entry.task)
+            finally:
+                target_entry.waiters -= 1
+                if target_entry.waiters <= 0:
+                    _pop_if_same(target_entry)
+                    if not target_entry.task.done():
+                        target_entry.task.cancel()
+
+        def _can_retry_after_short_leader(
+            target_entry: _RobinInflightTokenRefresh, exc: Exception
+        ) -> bool:
+            if not (isinstance(exc, asyncio.TimeoutError) and target_entry.task.done()):
+                return False
+            rem_after = chase_deadline - time.monotonic()
+            return (
+                rem_after > target_entry.budget_s + self._TOKEN_REFRESH_MIN_BUDGET_S
+                and rem_after > self._TOKEN_REFRESH_MIN_BUDGET_S
+            )
+
+        joined_normal = False
+        join_retries = 0
+        while True:
+            if not force_refresh:
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+                if cached is not None:
+                    _apply_cached(cached, force_overwrite=False)
+                if not cred.needs_refresh() and cred.access_token:
+                    return cred.access_token
+
+            entry = bucket.get(sf_key)
+            if entry is not None and entry.task.done():
+                _pop_if_same(entry)
+                entry = None
+
+            round_result: _RobinTokenRefreshResult | None = None
+            if entry is not None and (not force_refresh or entry.force_refresh):
+                try:
+                    round_result = await _await_entry(entry)
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if (
+                        cur_task is not None and cur_task.cancelling() > 0
+                    ) or join_retries >= self._TOKEN_REFRESH_MAX_JOIN_RETRIES:
+                        raise
+                    join_retries += 1
+                    _pop_if_same(entry)
+                    continue
+                except Exception as exc:
+                    if (
+                        join_retries < self._TOKEN_REFRESH_MAX_JOIN_RETRIES
+                        and _can_retry_after_short_leader(entry, exc)
+                    ):
+                        join_retries += 1
+                        _pop_if_same(entry)
+                        continue
+                    raise
+            elif (
+                entry is not None
+                and force_refresh
+                and not entry.force_refresh
+                and not joined_normal
+            ):
+                joined_normal = True
+                try:
+                    cand_result = await _await_entry(entry)
+                    if (
+                        cand_result.access_token
+                        and cand_result.access_token not in stale_tokens
+                        and (
+                            cand_result.expiry <= 0.0
+                            or cand_result.expiry > time.time() + 60.0
+                        )
+                    ):
+                        round_result = cand_result
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if cur_task is not None and cur_task.cancelling() > 0:
+                        raise
+                except Exception as exc:
+                    if isinstance(exc, asyncio.TimeoutError) and not entry.task.done():
+                        raise
+                if round_result is None:
+                    rem_after_normal = _remaining()
+                    if rem_after_normal is not None and rem_after_normal <= 0.0:
+                        raise asyncio.TimeoutError()
+                    if entry.task.done():
+                        _pop_if_same(entry)
+                    continue
+            else:
+                rem_lead = _remaining()
+                lead_timeout: float | None
+                if rem_lead is not None:
+                    if rem_lead <= 0.0:
+                        raise asyncio.TimeoutError()
+                    lead_timeout = max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_lead)
+                    lead_budget = lead_timeout
+                else:
+                    lead_timeout = None
+                    lead_budget = caller_budget
+                created = _spawn_leader(
+                    lead_force=bool(force_refresh),
+                    lead_timeout=lead_timeout,
+                    lead_budget=lead_budget,
+                )
+                round_result = await _await_entry(created)
+
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                latest_gen = self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0)
+                latest_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            if round_result.generation < latest_gen:
+                if latest_cached is not None and latest_cached[0]:
+                    _apply_cached(latest_cached, force_overwrite=True)
+                    return latest_cached[0]
+                if force_refresh:
+                    raise RuntimeError(
+                        "Robin token refresh superseded by newer generation"
+                    )
+                return round_result.access_token
+
+            cred.access_token = round_result.access_token
+            cred.expiry = round_result.expiry
+            cred.auth_method = round_result.auth_method
+            cred.client_id = round_result.client_id
+            cred.client_secret = round_result.client_secret
+            cred.refresh_token = round_result.refresh_token
+            cred.project_id = round_result.project_id
+            cred.user_tier = round_result.user_tier
+            return cred.access_token
 
     async def ensure_project_id(
         self,
@@ -86440,7 +87639,7 @@ class GeminiHTTPClient:
                         cred.user_tier = tier_id
                     if proj_str:
                         cred.project_id = proj_str
-                        self._persist_refreshed_token(cred)
+                        self._persist_refreshed_token(cred, metadata_only=True)
                         return proj_str
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                 continue
@@ -143934,6 +145133,9 @@ def _rr_cleanup_global_robin_state() -> None:
     _ROBIN_ACTIVE_RUNS.clear()
     _ROBIN_SESSION_STATE_CACHE.clear()
     _ROBIN_DEFERRED_ABORT_CALLBACKS.clear()
+    with _GEMINI_RUNTIME_TOKEN_LOCK:
+        GeminiHTTPClient._ROBIN_CRED_LATEST_GEN.clear()
+    GeminiHTTPClient._ROBIN_INFLIGHT_TOKEN_REFRESHES.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -147047,6 +148249,10 @@ def test_presence_escapes_stalled_shared_mux_via_avoid_mux_and_drains_old_mux() 
                         f"Old stalled mux must be drained after escape ({mode})"
                     )
                     assert m1 in seen_avoid
+                    for _ in range(5):
+                        if m2.open_calls >= 1:
+                            break
+                        await _rr_yield_loop_tick()
                     assert m2.open_calls >= 1
                 finally:
                     stall_gate.set()
@@ -148730,6 +149936,3664 @@ def test_pq_rollover_and_classification_baseline_preservation() -> None:
     _rr_run_async_with_task_guard(
         _run(),
         test_id="test_pq_rollover_and_classification_baseline_preservation",
+    )
+
+
+def test_robin_pq_rollover_budget_decoupled_from_token_refresh() -> None:
+    """PQ rollover bounds token refresh budget, degrades on timeout with 0 WARNING, and logs budget telemetry."""
+
+    async def _run() -> None:
+        orig_post_h2 = _ve_get_global("_robin_post_http2_grpc")
+        orig_debug_log = _ve_get_global("_gemini_debug_log_event")
+        orig_warn = _llm_log.warning
+        warnings_seen: list[str] = []
+        debug_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _capture_warn(msg: object, *args: object, **_kw: object) -> None:
+            warnings_seen.append(str(msg) % args if args else str(msg))
+
+        def _capture_debug(
+            session_id: str, event: str, payload: dict[str, object]
+        ) -> None:
+            debug_events.append((session_id, event, dict(payload)))
+
+        _rr_setattr(_llm_log, "warning", _capture_warn)
+        _ve_patch_global("_gemini_debug_log_event", _capture_debug)
+        try:
+            # Part (a): Deterministic timeout on token refresh degrades to existing access_token
+            # and leaves sufficient open_stream budget with 0 WARNING (no wall-clock sleep dependency).
+            seen_post_timeouts: list[float] = []
+            seen_part_a_refresh_to: list[float | None] = []
+
+            class _NeedRefreshCred:
+                def needs_refresh(self) -> bool:
+                    return True
+
+            async def _timeout_refresher_a(
+                _sess: object,
+                _cred: object,
+                *,
+                force_refresh: bool = False,
+                timeout_s: float | None = None,
+            ) -> str:
+                _ = force_refresh
+                seen_part_a_refresh_to.append(timeout_s)
+                raise asyncio.TimeoutError("simulated refresh timeout")
+
+            async def _ok_post(*_a: object, **kw: object) -> object:
+                t_val = kw.get("timeout_s")
+                seen_post_timeouts.append(
+                    float(t_val) if isinstance(t_val, (int, float)) else 0.0
+                )
+                return _rr_StubResp(status=200)
+
+            _ve_patch_global("_robin_post_http2_grpc", _ok_post)
+            actor_a = _rr_make_actor(
+                run_id="run_d1_decouple_a", conv_id="c_d1_a", req_id="r_d1_a"
+            )
+            actor_a.bard_mode_id = "mode_fixed"
+            actor_a.access_token = "tok_existing_fallback"
+            actor_a.credential = _NeedRefreshCred()
+            actor_a.token_refresher = _timeout_refresher_a
+            actor_a._token_refresh_timeout_seconds = 10.0
+
+            resp_a = await actor_a._prepare_pq_rollover_stream(
+                timeout_s=10.0, reason="planned_270s"
+            )
+            assert resp_a is not None and resp_a.status == 200, (
+                f"Expected degraded rollover to succeed using existing token, got {resp_a}"
+            )
+            assert (
+                len(seen_part_a_refresh_to) == 1
+                and seen_part_a_refresh_to[0] is not None
+                and abs(seen_part_a_refresh_to[0] - 4.0) < 0.05
+            ), f"Expected 40% refresh budget (~4.0s), got {seen_part_a_refresh_to}"
+            assert len(seen_post_timeouts) == 1, (
+                f"Expected _robin_post_http2_grpc to be called once, got {seen_post_timeouts}"
+            )
+            assert seen_post_timeouts[0] >= 5.0, (
+                f"Expected remaining open_stream budget >= 5.0s, got {seen_post_timeouts[0]:.3f}s"
+            )
+            assert warnings_seen == [], (
+                f"Expected 0 WARNING on bounded token refresh timeout: {warnings_seen}"
+            )
+
+            # Part (b): fake clock + 15.0s budget; refresh advances clock by 10s then fails fast.
+            debug_events.clear()
+            fake_clock = [1000.0]
+
+            class _FakeTime:
+                def __init__(self, real_mod: object) -> None:
+                    self._real = real_mod
+
+                def monotonic(self) -> float:
+                    return fake_clock[0]
+
+                def time(self) -> float:
+                    return 1700000000.0 + fake_clock[0]
+
+                def __getattr__(self, name: str) -> object:
+                    return getattr(self._real, name)
+
+            orig_time = _rr_set_actor_time(_FakeTime(time))
+            try:
+
+                async def _slow_fail_refresher(
+                    _sess: object, _cred: object, *, force_refresh: bool = False
+                ) -> str:
+                    _ = force_refresh
+                    fake_clock[0] += 10.0
+                    raise RuntimeError("simulated keychain timeout")
+
+                async def _post_504(*_a: object, **kw: object) -> object:
+                    err_out = kw.get("err_out")
+                    if isinstance(err_out, dict):
+                        err_out["phase"] = "open_stream"
+                        err_out["error_kind"] = "open_timeout"
+                    r = _robin_synthetic_response(504, "open timed out")
+                    _rr_setattr(r, "_synthetic_error_kind", "open_timeout")
+                    return r
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_504)
+                actor_b = _rr_make_actor(
+                    run_id="run_d1_decouple_b", conv_id="c_d1_b", req_id="r_d1_b"
+                )
+                actor_b.bard_mode_id = "mode_fixed"
+                actor_b.access_token = "tok_existing_b"
+                actor_b.credential = _NeedRefreshCred()
+                actor_b.token_refresher = _slow_fail_refresher
+
+                resp_b = await actor_b._prepare_pq_rollover_stream(
+                    timeout_s=15.0, reason="planned_270s"
+                )
+                assert resp_b is None
+                fail_evs = [
+                    ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"
+                ]
+                assert len(fail_evs) == 1
+                ev = fail_evs[0]
+                elapsed_val = ev.get("token_refresh_elapsed_s")
+                open_to_val = ev.get("open_timeout_s")
+                assert isinstance(elapsed_val, float) and elapsed_val >= 9.9, (
+                    f"Expected token_refresh_elapsed_s >= 9.9, got {ev}"
+                )
+                assert isinstance(open_to_val, float) and open_to_val <= 5.1, (
+                    f"Expected open_timeout_s <= 5.1, got {ev}"
+                )
+                assert ev.get("token_refresh_failed") is True, f"got {ev}"
+                assert ev.get("budget_starved") is True, f"got {ev}"
+
+                # Sub-case (c): No access_token (non-degradable) -> full budget minus reserve,
+                # passed through to token_refresher; tiny rem stays bounded; failure returns None without posting.
+                seen_refresher_timeouts: list[float | None] = []
+                seen_wait_for_timeouts: list[float | None] = []
+                orig_wait_for = asyncio.wait_for
+
+                def _capture_wait_for(
+                    aw: Awaitable[object], *args: object, **kwargs: object
+                ) -> Awaitable[object]:
+                    t_val = args[0] if args else kwargs.get("timeout")
+                    seen_wait_for_timeouts.append(
+                        float(t_val) if isinstance(t_val, (int, float)) else None
+                    )
+                    return orig_wait_for(
+                        aw,
+                        timeout=(
+                            float(t_val) if isinstance(t_val, (int, float)) else None
+                        ),
+                    )
+
+                async def _recording_refresher(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = force_refresh
+                    seen_refresher_timeouts.append(timeout_s)
+                    return "tok_refreshed_non_degradable"
+
+                _ve_patch_global("_robin_post_http2_grpc", _ok_post)
+                _rr_setattr(asyncio, "wait_for", _capture_wait_for)
+                try:
+                    for total_budget, expected_refresh in (
+                        (15.0, 11.25),
+                        (25.0, 18.75),
+                        (0.05, 0.05),
+                    ):
+                        seen_refresher_timeouts.clear()
+                        seen_wait_for_timeouts.clear()
+                        actor_c = _rr_make_actor(
+                            run_id="run_d1_c", conv_id="c_d1_c", req_id="r_d1_c"
+                        )
+                        actor_c.bard_mode_id = "mode_fixed"
+                        actor_c.access_token = ""
+                        actor_c.credential = _NeedRefreshCred()
+                        actor_c.token_refresher = _recording_refresher
+                        resp_c = await actor_c._prepare_pq_rollover_stream(
+                            timeout_s=total_budget, reason="planned_270s"
+                        )
+                        assert resp_c is not None and resp_c.status == 200
+                        assert len(seen_refresher_timeouts) == 1
+                        got_to = seen_refresher_timeouts[0]
+                        assert (
+                            got_to is not None and abs(got_to - expected_refresh) < 0.01
+                        ), (
+                            f"total={total_budget}: expected refresh timeout {expected_refresh}, got {got_to}"
+                        )
+                        expected_outer = expected_refresh + min(
+                            0.35, expected_refresh * 0.2
+                        )
+                        assert (
+                            seen_wait_for_timeouts
+                            and seen_wait_for_timeouts[0] is not None
+                            and abs(seen_wait_for_timeouts[0] - expected_outer) < 0.01
+                        ), (
+                            f"total={total_budget}: expected outer wait_for {expected_outer}, got {seen_wait_for_timeouts}"
+                        )
+
+                    # Degradable path (existing access_token) scales proportionally (40%) without 6.0s cap.
+                    seen_refresher_timeouts.clear()
+                    actor_c_deg = _rr_make_actor(
+                        run_id="run_d1_c_deg", conv_id="c_d1_cd", req_id="r_d1_cd"
+                    )
+                    actor_c_deg.bard_mode_id = "mode_fixed"
+                    actor_c_deg.access_token = "tok_existing_deg"
+                    actor_c_deg.credential = _NeedRefreshCred()
+                    actor_c_deg.token_refresher = _recording_refresher
+                    resp_c_deg = await actor_c_deg._prepare_pq_rollover_stream(
+                        timeout_s=25.0, reason="planned_270s"
+                    )
+                    assert resp_c_deg is not None and resp_c_deg.status == 200
+                    assert (
+                        len(seen_refresher_timeouts) == 1
+                        and seen_refresher_timeouts[0] is not None
+                        and abs(seen_refresher_timeouts[0] - 10.0) < 0.01
+                    ), (
+                        f"Expected proportional 40% (10.0s) without 6.0s cap, got {seen_refresher_timeouts}"
+                    )
+                finally:
+                    _rr_setattr(asyncio, "wait_for", orig_wait_for)
+
+                # Empty token + refresher fails -> fast-fail None without sending empty Bearer.
+                debug_events.clear()
+                post_called_empty = [0]
+
+                async def _counting_post(*_a: object, **_kw: object) -> object:
+                    post_called_empty[0] += 1
+                    return _rr_StubResp(status=200)
+
+                async def _failing_refresher_empty(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = (force_refresh, timeout_s)
+                    raise RuntimeError("refresh failed with empty token")
+
+                _ve_patch_global("_robin_post_http2_grpc", _counting_post)
+                actor_empty = _rr_make_actor(
+                    run_id="run_d1_empty", conv_id="c_d1_e", req_id="r_d1_e"
+                )
+                actor_empty.bard_mode_id = "mode_fixed"
+                actor_empty.access_token = ""
+                actor_empty.credential = _NeedRefreshCred()
+                actor_empty.token_refresher = _failing_refresher_empty
+                resp_empty = await actor_empty._prepare_pq_rollover_stream(
+                    timeout_s=15.0, reason="planned_270s"
+                )
+                assert resp_empty is None
+                assert post_called_empty[0] == 0, (
+                    "Must not call _robin_post_http2_grpc with empty Bearer token"
+                )
+                empty_fail_evs = [
+                    ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"
+                ]
+                assert len(empty_fail_evs) == 1
+                assert empty_fail_evs[0].get("error_kind") == "token_refresh_failed"
+
+                # Sub-case (d): 401 force refresh passes proportional 75% budget (11.25s on 15.0s)
+                # and fail_seq guard blocks resending stale 401 token on both error and silent "".
+                debug_events.clear()
+                force_seen_timeouts: list[float | None] = []
+                post_401_calls = [0]
+
+                async def _post_401(*_a: object, **_kw: object) -> object:
+                    post_401_calls[0] += 1
+                    return _rr_StubResp(status=401)
+
+                async def _refresher_401_fail(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    if force_refresh:
+                        force_seen_timeouts.append(timeout_s)
+                        raise RuntimeError("401 force refresh failed")
+                    return "tok_initial_401"
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_401)
+                actor_401 = _rr_make_actor(
+                    run_id="run_d1_401", conv_id="c_d1_401", req_id="r_d1_401"
+                )
+                actor_401.bard_mode_id = "mode_fixed"
+                actor_401.access_token = "tok_initial_401"
+                actor_401.credential = _NeedRefreshCred()
+                actor_401.token_refresher = _refresher_401_fail
+                resp_401 = await actor_401._prepare_pq_rollover_stream(
+                    timeout_s=15.0, reason="planned_270s"
+                )
+                assert resp_401 is None
+                assert post_401_calls[0] == 1, (
+                    f"401 refresh failure must not resend stale token, got {post_401_calls[0]} posts"
+                )
+                assert (
+                    len(force_seen_timeouts) == 1
+                    and force_seen_timeouts[0] is not None
+                    and abs(force_seen_timeouts[0] - 11.25) < 0.01
+                ), (
+                    f"Expected 401 force refresh budget ~11.25s, got {force_seen_timeouts}"
+                )
+
+                # Silent "" return from 401 force refresher must increment _token_refresh_fail_seq
+                # and block resending stale token, while logging live open_timeout_s.
+                debug_events.clear()
+                post_401_calls[0] = 0
+
+                async def _refresher_401_silent_empty(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = timeout_s
+                    if force_refresh:
+                        fake_clock[0] += 9.0
+                        return ""
+                    return "tok_initial_401_empty"
+
+                actor_401_empty = _rr_make_actor(
+                    run_id="run_d1_401_empty",
+                    conv_id="c_d1_401_e",
+                    req_id="r_d1_401_e",
+                )
+                actor_401_empty.bard_mode_id = "mode_fixed"
+                actor_401_empty.access_token = "tok_initial_401_empty"
+                actor_401_empty.credential = _NeedRefreshCred()
+                actor_401_empty.token_refresher = _refresher_401_silent_empty
+                seq_before_empty = actor_401_empty._token_refresh_fail_seq
+                resp_401_empty = await actor_401_empty._prepare_pq_rollover_stream(
+                    timeout_s=15.0, reason="planned_270s"
+                )
+                assert resp_401_empty is None
+                assert actor_401_empty._token_refresh_fail_seq == seq_before_empty + 1
+                assert post_401_calls[0] == 1, (
+                    f"Silent empty 401 refresh must not resend stale token, got {post_401_calls[0]}"
+                )
+                ev_401_empty = [
+                    ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"
+                ]
+                assert len(ev_401_empty) == 1
+                assert ev_401_empty[0].get("error_kind") == "auth_401_refresh_failed"
+                open_to_401 = ev_401_empty[0].get("open_timeout_s")
+                assert isinstance(open_to_401, float) and open_to_401 <= 6.1, (
+                    f"Expected live open_timeout_s <= 6.1 after 9s elapsed, got {ev_401_empty[0]}"
+                )
+                assert ev_401_empty[0].get("budget_starved") is True, (
+                    f"Expected live budget_starved=True, got {ev_401_empty[0]}"
+                )
+
+                # Sub-case (e): Weak-network refresh takes 6.0s (even with timeout degradation),
+                # leaving open_timeout_s=9.0s (>= 7.5s) -> NOT budget_starved, bad_mux IS evicted.
+                debug_events.clear()
+                bad_mux = object()
+
+                async def _timeout_6s_refresher(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = (force_refresh, timeout_s)
+                    fake_clock[0] += 6.0
+                    raise asyncio.TimeoutError("simulated 6s refresh timeout")
+
+                async def _post_bad_mux_504(*_a: object, **kw: object) -> object:
+                    err_out = kw.get("err_out")
+                    if isinstance(err_out, dict):
+                        err_out["phase"] = "open_stream"
+                        err_out["error_kind"] = "open_timeout"
+                        err_out["attempted_mux"] = bad_mux
+                    r = _robin_synthetic_response(504, "bad mux open timed out")
+                    _rr_setattr(r, "_synthetic_error_kind", "open_timeout")
+                    _rr_setattr(r, "_mux", bad_mux)
+                    return r
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_bad_mux_504)
+                actor_e = _rr_make_actor(
+                    run_id="run_d1_e",
+                    conv_id="c_d1_e",
+                    req_id="r_d1_e",
+                    response=_rr_StubResp(mux=bad_mux),
+                )
+                actor_e.bard_mode_id = "mode_fixed"
+                actor_e.access_token = "tok_existing_e"
+                actor_e.credential = _NeedRefreshCred()
+                actor_e.token_refresher = _timeout_6s_refresher
+                resp_e = await actor_e._prepare_pq_rollover_stream(
+                    timeout_s=15.0, reason="planned_270s"
+                )
+                assert resp_e is None
+                ev_e_list = [
+                    ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"
+                ]
+                assert len(ev_e_list) == 1
+                ev_e = ev_e_list[0]
+                assert ev_e.get("token_refresh_timed_out") is True, f"got {ev_e}"
+                assert ev_e.get("budget_starved") is False, f"got {ev_e}"
+                assert ev_e.get("triggered_avoid_mux") is True, f"got {ev_e}"
+                assert actor_e._last_pq_rollover_failed_mux is bad_mux
+            finally:
+                _rr_set_actor_time(orig_time)
+
+            # Sub-case (f): Real GeminiHTTPClient.ensure_access_token timeout inside PQ rollover ->
+            # strict 0 WARNING and token_refresh_timed_out is True.
+            warnings_seen.clear()
+            debug_events.clear()
+            orig_read_app_f = _ve_get_global("_gemini_read_gemini_app_credentials")
+
+            def _empty_creds_f() -> list[GeminiOAuthCredential]:
+                return []
+
+            class _TimeoutOAuthSession:
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers, timeout)
+
+                    class _TimeoutCM:
+                        async def __aenter__(self) -> object:
+                            raise asyncio.TimeoutError(
+                                "simulated OAuth connect timeout"
+                            )
+
+                        async def __aexit__(
+                            self, exc_type: object, exc: object, tb: object
+                        ) -> bool:
+                            _ = (exc_type, exc, tb)
+                            return False
+
+                    return _TimeoutCM()
+
+            _ve_patch_global("_gemini_read_gemini_app_credentials", _empty_creds_f)
+            _ve_patch_global("_robin_post_http2_grpc", _ok_post)
+            try:
+                real_client = GeminiHTTPClient([])
+                real_cred = GeminiOAuthCredential(
+                    credential_id="cred_d1_real_to_f",
+                    access_token="tok_existing_f",
+                    refresh_token="rt_d1_f",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                actor_f = _rr_make_actor(
+                    run_id="run_d1_f", conv_id="c_d1_f", req_id="r_d1_f"
+                )
+                actor_f.http_session = cast(
+                    aiohttp.ClientSession, _TimeoutOAuthSession()
+                )
+                actor_f.bard_mode_id = "mode_fixed"
+                actor_f.access_token = "tok_existing_f"
+                actor_f.credential = real_cred
+                actor_f.token_refresher = real_client.ensure_access_token
+                resp_f = await actor_f._prepare_pq_rollover_stream(
+                    timeout_s=0.4, reason="planned_270s"
+                )
+                assert resp_f is not None and resp_f.status == 200
+                assert warnings_seen == [], (
+                    f"Real client timeout in PQ rollover must emit 0 WARNING: {warnings_seen}"
+                )
+            finally:
+                _ve_patch_global("_gemini_read_gemini_app_credentials", orig_read_app_f)
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop("cred_d1_real_to_f", None)
+
+            # Sub-case (g): _rollover_ert_stream shares a single deadline, splits refresh budget,
+            # degrades on timeout when access_token exists, fails closed when empty, and tolerates legacy monkeypatch.
+            orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+            ert_seen_timeouts: list[float | None] = []
+            ert_open_timeouts: list[float | None] = []
+
+            class _EmptyErtIter:
+                def __aiter__(self) -> _EmptyErtIter:
+                    return self
+
+                async def __anext__(self) -> bytes:
+                    raise StopAsyncIteration
+
+            async def _fake_open_ert(
+                *_a: object, **kw: object
+            ) -> tuple[object, object]:
+                t_val = kw.get("timeout_s")
+                ert_open_timeouts.append(
+                    float(t_val) if isinstance(t_val, (int, float)) else None
+                )
+                return (_rr_StubResp(status=200), _EmptyErtIter())
+
+            async def _ert_refresher_new(
+                _sess: object,
+                _cred: object,
+                *,
+                force_refresh: bool = False,
+                timeout_s: float | None = None,
+            ) -> str:
+                _ = force_refresh
+                ert_seen_timeouts.append(timeout_s)
+                return "tok_ert_fresh"
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
+            actor_g1: _RobinRunActor | None = None
+            actor_g2: _RobinRunActor | None = None
+            actor_g3: _RobinRunActor | None = None
+            actor_g4: _RobinRunActor | None = None
+            actor_g5: _RobinRunActor | None = None
+            try:
+                actor_g1 = _rr_make_actor(
+                    run_id="run_d1_g1", conv_id="c_d1_g1", req_id="r_d1_g1"
+                )
+                actor_g1.access_token = "tok_ert_old"
+                actor_g1.credential = _NeedRefreshCred()
+                actor_g1.token_refresher = _ert_refresher_new
+                ok_g1 = await actor_g1._rollover_ert_stream(timeout_s=18.5)
+                assert ok_g1 is True
+                assert (
+                    len(ert_seen_timeouts) == 1
+                    and ert_seen_timeouts[0] is not None
+                    and abs(ert_seen_timeouts[0] - 7.4) < 0.05
+                ), (
+                    f"ERT rollover with fallback token must pass 40% (~7.4s), got {ert_seen_timeouts}"
+                )
+
+                # Large ERT timeout_s=60.0 must cap refresh budget at GEMINI_CONNECT_TIMEOUT_SECONDS (15.0s).
+                assert float(_ve_get_global("GEMINI_CONNECT_TIMEOUT_SECONDS")) == 15.0
+                ert_seen_timeouts.clear()
+                actor_g5 = _rr_make_actor(
+                    run_id="run_d1_g5", conv_id="c_d1_g5", req_id="r_d1_g5"
+                )
+                actor_g5.access_token = "tok_ert_old"
+                actor_g5.credential = _NeedRefreshCred()
+                actor_g5.token_refresher = _ert_refresher_new
+                ok_g5 = await actor_g5._rollover_ert_stream(timeout_s=60.0)
+                assert ok_g5 is True
+                assert (
+                    len(ert_seen_timeouts) == 1
+                    and ert_seen_timeouts[0] is not None
+                    and abs(ert_seen_timeouts[0] - 15.0) < 0.05
+                ), (
+                    f"ERT rollover timeout_s=60.0 must cap refresh at 15.0s, got {ert_seen_timeouts}"
+                )
+
+                # Existing token + refresh TimeoutError -> degrades to existing token using remaining shared deadline.
+                ert_open_timeouts.clear()
+                ert_clock = [3000.0]
+
+                class _ErtFakeTime:
+                    def __init__(self, real_mod: object) -> None:
+                        self._real = real_mod
+
+                    def monotonic(self) -> float:
+                        return ert_clock[0]
+
+                    def time(self) -> float:
+                        return 1700000000.0 + ert_clock[0]
+
+                    def __getattr__(self, name: str) -> object:
+                        return getattr(self._real, name)
+
+                async def _ert_timeout_refresher(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = (force_refresh, timeout_s)
+                    ert_clock[0] += 5.0
+                    raise asyncio.TimeoutError("simulated ERT refresh timeout")
+
+                orig_ert_time = _rr_set_actor_time(_ErtFakeTime(time))
+                try:
+                    actor_g3 = _rr_make_actor(
+                        run_id="run_d1_g3", conv_id="c_d1_g3", req_id="r_d1_g3"
+                    )
+                    actor_g3.access_token = "tok_ert_fallback"
+                    actor_g3.credential = _NeedRefreshCred()
+                    actor_g3.token_refresher = _ert_timeout_refresher
+                    ok_g3 = await actor_g3._rollover_ert_stream(timeout_s=18.5)
+                    assert ok_g3 is True, (
+                        "ERT rollover with existing token must degrade on refresh timeout"
+                    )
+                    assert (
+                        len(ert_open_timeouts) == 1
+                        and ert_open_timeouts[0] is not None
+                        and abs(ert_open_timeouts[0] - 13.5) < 0.05
+                    ), (
+                        f"ERT open must use remaining shared deadline (~13.5s), got {ert_open_timeouts}"
+                    )
+
+                    # Empty token + refresh TimeoutError -> fails closed without opening ERT stream.
+                    ert_open_timeouts.clear()
+                    actor_g4 = _rr_make_actor(
+                        run_id="run_d1_g4", conv_id="c_d1_g4", req_id="r_d1_g4"
+                    )
+                    actor_g4.access_token = ""
+                    actor_g4.credential = _NeedRefreshCred()
+                    actor_g4.token_refresher = _ert_timeout_refresher
+                    ok_g4 = await actor_g4._rollover_ert_stream(timeout_s=18.5)
+                    assert ok_g4 is False
+                    assert ert_open_timeouts == [], (
+                        f"ERT rollover with empty token must not open stream on timeout, got {ert_open_timeouts}"
+                    )
+                finally:
+                    _rr_set_actor_time(orig_ert_time)
+
+                # Legacy monkeypatched _ensure_fresh_access_token without timeout_s parameter.
+                legacy_called = [0]
+
+                async def _legacy_ensure(*, force: bool = False) -> str:
+                    _ = force
+                    legacy_called[0] += 1
+                    return "tok_ert_legacy"
+
+                actor_g2 = _rr_make_actor(
+                    run_id="run_d1_g2", conv_id="c_d1_g2", req_id="r_d1_g2"
+                )
+                actor_g2.access_token = "tok_ert_legacy"
+                _rr_setattr(actor_g2, "_ensure_fresh_access_token", _legacy_ensure)
+                ok_g2 = await actor_g2._rollover_ert_stream(timeout_s=12.0)
+                assert ok_g2 is True and legacy_called[0] == 1
+            finally:
+                for ag in (actor_g1, actor_g2, actor_g3, actor_g4, actor_g5):
+                    if ag is not None:
+                        for bg in (ag.ert_pump_task, ag.presence_task):
+                            if bg is not None and not bg.done():
+                                bg.cancel()
+                        bg_list = [
+                            bg
+                            for bg in (ag.ert_pump_task, ag.presence_task)
+                            if bg is not None
+                        ]
+                        if bg_list:
+                            await asyncio.gather(*bg_list, return_exceptions=True)
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", orig_open_ert
+                )
+
+            # Sub-case (h): Concurrent ERT/presence refresh failure incrementing shared
+            # _token_refresh_fail_seq must NOT break PQ rollover 401 recovery when PQ's
+            # own force refresh succeeds.
+            pq_h_calls = [0]
+
+            async def _pq_401_then_200(*_a: object, **_kw: object) -> object:
+                pq_h_calls[0] += 1
+                if pq_h_calls[0] == 1:
+                    return _rr_StubResp(status=401)
+                return _rr_StubResp(status=200)
+
+            class _FreshCredH:
+                def needs_refresh(self) -> bool:
+                    return False
+
+            actor_h = _rr_make_actor(
+                run_id="run_d1_h", conv_id="c_d1_h", req_id="r_d1_h"
+            )
+            actor_h.bard_mode_id = "mode_fixed"
+            actor_h.access_token = "tok_h_stale"
+            actor_h.credential = _FreshCredH()
+
+            async def _concurrent_seq_bump_refresher(
+                _sess: object,
+                _cred: object,
+                *,
+                force_refresh: bool = False,
+                timeout_s: float | None = None,
+            ) -> str:
+                _ = (force_refresh, timeout_s)
+                # Simulate a concurrent ERT/presence refresh failure bumping shared seq.
+                actor_h._token_refresh_fail_seq += 1
+                return "tok_h_recovered"
+
+            actor_h.token_refresher = _concurrent_seq_bump_refresher
+            _ve_patch_global("_robin_post_http2_grpc", _pq_401_then_200)
+            resp_h = await actor_h._prepare_pq_rollover_stream(
+                timeout_s=10.0, reason="planned_270s"
+            )
+            assert resp_h is not None and resp_h.status == 200, (
+                "Concurrent _token_refresh_fail_seq bump must not fail PQ 401 recovery"
+            )
+            assert pq_h_calls[0] == 2
+            assert actor_h.access_token == "tok_h_recovered"
+
+            # Sub-case (i): Legacy refresher without timeout_s parameter under tight budget
+            # gets exact wait_timeout == refresh_timeout (no +0.25s grace), and non-h2_post
+            # TimeoutError refreshes open_timeout_s & budget_starved before emitting debug event.
+            orig_wf_i = asyncio.wait_for
+            orig_time_i = time
+            fake_now_i = [2000.0]
+            inner_wf_timeouts: list[float | None] = []
+
+            class _FakeActorTimeI:
+                def monotonic(self) -> float:
+                    return fake_now_i[0]
+
+                def time(self) -> float:
+                    return orig_time_i.time()
+
+            async def _capture_wf_i(
+                aw: Awaitable[object], *args: object, **kwargs: object
+            ) -> object:
+                to_val = kwargs.get("timeout")
+                if to_val is None and args:
+                    to_val = args[0]
+                inner_wf_timeouts.append(
+                    float(to_val) if isinstance(to_val, (int, float)) else None
+                )
+                return await orig_wf_i(
+                    aw,
+                    timeout=float(to_val) if isinstance(to_val, (int, float)) else None,
+                )
+
+            async def _legacy_slow_refresher(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                fake_now_i[0] += 0.08
+                raise asyncio.TimeoutError("simulated tight timeout")
+
+            debug_events.clear()
+            actor_i = _rr_make_actor(
+                run_id="run_d1_i", conv_id="c_d1_i", req_id="r_d1_i"
+            )
+            actor_i.bard_mode_id = "mode_fixed"
+            actor_i.access_token = ""
+            actor_i.credential = _NeedRefreshCred()
+            actor_i.token_refresher = _legacy_slow_refresher
+            _rr_set_actor_time(_FakeActorTimeI())
+            _rr_setattr(asyncio, "wait_for", _capture_wf_i)
+            try:
+                resp_i = await actor_i._prepare_pq_rollover_stream(
+                    timeout_s=0.10, reason="planned_270s"
+                )
+            finally:
+                _rr_setattr(asyncio, "wait_for", orig_wf_i)
+                _rr_set_actor_time(orig_time_i)
+
+            assert resp_i is None
+            # Outer wait_for is 0.075 + min(0.35, 0.075*0.2) = 0.09; inner wait_for must be
+            # exact 0.075 (no +0.25s grace because legacy refresher has no timeout_s param).
+            assert len(inner_wf_timeouts) >= 2
+            assert (
+                inner_wf_timeouts[1] is not None
+                and abs(inner_wf_timeouts[1] - 0.075) < 1e-6
+            ), (
+                f"supports_timeout_s=False must use exact refresh_timeout (0.075s), got {inner_wf_timeouts}"
+            )
+            ev_i = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+            assert len(ev_i) == 1
+            open_to_i = ev_i[0]["open_timeout_s"]
+            assert (
+                isinstance(open_to_i, (int, float))
+                and abs(float(open_to_i) - 0.02) < 1e-6
+            ), (
+                f"Non-h2_post TimeoutError must refresh open_timeout_s to 0.02s, got {ev_i[0]}"
+            )
+            assert ev_i[0]["budget_starved"] is True, (
+                f"Non-h2_post TimeoutError with exhausted budget must set budget_starved=True, got {ev_i[0]}"
+            )
+
+            # Sub-case (j): PQ rollover fail-fast when remaining budget is exhausted before
+            # h2_post, 401 force=True refresh, or post-401 second h2_post.
+            orig_time_j = time
+            fake_now_j = [3000.0]
+
+            class _FakeActorTimeJ:
+                def monotonic(self) -> float:
+                    return fake_now_j[0]
+
+                def time(self) -> float:
+                    return orig_time_j.time()
+
+            _rr_set_actor_time(_FakeActorTimeJ())
+            try:
+                # (j1) Initial refresh consumes entire deadline -> fail-fast before h2_post (0 RPCs).
+                j1_posts = [0]
+
+                async def _j1_post(*_a: object, **_kw: object) -> object:
+                    j1_posts[0] += 1
+                    return _rr_StubResp(status=200)
+
+                async def _j1_exhaust_refresher(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = (force_refresh, timeout_s)
+                    fake_now_j[0] += 12.0
+                    return "tok_j1_fresh"
+
+                debug_events.clear()
+                actor_j1 = _rr_make_actor(
+                    run_id="run_d1_j1", conv_id="c_d1_j1", req_id="r_d1_j1"
+                )
+                actor_j1.bard_mode_id = "mode_fixed"
+                actor_j1.access_token = "tok_j1_old"
+                actor_j1.credential = _NeedRefreshCred()
+                actor_j1.token_refresher = _j1_exhaust_refresher
+                _ve_patch_global("_robin_post_http2_grpc", _j1_post)
+                resp_j1 = await actor_j1._prepare_pq_rollover_stream(
+                    timeout_s=10.0, reason="planned_270s"
+                )
+                assert resp_j1 is None
+                assert j1_posts[0] == 0, (
+                    f"Must fail-fast without launching 20ms h2_post when budget exhausted, got {j1_posts[0]}"
+                )
+                ev_j1 = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+                assert len(ev_j1) == 1 and ev_j1[0]["phase"] == "h2_post"
+
+                # (j2) First h2_post returns 401 with <= 0.05s left -> fail-fast without calling force=True.
+                j2_force_calls = [0]
+
+                async def _j2_401_post(*_a: object, **_kw: object) -> object:
+                    fake_now_j[0] += 9.97
+                    return _rr_StubResp(status=401)
+
+                async def _j2_force_refresher(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = timeout_s
+                    if force_refresh:
+                        j2_force_calls[0] += 1
+                    return "tok_j2_fresh"
+
+                debug_events.clear()
+                actor_j2 = _rr_make_actor(
+                    run_id="run_d1_j2", conv_id="c_d1_j2", req_id="r_d1_j2"
+                )
+                actor_j2.bard_mode_id = "mode_fixed"
+                actor_j2.access_token = "tok_j2_old"
+                actor_j2.credential = _FreshCredH()
+                actor_j2.token_refresher = _j2_force_refresher
+                _ve_patch_global("_robin_post_http2_grpc", _j2_401_post)
+                resp_j2 = await actor_j2._prepare_pq_rollover_stream(
+                    timeout_s=10.0, reason="planned_270s"
+                )
+                assert resp_j2 is None
+                assert j2_force_calls[0] == 0, (
+                    f"Must NOT invoke force=True refresh when <=0.05s remains, got {j2_force_calls[0]}"
+                )
+                ev_j2 = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+                assert (
+                    len(ev_j2) == 1
+                    and ev_j2[0]["error_kind"] == "auth_401_budget_exhausted"
+                    and ev_j2[0]["http_status"] == 401
+                ), f"Expected auth_401_budget_exhausted event, got {ev_j2}"
+
+                # (j3) 401 force=True refresh consumes remaining budget -> fail-fast before 2nd h2_post.
+                j3_posts = [0]
+
+                async def _j3_post(*_a: object, **_kw: object) -> object:
+                    j3_posts[0] += 1
+                    return _rr_StubResp(status=401)
+
+                async def _j3_force_exhaust(
+                    _sess: object,
+                    _cred: object,
+                    *,
+                    force_refresh: bool = False,
+                    timeout_s: float | None = None,
+                ) -> str:
+                    _ = (force_refresh, timeout_s)
+                    fake_now_j[0] += 10.5
+                    return "tok_j3_fresh"
+
+                debug_events.clear()
+                actor_j3 = _rr_make_actor(
+                    run_id="run_d1_j3", conv_id="c_d1_j3", req_id="r_d1_j3"
+                )
+                actor_j3.bard_mode_id = "mode_fixed"
+                actor_j3.access_token = "tok_j3_old"
+                actor_j3.credential = _FreshCredH()
+                actor_j3.token_refresher = _j3_force_exhaust
+                _ve_patch_global("_robin_post_http2_grpc", _j3_post)
+                resp_j3 = await actor_j3._prepare_pq_rollover_stream(
+                    timeout_s=10.0, reason="planned_270s"
+                )
+                assert resp_j3 is None
+                assert j3_posts[0] == 1, (
+                    f"Must fail-fast without launching 2nd h2_post when budget exhausted, got {j3_posts[0]}"
+                )
+            finally:
+                _rr_set_actor_time(orig_time_j)
+
+            # Sub-case (k): PQ recovery outer loop bounds _ensure_fresh_access_token by rem_budget
+            # and recomputes rem_budget before calling _robin_reconcile_via_list_turns.
+            orig_reconcile_k = _ve_get_global("_robin_reconcile_via_list_turns")
+            orig_time_k = time
+            fake_now_k = [4000.0]
+
+            class _FakeActorTimeK:
+                def monotonic(self) -> float:
+                    return fake_now_k[0]
+
+                def time(self) -> float:
+                    return orig_time_k.time()
+
+            reconcile_timeouts_k: list[float] = []
+            ensure_timeouts_k: list[float | None] = []
+
+            async def _stub_reconcile_k(
+                *_a: object, timeout_s: float = 0.0, **_kw: object
+            ) -> list[object]:
+                reconcile_timeouts_k.append(float(timeout_s))
+                fake_now_k[0] += 3.0
+                return []
+
+            async def _stub_rollover_fail_k(*_a: object, **_kw: object) -> bool:
+                fake_now_k[0] += 4.0
+                return False
+
+            async def _stub_ensure_k(
+                *, force: bool = False, timeout_s: float | None = None
+            ) -> str:
+                _ = force
+                ensure_timeouts_k.append(timeout_s)
+                fake_now_k[0] += 3.0
+                return "tok_k_refreshed"
+
+            _ve_patch_global("_robin_reconcile_via_list_turns", _stub_reconcile_k)
+            _rr_set_actor_time(_FakeActorTimeK())
+            try:
+                # (k1) 10s budget: rollover takes 4s -> 6s left -> ensure gets 6*0.4=2.4s, takes 3s
+                # -> recomputed rem_budget=3.0s -> reconcile gets 3.0s (not stale 6.0s).
+                actor_k1 = _rr_make_actor(
+                    run_id="run_d1_k1", conv_id="c_d1_k1", req_id="r_d1_k1"
+                )
+                actor_k1._pq_recovery_budget_seconds = 10.0
+                actor_k1._pq_recovery_backoff_base_seconds = 0.0
+                actor_k1._pq_reconcile_timeout_seconds = 10.0
+                _rr_setattr(actor_k1, "_rollover_pq_stream", _stub_rollover_fail_k)
+                _rr_setattr(actor_k1, "_ensure_fresh_access_token", _stub_ensure_k)
+                resumed_k1, _ = await actor_k1._pq_run_recovery_rollover_loop(None)
+                assert resumed_k1 is False
+                assert (
+                    len(ensure_timeouts_k) == 1
+                    and ensure_timeouts_k[0] is not None
+                    and abs(ensure_timeouts_k[0] - 2.4) < 1e-6
+                ), f"Expected outer ensure timeout_s=2.4s, got {ensure_timeouts_k}"
+                assert (
+                    len(reconcile_timeouts_k) == 1
+                    and abs(reconcile_timeouts_k[0] - 3.0) < 1e-6
+                ), (
+                    f"Expected recomputed reconcile timeout_s=3.0s, got {reconcile_timeouts_k}"
+                )
+
+                # (k2) Ensure consumes remaining budget -> reconcile must be skipped (0 calls).
+                reconcile_timeouts_k.clear()
+                ensure_timeouts_k.clear()
+
+                async def _stub_ensure_exhaust_k(
+                    *, force: bool = False, timeout_s: float | None = None
+                ) -> str:
+                    _ = force
+                    ensure_timeouts_k.append(timeout_s)
+                    fake_now_k[0] += 6.0
+                    return "tok_k2"
+
+                actor_k2 = _rr_make_actor(
+                    run_id="run_d1_k2", conv_id="c_d1_k2", req_id="r_d1_k2"
+                )
+                actor_k2._pq_recovery_budget_seconds = 10.0
+                actor_k2._pq_recovery_backoff_base_seconds = 0.0
+                actor_k2._pq_reconcile_timeout_seconds = 10.0
+                _rr_setattr(actor_k2, "_rollover_pq_stream", _stub_rollover_fail_k)
+                _rr_setattr(
+                    actor_k2, "_ensure_fresh_access_token", _stub_ensure_exhaust_k
+                )
+                resumed_k2, _ = await actor_k2._pq_run_recovery_rollover_loop(None)
+                assert resumed_k2 is False
+                assert reconcile_timeouts_k == [], (
+                    f"Must skip reconcile when ensure exhausts rem_budget, got {reconcile_timeouts_k}"
+                )
+
+                # (k3) Large rem_budget=60.0s must cap refresh_cap at GEMINI_CONNECT_TIMEOUT_SECONDS (15.0s).
+                assert float(_ve_get_global("GEMINI_CONNECT_TIMEOUT_SECONDS")) == 15.0
+                reconcile_timeouts_k.clear()
+                ensure_timeouts_k.clear()
+                actor_k3 = _rr_make_actor(
+                    run_id="run_d1_k3", conv_id="c_d1_k3", req_id="r_d1_k3"
+                )
+                actor_k3._pq_recovery_budget_seconds = 64.0
+                actor_k3._pq_recovery_backoff_base_seconds = 0.0
+                actor_k3._pq_reconcile_timeout_seconds = 10.0
+
+                async def _stub_ensure_k3(
+                    *, force: bool = False, timeout_s: float | None = None
+                ) -> str:
+                    _ = force
+                    ensure_timeouts_k.append(timeout_s)
+                    fake_now_k[0] += 60.0
+                    return "tok_k3"
+
+                _rr_setattr(actor_k3, "_rollover_pq_stream", _stub_rollover_fail_k)
+                _rr_setattr(actor_k3, "_ensure_fresh_access_token", _stub_ensure_k3)
+                resumed_k3, _ = await actor_k3._pq_run_recovery_rollover_loop(None)
+                assert resumed_k3 is False
+                assert (
+                    len(ensure_timeouts_k) == 1
+                    and ensure_timeouts_k[0] is not None
+                    and abs(ensure_timeouts_k[0] - 15.0) < 1e-6
+                ), (
+                    f"Expected recovery loop refresh_cap capped at 15.0s, got {ensure_timeouts_k}"
+                )
+
+                # Oracle 3 matrix & grace-period helper exact checks under default 15.0s.
+                for eff_to, exp_fb, exp_nofb, exp_starved_thr in (
+                    (15.0, 6.0, 11.25, 7.5),
+                    (30.0, 12.0, 22.5, 15.0),
+                    (60.0, 15.0, 45.0, 15.0),
+                ):
+                    got_fb = actor_k3._compute_rollover_refresh_budget(
+                        eff_to, eff_to, has_fallback_token=True
+                    )
+                    got_nofb = actor_k3._compute_rollover_refresh_budget(
+                        eff_to, eff_to, has_fallback_token=False
+                    )
+                    assert abs(got_fb - exp_fb) < 1e-6, (
+                        f"eff={eff_to}: expected fallback refresh {exp_fb}, got {got_fb}"
+                    )
+                    assert abs(got_nofb - exp_nofb) < 1e-6, (
+                        f"eff={eff_to}: expected no-fallback refresh {exp_nofb}, got {got_nofb}"
+                    )
+                    assert (
+                        actor_k3._is_open_budget_starved(eff_to, exp_starved_thr - 0.01)
+                        is True
+                    )
+                    assert (
+                        actor_k3._is_open_budget_starved(eff_to, exp_starved_thr)
+                        is False
+                    )
+                assert actor_k3._is_open_budget_starved(60.0, 25.0) is False
+                assert (
+                    abs(
+                        _RobinRunActor._token_refresh_wait_timeout(1.0, outer=False)
+                        - 1.15
+                    )
+                    < 1e-6
+                )
+                assert (
+                    abs(
+                        _RobinRunActor._token_refresh_wait_timeout(10.0, outer=False)
+                        - 10.25
+                    )
+                    < 1e-6
+                )
+                assert (
+                    abs(
+                        _RobinRunActor._token_refresh_wait_timeout(1.0, outer=True)
+                        - 1.2
+                    )
+                    < 1e-6
+                )
+                assert (
+                    abs(
+                        _RobinRunActor._token_refresh_wait_timeout(10.0, outer=True)
+                        - 10.35
+                    )
+                    < 1e-6
+                )
+            finally:
+                _rr_set_actor_time(orig_time_k)
+                _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile_k)
+        finally:
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            _rr_setattr(_llm_log, "warning", orig_warn)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_robin_pq_rollover_budget_decoupled_from_token_refresh",
+    )
+
+
+def test_robin_pq_rollover_budget_starved_does_not_evict_healthy_mux() -> None:
+    """Budget-starved PQ rollover open_timeout must not trigger avoid_mux or drain healthy pooled mux."""
+
+    async def _run() -> None:
+        orig_post_h2 = _ve_get_global("_robin_post_http2_grpc")
+        orig_debug_log = _ve_get_global("_gemini_debug_log_event")
+        debug_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _capture_debug(
+            session_id: str, event: str, payload: dict[str, object]
+        ) -> None:
+            debug_events.append((session_id, event, dict(payload)))
+
+        fake_clock = [2000.0]
+
+        class _FakeTime:
+            @staticmethod
+            def monotonic() -> float:
+                return fake_clock[0]
+
+            @staticmethod
+            def time() -> float:
+                return 1700000000.0 + fake_clock[0]
+
+        reader = _rr_BlockingReader()
+        writer = _rr_FakeWriter()
+        conn = _rr_StubH2Conn(auto_status=200)
+        pool_key = ("example.test", "Bearer tok_healthy_mux")
+        healthy_mux = _RobinHTTP2Mux(
+            "example.test",
+            cast(asyncio.StreamReader, reader),
+            cast(asyncio.StreamWriter, writer),
+            cast(h2.connection.H2Connection, conn),
+            pool_key=pool_key,
+        )
+        conn._mux_ref = healthy_mux
+        _ROBIN_HTTP2_MUXES[pool_key] = healthy_mux
+
+        _ve_patch_global("_gemini_debug_log_event", _capture_debug)
+        orig_time = _rr_set_actor_time(_FakeTime)
+        try:
+
+            class _NeedRefreshCred:
+                def needs_refresh(self) -> bool:
+                    return True
+
+            async def _slow_refresh(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                fake_clock[0] += 10.0
+                return "tok_healthy_mux"
+
+            async def _post_starved_504(*_a: object, **kw: object) -> object:
+                err_out = kw.get("err_out")
+                if isinstance(err_out, dict):
+                    err_out["phase"] = "open_stream"
+                    err_out["error_kind"] = "open_timeout"
+                    err_out["attempted_mux"] = healthy_mux
+                r = _robin_synthetic_response(504, "open timed out")
+                _rr_setattr(r, "_synthetic_error_kind", "open_timeout")
+                _rr_setattr(r, "_mux", healthy_mux)
+                return r
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_starved_504)
+            actor = _rr_make_actor(
+                run_id="run_d1_no_evict",
+                conv_id="c_d1_ne",
+                req_id="r_d1_ne",
+                response=_rr_StubResp(mux=healthy_mux),
+            )
+            actor.bard_mode_id = "mode_fixed"
+            actor.access_token = "tok_healthy_mux"
+            actor.credential = _NeedRefreshCred()
+            actor.token_refresher = _slow_refresh
+            # Pre-seed stale failed mux reference to ensure budget-starved failure clears it.
+            actor._last_pq_rollover_failed_mux = healthy_mux
+
+            resp = await actor._prepare_pq_rollover_stream(
+                timeout_s=15.0, reason="planned_270s"
+            )
+            assert resp is None
+            fail_evs = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+            assert len(fail_evs) == 1
+            assert fail_evs[0].get("budget_starved") is True, f"got {fail_evs[0]}"
+            assert fail_evs[0].get("triggered_avoid_mux") is False, (
+                f"Budget-starved open_timeout must not trigger avoid_mux: {fail_evs[0]}"
+            )
+            assert actor._last_pq_rollover_failed_mux is None, (
+                "Stale _last_pq_rollover_failed_mux must be cleared on budget-starved failure"
+            )
+            assert _ROBIN_HTTP2_MUXES.get(pool_key) is healthy_mux
+            assert healthy_mux.draining is False
+            assert healthy_mux.closed is False
+
+            # Large timeout_s=60.0 under default GEMINI_CONNECT_TIMEOUT_SECONDS=15.0:
+            # after refresh consumes 35.0s, open_timeout_s=25.0s >= cap(15.0s), so
+            # 504/open_timeout is NOT budget_starved and MUST trigger avoid_mux.
+            assert float(_ve_get_global("GEMINI_CONNECT_TIMEOUT_SECONDS")) == 15.0
+            debug_events.clear()
+
+            async def _slow_refresh_35s(
+                _sess: object, _cred: object, *, force_refresh: bool = False
+            ) -> str:
+                _ = force_refresh
+                fake_clock[0] += 35.0
+                return "tok_healthy_mux"
+
+            actor_60 = _rr_make_actor(
+                run_id="run_d1_evict_60s",
+                conv_id="c_d1_e60",
+                req_id="r_d1_e60",
+                response=_rr_StubResp(mux=healthy_mux),
+            )
+            actor_60.bard_mode_id = "mode_fixed"
+            actor_60.access_token = "tok_healthy_mux"
+            actor_60.credential = _NeedRefreshCred()
+            actor_60.token_refresher = _slow_refresh_35s
+            resp_60 = await actor_60._prepare_pq_rollover_stream(
+                timeout_s=60.0, reason="planned_270s"
+            )
+            assert resp_60 is None
+            fail_evs_60 = [
+                ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"
+            ]
+            assert len(fail_evs_60) == 1
+            assert fail_evs_60[0].get("budget_starved") is False, (
+                f"Expected budget_starved=False when open_timeout_s=25s >= 15s cap: {fail_evs_60[0]}"
+            )
+            assert fail_evs_60[0].get("triggered_avoid_mux") is True, (
+                f"Expected triggered_avoid_mux=True when open_timeout_s=25s: {fail_evs_60[0]}"
+            )
+            assert actor_60._last_pq_rollover_failed_mux is healthy_mux
+        finally:
+            _rr_set_actor_time(orig_time)
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            healthy_mux.close_nowait()
+            await asyncio.gather(healthy_mux._reader_task, return_exceptions=True)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_robin_pq_rollover_budget_starved_does_not_evict_healthy_mux",
+    )
+
+
+def test_robin_access_token_singleflight_coalescing() -> None:
+    """Concurrent ensure_access_token calls coalesce into 1 Keychain read and 1 OAuth POST with explicit timeout."""
+
+    async def _run() -> None:
+        global _GEMINI_APP_CRED_CACHE
+        orig_read_app = _ve_get_global("_gemini_read_gemini_app_credentials")
+        orig_migrate = _ve_get_global("_robin_migrate_account_caches")
+        orig_app_cache = _GEMINI_APP_CRED_CACHE
+        keychain_calls = 0
+        post_calls = 0
+        seen_timeouts: list[object] = []
+        post_entered = asyncio.Event()
+        post_release = asyncio.Event()
+
+        def _fake_read_app_creds() -> list[object]:
+            nonlocal keychain_calls
+            keychain_calls += 1
+            return []
+
+        def _noop_migrate(old_tok: str, new_tok: str, *, device_id: str = "") -> None:
+            _ = (old_tok, new_tok, device_id)
+
+        class _FakeResp:
+            status = 200
+
+            async def __aenter__(self) -> _FakeResp:
+                return self
+
+            async def __aexit__(
+                self, exc_type: object, exc: object, tb: object
+            ) -> bool:
+                _ = (exc_type, exc, tb)
+                return False
+
+            async def read(self) -> bytes:
+                return json.dumps(
+                    {"access_token": "tok_sf_fresh_01", "expires_in": 3600}
+                ).encode("utf-8")
+
+        class _FakeOAuthSession:
+            def post(
+                self,
+                url: str,
+                *,
+                data: object = None,
+                headers: object = None,
+                timeout: object = None,
+            ) -> _FakeResp:
+                nonlocal post_calls
+                _ = (url, data, headers)
+                post_calls += 1
+                seen_timeouts.append(timeout)
+
+                class _GatedResp(_FakeResp):
+                    async def __aenter__(self) -> _GatedResp:
+                        post_entered.set()
+                        await post_release.wait()
+                        return self
+
+                return _GatedResp()
+
+        def _noop_persist(_c: object) -> None:
+            return None
+
+        cred_id = "cred_sf_coalesce_01"
+        client = GeminiHTTPClient([])
+        _rr_setattr(client, "_persist_refreshed_token", _noop_persist)
+        _ve_patch_global("_gemini_read_gemini_app_credentials", _fake_read_app_creds)
+        _ve_patch_global("_robin_migrate_account_caches", _noop_migrate)
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred_id, None)
+        with _GEMINI_APP_CRED_LOCK:
+            _GEMINI_APP_CRED_CACHE = (time.monotonic(), [])
+        try:
+            creds = [
+                GeminiOAuthCredential(
+                    credential_id=cred_id,
+                    access_token="tok_old_expired",
+                    refresh_token="rt_sf_coalesce_01",
+                    expiry=time.time() - 120.0,
+                    auth_method="gemini_app",
+                    client_id="cid_sf_01",
+                    client_secret="csec_sf_01",
+                )
+                for _ in range(5)
+            ]
+            fake_session = _FakeOAuthSession()
+            tasks = [
+                asyncio.create_task(
+                    client.ensure_access_token(
+                        cast(aiohttp.ClientSession, fake_session), c
+                    )
+                )
+                for c in creds
+            ]
+            await asyncio.wait_for(post_entered.wait(), timeout=1.0)
+            await _rr_yield_loop_tick()
+            post_release.set()
+            results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=2.0)
+
+            assert results == ["tok_sf_fresh_01"] * 5, f"Unexpected tokens: {results}"
+            assert keychain_calls == 1, (
+                f"Expected exactly 1 Keychain read via singleflight, got {keychain_calls}"
+            )
+            assert post_calls == 1, (
+                f"Expected exactly 1 OAuth POST via singleflight, got {post_calls}"
+            )
+            assert _GEMINI_APP_CRED_CACHE[0] > 0.0, (
+                "Non-force_refresh must not blindly clear _GEMINI_APP_CRED_CACHE"
+            )
+            assert len(seen_timeouts) == 1 and isinstance(
+                seen_timeouts[0], aiohttp.ClientTimeout
+            ), f"Expected explicit aiohttp.ClientTimeout, got {seen_timeouts}"
+            assert (
+                seen_timeouts[0].total is not None
+                and seen_timeouts[0].total >= 9.0
+                and seen_timeouts[0].connect == seen_timeouts[0].total
+            ), (
+                f"Expected weak-network-friendly timeout.total >= 9.0s and connect==total, got {seen_timeouts[0]}"
+            )
+            for idx, c in enumerate(creds):
+                assert c.access_token == "tok_sf_fresh_01", (
+                    f"cred[{idx}] token mismatch"
+                )
+                assert c.expiry > time.time() + 1800.0, (
+                    f"cred[{idx}] expiry not updated"
+                )
+                assert c.auth_method == "gemini_app"
+                assert c.client_id == "cid_sf_01"
+                assert c.client_secret == "csec_sf_01"
+
+            # Under default GEMINI_CONNECT_TIMEOUT_SECONDS (15.0s), explicit timeout_s is
+            # forwarded verbatim without being inflated to 15.0s, and dual-candidate refresh
+            # smoothly allocates 65% to the first candidate and 100% of remaining to the last.
+            assert float(_ve_get_global("GEMINI_CONNECT_TIMEOUT_SECONDS")) == 15.0
+            seen_timeouts.clear()
+            cred_to_dual = GeminiOAuthCredential(
+                credential_id="cred_sf_to_dual",
+                access_token="tok_old_dual",
+                refresh_token="rt_sf_dual",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+                client_id="cid_sf_01",
+                client_secret="csec_sf_01",
+            )
+            await client.ensure_access_token(
+                cast(aiohttp.ClientSession, fake_session),
+                cred_to_dual,
+                timeout_s=10.0,
+            )
+            assert len(seen_timeouts) == 1 and isinstance(
+                seen_timeouts[0], aiohttp.ClientTimeout
+            )
+            assert (
+                seen_timeouts[0].total is not None
+                and 6.0 <= seen_timeouts[0].total <= 6.6
+                and seen_timeouts[0].connect == seen_timeouts[0].total
+            ), (
+                f"Expected ~6.5s dual-attempt gemini_app split timeout, got {seen_timeouts[0]}"
+            )
+
+            seen_timeouts.clear()
+            cred_to_dual_small = GeminiOAuthCredential(
+                credential_id="cred_sf_to_dual_small",
+                access_token="tok_old_dual_s",
+                refresh_token="rt_sf_dual_s",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+                client_id="cid_sf_01",
+                client_secret="csec_sf_01",
+            )
+            await client.ensure_access_token(
+                cast(aiohttp.ClientSession, fake_session),
+                cred_to_dual_small,
+                timeout_s=6.0,
+            )
+            assert len(seen_timeouts) == 1 and isinstance(
+                seen_timeouts[0], aiohttp.ClientTimeout
+            )
+            assert (
+                seen_timeouts[0].total is not None
+                and 3.5 <= seen_timeouts[0].total <= 4.0
+                and seen_timeouts[0].connect == seen_timeouts[0].total
+            ), (
+                f"Expected ~3.9s smooth 65% split timeout under timeout_s=6.0, got {seen_timeouts[0]}"
+            )
+
+            # Distinct fallback candidate: smooth 65% first attempt / 100% remaining second attempt
+            # under default 15.0s connect timeout (both timeout_s=10.0 and timeout_s=6.0).
+            seen_timeouts.clear()
+            orig_oauth_cfgs = _ve_get_global("GEMINI_OAUTH_CLIENT_CONFIGS")
+            _ve_patch_global(
+                "GEMINI_OAUTH_CLIENT_CONFIGS",
+                (("oauth_alt", "cid_alt", "csec_alt"),),
+            )
+            try:
+                cred_to_distinct = GeminiOAuthCredential(
+                    credential_id="cred_sf_to_distinct",
+                    access_token="tok_old_distinct",
+                    refresh_token="rt_sf_distinct",
+                    expiry=time.time() - 60.0,
+                    auth_method="oauth_custom",
+                    client_id="cid_primary",
+                    client_secret="csec_primary",
+                )
+                await client.ensure_access_token(
+                    cast(aiohttp.ClientSession, fake_session),
+                    cred_to_distinct,
+                    timeout_s=10.0,
+                )
+                assert len(seen_timeouts) == 1 and isinstance(
+                    seen_timeouts[0], aiohttp.ClientTimeout
+                )
+                assert (
+                    seen_timeouts[0].total is not None
+                    and 6.0 <= seen_timeouts[0].total <= 6.6
+                    and seen_timeouts[0].connect == seen_timeouts[0].total
+                ), (
+                    f"Expected ~6.5s distinct-candidate split timeout, got {seen_timeouts[0]}"
+                )
+
+                seen_timeouts.clear()
+                cred_to_distinct_small = GeminiOAuthCredential(
+                    credential_id="cred_sf_to_distinct_small",
+                    access_token="tok_old_distinct_s",
+                    refresh_token="rt_sf_distinct_s",
+                    expiry=time.time() - 60.0,
+                    auth_method="oauth_custom",
+                    client_id="cid_primary",
+                    client_secret="csec_primary",
+                )
+                await client.ensure_access_token(
+                    cast(aiohttp.ClientSession, fake_session),
+                    cred_to_distinct_small,
+                    timeout_s=6.0,
+                )
+                assert len(seen_timeouts) == 1 and isinstance(
+                    seen_timeouts[0], aiohttp.ClientTimeout
+                )
+                assert (
+                    seen_timeouts[0].total is not None
+                    and 3.5 <= seen_timeouts[0].total <= 4.0
+                    and seen_timeouts[0].connect == seen_timeouts[0].total
+                ), (
+                    f"Expected ~3.9s smooth 65% split timeout under timeout_s=6.0, got {seen_timeouts[0]}"
+                )
+
+                # Deterministic fake monotonic clock: first candidate times out after 65%,
+                # second candidate receives full remaining 35% and succeeds (10.0s & 6.0s).
+                def _set_client_time(value: object) -> object:
+                    if is_singlefile_mode():
+                        prev = globals()["time"]
+                        globals()["time"] = value
+                        return prev
+                    client_mod = sys.modules["ve.gemini.robin.client"]
+                    attr = "time"
+                    prev = getattr(client_mod, attr)
+                    setattr(client_mod, attr, value)
+                    return prev
+
+                class _FakeClientTime:
+                    def __init__(self, orig: object, clock_ref: list[float]) -> None:
+                        self._orig = orig
+                        self._clock = clock_ref
+
+                    def monotonic(self) -> float:
+                        return self._clock[0]
+
+                    def __getattr__(self, name: str) -> object:
+                        return getattr(self._orig, name)
+
+                split_clock = [5000.0]
+                orig_client_time = _set_client_time(_FakeClientTime(time, split_clock))
+                try:
+                    for cid_suffix, req_to, exp_first, exp_second in (
+                        ("10s", 10.0, 6.5, 3.5),
+                        ("6s", 6.0, 3.9, 2.1),
+                    ):
+                        split_seen: list[aiohttp.ClientTimeout] = []
+
+                        class _TwoStageTimeoutSession:
+                            def __init__(
+                                self,
+                                advance_s: float,
+                                rec: list[aiohttp.ClientTimeout],
+                            ) -> None:
+                                self._advance_s = advance_s
+                                self._rec = rec
+
+                            def post(
+                                self,
+                                url: str,
+                                *,
+                                data: object = None,
+                                headers: object = None,
+                                timeout: object = None,
+                            ) -> object:
+                                _ = (url, data, headers)
+                                assert isinstance(timeout, aiohttp.ClientTimeout)
+                                self._rec.append(timeout)
+                                attempt_no = len(self._rec)
+                                adv = self._advance_s
+
+                                class _StageCM:
+                                    status = 200
+
+                                    async def __aenter__(self) -> _StageCM:
+                                        if attempt_no == 1:
+                                            split_clock[0] += adv
+                                            raise asyncio.TimeoutError(
+                                                "first candidate timed out"
+                                            )
+                                        return self
+
+                                    async def __aexit__(
+                                        self,
+                                        exc_type: object,
+                                        exc: object,
+                                        tb: object,
+                                    ) -> bool:
+                                        _ = (exc_type, exc, tb)
+                                        return False
+
+                                    async def read(self) -> bytes:
+                                        return json.dumps(
+                                            {
+                                                "access_token": "tok_second_cand_ok",
+                                                "expires_in": 3600,
+                                            }
+                                        ).encode("utf-8")
+
+                                return _StageCM()
+
+                        cred_split = GeminiOAuthCredential(
+                            credential_id=f"cred_sf_split_{cid_suffix}",
+                            access_token="tok_old_split",
+                            refresh_token=f"rt_split_{cid_suffix}",
+                            expiry=time.time() - 60.0,
+                            auth_method="oauth_custom",
+                            client_id="cid_primary",
+                            client_secret="csec_primary",
+                        )
+                        tok_split = await client.ensure_access_token(
+                            cast(
+                                aiohttp.ClientSession,
+                                _TwoStageTimeoutSession(exp_first, split_seen),
+                            ),
+                            cred_split,
+                            timeout_s=req_to,
+                        )
+                        assert tok_split == "tok_second_cand_ok"
+                        assert len(split_seen) == 2, (
+                            f"Expected 2 attempts for timeout_s={req_to}, got {split_seen}"
+                        )
+                        assert (
+                            split_seen[0].total is not None
+                            and abs(split_seen[0].total - exp_first) < 0.05
+                            and split_seen[0].connect == split_seen[0].total
+                        ), f"First attempt mismatch for {req_to}s: {split_seen[0]}"
+                        assert (
+                            split_seen[1].total is not None
+                            and abs(split_seen[1].total - exp_second) < 0.05
+                            and split_seen[1].connect == split_seen[1].total
+                        ), f"Second attempt mismatch for {req_to}s: {split_seen[1]}"
+                finally:
+                    _set_client_time(orig_client_time)
+            finally:
+                _ve_patch_global("GEMINI_OAUTH_CLIENT_CONFIGS", orig_oauth_cfgs)
+
+            # Explicit timeout_s=10.0 on single-candidate non-gemini_app -> ~10.0s & connect==total.
+            seen_timeouts.clear()
+            _ve_patch_global("GEMINI_OAUTH_CLIENT_CONFIGS", ())
+            try:
+                cred_to_single = GeminiOAuthCredential(
+                    credential_id="cred_sf_to_single",
+                    access_token="tok_old_single",
+                    refresh_token="rt_sf_single",
+                    expiry=time.time() - 60.0,
+                    auth_method="oauth_custom",
+                    client_id="cid_single",
+                    client_secret="csec_single",
+                )
+                await client.ensure_access_token(
+                    cast(aiohttp.ClientSession, fake_session),
+                    cred_to_single,
+                    timeout_s=10.0,
+                )
+                assert len(seen_timeouts) == 1 and isinstance(
+                    seen_timeouts[0], aiohttp.ClientTimeout
+                )
+                assert (
+                    seen_timeouts[0].total is not None
+                    and 9.5 <= seen_timeouts[0].total <= 10.1
+                    and seen_timeouts[0].connect == seen_timeouts[0].total
+                ), f"Expected ~10.0s single-candidate timeout, got {seen_timeouts[0]}"
+            finally:
+                _ve_patch_global("GEMINI_OAUTH_CLIENT_CONFIGS", orig_oauth_cfgs)
+
+            # Sub-case (b): Normal refresh colliding with 401 force_refresh (same credential_id).
+            # 1) Normal yields genuinely new token -> 401 reuses it without second POST.
+            inflight_posts = [0]
+            peak_inflight_posts = [0]
+            b_post_calls = [0]
+            b_next_tokens: list[str] = ["tok_b_fresh_1"]
+            b_next_errors: list[Exception | None] = [None]
+            b_entered = asyncio.Event()
+            b_release = asyncio.Event()
+
+            class _GatedSeqSession:
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers, timeout)
+
+                    class _SeqCM:
+                        status = 200
+
+                        async def __aenter__(self) -> _SeqCM:
+                            b_post_calls[0] += 1
+                            inflight_posts[0] += 1
+                            if inflight_posts[0] > peak_inflight_posts[0]:
+                                peak_inflight_posts[0] = inflight_posts[0]
+                            b_entered.set()
+                            try:
+                                await b_release.wait()
+                            except BaseException:
+                                inflight_posts[0] -= 1
+                                raise
+                            err = b_next_errors.pop(0) if b_next_errors else None
+                            if err is not None:
+                                inflight_posts[0] -= 1
+                                raise err
+                            return self
+
+                        async def __aexit__(
+                            self, exc_type: object, exc: object, tb: object
+                        ) -> bool:
+                            _ = (exc_type, exc, tb)
+                            inflight_posts[0] -= 1
+                            return False
+
+                        async def read(self) -> bytes:
+                            tok = (
+                                b_next_tokens.pop(0)
+                                if b_next_tokens
+                                else "tok_b_default"
+                            )
+                            return json.dumps(
+                                {"access_token": tok, "expires_in": 3600}
+                            ).encode("utf-8")
+
+                    return _SeqCM()
+
+            seq_sess = _GatedSeqSession()
+            cred_b1_n = GeminiOAuthCredential(
+                credential_id="cred_sf_b1",
+                access_token="tok_b1_stale",
+                refresh_token="rt_b1",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_b1_f = GeminiOAuthCredential(
+                credential_id="cred_sf_b1",
+                access_token="tok_b1_stale",
+                refresh_token="rt_b1",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_b1_n = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_b1_n
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_b1_f = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_b1_f,
+                    force_refresh=True,
+                )
+            )
+            await _rr_yield_loop_tick()
+            b_release.set()
+            r_b1_n, r_b1_f = await asyncio.wait_for(
+                asyncio.gather(t_b1_n, t_b1_f), timeout=2.0
+            )
+            assert r_b1_n == "tok_b_fresh_1" and r_b1_f == "tok_b_fresh_1"
+            assert b_post_calls[0] == 1 and peak_inflight_posts[0] == 1
+
+            # 2) Normal returns stale token (same as 401 rejected token) -> 401 serially upgrades, peak<=1.
+            b_post_calls[0] = 0
+            peak_inflight_posts[0] = 0
+            b_next_tokens[:] = ["tok_b2_stale", "tok_b2_forced_new"]
+            b_next_errors[:] = [None, None]
+            b_entered.clear()
+            b_release.clear()
+            cred_b2_n = GeminiOAuthCredential(
+                credential_id="cred_sf_b2",
+                access_token="tok_b2_stale",
+                refresh_token="rt_b2",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_b2_f = GeminiOAuthCredential(
+                credential_id="cred_sf_b2",
+                access_token="tok_b2_stale",
+                refresh_token="rt_b2",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_b2_n = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_b2_n
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_b2_f = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_b2_f,
+                    force_refresh=True,
+                )
+            )
+            await _rr_yield_loop_tick()
+            b_release.set()
+            r_b2_n, r_b2_f = await asyncio.wait_for(
+                asyncio.gather(t_b2_n, t_b2_f), timeout=2.0
+            )
+            assert r_b2_n == "tok_b2_stale"
+            assert r_b2_f == "tok_b2_forced_new"
+            assert b_post_calls[0] == 2 and peak_inflight_posts[0] == 1
+
+            # 3) Normal raises aiohttp.ClientError -> 2 concurrent 401 waiters coalesce into 1 forced POST.
+            b_post_calls[0] = 0
+            peak_inflight_posts[0] = 0
+            b_next_tokens[:] = ["tok_b3_recovered"]
+            b_next_errors[:] = [
+                aiohttp.ClientError("transient1"),
+                aiohttp.ClientError("transient2"),
+                None,
+            ]
+            b_entered.clear()
+            b_release.clear()
+            cred_b3_n = GeminiOAuthCredential(
+                credential_id="cred_sf_b3",
+                access_token="tok_b3_stale",
+                refresh_token="rt_b3",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_b3_f1 = GeminiOAuthCredential(
+                credential_id="cred_sf_b3",
+                access_token="tok_b3_stale",
+                refresh_token="rt_b3",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_b3_f2 = GeminiOAuthCredential(
+                credential_id="cred_sf_b3",
+                access_token="tok_b3_stale",
+                refresh_token="rt_b3",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_b3_n = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_b3_n
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_b3_f1 = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_b3_f1,
+                    force_refresh=True,
+                )
+            )
+            t_b3_f2 = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_b3_f2,
+                    force_refresh=True,
+                )
+            )
+            await _rr_yield_loop_tick()
+            b_release.set()
+            res_b3 = await asyncio.wait_for(
+                asyncio.gather(t_b3_n, t_b3_f1, t_b3_f2, return_exceptions=True),
+                timeout=2.0,
+            )
+            assert isinstance(res_b3[0], RuntimeError)
+            assert res_b3[1] == "tok_b3_recovered" and res_b3[2] == "tok_b3_recovered"
+            assert peak_inflight_posts[0] == 1
+
+            # Sub-case (c): 401 force_refresh active + normal refresh arrives -> reuses single forced POST.
+            b_post_calls[0] = 0
+            peak_inflight_posts[0] = 0
+            b_next_tokens[:] = ["tok_c_forced"]
+            b_next_errors[:] = [None]
+            b_entered.clear()
+            b_release.clear()
+            cred_c_f = GeminiOAuthCredential(
+                credential_id="cred_sf_c",
+                access_token="tok_c_stale",
+                refresh_token="rt_c",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_c_n = GeminiOAuthCredential(
+                credential_id="cred_sf_c",
+                access_token="tok_c_stale",
+                refresh_token="rt_c",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_c_f = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_c_f,
+                    force_refresh=True,
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_c_n = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_c_n
+                )
+            )
+            await _rr_yield_loop_tick()
+            b_release.set()
+            r_c_f, r_c_n = await asyncio.wait_for(
+                asyncio.gather(t_c_f, t_c_n), timeout=2.0
+            )
+            assert r_c_f == "tok_c_forced" and r_c_n == "tok_c_forced"
+            assert b_post_calls[0] == 1 and peak_inflight_posts[0] == 1
+
+            # Sub-case (d): Unpatched _persist_refreshed_token real generation guard + disk JSON
+            # + ensure_project_id(metadata_only=True) token preservation (nested & flat JSON).
+            real_persist_client = GeminiHTTPClient([])
+            with tempfile.TemporaryDirectory() as tmpdir:
+                nested_path = Path(tmpdir) / "nested_cred.json"
+                flat_path = Path(tmpdir) / "flat_cred.json"
+                nested_path.write_text(
+                    json.dumps(
+                        {
+                            "token": {
+                                "access_token": "tok_disk_new",
+                                "expiry": "2030-01-01T00:00:00+00:00",
+                            }
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                flat_path.write_text(
+                    json.dumps(
+                        {
+                            "access_token": "tok_flat_new",
+                            "expiry": "2030-01-01T00:00:00+00:00",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                gen_old = real_persist_client._next_token_refresh_gen()
+                gen_new = real_persist_client._next_token_refresh_gen()
+                cred_d_nested = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_nested",
+                    access_token="tok_disk_new",
+                    refresh_token="rt_d",
+                    expiry=time.time() + 3600.0,
+                    source_path=str(nested_path),
+                )
+                assert (
+                    real_persist_client._commit_refreshed_token_if_latest(
+                        cred_d_nested, "tok_disk_old", "", gen_new
+                    )
+                    is True
+                )
+                cred_d_stale = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_nested",
+                    access_token="tok_stale_revive",
+                    refresh_token="rt_d",
+                    expiry=time.time() + 100.0,
+                    source_path=str(nested_path),
+                )
+                assert (
+                    real_persist_client._commit_refreshed_token_if_latest(
+                        cred_d_stale, "tok_disk_old", "", gen_old
+                    )
+                    is False
+                )
+                real_persist_client._persist_refreshed_token(
+                    cred_d_stale, expected_generation=gen_old
+                )
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    cached_d = _GEMINI_RUNTIME_TOKEN_CACHE.get("cred_sf_d_nested")
+                assert cached_d is not None and cached_d[0] == "tok_disk_new"
+                nested_disk = json.loads(nested_path.read_text(encoding="utf-8"))
+                assert nested_disk["token"]["access_token"] == "tok_disk_new"
+
+                # metadata_only=True must not downgrade token or revive cleared cache.
+                cred_d_meta_nested = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_nested",
+                    access_token="tok_old_in_caller",
+                    refresh_token="rt_d",
+                    expiry=time.time() - 10.0,
+                    project_id="proj_meta_1",
+                    user_tier="tier_pro",
+                    source_path=str(nested_path),
+                )
+                real_persist_client._persist_refreshed_token(
+                    cred_d_meta_nested, metadata_only=True
+                )
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    cached_meta = _GEMINI_RUNTIME_TOKEN_CACHE.get("cred_sf_d_nested")
+                assert cached_meta is not None
+                assert cached_meta[0] == "tok_disk_new"
+                assert cached_meta[2] == "proj_meta_1"
+                assert cached_meta[3] == "tier_pro"
+                nested_disk_after = json.loads(nested_path.read_text(encoding="utf-8"))
+                assert nested_disk_after["token"]["access_token"] == "tok_disk_new"
+                assert nested_disk_after["project_id"] == "proj_meta_1"
+
+                # When runtime cache is cleared (None), metadata_only=True must NOT revive old token.
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop("cred_sf_d_flat", None)
+                cred_d_meta_flat = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_flat",
+                    access_token="tok_flat_stale",
+                    refresh_token="rt_d_flat",
+                    expiry=time.time() - 10.0,
+                    project_id="proj_flat_1",
+                    user_tier="tier_std",
+                    source_path=str(flat_path),
+                )
+                real_persist_client._persist_refreshed_token(
+                    cred_d_meta_flat, metadata_only=True
+                )
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    assert "cred_sf_d_flat" not in _GEMINI_RUNTIME_TOKEN_CACHE
+                flat_disk_after = json.loads(flat_path.read_text(encoding="utf-8"))
+                assert flat_disk_after["access_token"] == "tok_flat_new"
+                assert flat_disk_after["project_id"] == "proj_flat_1"
+
+                # Concurrent disk persistence under _ROBIN_CRED_FILE_IO_LOCK: stale gen + metadata_only
+                # never overwrite newer generation token and leave valid atomic JSON with no .tmp residue.
+                import concurrent.futures
+
+                conc_path = Path(tmpdir) / "conc_cred.json"
+                conc_path.write_text(
+                    json.dumps(
+                        {
+                            "token": {
+                                "access_token": "tok_conc_init",
+                                "expiry": "2030-01-01T00:00:00+00:00",
+                            }
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                gen_c_old = real_persist_client._next_token_refresh_gen()
+                gen_c_new = real_persist_client._next_token_refresh_gen()
+                cred_c_new = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_conc",
+                    access_token="tok_conc_winner",
+                    refresh_token="rt_conc",
+                    expiry=time.time() + 3600.0,
+                    source_path=str(conc_path),
+                )
+                assert (
+                    real_persist_client._commit_refreshed_token_if_latest(
+                        cred_c_new, "tok_conc_init", "", gen_c_new
+                    )
+                    is True
+                )
+                cred_c_stale = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_conc",
+                    access_token="tok_conc_stale",
+                    refresh_token="rt_conc",
+                    expiry=time.time() + 100.0,
+                    source_path=str(conc_path),
+                )
+                cred_c_meta = GeminiOAuthCredential(
+                    credential_id="cred_sf_d_conc",
+                    access_token="tok_conc_meta_stale",
+                    refresh_token="rt_conc",
+                    expiry=time.time() - 10.0,
+                    project_id="proj_conc_1",
+                    user_tier="tier_conc",
+                    source_path=str(conc_path),
+                )
+
+                def _run_stale_write() -> None:
+                    for _ in range(5):
+                        real_persist_client._persist_refreshed_token(
+                            cred_c_stale, expected_generation=gen_c_old
+                        )
+
+                def _run_meta_write() -> None:
+                    for _ in range(5):
+                        real_persist_client._persist_refreshed_token(
+                            cred_c_meta, metadata_only=True
+                        )
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(_run_stale_write)
+                    f2 = pool.submit(_run_meta_write)
+                    f1.result()
+                    f2.result()
+                conc_disk = json.loads(conc_path.read_text(encoding="utf-8"))
+                assert conc_disk["token"]["access_token"] == "tok_conc_winner"
+                assert conc_disk["project_id"] == "proj_conc_1"
+                import os
+
+                leftover_tmps = [
+                    name for name in os.listdir(tmpdir) if name.endswith(".tmp")
+                ]
+                assert leftover_tmps == [], (
+                    f"Unexpected leftover tmp files: {leftover_tmps}"
+                )
+
+            # Sub-case (e): Heterogeneous timeout_s isolation (short leader doesn't poison long waiter;
+            # short waiter times out without cancelling long leader).
+            e_call_count = [0]
+            e_first_entered = asyncio.Event()
+            e_short_release = asyncio.Event()
+            e_long_release = asyncio.Event()
+
+            class _HeteroTimeoutSession:
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers)
+                    t_total = (
+                        float(timeout.total)
+                        if isinstance(timeout, aiohttp.ClientTimeout)
+                        and timeout.total is not None
+                        else 10.0
+                    )
+
+                    class _HeteroCM:
+                        status = 200
+
+                        async def __aenter__(self) -> _HeteroCM:
+                            e_call_count[0] += 1
+                            e_first_entered.set()
+                            if t_total < 0.5:
+                                await e_short_release.wait()
+                                raise asyncio.TimeoutError("short leader timed out")
+                            await e_long_release.wait()
+                            return self
+
+                        async def __aexit__(
+                            self, exc_type: object, exc: object, tb: object
+                        ) -> bool:
+                            _ = (exc_type, exc, tb)
+                            return False
+
+                        async def read(self) -> bytes:
+                            return json.dumps(
+                                {"access_token": "tok_e_long_ok", "expires_in": 3600}
+                            ).encode("utf-8")
+
+                    return _HeteroCM()
+
+            hetero_sess = _HeteroTimeoutSession()
+            # e1: Under default GEMINI_CONNECT_TIMEOUT_SECONDS (15.0s), short leader (0.35s,
+            # single candidate) waits for long waiter (waiters==2) then times out ->
+            # long waiter (5.0s) retries and succeeds with e_call_count == 2.
+            assert float(_ve_get_global("GEMINI_CONNECT_TIMEOUT_SECONDS")) == 15.0
+            orig_oauth_cfgs_e1 = _ve_get_global("GEMINI_OAUTH_CLIENT_CONFIGS")
+            _ve_patch_global("GEMINI_OAUTH_CLIENT_CONFIGS", ())
+            try:
+                cred_e1_short = GeminiOAuthCredential(
+                    credential_id="cred_sf_e1",
+                    access_token="tok_e1_old",
+                    refresh_token="rt_e1",
+                    expiry=time.time() - 60.0,
+                    auth_method="oauth_custom",
+                    client_id="cid_e1",
+                    client_secret="csec_e1",
+                )
+                cred_e1_long = GeminiOAuthCredential(
+                    credential_id="cred_sf_e1",
+                    access_token="tok_e1_old",
+                    refresh_token="rt_e1",
+                    expiry=time.time() - 60.0,
+                    auth_method="oauth_custom",
+                    client_id="cid_e1",
+                    client_secret="csec_e1",
+                )
+                e_long_release.set()
+                t_e1_s = asyncio.create_task(
+                    client.ensure_access_token(
+                        cast(aiohttp.ClientSession, hetero_sess),
+                        cred_e1_short,
+                        timeout_s=0.35,
+                    )
+                )
+                await asyncio.wait_for(e_first_entered.wait(), timeout=1.0)
+                t_e1_l = asyncio.create_task(
+                    client.ensure_access_token(
+                        cast(aiohttp.ClientSession, hetero_sess),
+                        cred_e1_long,
+                        timeout_s=5.0,
+                    )
+                )
+                cur_loop = asyncio.get_running_loop()
+                bucket_e1 = GeminiHTTPClient._ROBIN_INFLIGHT_TOKEN_REFRESHES.get(
+                    cur_loop
+                )
+                for _ in range(50):
+                    if (
+                        bucket_e1 is not None
+                        and "cred_sf_e1" in bucket_e1
+                        and bucket_e1["cred_sf_e1"].waiters >= 2
+                    ):
+                        break
+                    await _rr_yield_loop_tick()
+                assert (
+                    bucket_e1 is not None
+                    and "cred_sf_e1" in bucket_e1
+                    and bucket_e1["cred_sf_e1"].waiters == 2
+                ), (
+                    "Expected both short leader and long waiter attached before releasing timeout"
+                )
+                e_short_release.set()
+                res_e1_s, res_e1_l = await asyncio.wait_for(
+                    asyncio.gather(t_e1_s, t_e1_l, return_exceptions=True),
+                    timeout=3.0,
+                )
+                assert isinstance(res_e1_s, asyncio.TimeoutError), f"got {res_e1_s!r}"
+                assert res_e1_l == "tok_e_long_ok", f"got {res_e1_l!r}"
+                assert e_call_count[0] == 2, (
+                    f"Expected short leader (1) + long waiter retry (1) = 2 POSTs, got {e_call_count[0]}"
+                )
+            finally:
+                _ve_patch_global("GEMINI_OAUTH_CLIENT_CONFIGS", orig_oauth_cfgs_e1)
+
+            # e2: Long leader (2.0s) running + short waiter (0.08s) arrives ->
+            # short waiter times out promptly without cancelling long leader.
+            e_first_entered.clear()
+            e_long_release.clear()
+            cred_e2_long = GeminiOAuthCredential(
+                credential_id="cred_sf_e2",
+                access_token="tok_e2_old",
+                refresh_token="rt_e2",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_e2_short = GeminiOAuthCredential(
+                credential_id="cred_sf_e2",
+                access_token="tok_e2_old",
+                refresh_token="rt_e2",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_e2_l = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, hetero_sess),
+                    cred_e2_long,
+                    timeout_s=2.0,
+                )
+            )
+            await asyncio.wait_for(e_first_entered.wait(), timeout=1.0)
+            t_e2_s = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, hetero_sess),
+                    cred_e2_short,
+                    timeout_s=0.08,
+                )
+            )
+            res_e2_s = await asyncio.wait_for(
+                asyncio.gather(t_e2_s, return_exceptions=True), timeout=1.0
+            )
+            assert isinstance(res_e2_s[0], asyncio.TimeoutError)
+            assert not t_e2_l.done(), "Short waiter timeout must not cancel long leader"
+            e_long_release.set()
+            res_e2_l = await asyncio.wait_for(t_e2_l, timeout=1.5)
+            assert res_e2_l == "tok_e_long_ok"
+
+            # Sub-case (f): Short-budget leader hits permanent HTTP 400 invalid_grant ->
+            # long-budget waiter immediately receives RuntimeError with strictly 1 OAuth POST (no retry).
+            f_post_calls = [0]
+            f_entered = asyncio.Event()
+            f_release = asyncio.Event()
+
+            class _InvalidGrantSession:
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers, timeout)
+
+                    class _BadGrantCM:
+                        status = 400
+
+                        async def __aenter__(self) -> _BadGrantCM:
+                            f_post_calls[0] += 1
+                            f_entered.set()
+                            await f_release.wait()
+                            return self
+
+                        async def __aexit__(
+                            self, exc_type: object, exc: object, tb: object
+                        ) -> bool:
+                            _ = (exc_type, exc, tb)
+                            return False
+
+                        async def read(self) -> bytes:
+                            return json.dumps(
+                                {
+                                    "error": "invalid_grant",
+                                    "error_description": "Token has been revoked.",
+                                }
+                            ).encode("utf-8")
+
+                    return _BadGrantCM()
+
+            bad_grant_sess = _InvalidGrantSession()
+            cred_f_short = GeminiOAuthCredential(
+                credential_id="cred_sf_f_400",
+                access_token="tok_f_old",
+                refresh_token="rt_f_revoked",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_f_long = GeminiOAuthCredential(
+                credential_id="cred_sf_f_400",
+                access_token="tok_f_old",
+                refresh_token="rt_f_revoked",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_f_s = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, bad_grant_sess),
+                    cred_f_short,
+                    timeout_s=0.2,
+                )
+            )
+            await asyncio.wait_for(f_entered.wait(), timeout=1.0)
+            t_f_l = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, bad_grant_sess),
+                    cred_f_long,
+                    timeout_s=2.0,
+                )
+            )
+            bucket_f = GeminiHTTPClient._ROBIN_INFLIGHT_TOKEN_REFRESHES.get(cur_loop)
+            for _ in range(50):
+                if (
+                    bucket_f is not None
+                    and "cred_sf_f_400" in bucket_f
+                    and bucket_f["cred_sf_f_400"].waiters >= 2
+                ):
+                    break
+                await _rr_yield_loop_tick()
+            f_release.set()
+            res_f_s, res_f_l = await asyncio.wait_for(
+                asyncio.gather(t_f_s, t_f_l, return_exceptions=True), timeout=2.0
+            )
+            assert isinstance(res_f_s, RuntimeError), f"got {res_f_s!r}"
+            assert isinstance(res_f_l, RuntimeError), f"got {res_f_l!r}"
+            assert f_post_calls[0] == 1, (
+                f"Permanent HTTP 400 invalid_grant must not trigger retry POST, got {f_post_calls[0]}"
+            )
+
+            # Sub-case (g): Cross-loop force_refresh clears cache while older generation returns ->
+            # result.generation < latest_gen and latest_cached is None must NOT pollute cred.
+            class _SupersededOAuthSession:
+                def __init__(self, target_cid: str) -> None:
+                    self._cid = target_cid
+                    self.post_calls = 0
+
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers, timeout)
+                    self.post_calls += 1
+                    cid_ref = self._cid
+
+                    class _SupCM:
+                        status = 200
+
+                        async def __aenter__(self) -> _SupCM:
+                            # Simulate another loop starting a newer force_refresh: bump latest_gen and pop cache.
+                            newer_gen = GeminiHTTPClient._next_token_refresh_gen()
+                            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                                GeminiHTTPClient._ROBIN_CRED_LATEST_GEN[cid_ref] = (
+                                    newer_gen + 100
+                                )
+                                _GEMINI_RUNTIME_TOKEN_CACHE.pop(cid_ref, None)
+                            return self
+
+                        async def __aexit__(
+                            self, exc_type: object, exc: object, tb: object
+                        ) -> bool:
+                            _ = (exc_type, exc, tb)
+                            return False
+
+                        async def read(self) -> bytes:
+                            return json.dumps(
+                                {
+                                    "access_token": "tok_superseded_stale",
+                                    "expires_in": 3600,
+                                }
+                            ).encode("utf-8")
+
+                    return _SupCM()
+
+            cred_g_force = GeminiOAuthCredential(
+                credential_id="cred_sf_g_force",
+                access_token="tok_g_original",
+                refresh_token="rt_g_force",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            sup_sess_force = _SupersededOAuthSession("cred_sf_g_force")
+            sup_err: Exception | None = None
+            try:
+                await client.ensure_access_token(
+                    cast(aiohttp.ClientSession, sup_sess_force),
+                    cred_g_force,
+                    force_refresh=True,
+                )
+            except RuntimeError as exc:
+                sup_err = exc
+            assert sup_err is not None and "superseded" in str(sup_err).lower(), (
+                f"Expected fail-closed superseded RuntimeError, got {sup_err!r}"
+            )
+            assert sup_sess_force.post_calls == 1, (
+                f"Superseded force_refresh must fail-closed after 1 POST, got {sup_sess_force.post_calls}"
+            )
+            assert cred_g_force.access_token == "tok_g_original", (
+                f"Superseded force_refresh must not pollute cred: {cred_g_force.access_token!r}"
+            )
+
+            cred_g_norm = GeminiOAuthCredential(
+                credential_id="cred_sf_g_norm",
+                access_token="tok_g_norm_orig",
+                refresh_token="rt_g_norm",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            sup_sess_norm = _SupersededOAuthSession("cred_sf_g_norm")
+            tok_g_norm = await client.ensure_access_token(
+                cast(aiohttp.ClientSession, sup_sess_norm),
+                cred_g_norm,
+                force_refresh=False,
+            )
+            assert tok_g_norm == "tok_superseded_stale"
+            assert sup_sess_norm.post_calls == 1, (
+                f"Superseded non-force refresh must not blind-retry POST, got {sup_sess_norm.post_calls}"
+            )
+            assert cred_g_norm.access_token == "tok_g_norm_orig", (
+                f"Superseded non-force refresh must not pollute cred: {cred_g_norm.access_token!r}"
+            )
+
+            # Sub-case (h): Slow Keychain read counts against oauth_deadline and times out promptly
+            # without issuing any OAuth HTTP POST.
+            kc_posts = [0]
+
+            class _CountingNoPostSession:
+                def post(
+                    self,
+                    url: str,
+                    *,
+                    data: object = None,
+                    headers: object = None,
+                    timeout: object = None,
+                ) -> object:
+                    _ = (url, data, headers, timeout)
+                    kc_posts[0] += 1
+                    raise AssertionError(
+                        "OAuth POST must not run after Keychain timeout"
+                    )
+
+            kc_release = threading.Event()
+            kc_exited = threading.Event()
+
+            def _slow_keychain_read() -> list[object]:
+                try:
+                    kc_release.wait(timeout=2.0)
+                    return []
+                finally:
+                    kc_exited.set()
+
+            _ve_patch_global("_gemini_read_gemini_app_credentials", _slow_keychain_read)
+            try:
+                cred_h = GeminiOAuthCredential(
+                    credential_id="cred_sf_h_kc",
+                    access_token="tok_h_old",
+                    refresh_token="rt_h",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                kc_timed_out = False
+                try:
+                    await client.ensure_access_token(
+                        cast(aiohttp.ClientSession, _CountingNoPostSession()),
+                        cred_h,
+                        timeout_s=0.06,
+                    )
+                except asyncio.TimeoutError:
+                    kc_timed_out = True
+                assert kc_timed_out is True, (
+                    "Slow Keychain read must time out within explicit oauth_deadline"
+                )
+                assert kc_posts[0] == 0
+            finally:
+                kc_release.set()
+                kc_exited.wait(timeout=2.0)
+
+                def _empty_kc_h() -> list[object]:
+                    return []
+
+                _ve_patch_global("_gemini_read_gemini_app_credentials", _empty_kc_h)
+
+            # Sub-case (i): Empty stale_tokens (cred.access_token == "") on force_refresh=True
+            # colliding with in-flight normal refresh still reuses the freshly fetched token.
+            b_post_calls[0] = 0
+            peak_inflight_posts[0] = 0
+            b_next_tokens[:] = ["tok_i_fresh"]
+            b_next_errors[:] = [None]
+            b_entered.clear()
+            b_release.clear()
+            cred_i_n = GeminiOAuthCredential(
+                credential_id="cred_sf_i_empty",
+                access_token="",
+                refresh_token="rt_i",
+                expiry=0.0,
+                auth_method="gemini_app",
+            )
+            cred_i_f = GeminiOAuthCredential(
+                credential_id="cred_sf_i_empty",
+                access_token="",
+                refresh_token="rt_i",
+                expiry=0.0,
+                auth_method="gemini_app",
+            )
+            t_i_n = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_i_n
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_i_f = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess),
+                    cred_i_f,
+                    force_refresh=True,
+                )
+            )
+            await _rr_yield_loop_tick()
+            b_release.set()
+            r_i_n, r_i_f = await asyncio.wait_for(
+                asyncio.gather(t_i_n, t_i_f), timeout=2.0
+            )
+            assert r_i_n == "tok_i_fresh" and r_i_f == "tok_i_fresh"
+            assert b_post_calls[0] == 1, (
+                f"Empty stale_tokens force_refresh must reuse normal refresh result, got {b_post_calls[0]} POSTs"
+            )
+
+            # Sub-case (j): Refresh commit preserves existing non-empty project_id/user_tier
+            # in _GEMINI_RUNTIME_TOKEN_CACHE when refreshed credential has empty metadata.
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                _GEMINI_RUNTIME_TOKEN_CACHE["cred_sf_j_meta"] = (
+                    "tok_j_old",
+                    time.time() - 60.0,
+                    "proj_keep_123",
+                    "tier_pro",
+                )
+            b_post_calls[0] = 0
+            b_next_tokens[:] = ["tok_j_new"]
+            b_next_errors[:] = [None]
+            b_entered.clear()
+            b_release.set()
+            cred_j = GeminiOAuthCredential(
+                credential_id="cred_sf_j_meta",
+                access_token="tok_j_old",
+                refresh_token="rt_j",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+                project_id="",
+                user_tier="",
+            )
+            tok_j = await client.ensure_access_token(
+                cast(aiohttp.ClientSession, seq_sess), cred_j
+            )
+            assert tok_j == "tok_j_new"
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                cached_j = _GEMINI_RUNTIME_TOKEN_CACHE.get("cred_sf_j_meta")
+            assert cached_j is not None
+            assert cached_j[0] == "tok_j_new"
+            assert cached_j[2] == "proj_keep_123", (
+                f"Existing cached project_id must be preserved on refresh commit, got {cached_j}"
+            )
+            assert cached_j[3] == "tier_pro", (
+                f"Existing cached user_tier must be preserved on refresh commit, got {cached_j}"
+            )
+
+            # Sub-case (k): Short-budget Caller A enters first, wide-budget Caller B piggybacks.
+            # OAuth finishes after A's timeout but before B's -> A raises TimeoutError, B succeeds
+            # on the SAME in-flight leader (total 1 OAuth POST).
+            b_post_calls[0] = 0
+            peak_inflight_posts[0] = 0
+            b_next_tokens[:] = ["tok_k_shared"]
+            b_next_errors[:] = [None]
+            b_entered.clear()
+            b_release.clear()
+            cred_k_a = GeminiOAuthCredential(
+                credential_id="cred_sf_k_decouple",
+                access_token="tok_k_old",
+                refresh_token="rt_k",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_k_b = GeminiOAuthCredential(
+                credential_id="cred_sf_k_decouple",
+                access_token="tok_k_old",
+                refresh_token="rt_k",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            t_k_a = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_k_a, timeout_s=0.06
+                )
+            )
+            await asyncio.wait_for(b_entered.wait(), timeout=1.0)
+            t_k_b = asyncio.create_task(
+                client.ensure_access_token(
+                    cast(aiohttp.ClientSession, seq_sess), cred_k_b, timeout_s=2.0
+                )
+            )
+            await _rr_yield_loop_tick()
+            a_timed_out = False
+            try:
+                await t_k_a
+            except asyncio.TimeoutError:
+                a_timed_out = True
+            assert a_timed_out is True, "Short-budget Caller A must time out promptly"
+            b_release.set()
+            tok_k_b = await asyncio.wait_for(t_k_b, timeout=1.5)
+            assert tok_k_b == "tok_k_shared"
+            assert b_post_calls[0] == 1, (
+                f"Wide-budget Caller B must reuse Caller A's in-flight leader (expected 1 POST, got {b_post_calls[0]})"
+            )
+        finally:
+            _ve_patch_global("_gemini_read_gemini_app_credentials", orig_read_app)
+            _ve_patch_global("_robin_migrate_account_caches", orig_migrate)
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                for cid_clean in (
+                    cred_id,
+                    "cred_sf_to_dual",
+                    "cred_sf_to_dual_small",
+                    "cred_sf_to_single",
+                    "cred_sf_to_distinct",
+                    "cred_sf_to_distinct_small",
+                    "cred_sf_b1",
+                    "cred_sf_b2",
+                    "cred_sf_b3",
+                    "cred_sf_c",
+                    "cred_sf_d_nested",
+                    "cred_sf_d_flat",
+                    "cred_sf_d_conc",
+                    "cred_sf_e1",
+                    "cred_sf_e2",
+                    "cred_sf_f_400",
+                    "cred_sf_g_force",
+                    "cred_sf_g_norm",
+                    "cred_sf_h_kc",
+                    "cred_sf_i_empty",
+                    "cred_sf_j_meta",
+                    "cred_sf_k_decouple",
+                ):
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop(cid_clean, None)
+                    client._ROBIN_CRED_LATEST_GEN.pop(cid_clean, None)
+            with _GEMINI_APP_CRED_LOCK:
+                _GEMINI_APP_CRED_CACHE = orig_app_cache
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_robin_access_token_singleflight_coalescing",
+    )
+
+
+def test_robin_access_token_singleflight_cancel_isolation() -> None:
+    """Cancelling one waiter or closing its session isolates sibling waiters; cancelling all cleans up own_session."""
+
+    async def _run() -> None:
+        global _GEMINI_APP_CRED_CACHE
+        orig_read_app = _ve_get_global("_gemini_read_gemini_app_credentials")
+        orig_migrate = _ve_get_global("_robin_migrate_account_caches")
+        orig_client_session_cls = aiohttp.ClientSession
+        orig_request = aiohttp.ClientSession._request
+        with _GEMINI_APP_CRED_LOCK:
+            orig_app_cache_iso = _GEMINI_APP_CRED_CACHE
+
+        created_own_sessions: list[aiohttp.ClientSession] = []
+        post_calls = 0
+        current_token = ["tok_cancel_iso_1"]
+        post_started = asyncio.Event()
+        post_release = asyncio.Event()
+        leader_cancel_seen = asyncio.Event()
+
+        class _OfflineResp:
+            status = 200
+
+            async def __aenter__(self) -> _OfflineResp:
+                return self
+
+            async def __aexit__(
+                self, exc_type: object, exc: object, tb: object
+            ) -> bool:
+                _ = (exc_type, exc, tb)
+                return False
+
+            async def read(self) -> bytes:
+                return json.dumps(
+                    {"access_token": current_token[0], "expires_in": 3600}
+                ).encode("utf-8")
+
+            def release(self) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        async def _fake_request(
+            self: aiohttp.ClientSession,
+            method: str,
+            url: object,
+            **_kwargs: object,
+        ) -> _OfflineResp:
+            nonlocal post_calls
+            _ = (method, url)
+            if self.closed:
+                raise RuntimeError("Session is closed")
+            post_calls += 1
+            post_started.set()
+            try:
+                await post_release.wait()
+            except asyncio.CancelledError:
+                leader_cancel_seen.set()
+                raise
+            return _OfflineResp()
+
+        # Construct caller's real ClientSession BEFORE patching aiohttp.ClientSession
+        # so created_own_sessions only tracks internal own_session allocations.
+        session_a = orig_client_session_cls()
+        assert getattr(session_a, "post", None) is not None
+        assert _robin_session_post_is_custom(session_a) is False
+
+        own_session_closed_events: list[asyncio.Event] = []
+
+        def _tracked_factory() -> aiohttp.ClientSession:
+            sess = orig_client_session_cls()
+            closed_ev = asyncio.Event()
+            orig_close = sess.close
+
+            async def _wrapped_close() -> None:
+                try:
+                    await orig_close()
+                finally:
+                    closed_ev.set()
+
+            _rr_setattr(sess, "close", _wrapped_close)
+            created_own_sessions.append(sess)
+            own_session_closed_events.append(closed_ev)
+            return sess
+
+        def _empty_read_app_creds() -> list[GeminiOAuthCredential]:
+            return []
+
+        def _noop_migrate(_o: str, _n: str, *, device_id: str = "") -> None:
+            _ = (_o, _n, device_id)
+
+        def _noop_persist(_c: object) -> None:
+            _ = _c
+
+        _rr_setattr(aiohttp.ClientSession, "_request", _fake_request)
+        _rr_setattr(aiohttp, "ClientSession", _tracked_factory)
+        _ve_patch_global("_gemini_read_gemini_app_credentials", _empty_read_app_creds)
+        _ve_patch_global("_robin_migrate_account_caches", _noop_migrate)
+
+        cred_id_a = "cred_sf_cancel_iso_a"
+        cred_id_b = "cred_sf_cancel_iso_b"
+        client = GeminiHTTPClient([])
+        _rr_setattr(client, "_persist_refreshed_token", _noop_persist)
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred_id_a, None)
+            _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred_id_b, None)
+        try:
+            # Sub-scenario (a): Waiter A cancelled & closes session_a; Waiter B still succeeds.
+            cred_a1 = GeminiOAuthCredential(
+                credential_id=cred_id_a,
+                access_token="tok_old_a",
+                refresh_token="rt_iso_a",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            cred_a2 = GeminiOAuthCredential(
+                credential_id=cred_id_a,
+                access_token="tok_old_a",
+                refresh_token="rt_iso_a",
+                expiry=time.time() - 60.0,
+                auth_method="gemini_app",
+            )
+            task_a = asyncio.create_task(client.ensure_access_token(session_a, cred_a1))
+            task_b = asyncio.create_task(client.ensure_access_token(session_a, cred_a2))
+            await asyncio.wait_for(post_started.wait(), timeout=1.0)
+            await _rr_yield_loop_tick()
+
+            task_a.cancel()
+            await asyncio.gather(task_a, return_exceptions=True)
+            await session_a.close()
+            assert session_a.closed is True
+
+            post_release.set()
+            tok_b = await asyncio.wait_for(task_b, timeout=1.5)
+            assert tok_b == "tok_cancel_iso_1", (
+                f"Waiter B expected fresh token, got {tok_b}"
+            )
+            assert cred_a2.access_token == "tok_cancel_iso_1"
+            assert len(created_own_sessions) == 1, (
+                f"Expected 1 isolated own_session, got {len(created_own_sessions)}"
+            )
+            assert post_calls == 1, f"Expected 1 OAuth POST, got {post_calls}"
+            await asyncio.wait_for(own_session_closed_events[0].wait(), timeout=1.0)
+            assert created_own_sessions[0].closed is True, (
+                "Isolated own_session must be closed after refresh completes"
+            )
+
+            # Sub-scenario (b): All waiters cancelled -> leader cancelled & own_session closed;
+            # subsequent Waiter C starts a fresh refresh cleanly.
+            post_started.clear()
+            post_release.clear()
+            leader_cancel_seen.clear()
+            current_token[0] = "tok_cancel_iso_2"
+
+            session_b = orig_client_session_cls()
+            try:
+                cred_b1 = GeminiOAuthCredential(
+                    credential_id=cred_id_b,
+                    access_token="tok_old_b",
+                    refresh_token="rt_iso_b",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                cred_b2 = GeminiOAuthCredential(
+                    credential_id=cred_id_b,
+                    access_token="tok_old_b",
+                    refresh_token="rt_iso_b",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                tb1 = asyncio.create_task(
+                    client.ensure_access_token(session_b, cred_b1)
+                )
+                tb2 = asyncio.create_task(
+                    client.ensure_access_token(session_b, cred_b2)
+                )
+                await asyncio.wait_for(post_started.wait(), timeout=1.0)
+                await _rr_yield_loop_tick()
+
+                tb1.cancel()
+                tb2.cancel()
+                await asyncio.gather(tb1, tb2, return_exceptions=True)
+                await asyncio.wait_for(leader_cancel_seen.wait(), timeout=1.0)
+                assert len(created_own_sessions) == 2
+                await asyncio.wait_for(own_session_closed_events[1].wait(), timeout=1.0)
+                assert created_own_sessions[1].closed is True, (
+                    "own_session must be closed via shielded cleanup when all waiters cancel"
+                )
+
+                # New waiter C succeeds on a fresh leader task.
+                post_release.set()
+                cred_c = GeminiOAuthCredential(
+                    credential_id=cred_id_b,
+                    access_token="tok_old_b",
+                    refresh_token="rt_iso_b",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                tok_c = await asyncio.wait_for(
+                    client.ensure_access_token(session_b, cred_c), timeout=1.5
+                )
+                assert tok_c == "tok_cancel_iso_2"
+                assert cred_c.access_token == "tok_cancel_iso_2"
+                await asyncio.wait_for(own_session_closed_events[2].wait(), timeout=1.0)
+                assert created_own_sessions[2].closed is True
+
+                # Sub-scenario (c): Evicted old leader (no longer in bucket) is still
+                # cancelled when its last waiter cancels, without disturbing the new leader.
+                cred_id_c = "cred_iso_c"
+                post_started.clear()
+                post_release.clear()
+                leader_cancel_seen.clear()
+                cred_ev1 = GeminiOAuthCredential(
+                    credential_id=cred_id_c,
+                    access_token="tok_old_c",
+                    refresh_token="rt_iso_c",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                t_evicted = asyncio.create_task(
+                    client.ensure_access_token(session_b, cred_ev1)
+                )
+                await asyncio.wait_for(post_started.wait(), timeout=1.0)
+                loop = asyncio.get_running_loop()
+                sf_bucket = client._ROBIN_INFLIGHT_TOKEN_REFRESHES.get(loop, {})
+                old_entry = sf_bucket.pop(cred_id_c, None)
+                assert old_entry is not None
+
+                # A newer leader takes over bucket[cred_id_c] while t_evicted still awaits old_entry.
+                post_started.clear()
+                cred_ev2 = GeminiOAuthCredential(
+                    credential_id=cred_id_c,
+                    access_token="tok_old_c",
+                    refresh_token="rt_iso_c",
+                    expiry=time.time() - 60.0,
+                    auth_method="gemini_app",
+                )
+                t_new_leader = asyncio.create_task(
+                    client.ensure_access_token(session_b, cred_ev2, force_refresh=True)
+                )
+                await asyncio.wait_for(post_started.wait(), timeout=1.0)
+                new_entry = sf_bucket.get(cred_id_c)
+                assert new_entry is not None and new_entry is not old_entry
+
+                # Cancelling t_evicted drops old_entry.waiters to 0 -> old_entry.task must cancel
+                # even though bucket[cred_id_c] now points to new_entry.
+                t_evicted.cancel()
+                await asyncio.gather(t_evicted, return_exceptions=True)
+                await asyncio.wait_for(leader_cancel_seen.wait(), timeout=1.0)
+                assert sf_bucket.get(cred_id_c) is new_entry, (
+                    "Cancelling evicted old leader must not pop the replacement leader from bucket"
+                )
+                post_release.set()
+                tok_ev2 = await asyncio.wait_for(t_new_leader, timeout=1.5)
+                assert tok_ev2.startswith("tok_cancel_iso_")
+            finally:
+                if not session_b.closed:
+                    await session_b.close()
+        finally:
+            _rr_setattr(aiohttp, "ClientSession", orig_client_session_cls)
+            _rr_setattr(aiohttp.ClientSession, "_request", orig_request)
+            _ve_patch_global("_gemini_read_gemini_app_credentials", orig_read_app)
+            _ve_patch_global("_robin_migrate_account_caches", orig_migrate)
+            if not session_a.closed:
+                await session_a.close()
+            for s in created_own_sessions:
+                if not s.closed:
+                    await s.close()
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                for cid_iso in (cred_id_a, cred_id_b, "cred_iso_c"):
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop(cid_iso, None)
+                    client._ROBIN_CRED_LATEST_GEN.pop(cid_iso, None)
+            with _GEMINI_APP_CRED_LOCK:
+                _GEMINI_APP_CRED_CACHE = orig_app_cache_iso
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_robin_access_token_singleflight_cancel_isolation",
+    )
+
+
+def test_h2_mux_concurrent_send_data_window_no_lost_wakeup() -> None:
+    """Per-stream window_event prevents stream B clear() from wiping stream A's WindowUpdated wakeup."""
+
+    async def _run() -> None:
+        orig_idle = _ve_get_global("GEMINI_STREAM_IDLE_TIMEOUT_SECONDS")
+        _ve_patch_global("GEMINI_STREAM_IDLE_TIMEOUT_SECONDS", 5.0)
+        reader = _rr_BlockingReader()
+        writer = _rr_FakeWriter()
+
+        windows: dict[int, int] = {1: 0, 3: 0, 5: 0}
+        checked_zero: dict[int, asyncio.Event] = {
+            1: asyncio.Event(),
+            3: asyncio.Event(),
+            5: asyncio.Event(),
+        }
+        events_order: list[str] = []
+
+        class _PerStreamWindowConn(_rr_StubH2Conn):
+            def local_flow_control_window(self, stream_id: int) -> int:
+                w = windows.get(stream_id, 0)
+                if w <= 0 and stream_id in checked_zero:
+                    if stream_id == 3 and "b_zero" not in events_order:
+                        events_order.append("b_zero")
+                    checked_zero[stream_id].set()
+                return w
+
+            def send_data(
+                self, stream_id: int, data: bytes, end_stream: bool = False
+            ) -> None:
+                if stream_id == 1:
+                    events_order.append("a_sent")
+                super().send_data(stream_id, data, end_stream=end_stream)
+
+        conn = _PerStreamWindowConn()
+        mux = _RobinHTTP2Mux(
+            "example.test",
+            cast(asyncio.StreamReader, reader),
+            cast(asyncio.StreamWriter, writer),
+            cast(h2.connection.H2Connection, conn),
+        )
+        conn._mux_ref = mux
+        try:
+            for sid in (1, 3, 5):
+                mux.streams[sid] = _RobinHTTP2StreamState(
+                    stream_id=sid,
+                    queue=asyncio.Queue(),
+                    headers={"Content-Type": "application/grpc"},
+                    ended_event=asyncio.Event(),
+                )
+
+            task_a: asyncio.Task[None] | None = None
+            task_b: asyncio.Task[None] | None = None
+            task_c: asyncio.Task[None] | None = None
+            try:
+                task_a = asyncio.create_task(
+                    mux.send_data(1, b"AAAA", end_stream=False)
+                )
+                await asyncio.wait_for(checked_zero[1].wait(), timeout=0.5)
+                await _rr_yield_loop_tick()
+
+                # Queue task_b BEFORE dispatching WindowUpdated for stream 1 so FIFO scheduling
+                # guarantees task_b enters send_data(window==0) and clears its window_event
+                # BEFORE task_a resumes.
+                task_b = asyncio.create_task(
+                    mux.send_data(3, b"BBBB", end_stream=False)
+                )
+                windows[1] = 64
+                ev_wu = h2.events.WindowUpdated(stream_id=1, delta=64)
+                mux._dispatch(ev_wu)
+                await asyncio.wait_for(checked_zero[3].wait(), timeout=0.5)
+
+                # Stream 1's per-stream window_event must still be set despite stream 3's clear().
+                st1_ev = getattr(mux.streams[1], "window_event", None)
+                assert isinstance(st1_ev, asyncio.Event) and st1_ev.is_set(), (
+                    "Stream 1 must retain its own set per-stream window_event after stream 3 clears"
+                )
+
+                # _WindowEventProxy must only expose broadcast set() without dead Event methods.
+                assert callable(getattr(mux._window_event, "set", None))
+                assert not hasattr(mux._window_event, "clear")
+                assert not hasattr(mux._window_event, "is_set")
+                assert not hasattr(mux._window_event, "wait")
+                assert not hasattr(mux._window_event, "_ev")
+                st3_ev = getattr(mux.streams[3], "window_event", None)
+                assert isinstance(st3_ev, asyncio.Event)
+                st3_ev.clear()
+                mux._window_event.set()
+                assert st3_ev.is_set(), (
+                    "_WindowEventProxy.set() must fan out to all per-stream window_events"
+                )
+                st3_ev.clear()
+
+                # Stream A must NOT lose its wakeup and must complete promptly after stream B ran clear().
+                await asyncio.wait_for(task_a, timeout=0.4)
+                assert events_order == ["b_zero", "a_sent"], (
+                    f"Expected stream B zero-window clear before stream A send, got {events_order}"
+                )
+                sent_for_1 = [d for s, d, _e in conn.sent_data if s == 1]
+                assert sent_for_1 == [b"AAAA"], (
+                    f"Expected stream 1 payload sent, got {sent_for_1}"
+                )
+
+                # Stream B must wake immediately on StreamReset (well below 5.0s idle timeout)
+                # and raise GeminiStreamError("...closed..."), NOT flow-control timeout.
+                ev_rst = h2.events.StreamReset(stream_id=3, error_code=8)
+                mux._dispatch(ev_rst)
+                rst_err_msg = ""
+                try:
+                    await asyncio.wait_for(task_b, timeout=0.4)
+                except GeminiStreamError as exc:
+                    rst_err_msg = str(exc)
+                assert "closed" in rst_err_msg.lower(), (
+                    f"StreamReset must wake blocked send_data with closed error, got: {rst_err_msg!r}"
+                )
+
+                # Stream 5 must wake immediately on lock-free release_stream.
+                task_c = asyncio.create_task(
+                    mux.send_data(5, b"CCCC", end_stream=False)
+                )
+                await asyncio.wait_for(checked_zero[5].wait(), timeout=0.5)
+                await _rr_yield_loop_tick()
+                await mux.release_stream(5, reset=False)
+                rel_err_msg = ""
+                try:
+                    await asyncio.wait_for(task_c, timeout=0.4)
+                except GeminiStreamError as exc:
+                    rel_err_msg = str(exc)
+                assert "closed" in rel_err_msg.lower(), (
+                    f"release_stream must wake blocked send_data with closed error, got: {rel_err_msg!r}"
+                )
+            finally:
+                for t in (task_a, task_b, task_c):
+                    if t is not None and not t.done():
+                        t.cancel()
+                pending = [t for t in (task_a, task_b, task_c) if t is not None]
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            _ve_patch_global("GEMINI_STREAM_IDLE_TIMEOUT_SECONDS", orig_idle)
+            mux.close_nowait()
+            await asyncio.gather(mux._reader_task, return_exceptions=True)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_h2_mux_concurrent_send_data_window_no_lost_wakeup",
+    )
+
+
+def test_h2_mux_capacity_overflow_creates_new_mux() -> None:
+    """Full shared mux overflows to an unpooled mux without evicting pool; overflow mux closes on release/failure."""
+
+    async def _run() -> None:
+        from h2.exceptions import TooManyStreamsError
+
+        orig_open_conn = asyncio.open_connection
+        orig_h2_cls = h2.connection.H2Connection
+
+        created_overflow_conns: list[_rr_StubH2Conn] = []
+        next_conn_mode = ["ok"]
+        hang_open_conn = [False]
+        cancel_gate_entered = asyncio.Event()
+        cancel_gate_hold = asyncio.Event()
+
+        class _RemoteSettings:
+            def __init__(self, max_streams: int) -> None:
+                self.max_concurrent_streams = max_streams
+
+        class _OverflowConn(_rr_StubH2Conn):
+            def __init__(self, mode: str) -> None:
+                super().__init__(auto_status=200 if mode == "ok" else None)
+                self.remote_settings = _RemoteSettings(100)
+                self._mode = mode
+
+        async def _fake_open_connection(
+            _host: str, _port: int, **_kw: object
+        ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            if hang_open_conn[0]:
+                await asyncio.Event().wait()
+            r = _rr_BlockingReader()
+            w = _rr_FakeWriter()
+            return (
+                cast(asyncio.StreamReader, r),
+                cast(asyncio.StreamWriter, w),
+            )
+
+        def _fake_h2_ctor(*_a: object, **_kw: object) -> h2.connection.H2Connection:
+            c = _OverflowConn(next_conn_mode[0])
+            created_overflow_conns.append(c)
+            return cast(h2.connection.H2Connection, c)
+
+        pool_key = ("example.test", "Bearer tok_overflow_cap")
+        headers = {"Authorization": "Bearer tok_overflow_cap"}
+
+        base_reader = _rr_BlockingReader()
+        base_writer = _rr_FakeWriter()
+
+        class _CapConn(_rr_StubH2Conn):
+            def __init__(self, max_streams: int) -> None:
+                super().__init__(auto_status=200)
+                self.remote_settings = _RemoteSettings(max_streams)
+                self.raise_too_many_once = False
+
+            def send_headers(
+                self,
+                stream_id: int,
+                hdrs: list[tuple[str, str]],
+                *,
+                end_stream: bool = False,
+            ) -> None:
+                if self.raise_too_many_once:
+                    self.raise_too_many_once = False
+                    raise TooManyStreamsError("Max outbound streams is 2")
+                super().send_headers(stream_id, hdrs, end_stream=end_stream)
+
+        shared_conn = _CapConn(max_streams=2)
+        shared_mux = _RobinHTTP2Mux(
+            "example.test",
+            cast(asyncio.StreamReader, base_reader),
+            cast(asyncio.StreamWriter, base_writer),
+            cast(h2.connection.H2Connection, shared_conn),
+            pool_key=pool_key,
+        )
+        shared_conn._mux_ref = shared_mux
+        _ROBIN_HTTP2_MUXES[pool_key] = shared_mux
+
+        # Fill shared_mux to capacity limit (remote_max=2 -> headroom=0, safe_limit=2).
+        for sid in (1, 3):
+            shared_mux.streams[sid] = _RobinHTTP2StreamState(
+                stream_id=sid,
+                queue=asyncio.Queue(),
+                headers={"Content-Type": "application/grpc"},
+                ended_event=asyncio.Event(),
+            )
+        shared_conn._next_sid = 5
+
+        _rr_setattr(asyncio, "open_connection", _fake_open_connection)
+        _rr_setattr(h2.connection, "H2Connection", _fake_h2_ctor)
+        orig_mux_init = _RobinHTTP2Mux.__init__
+
+        def _binding_mux_init(
+            self: _RobinHTTP2Mux,
+            host: str,
+            reader: asyncio.StreamReader,
+            writer: asyncio.StreamWriter,
+            conn: h2.connection.H2Connection,
+            pool_key: tuple[str, str] | None = None,
+        ) -> None:
+            orig_mux_init(self, host, reader, writer, conn, pool_key=pool_key)
+            if isinstance(conn, _rr_StubH2Conn):
+                conn._mux_ref = self
+
+        _rr_setattr(_RobinHTTP2Mux, "__init__", _binding_mux_init)
+        try:
+            # Sub-case (a): Proactive overflow when shared_mux reaches safe headroom.
+            next_conn_mode[0] = "ok"
+            resp_a = await _robin_post_http2_grpc(
+                "https://example.test/ProcessQuery",
+                headers,
+                b"",
+                end_stream=True,
+                mux=shared_mux,
+                timeout_s=2.0,
+            )
+            assert resp_a.status == 200, f"Expected overflow 200, got {resp_a.status}"
+            overflow_mux_a = getattr(resp_a, "_mux", None)
+            assert isinstance(overflow_mux_a, _RobinHTTP2Mux)
+            assert overflow_mux_a is not shared_mux, (
+                "Full shared_mux must overflow to a new mux"
+            )
+            assert _ROBIN_HTTP2_MUXES.get(pool_key) is shared_mux, (
+                "Healthy pooled mux must NOT be displaced by overflow mux"
+            )
+            assert shared_mux.draining is False and shared_mux.closed is False
+
+            resp_a.release()
+            if overflow_mux_a._release_tasks:
+                await asyncio.gather(
+                    *list(overflow_mux_a._release_tasks), return_exceptions=True
+                )
+            await asyncio.gather(overflow_mux_a._reader_task, return_exceptions=True)
+            assert overflow_mux_a.closed is True, (
+                "Unpooled overflow mux must auto-close once its last stream releases"
+            )
+
+            # Sub-case (b): TOCTOU TooManyStreamsError triggers 1 overflow retry and clears stale err_out.
+            shared_conn.remote_settings.max_concurrent_streams = 100
+            shared_conn.raise_too_many_once = True
+            err_out_b: dict[str, object] = {}
+            resp_b = await _robin_post_http2_grpc(
+                "https://example.test/ProcessQuery",
+                headers,
+                b"",
+                end_stream=True,
+                mux=shared_mux,
+                timeout_s=2.0,
+                err_out=err_out_b,
+            )
+            assert resp_b.status == 200, (
+                f"Expected TOCTOU overflow retry 200, got {resp_b.status}"
+            )
+            overflow_mux_b = getattr(resp_b, "_mux", None)
+            assert isinstance(overflow_mux_b, _RobinHTTP2Mux)
+            assert overflow_mux_b is not shared_mux
+            assert "error_kind" not in err_out_b, (
+                f"Stale error_kind must be cleared after overflow retry succeeds: {err_out_b}"
+            )
+            assert set(shared_mux.streams.keys()) == {1, 3}, (
+                f"Failed TooManyStreamsError stream must not leak in shared_mux.streams: {shared_mux.streams.keys()}"
+            )
+            assert _ROBIN_HTTP2_MUXES.get(pool_key) is shared_mux
+            assert shared_mux.draining is False
+
+            resp_b.release()
+            if overflow_mux_b._release_tasks:
+                await asyncio.gather(
+                    *list(overflow_mux_b._release_tasks), return_exceptions=True
+                )
+            await asyncio.gather(overflow_mux_b._reader_task, return_exceptions=True)
+            assert overflow_mux_b.closed is True
+
+            # Sub-case (c): Overflow mux cancelled mid-open_stream -> zero leak (closed & release tasks drained).
+            shared_conn.remote_settings.max_concurrent_streams = 2
+            next_conn_mode[0] = "hang"
+            overflow_muxes_seen: list[_RobinHTTP2Mux] = []
+            orig_open_stream = _RobinHTTP2Mux.open_stream
+
+            async def _hooked_open_stream(
+                self: _RobinHTTP2Mux,
+                path: str,
+                hdrs: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> _RobinHTTP2Response:
+                if self is not shared_mux:
+                    overflow_muxes_seen.append(self)
+                    cancel_gate_entered.set()
+                    await cancel_gate_hold.wait()
+                return await orig_open_stream(
+                    self,
+                    path,
+                    hdrs,
+                    payload,
+                    end_stream=end_stream,
+                    timeout_s=timeout_s,
+                )
+
+            _rr_setattr(_RobinHTTP2Mux, "open_stream", _hooked_open_stream)
+            try:
+                cancel_task = asyncio.create_task(
+                    _robin_post_http2_grpc(
+                        "https://example.test/ProcessQuery",
+                        headers,
+                        b"",
+                        end_stream=True,
+                        mux=shared_mux,
+                        timeout_s=2.0,
+                    )
+                )
+                await asyncio.wait_for(cancel_gate_entered.wait(), timeout=1.0)
+                cancel_task.cancel()
+                await asyncio.gather(cancel_task, return_exceptions=True)
+            finally:
+                _rr_setattr(_RobinHTTP2Mux, "open_stream", orig_open_stream)
+                cancel_gate_hold.set()
+
+            assert len(overflow_muxes_seen) == 1
+            overflow_mux_c = overflow_muxes_seen[0]
+            if overflow_mux_c._release_tasks:
+                await asyncio.gather(
+                    *list(overflow_mux_c._release_tasks), return_exceptions=True
+                )
+            await asyncio.gather(overflow_mux_c._reader_task, return_exceptions=True)
+            assert overflow_mux_c.closed is True, (
+                "Cancelled empty overflow mux must be closed in _robin_post_http2_grpc finally"
+            )
+            assert _ROBIN_HTTP2_MUXES.get(pool_key) is shared_mux
+
+            # Sub-case (d): TOCTOU TooManyStreamsError followed by overflow dial timeout ->
+            # returns 504 with get_mux_timeout, resp._mux is None, err_out['attempted_mux'] is None,
+            # and healthy shared_mux remains pooled & not draining.
+            shared_conn.remote_settings.max_concurrent_streams = 100
+            shared_conn.raise_too_many_once = True
+            hang_open_conn[0] = True
+            err_out_d: dict[str, object] = {}
+            try:
+                resp_d = await _robin_post_http2_grpc(
+                    "https://example.test/ProcessQuery",
+                    headers,
+                    b"",
+                    end_stream=True,
+                    mux=shared_mux,
+                    timeout_s=0.15,
+                    err_out=err_out_d,
+                )
+            finally:
+                hang_open_conn[0] = False
+            assert resp_d.status == 504, (
+                f"Expected 504 on overflow dial timeout, got {resp_d.status}"
+            )
+            assert getattr(resp_d, "_synthetic_error_kind", "") == "get_mux_timeout", (
+                f"Expected get_mux_timeout, got {getattr(resp_d, '_synthetic_error_kind', '')!r}"
+            )
+            assert getattr(resp_d, "_mux", None) is None, (
+                f"Expected resp._mux is None on overflow dial timeout, got {getattr(resp_d, '_mux', None)!r}"
+            )
+            assert err_out_d.get("attempted_mux") is None, (
+                f"Expected err_out['attempted_mux'] is None, got {err_out_d}"
+            )
+            assert _ROBIN_HTTP2_MUXES.get(pool_key) is shared_mux, (
+                "Healthy shared_mux must not be evicted on overflow dial timeout"
+            )
+            assert shared_mux.draining is False and shared_mux.closed is False
+
+            # Sub-case (e): has_stream_capacity() proportional headroom on small remote_max
+            # and open_outbound_streams accounting.
+            cap_reader = _rr_BlockingReader()
+            cap_writer = _rr_FakeWriter()
+
+            class _OutboundCapConn(_rr_StubH2Conn):
+                def __init__(self, max_streams: int, outbound: int = 0) -> None:
+                    super().__init__(auto_status=200)
+                    self.remote_settings = _RemoteSettings(max_streams)
+                    self.open_outbound_streams = outbound
+
+            cap_conn = _OutboundCapConn(max_streams=4, outbound=0)
+            cap_mux = _RobinHTTP2Mux(
+                "example.test",
+                cast(asyncio.StreamReader, cap_reader),
+                cast(asyncio.StreamWriter, cap_writer),
+                cast(h2.connection.H2Connection, cap_conn),
+            )
+            try:
+                # remote_max=4 -> headroom = min(4, 4 // 5) = 0 -> safe_limit = 4.
+                cap_conn.open_outbound_streams = 3
+                assert cap_mux.has_stream_capacity() is True
+                cap_conn.open_outbound_streams = 4
+                assert cap_mux.has_stream_capacity() is False
+
+                # remote_max=10 -> headroom = min(4, 10 // 5) = 2 -> safe_limit = 8.
+                cap_conn.remote_settings.max_concurrent_streams = 10
+                cap_conn.open_outbound_streams = 7
+                assert cap_mux.has_stream_capacity() is True
+                cap_conn.open_outbound_streams = 8
+                assert cap_mux.has_stream_capacity() is False
+
+                # remote_max=100 -> headroom = min(4, 100 // 5) = 4 -> safe_limit = 96.
+                cap_conn.remote_settings.max_concurrent_streams = 100
+                cap_conn.open_outbound_streams = 95
+                assert cap_mux.has_stream_capacity() is True
+                cap_conn.open_outbound_streams = 96
+                assert cap_mux.has_stream_capacity() is False
+            finally:
+                cap_mux.close_nowait()
+                await asyncio.gather(cap_mux._reader_task, return_exceptions=True)
+
+            # Sub-case (f): Same-tick cancellation/timeout of _acquire_mux reclaims unpooled overflow mux.
+            orig_get_mux = _ve_get_global("_robin_get_http2_mux")
+            orig_wait_for_f = asyncio.wait_for
+            reclaimed_muxes: list[_RobinHTTP2Mux] = []
+            shared_conn.remote_settings.max_concurrent_streams = 2
+
+            async def _returning_overflow_get_mux(
+                _host: str,
+                _hdrs: dict[str, str],
+                *,
+                avoid_mux: object | None = None,
+                timeout_s: float | None = None,
+                force_overflow: bool = False,
+            ) -> _RobinHTTP2Mux:
+                _ = (avoid_mux, timeout_s, force_overflow)
+                ov_r = _rr_BlockingReader()
+                ov_w = _rr_FakeWriter()
+                ov_c = _OverflowConn("ok")
+                ov_m = _RobinHTTP2Mux(
+                    "example.test",
+                    cast(asyncio.StreamReader, ov_r),
+                    cast(asyncio.StreamWriter, ov_w),
+                    cast(h2.connection.H2Connection, ov_c),
+                    pool_key=pool_key,
+                )
+                reclaimed_muxes.append(ov_m)
+                return ov_m
+
+            async def _same_tick_timeout_wait_for(
+                aw: Awaitable[object], *args: object, **kwargs: object
+            ) -> object:
+                _ = (args, kwargs)
+                # Let the inner task complete first, then simulate same-tick wait_for TimeoutError.
+                await aw
+                raise asyncio.TimeoutError("same-tick wait_for timeout")
+
+            _ve_patch_global("_robin_get_http2_mux", _returning_overflow_get_mux)
+            _rr_setattr(asyncio, "wait_for", _same_tick_timeout_wait_for)
+            try:
+                resp_f = await _robin_post_http2_grpc(
+                    "https://example.test/ProcessQuery",
+                    headers,
+                    b"",
+                    end_stream=True,
+                    mux=shared_mux,
+                    timeout_s=1.0,
+                )
+            finally:
+                _rr_setattr(asyncio, "wait_for", orig_wait_for_f)
+                _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+
+            assert resp_f.status == 504
+            assert len(reclaimed_muxes) == 1
+            await asyncio.gather(
+                reclaimed_muxes[0]._reader_task, return_exceptions=True
+            )
+            assert reclaimed_muxes[0].closed is True, (
+                "Same-tick timed-out unpooled overflow mux must be reclaimed and closed"
+            )
+
+            # Sub-case (g): Overflow budget exhaustion paths.
+            # (g1) TOCTOU TooManyStreamsError with <= 0.05s remaining -> returns
+            # mux_capacity_exhausted immediately without launching a doomed overflow dial.
+            shared_conn.remote_settings.max_concurrent_streams = 100
+            get_mux_calls_g = [0]
+            orig_get_mux_g = _ve_get_global("_robin_get_http2_mux")
+            orig_open_g = _RobinHTTP2Mux.open_stream
+
+            async def _counting_get_mux_g(
+                _host: str,
+                _hdrs: dict[str, str],
+                *,
+                avoid_mux: object | None = None,
+                timeout_s: float | None = None,
+                force_overflow: bool = False,
+            ) -> _RobinHTTP2Mux:
+                _ = (avoid_mux, timeout_s, force_overflow)
+                get_mux_calls_g[0] += 1
+                ov_r = _rr_BlockingReader()
+                ov_w = _rr_FakeWriter()
+                ov_c = _OverflowConn("ok")
+                return _RobinHTTP2Mux(
+                    "example.test",
+                    cast(asyncio.StreamReader, ov_r),
+                    cast(asyncio.StreamWriter, ov_w),
+                    cast(h2.connection.H2Connection, ov_c),
+                    pool_key=pool_key,
+                )
+
+            fake_auth_now = [1000.0]
+
+            def _swap_auth_time(value: object) -> object:
+                if is_singlefile_mode():
+                    prev = globals()["time"]
+                    globals()["time"] = value
+                    return prev
+                auth_mod = sys.modules["ve.gemini.robin.auth"]
+                prev = auth_mod.__dict__["time"]
+                auth_mod.__dict__["time"] = value
+                return prev
+
+            real_time_fn = time.time
+
+            class _FakeAuthTime:
+                def monotonic(self) -> float:
+                    return fake_auth_now[0]
+
+                def time(self) -> float:
+                    return real_time_fn()
+
+            async def _slow_cap_exhausted_open(
+                self: _RobinHTTP2Mux,
+                path: str,
+                hdrs: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> _RobinHTTP2Response:
+                _ = (path, hdrs, payload, end_stream, timeout_s)
+                # Advance deterministic clock by 0.09s out of 0.12s budget (0.03s <= 0.05s left).
+                fake_auth_now[0] += 0.09
+                return _robin_synthetic_response(
+                    503,
+                    "mux capacity exhausted",
+                    error_kind="mux_capacity_exhausted",
+                    mux=self,
+                )
+
+            err_out_g1: dict[str, object] = {}
+            _ve_patch_global("_robin_get_http2_mux", _counting_get_mux_g)
+            _rr_setattr(_RobinHTTP2Mux, "open_stream", _slow_cap_exhausted_open)
+            orig_auth_time = _swap_auth_time(_FakeAuthTime())
+            try:
+                resp_g1 = await _robin_post_http2_grpc(
+                    "https://example.test/ProcessQuery",
+                    headers,
+                    b"",
+                    end_stream=True,
+                    mux=shared_mux,
+                    timeout_s=0.12,
+                    err_out=err_out_g1,
+                )
+            finally:
+                _swap_auth_time(orig_auth_time)
+                _rr_setattr(_RobinHTTP2Mux, "open_stream", orig_open_g)
+                _ve_patch_global("_robin_get_http2_mux", orig_get_mux_g)
+
+            assert get_mux_calls_g[0] == 0, (
+                f"Must not launch overflow dial when <=0.05s remains, got {get_mux_calls_g[0]}"
+            )
+            assert (
+                getattr(resp_g1, "_synthetic_error_kind", "")
+                == "mux_capacity_exhausted"
+            )
+            assert err_out_g1.get("error_kind") == "mux_capacity_exhausted"
+
+            # (g2) Overflow _acquire_mux finishes after deadline -> returns 504 get_mux_timeout
+            # without calling open_stream on overflow mux, and closes the unpooled overflow mux.
+            overflow_g2_muxes: list[_RobinHTTP2Mux] = []
+            overflow_g2_open_calls = [0]
+
+            async def _cap_exhausted_fast_open(
+                self: _RobinHTTP2Mux,
+                path: str,
+                hdrs: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> _RobinHTTP2Response:
+                _ = (path, hdrs, payload, end_stream, timeout_s)
+                if self is not shared_mux:
+                    overflow_g2_open_calls[0] += 1
+                return _robin_synthetic_response(
+                    503,
+                    "mux capacity exhausted",
+                    error_kind="mux_capacity_exhausted",
+                    mux=self,
+                )
+
+            async def _deadline_consuming_get_mux(
+                _host: str,
+                _hdrs: dict[str, str],
+                *,
+                avoid_mux: object | None = None,
+                timeout_s: float | None = None,
+                force_overflow: bool = False,
+            ) -> _RobinHTTP2Mux:
+                _ = (avoid_mux, timeout_s, force_overflow)
+                await asyncio.sleep(0.11)
+                ov_r = _rr_BlockingReader()
+                ov_w = _rr_FakeWriter()
+                ov_c = _OverflowConn("ok")
+                ov_m = _RobinHTTP2Mux(
+                    "example.test",
+                    cast(asyncio.StreamReader, ov_r),
+                    cast(asyncio.StreamWriter, ov_w),
+                    cast(h2.connection.H2Connection, ov_c),
+                    pool_key=pool_key,
+                )
+                overflow_g2_muxes.append(ov_m)
+                return ov_m
+
+            orig_wait_for_g2 = asyncio.wait_for
+
+            async def _no_timeout_wait_for_g2(
+                aw: Awaitable[object], *args: object, **kwargs: object
+            ) -> object:
+                _ = (args, kwargs)
+                return await aw
+
+            err_out_g2: dict[str, object] = {}
+            _ve_patch_global("_robin_get_http2_mux", _deadline_consuming_get_mux)
+            _rr_setattr(_RobinHTTP2Mux, "open_stream", _cap_exhausted_fast_open)
+            _rr_setattr(asyncio, "wait_for", _no_timeout_wait_for_g2)
+            try:
+                resp_g2 = await _robin_post_http2_grpc(
+                    "https://example.test/ProcessQuery",
+                    headers,
+                    b"",
+                    end_stream=True,
+                    mux=shared_mux,
+                    timeout_s=0.10,
+                    err_out=err_out_g2,
+                )
+            finally:
+                _rr_setattr(asyncio, "wait_for", orig_wait_for_g2)
+                _rr_setattr(_RobinHTTP2Mux, "open_stream", orig_open_g)
+                _ve_patch_global("_robin_get_http2_mux", orig_get_mux_g)
+
+            assert resp_g2.status == 504
+            assert getattr(resp_g2, "_synthetic_error_kind", "") == "get_mux_timeout"
+            assert getattr(resp_g2, "_mux", None) is None
+            assert err_out_g2.get("attempted_mux") is None
+            assert overflow_g2_open_calls[0] == 0, (
+                "Must not open_stream on overflow mux after deadline is exhausted"
+            )
+            assert len(overflow_g2_muxes) == 1
+            await asyncio.gather(
+                overflow_g2_muxes[0]._reader_task, return_exceptions=True
+            )
+            assert overflow_g2_muxes[0].closed is True, (
+                "Unpooled overflow mux acquired at deadline expiry must be closed"
+            )
+        finally:
+            _rr_setattr(_RobinHTTP2Mux, "__init__", orig_mux_init)
+            _rr_setattr(asyncio, "open_connection", orig_open_conn)
+            _rr_setattr(h2.connection, "H2Connection", orig_h2_cls)
+            shared_mux.close_nowait()
+            await asyncio.gather(shared_mux._reader_task, return_exceptions=True)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_h2_mux_capacity_overflow_creates_new_mux",
     )
 
 
@@ -155560,6 +160424,12 @@ def run_self_tests() -> None:
         test_pq_slow_rollover_non_blocking_old_stream_and_cancel_cleanup_repro,
         test_grpc_status_preserved_on_stream_error_and_deadline_expired_classification_repro,
         test_pq_rollover_and_classification_baseline_preservation,
+        test_robin_pq_rollover_budget_decoupled_from_token_refresh,
+        test_robin_pq_rollover_budget_starved_does_not_evict_healthy_mux,
+        test_robin_access_token_singleflight_coalescing,
+        test_robin_access_token_singleflight_cancel_isolation,
+        test_h2_mux_concurrent_send_data_window_no_lost_wakeup,
+        test_h2_mux_capacity_overflow_creates_new_mux,
         test_vm_bug_repro_ptc_dialect_detection,
         test_vm_bug_repro_ptc_mcp_description_and_action_card,
         test_vm_bug_repro_head_tail_monotonic_truncation,

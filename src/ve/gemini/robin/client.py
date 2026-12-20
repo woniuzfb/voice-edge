@@ -16,7 +16,7 @@ from ve.gemini.robin.actor import GeminiTurnPlan
 from ve.gemini.robin.actor import _robin_extract_chained_ask_user_question_followup
 from ve.gemini.robin.pq_recovery import _RobinPqFaultError
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import (
     Any,
     AsyncGenerator,
@@ -29,12 +29,16 @@ from pathlib import Path
 import aiohttp
 import asyncio
 from datetime import datetime
+import inspect
 import json
 import os
 import re
+import tempfile
+import threading
 import time
 import urllib.parse
 import uuid
+import weakref
 
 import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
@@ -213,10 +217,56 @@ class _DisconnectCheckable(Protocol):
     async def is_disconnected(self) -> bool: ...
 
 
+@dataclass(frozen=True)
+class _RobinTokenRefreshResult:
+    """Immutable snapshot of refreshed OAuth credential fields."""
+
+    access_token: str
+    expiry: float
+    auth_method: str
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    project_id: str
+    user_tier: str
+    generation: int = 0
+
+
+@dataclass
+class _RobinInflightTokenRefresh:
+    """Per-credential singleflight refresh state with active waiter count."""
+
+    task: asyncio.Task[_RobinTokenRefreshResult]
+    waiters: int = 0
+    force_refresh: bool = False
+    generation: int = 0
+    budget_s: float = 0.0
+
+
 class GeminiHTTPClient:
     """Async relay for Gemini RobinService (gRPC over HTTP/2), CCPA, AICode, and GenAI."""
 
     RETRYABLE: ClassVar[frozenset[int]] = frozenset({408, 429, 500, 502, 503, 504})
+    _ROBIN_INFLIGHT_TOKEN_REFRESHES: ClassVar[
+        weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop,
+            dict[str, _RobinInflightTokenRefresh],
+        ]
+    ] = weakref.WeakKeyDictionary()
+    _ROBIN_TOKEN_REFRESH_GEN_SEQ: ClassVar[int] = 0
+    _ROBIN_CRED_LATEST_GEN: ClassVar[dict[str, int]] = {}
+    _ROBIN_CRED_FILE_IO_LOCK: ClassVar[threading.Lock] = threading.Lock()
+    _TOKEN_REFRESH_MIN_BUDGET_S: ClassVar[float] = 0.05
+    _TOKEN_REFRESH_RETRY_SPLIT_RATIO: ClassVar[float] = 0.65
+    _TOKEN_REFRESH_MAX_JOIN_RETRIES: ClassVar[int] = 2
+    _TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S: ClassVar[float] = 1.0
+    _TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO: ClassVar[float] = 0.5
+
+    @classmethod
+    def _next_token_refresh_gen(cls) -> int:
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            cls._ROBIN_TOKEN_REFRESH_GEN_SEQ += 1
+            return cls._ROBIN_TOKEN_REFRESH_GEN_SEQ
 
     @dataclass
     class _StreamLoopState:
@@ -357,90 +407,244 @@ class GeminiHTTPClient:
             _m_ve_gemini_robin_client_stream.GeminiClientStreamCoordinator()
         )
 
-    def _persist_refreshed_token(self, cred: GeminiOAuthCredential) -> None:
-        with _GEMINI_RUNTIME_TOKEN_LOCK:
-            _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
-                cred.access_token,
-                cred.expiry,
-                cred.project_id,
-                cred.user_tier,
-            )
+    def _persist_refreshed_token(
+        self,
+        cred: GeminiOAuthCredential,
+        *,
+        metadata_only: bool = False,
+        expected_generation: int | None = None,
+        update_runtime_cache: bool = True,
+    ) -> None:
+        if update_runtime_cache:
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                if (
+                    expected_generation is not None
+                    and expected_generation
+                    < self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0)
+                ):
+                    return
+                if metadata_only:
+                    cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+                    if cached is not None:
+                        c_tok, c_exp, c_proj, c_tier = cached
+                        _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                            c_tok,
+                            c_exp,
+                            cred.project_id or c_proj,
+                            cred.user_tier or c_tier,
+                        )
+                else:
+                    existing_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(
+                        cred.credential_id
+                    )
+                    _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                        cred.access_token,
+                        cred.expiry,
+                        cred.project_id
+                        or (existing_cached[2] if existing_cached else ""),
+                        cred.user_tier
+                        or (existing_cached[3] if existing_cached else ""),
+                    )
         if not cred.source_path or cred.source_path.startswith(
             ("env:", "keychain:", "gemini_app:")
         ):
             return
+        if metadata_only and not cred.project_id and not cred.user_tier:
+            return
         target = Path(cred.source_path)
-        try:
-            if not target.is_file():
+        with self._ROBIN_CRED_FILE_IO_LOCK:
+            if expected_generation is not None:
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    if expected_generation < self._ROBIN_CRED_LATEST_GEN.get(
+                        cred.credential_id, 0
+                    ):
+                        return
+            try:
+                if target.is_symlink():
+                    target = target.resolve()
+                if not target.is_file():
+                    return
+                existing = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
                 return
-            existing = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if not isinstance(existing, dict):
-            return
-        expiry_iso = (
-            datetime.fromtimestamp(
-                cred.expiry, tz=datetime.now().astimezone().tzinfo
-            ).isoformat()
-            if cred.expiry > 0
-            else ""
-        )
-        if isinstance(existing.get("token"), dict):
-            existing["token"]["access_token"] = cred.access_token
-            if expiry_iso:
-                existing["token"]["expiry"] = expiry_iso
-            if cred.project_id:
-                existing["project_id"] = cred.project_id
-            if cred.user_tier:
-                existing["user_tier"] = cred.user_tier
-        else:
-            existing["access_token"] = cred.access_token
-            if expiry_iso:
-                existing["expiry"] = expiry_iso
-        try:
-            target.write_text(json.dumps(existing, indent=2), encoding="utf-8")
-        except OSError:
-            pass
+            if not isinstance(existing, dict):
+                return
+            if metadata_only:
+                if cred.project_id:
+                    existing["project_id"] = cred.project_id
+                if cred.user_tier:
+                    existing["user_tier"] = cred.user_tier
+            else:
+                expiry_iso = (
+                    datetime.fromtimestamp(
+                        cred.expiry, tz=datetime.now().astimezone().tzinfo
+                    ).isoformat()
+                    if cred.expiry > 0
+                    else ""
+                )
+                if isinstance(existing.get("token"), dict):
+                    existing["token"]["access_token"] = cred.access_token
+                    if expiry_iso:
+                        existing["token"]["expiry"] = expiry_iso
+                    if cred.project_id:
+                        existing["project_id"] = cred.project_id
+                    if cred.user_tier:
+                        existing["user_tier"] = cred.user_tier
+                else:
+                    existing["access_token"] = cred.access_token
+                    if expiry_iso:
+                        existing["expiry"] = expiry_iso
+            tmp_path: str | None = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=f".{target.name}.",
+                    suffix=".tmp",
+                    dir=str(target.parent),
+                )
+                with os.fdopen(fd, "w", encoding="utf-8") as tmp_fp:
+                    tmp_fp.write(json.dumps(existing, indent=2))
+                    tmp_fp.flush()
+                    os.fsync(tmp_fp.fileno())
+                os.replace(tmp_path, target)
+                tmp_path = None
+            except OSError:
+                pass
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
 
-    async def ensure_access_token(
+    @staticmethod
+    def _callable_supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    def _commit_refreshed_token_if_latest(
+        self,
+        cred: GeminiOAuthCredential,
+        old_token: str,
+        device_id: str,
+        generation: int,
+    ) -> bool:
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            if generation < self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0):
+                return False
+            self._ROBIN_CRED_LATEST_GEN[cred.credential_id] = generation
+            existing_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            _GEMINI_RUNTIME_TOKEN_CACHE[cred.credential_id] = (
+                cred.access_token,
+                cred.expiry,
+                cred.project_id or (existing_cached[2] if existing_cached else ""),
+                cred.user_tier or (existing_cached[3] if existing_cached else ""),
+            )
+        _robin_migrate_account_caches(old_token, cred.access_token, device_id=device_id)
+        persist_fn = self._persist_refreshed_token
+        supports_expected_gen = self._callable_supports_kwarg(
+            persist_fn, "expected_generation"
+        )
+        supports_update_cache = self._callable_supports_kwarg(
+            persist_fn, "update_runtime_cache"
+        )
+        if supports_expected_gen and supports_update_cache:
+            persist_fn(
+                cred,
+                expected_generation=generation,
+                update_runtime_cache=False,
+            )
+        elif supports_expected_gen:
+            persist_fn(cred, expected_generation=generation)
+        else:
+            persist_fn(cred)
+        return True
+
+    async def _run_token_refresh_leader(
         self,
         session: aiohttp.ClientSession,
         cred: GeminiOAuthCredential,
         *,
-        force_refresh: bool = False,
-    ) -> str:
-        pass
-        if cred.is_api_key:
-            return ""
+        force_refresh: bool,
+        generation: int = 0,
+        timeout_s: float | None = None,
+    ) -> _RobinTokenRefreshResult:
+        if generation <= 0:
+            generation = self._next_token_refresh_gen()
+
+        def _snapshot() -> _RobinTokenRefreshResult:
+            return _RobinTokenRefreshResult(
+                access_token=cred.access_token,
+                expiry=cred.expiry,
+                auth_method=cred.auth_method,
+                client_id=cred.client_id,
+                client_secret=cred.client_secret,
+                refresh_token=cred.refresh_token,
+                project_id=cred.project_id,
+                user_tier=cred.user_tier,
+                generation=generation,
+            )
+
+        explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        oauth_budget = (
+            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            if explicit_timeout and timeout_s is not None
+            else max(
+                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+            )
+        )
+        oauth_deadline = time.monotonic() + oauth_budget
+
         if force_refresh:
             with _GEMINI_RUNTIME_TOKEN_LOCK:
-                _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred.credential_id, None)
+                if generation >= self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0):
+                    self._ROBIN_CRED_LATEST_GEN[cred.credential_id] = generation
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop(cred.credential_id, None)
             if cred.auth_method == "gemini_app":
                 with _GEMINI_APP_CRED_LOCK:
                     _m_ve_gemini_common_models._GEMINI_APP_CRED_CACHE = (0.0, [])
-        else:
-            with _GEMINI_RUNTIME_TOKEN_LOCK:
-                cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
-            if cached is not None:
-                c_tok, c_exp, c_proj, c_tier = cached
-                if (not cred.access_token or c_exp > cred.expiry) and c_tok:
-                    cred.access_token = c_tok
-                    cred.expiry = c_exp
-                if not cred.project_id and c_proj:
-                    cred.project_id = c_proj
-                if not cred.user_tier and c_tier:
-                    cred.user_tier = c_tier
-        if not force_refresh and not cred.needs_refresh() and cred.access_token:
-            return cred.access_token
         old_token = str(cred.access_token or "")
         cred_dev_id = _robin_get_device_id(cred.credential_id)
         if cred.auth_method == "gemini_app":
-            with _GEMINI_APP_CRED_LOCK:
-                _m_ve_gemini_common_models._GEMINI_APP_CRED_CACHE = (0.0, [])
-            for fresh in await asyncio.to_thread(_gemini_read_gemini_app_credentials):
-                # `email` is not part of the credential model; the fresh capture may
-                # carry one in the future, so read it defensively instead of assuming
-                # the attribute exists on either side.
+            rem_kc = oauth_deadline - time.monotonic()
+            if rem_kc <= 0.0:
+                if explicit_timeout:
+                    raise asyncio.TimeoutError()
+                fresh_list: list[GeminiOAuthCredential] = []
+            else:
+                kc_timeout = (
+                    max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc)
+                    if explicit_timeout
+                    else max(
+                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                        min(
+                            rem_kc,
+                            max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                oauth_budget
+                                * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                            ),
+                        ),
+                    )
+                )
+                try:
+                    fresh_list = await asyncio.wait_for(
+                        asyncio.to_thread(_gemini_read_gemini_app_credentials),
+                        timeout=kc_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    if explicit_timeout:
+                        raise
+                    fresh_list = []
+            matched_fresh = False
+            for fresh in fresh_list:
                 fresh_email = str(getattr(fresh, "email", "") or "")
                 cred_email = str(getattr(cred, "email", "") or "")
                 if fresh.credential_id == cred.credential_id or (
@@ -455,15 +659,77 @@ class GeminiHTTPClient:
                     ):
                         cred.access_token = fresh.access_token
                         cred.expiry = fresh.expiry
-                        _robin_migrate_account_caches(
-                            old_token, cred.access_token, device_id=cred_dev_id
+                        self._commit_refreshed_token_if_latest(
+                            cred, old_token, cred_dev_id, generation
                         )
-                        self._persist_refreshed_token(cred)
-                        return cred.access_token
+                        return _snapshot()
+                    matched_fresh = True
                     break
+            if not force_refresh and not matched_fresh:
+                cache_expired = False
+                with _GEMINI_APP_CRED_LOCK:
+                    cached_at, _ = _m_ve_gemini_common_models._GEMINI_APP_CRED_CACHE
+                    if (
+                        cached_at > 0
+                        and (time.monotonic() - cached_at)
+                        >= _m_ve_core_config.GEMINI_CREDENTIAL_CACHE_TTL_SECONDS
+                    ):
+                        _m_ve_gemini_common_models._GEMINI_APP_CRED_CACHE = (0.0, [])
+                        cache_expired = True
+                if cache_expired:
+                    rem_kc2 = oauth_deadline - time.monotonic()
+                    if rem_kc2 <= 0.0:
+                        if explicit_timeout:
+                            raise asyncio.TimeoutError()
+                        fresh_list_retry: list[GeminiOAuthCredential] = []
+                    else:
+                        kc_timeout2 = (
+                            max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc2)
+                            if explicit_timeout
+                            else max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                min(
+                                    rem_kc2,
+                                    max(
+                                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                        oauth_budget
+                                        * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                                    ),
+                                ),
+                            )
+                        )
+                        try:
+                            fresh_list_retry = await asyncio.wait_for(
+                                asyncio.to_thread(_gemini_read_gemini_app_credentials),
+                                timeout=kc_timeout2,
+                            )
+                        except asyncio.TimeoutError:
+                            if explicit_timeout:
+                                raise
+                            fresh_list_retry = []
+                    for fresh in fresh_list_retry:
+                        fresh_email = str(getattr(fresh, "email", "") or "")
+                        cred_email = str(getattr(cred, "email", "") or "")
+                        if fresh.credential_id == cred.credential_id or (
+                            fresh_email and fresh_email == cred_email
+                        ):
+                            if fresh.refresh_token:
+                                cred.refresh_token = fresh.refresh_token
+                            if (
+                                fresh.access_token
+                                and fresh.access_token != cred.access_token
+                                and not fresh.needs_refresh()
+                            ):
+                                cred.access_token = fresh.access_token
+                                cred.expiry = fresh.expiry
+                                self._commit_refreshed_token_if_latest(
+                                    cred, old_token, cred_dev_id, generation
+                                )
+                                return _snapshot()
+                            break
         if not cred.refresh_token:
             if cred.access_token and not force_refresh:
-                return cred.access_token
+                return _snapshot()
             raise RuntimeError(
                 "Gemini OAuth credential has neither access_token nor refresh_token"
             )
@@ -481,61 +747,384 @@ class GeminiHTTPClient:
                 ("gemini_app", eff_cid, eff_secret),
             ]
         else:
-            candidates = [(cred.auth_method, cred.client_id, cred.client_secret)]
+            candidates = []
+            seen_candidates: set[tuple[str, str, str]] = set()
+            raw_candidates: list[tuple[str, str, str]] = [
+                (cred.auth_method, cred.client_id, cred.client_secret)
+            ]
             for method, cid, csecret in GEMINI_OAUTH_CLIENT_CONFIGS:
                 if cid != cred.client_id:
+                    raw_candidates.append((method, cid, csecret))
+            for method, cid, csecret in raw_candidates:
+                dedup_key = (cid, csecret, cred.refresh_token)
+                if dedup_key not in seen_candidates:
+                    seen_candidates.add(dedup_key)
                     candidates.append((method, cid, csecret))
 
+        own_session: aiohttp.ClientSession | None = None
+        use_own_session = getattr(
+            session, "post", None
+        ) is not None and not _robin_session_post_is_custom(session)
         last_err = "OAuth token refresh failed"
-        for attempt_idx, (method, cid, csecret) in enumerate(candidates):
-            form: dict[str, str] = {
-                "client_id": cid,
-                "refresh_token": cred.refresh_token,
-                "grant_type": "refresh_token",
-            }
-            if csecret:
-                form["client_secret"] = csecret
-            try:
-                async with session.post(
-                    GEMINI_OAUTH_TOKEN_URL,
-                    data=form,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
-                ) as resp:
-                    raw = await resp.read()
-                    if resp.status == 200:
-                        data = json.loads(raw.decode("utf-8", errors="replace"))
-                        access_token = str(data.get("access_token") or "").strip()
-                        if access_token:
-                            expires_in = float(data.get("expires_in") or 3600.0)
-                            cred.access_token = access_token
-                            cred.expiry = time.time() + expires_in
-                            cred.auth_method = method
-                            cred.client_id = cid
-                            cred.client_secret = csecret
-                            _robin_migrate_account_caches(
-                                old_token, access_token, device_id=cred_dev_id
+        saw_timeout_or_exhausted = False
+        had_non_timeout_error = False
+        try:
+            # Use a dedicated ClientSession so leader teardown/cancellation is isolated from caller session lifecycle.
+            if use_own_session:
+                if bool(getattr(session, "trust_env", False)):
+                    own_session = aiohttp.ClientSession(trust_env=True)
+                else:
+                    own_session = aiohttp.ClientSession()
+                post_session = own_session
+            else:
+                post_session = session
+            post_fn = post_session.post
+            supports_timeout = self._callable_supports_kwarg(post_fn, "timeout")
+            for attempt_idx, (method, cid, csecret) in enumerate(candidates):
+                rem_budget = oauth_deadline - time.monotonic()
+                if rem_budget <= 0.0:
+                    saw_timeout_or_exhausted = True
+                    break
+                form: dict[str, str] = {
+                    "client_id": cid,
+                    "refresh_token": cred.refresh_token,
+                    "grant_type": "refresh_token",
+                }
+                if csecret:
+                    form["client_secret"] = csecret
+                try:
+                    if supports_timeout:
+                        has_more_attempts = attempt_idx + 1 < len(candidates)
+                        per_attempt_total = (
+                            max(
+                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                rem_budget * self._TOKEN_REFRESH_RETRY_SPLIT_RATIO,
                             )
-                            self._persist_refreshed_token(cred)
-                            return access_token
-                    last_err = _m_ve_core_http_utils._parse_http_error_fields(
-                        raw,
-                        resp.status,
-                        default_type="gemini_upstream_error",
-                        provider_label="Gemini",
-                    )[1]
-                    if (
-                        resp.status in (400, 401)
-                        and attempt_idx == 0
-                        and len(candidates) == 2
-                        and candidates[0] == candidates[1]
-                    ):
-                        break
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-                last_err = str(exc) or exc.__class__.__name__
+                            if has_more_attempts
+                            else max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_budget)
+                        )
+                        per_attempt_connect = per_attempt_total
+                        post_cm = post_fn(
+                            GEMINI_OAUTH_TOKEN_URL,
+                            data=form,
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded"
+                            },
+                            timeout=aiohttp.ClientTimeout(
+                                total=per_attempt_total,
+                                connect=per_attempt_connect,
+                            ),
+                        )
+                    else:
+                        post_cm = post_fn(
+                            GEMINI_OAUTH_TOKEN_URL,
+                            data=form,
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded"
+                            },
+                        )
+                    async with post_cm as resp:
+                        raw = await resp.read()
+                        if resp.status == 200:
+                            data = json.loads(raw.decode("utf-8", errors="replace"))
+                            access_token = str(data.get("access_token") or "").strip()
+                            if access_token:
+                                expires_in = float(data.get("expires_in") or 3600.0)
+                                cred.access_token = access_token
+                                cred.expiry = time.time() + expires_in
+                                cred.auth_method = method
+                                cred.client_id = cid
+                                cred.client_secret = csecret
+                                self._commit_refreshed_token_if_latest(
+                                    cred, old_token, cred_dev_id, generation
+                                )
+                                return _snapshot()
+                        had_non_timeout_error = True
+                        last_err = _m_ve_core_http_utils._parse_http_error_fields(
+                            raw,
+                            resp.status,
+                            default_type="gemini_upstream_error",
+                            provider_label="Gemini",
+                        )[1]
+                        if (
+                            resp.status in (400, 401)
+                            and attempt_idx == 0
+                            and len(candidates) == 2
+                            and candidates[0] == candidates[1]
+                        ):
+                            break
+                except asyncio.TimeoutError as exc:
+                    saw_timeout_or_exhausted = True
+                    last_err = str(exc) or exc.__class__.__name__
+                except (aiohttp.ClientError, ValueError) as exc:
+                    had_non_timeout_error = True
+                    last_err = str(exc) or exc.__class__.__name__
+        finally:
+            if own_session is not None:
+                await _close_aiohttp_session_shielded(own_session)
 
         if cred.access_token and not force_refresh and not cred.needs_refresh():
-            return cred.access_token
+            return _snapshot()
+        if explicit_timeout and saw_timeout_or_exhausted and not had_non_timeout_error:
+            raise asyncio.TimeoutError(last_err)
         raise RuntimeError(f"Failed to refresh Gemini OAuth token: {last_err}")
+
+    async def ensure_access_token(
+        self,
+        session: aiohttp.ClientSession,
+        cred: GeminiOAuthCredential,
+        *,
+        force_refresh: bool = False,
+        timeout_s: float | None = None,
+    ) -> str:
+        if cred.is_api_key:
+            return ""
+
+        has_explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        caller_budget = (
+            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            if has_explicit_timeout and timeout_s is not None
+            else max(
+                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+            )
+        )
+        caller_deadline: float | None = (
+            time.monotonic() + caller_budget if has_explicit_timeout else None
+        )
+        chase_deadline = (
+            caller_deadline
+            if caller_deadline is not None
+            else time.monotonic() + caller_budget
+        )
+        stale_tokens: set[str] = set()
+        if force_refresh:
+            initial_tok = str(cred.access_token or "").strip()
+            if initial_tok:
+                stale_tokens.add(initial_tok)
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                cached_init = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            if cached_init is not None:
+                init_c_tok = str(cached_init[0] or "").strip()
+                if init_c_tok:
+                    stale_tokens.add(init_c_tok)
+
+        loop = asyncio.get_running_loop()
+        bucket = self._ROBIN_INFLIGHT_TOKEN_REFRESHES.get(loop)
+        if bucket is None:
+            bucket = {}
+            self._ROBIN_INFLIGHT_TOKEN_REFRESHES[loop] = bucket
+        sf_key = cred.credential_id
+
+        def _remaining() -> float | None:
+            if caller_deadline is None:
+                return None
+            return caller_deadline - time.monotonic()
+
+        def _pop_if_same(target_entry: _RobinInflightTokenRefresh) -> None:
+            if bucket.get(sf_key) is target_entry:
+                bucket.pop(sf_key, None)
+
+        def _apply_cached(
+            cached: tuple[str, float, str, str], *, force_overwrite: bool
+        ) -> None:
+            c_tok, c_exp, c_proj, c_tier = cached
+            if force_overwrite:
+                if c_tok:
+                    cred.access_token = c_tok
+                    cred.expiry = c_exp
+                if c_proj:
+                    cred.project_id = c_proj
+                if c_tier:
+                    cred.user_tier = c_tier
+            else:
+                if (not cred.access_token or c_exp > cred.expiry) and c_tok:
+                    cred.access_token = c_tok
+                    cred.expiry = c_exp
+                if not cred.project_id and c_proj:
+                    cred.project_id = c_proj
+                if not cred.user_tier and c_tier:
+                    cred.user_tier = c_tier
+
+        def _spawn_leader(
+            *, lead_force: bool, lead_timeout: float | None, lead_budget: float
+        ) -> _RobinInflightTokenRefresh:
+            gen = self._next_token_refresh_gen()
+            cred_copy = replace(cred)
+            task = loop.create_task(
+                self._run_token_refresh_leader(
+                    session,
+                    cred_copy,
+                    force_refresh=lead_force,
+                    generation=gen,
+                    timeout_s=lead_timeout,
+                )
+            )
+            new_entry = _RobinInflightTokenRefresh(
+                task=task,
+                waiters=0,
+                force_refresh=lead_force,
+                generation=gen,
+                budget_s=lead_budget,
+            )
+            bucket[sf_key] = new_entry
+
+            def _cleanup_entry(
+                done_task: asyncio.Task[_RobinTokenRefreshResult],
+                _bucket: dict[str, _RobinInflightTokenRefresh] = bucket,
+                _key: str = sf_key,
+                _entry: _RobinInflightTokenRefresh = new_entry,
+            ) -> None:
+                if _bucket.get(_key) is _entry:
+                    _bucket.pop(_key, None)
+                if not done_task.cancelled():
+                    done_task.exception()
+
+            task.add_done_callback(_cleanup_entry)
+            return new_entry
+
+        async def _await_entry(
+            target_entry: _RobinInflightTokenRefresh,
+        ) -> _RobinTokenRefreshResult:
+            target_entry.waiters += 1
+            try:
+                rem_wait = _remaining()
+                if rem_wait is not None:
+                    if rem_wait <= 0.0:
+                        raise asyncio.TimeoutError()
+                    return await asyncio.wait_for(
+                        asyncio.shield(target_entry.task),
+                        timeout=max(0.01, rem_wait),
+                    )
+                return await asyncio.shield(target_entry.task)
+            finally:
+                target_entry.waiters -= 1
+                if target_entry.waiters <= 0:
+                    _pop_if_same(target_entry)
+                    if not target_entry.task.done():
+                        target_entry.task.cancel()
+
+        def _can_retry_after_short_leader(
+            target_entry: _RobinInflightTokenRefresh, exc: Exception
+        ) -> bool:
+            if not (isinstance(exc, asyncio.TimeoutError) and target_entry.task.done()):
+                return False
+            rem_after = chase_deadline - time.monotonic()
+            return (
+                rem_after > target_entry.budget_s + self._TOKEN_REFRESH_MIN_BUDGET_S
+                and rem_after > self._TOKEN_REFRESH_MIN_BUDGET_S
+            )
+
+        joined_normal = False
+        join_retries = 0
+        while True:
+            if not force_refresh:
+                with _GEMINI_RUNTIME_TOKEN_LOCK:
+                    cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+                if cached is not None:
+                    _apply_cached(cached, force_overwrite=False)
+                if not cred.needs_refresh() and cred.access_token:
+                    return cred.access_token
+
+            entry = bucket.get(sf_key)
+            if entry is not None and entry.task.done():
+                _pop_if_same(entry)
+                entry = None
+
+            round_result: _RobinTokenRefreshResult | None = None
+            if entry is not None and (not force_refresh or entry.force_refresh):
+                try:
+                    round_result = await _await_entry(entry)
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if (
+                        cur_task is not None and cur_task.cancelling() > 0
+                    ) or join_retries >= self._TOKEN_REFRESH_MAX_JOIN_RETRIES:
+                        raise
+                    join_retries += 1
+                    _pop_if_same(entry)
+                    continue
+                except Exception as exc:
+                    if (
+                        join_retries < self._TOKEN_REFRESH_MAX_JOIN_RETRIES
+                        and _can_retry_after_short_leader(entry, exc)
+                    ):
+                        join_retries += 1
+                        _pop_if_same(entry)
+                        continue
+                    raise
+            elif (
+                entry is not None
+                and force_refresh
+                and not entry.force_refresh
+                and not joined_normal
+            ):
+                joined_normal = True
+                try:
+                    cand_result = await _await_entry(entry)
+                    if (
+                        cand_result.access_token
+                        and cand_result.access_token not in stale_tokens
+                        and (
+                            cand_result.expiry <= 0.0
+                            or cand_result.expiry > time.time() + 60.0
+                        )
+                    ):
+                        round_result = cand_result
+                except asyncio.CancelledError:
+                    cur_task = asyncio.current_task()
+                    if cur_task is not None and cur_task.cancelling() > 0:
+                        raise
+                except Exception as exc:
+                    if isinstance(exc, asyncio.TimeoutError) and not entry.task.done():
+                        raise
+                if round_result is None:
+                    rem_after_normal = _remaining()
+                    if rem_after_normal is not None and rem_after_normal <= 0.0:
+                        raise asyncio.TimeoutError()
+                    if entry.task.done():
+                        _pop_if_same(entry)
+                    continue
+            else:
+                rem_lead = _remaining()
+                lead_timeout: float | None
+                if rem_lead is not None:
+                    if rem_lead <= 0.0:
+                        raise asyncio.TimeoutError()
+                    lead_timeout = max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_lead)
+                    lead_budget = lead_timeout
+                else:
+                    lead_timeout = None
+                    lead_budget = caller_budget
+                created = _spawn_leader(
+                    lead_force=bool(force_refresh),
+                    lead_timeout=lead_timeout,
+                    lead_budget=lead_budget,
+                )
+                round_result = await _await_entry(created)
+
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                latest_gen = self._ROBIN_CRED_LATEST_GEN.get(cred.credential_id, 0)
+                latest_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cred.credential_id)
+            if round_result.generation < latest_gen:
+                if latest_cached is not None and latest_cached[0]:
+                    _apply_cached(latest_cached, force_overwrite=True)
+                    return latest_cached[0]
+                if force_refresh:
+                    raise RuntimeError(
+                        "Robin token refresh superseded by newer generation"
+                    )
+                return round_result.access_token
+
+            cred.access_token = round_result.access_token
+            cred.expiry = round_result.expiry
+            cred.auth_method = round_result.auth_method
+            cred.client_id = round_result.client_id
+            cred.client_secret = round_result.client_secret
+            cred.refresh_token = round_result.refresh_token
+            cred.project_id = round_result.project_id
+            cred.user_tier = round_result.user_tier
+            return cred.access_token
 
     async def ensure_project_id(
         self,
@@ -593,7 +1182,7 @@ class GeminiHTTPClient:
                         cred.user_tier = tier_id
                     if proj_str:
                         cred.project_id = proj_str
-                        self._persist_refreshed_token(cred)
+                        self._persist_refreshed_token(cred, metadata_only=True)
                         return proj_str
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                 continue

@@ -65,6 +65,7 @@ async def _robin_get_http2_mux(
     *,
     avoid_mux: object | None = None,
     timeout_s: float | None = None,
+    force_overflow: bool = False,
 ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux:
     key = (host, headers.get("Authorization") or "")
     cur_loop = asyncio.get_running_loop()
@@ -82,12 +83,16 @@ async def _robin_get_http2_mux(
         existing = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
         if existing is not None:
             existing_draining = bool(getattr(existing, "draining", False))
+            has_cap_fn = getattr(existing, "has_stream_capacity", None)
+            existing_has_cap = not callable(has_cap_fn) or bool(has_cap_fn())
             if (
-                existing is not avoid_mux
+                not force_overflow
+                and existing is not avoid_mux
                 and not existing.closed
                 and not existing_draining
                 and existing._loop is cur_loop
                 and not existing._reader_task.done()
+                and existing_has_cap
             ):
                 return existing
             if existing._loop is not cur_loop or (
@@ -119,19 +124,35 @@ async def _robin_get_http2_mux(
             await asyncio.wait_for(writer.drain(), timeout=rem)
         async with mux_lock:
             prev = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
-            if (
+            prev_healthy = (
                 prev is not None
                 and prev is not avoid_mux
                 and not prev.closed
                 and not bool(getattr(prev, "draining", False))
                 and prev._loop is cur_loop
                 and not prev._reader_task.done()
-            ):
+            )
+            if prev_healthy:
+                assert prev is not None
+                prev_has_cap_fn = getattr(prev, "has_stream_capacity", None)
+                prev_has_cap = not callable(prev_has_cap_fn) or bool(prev_has_cap_fn())
+                if not force_overflow and prev_has_cap:
+                    if avoid_mux is not None and avoid_mux is not prev:
+                        enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+                        if callable(enter_draining_fn):
+                            enter_draining_fn()
+                    return prev
+                # One-shot unpooled overflow mux: intentionally not registered in
+                # _ROBIN_HTTP2_MUXES; owned by the caller and closed once idle.
+                mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
+                    host, reader, writer, conn, pool_key=key
+                )
+                writer_owned = False
                 if avoid_mux is not None and avoid_mux is not prev:
                     enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
                     if callable(enter_draining_fn):
                         enter_draining_fn()
-                return prev
+                return mux
             mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
                 host, reader, writer, conn, pool_key=key
             )
@@ -167,59 +188,171 @@ async def _robin_post_http2_grpc(
     eff_timeout = max(0.02, float(timeout_s))
     deadline = time.monotonic() + eff_timeout
     attempted_mux: object | None = None
+    owned_muxes: list[object] = []
+
+    def _supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    def _close_if_unpooled_empty(candidate: object) -> None:
+        pool_key = getattr(candidate, "pool_key", None)
+        if (
+            pool_key is not None
+            and not getattr(candidate, "closed", True)
+            and not getattr(candidate, "streams", None)
+            and _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(pool_key)
+            is not candidate
+        ):
+            close_fn = getattr(candidate, "close_nowait", None)
+            if callable(close_fn):
+                close_fn()
+
+    async def _acquire_mux(
+        *, rem_s: float, use_force_overflow: bool = False
+    ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux:
+        supports_fo = _supports_kwarg(_robin_get_http2_mux, "force_overflow")
+        if avoid_mux is not None:
+            if use_force_overflow and supports_fo:
+                coro = _robin_get_http2_mux(
+                    host,
+                    headers,
+                    avoid_mux=avoid_mux,
+                    timeout_s=rem_s,
+                    force_overflow=True,
+                )
+            else:
+                coro = _robin_get_http2_mux(
+                    host, headers, avoid_mux=avoid_mux, timeout_s=rem_s
+                )
+        else:
+            if use_force_overflow and supports_fo:
+                coro = _robin_get_http2_mux(
+                    host, headers, timeout_s=rem_s, force_overflow=True
+                )
+            else:
+                coro = _robin_get_http2_mux(host, headers, timeout_s=rem_s)
+        acq_task = asyncio.create_task(coro)
+        try:
+            acquired = await asyncio.wait_for(acq_task, timeout=rem_s)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            if acq_task.done():
+                if not acq_task.cancelled() and acq_task.exception() is None:
+                    owned_muxes.append(acq_task.result())
+            else:
+
+                def _reclaim_late_mux(
+                    done_task: asyncio.Task[_m_ve_gemini_robin_h2_mux._RobinHTTP2Mux],
+                ) -> None:
+                    if done_task.cancelled():
+                        return
+                    try:
+                        exc = done_task.exception()
+                    except asyncio.CancelledError:
+                        return
+                    if exc is not None:
+                        return
+                    _close_if_unpooled_empty(done_task.result())
+
+                acq_task.add_done_callback(_reclaim_late_mux)
+            raise
+        owned_muxes.append(acquired)
+        return acquired
+
     try:
+        has_cap_fn = (
+            getattr(mux, "has_stream_capacity", None) if mux is not None else None
+        )
+        mux_at_capacity = callable(has_cap_fn) and not bool(has_cap_fn())
         mux_unusable = (
             mux is None
             or mux.closed
             or bool(getattr(mux, "draining", False))
             or (avoid_mux is not None and mux is avoid_mux)
+            or mux_at_capacity
         )
         if mux_unusable:
             if err_out is not None:
                 err_out["phase"] = "get_mux"
             rem = max(0.02, deadline - time.monotonic())
-            if avoid_mux is not None:
-                mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(
-                        host, headers, avoid_mux=avoid_mux, timeout_s=rem
-                    ),
-                    timeout=rem,
-                )
-            else:
-                mux = await asyncio.wait_for(
-                    _robin_get_http2_mux(host, headers, timeout_s=rem),
-                    timeout=rem,
+            mux = await _acquire_mux(rem_s=rem, use_force_overflow=False)
+            if deadline - time.monotonic() <= 0.0:
+                if err_out is not None:
+                    err_out["error_kind"] = "get_mux_timeout"
+                    err_out["attempted_mux"] = None
+                    err_out["phase"] = "get_mux"
+                return _m_ve_gemini_robin_h2_mux._robin_synthetic_response(
+                    504,
+                    f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s",
+                    error_kind="get_mux_timeout",
+                    mux=None,
                 )
         assert mux is not None
-        attempted_mux = mux
-        if err_out is not None:
-            err_out["phase"] = "open_stream"
-            err_out["attempted_mux"] = mux
-        rem = max(0.02, deadline - time.monotonic())
-        open_params = inspect.signature(mux.open_stream).parameters
-        supports_timeout_s = "timeout_s" in open_params or any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in open_params.values()
-        )
-        if supports_timeout_s:
-            inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
-            open_coro = mux.open_stream(
-                path,
-                headers,
-                payload,
-                end_stream=end_stream,
-                timeout_s=inner_timeout,
-            )
-        else:
-            open_coro = mux.open_stream(path, headers, payload, end_stream=end_stream)
-        resp = await asyncio.wait_for(open_coro, timeout=rem)
-        if resp.status >= 400 and getattr(resp, "_mux", None) is None:
-            resp._mux = mux
-        if err_out is not None and resp.status >= 400:
+        for overflow_attempt in range(2):
+            attempted_mux = mux
+            if err_out is not None:
+                err_out["phase"] = "open_stream"
+                err_out["attempted_mux"] = mux
+            rem = max(0.02, deadline - time.monotonic())
+            supports_timeout_s = _supports_kwarg(mux.open_stream, "timeout_s")
+            if supports_timeout_s:
+                inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
+                open_coro = mux.open_stream(
+                    path,
+                    headers,
+                    payload,
+                    end_stream=end_stream,
+                    timeout_s=inner_timeout,
+                )
+            else:
+                open_coro = mux.open_stream(
+                    path, headers, payload, end_stream=end_stream
+                )
+            resp = await asyncio.wait_for(open_coro, timeout=rem)
+            if resp.status >= 400 and getattr(resp, "_mux", None) is None:
+                resp._mux = mux
             synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
-            if synth_kind:
-                err_out["error_kind"] = synth_kind
-            err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
-        return resp
+            if (
+                overflow_attempt == 0
+                and resp.status >= 400
+                and synth_kind == "mux_capacity_exhausted"
+            ):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.05:
+                    if err_out is not None:
+                        err_out["error_kind"] = synth_kind
+                        err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
+                    return resp
+                attempted_mux = None
+                if err_out is not None:
+                    err_out.pop("error_kind", None)
+                    err_out.pop("attempted_mux", None)
+                    err_out["phase"] = "get_mux"
+                mux = await _acquire_mux(rem_s=remaining, use_force_overflow=True)
+                if deadline - time.monotonic() <= 0.0:
+                    if err_out is not None:
+                        err_out["error_kind"] = "get_mux_timeout"
+                        err_out["attempted_mux"] = None
+                        err_out["phase"] = "get_mux"
+                    return _m_ve_gemini_robin_h2_mux._robin_synthetic_response(
+                        504,
+                        f"RobinService HTTP/2 timed out after {eff_timeout:.1f}s",
+                        error_kind="get_mux_timeout",
+                        mux=None,
+                    )
+                continue
+            if err_out is not None and resp.status >= 400:
+                if synth_kind:
+                    err_out["error_kind"] = synth_kind
+                err_out["attempted_mux"] = getattr(resp, "_mux", None) or mux
+            return resp
+        raise AssertionError("unreachable")
     except asyncio.CancelledError:
         if err_out is not None:
             if "error_kind" not in err_out:
@@ -249,6 +382,9 @@ async def _robin_post_http2_grpc(
             error_kind="transport_error",
             mux=attempted_mux,
         )
+    finally:
+        for owned_m in owned_muxes:
+            _close_if_unpooled_empty(owned_m)
 
 
 _ROBIN_REGISTERED_DEVICES: dict[str, tuple[str, ...]] = {}

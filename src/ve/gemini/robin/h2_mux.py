@@ -397,6 +397,7 @@ class _RobinHTTP2StreamState:
     ended_event: asyncio.Event | None = None
     reset_error_code: int | None = None
     last_data_monotonic: float = 0.0
+    window_event: asyncio.Event | None = None
 
 
 class _RobinMuxContent:
@@ -668,12 +669,25 @@ _ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
 class _RobinHTTP2Mux:
     """Shared TLS/HTTP-2 connection multiplexing ProcessQuery and ExecuteRemoteTools."""
 
+    class _WindowEventProxy:
+        """Connection-level window event facade that fans out set() to per-stream events."""
+
+        def __init__(self, mux: _RobinHTTP2Mux) -> None:
+            self._mux = mux
+
+        def set(self) -> None:
+            for st in list(self._mux.streams.values()):
+                if st.window_event is not None:
+                    st.window_event.set()
+
     STATE_ACTIVE: ClassVar[str] = "ACTIVE"
     STATE_DRAINING: ClassVar[str] = "DRAINING"
     STATE_CLOSED: ClassVar[str] = "CLOSED"
     _LIVE_MUXES: ClassVar[set[_RobinHTTP2Mux]] = set()
     _LIVE_RELEASE_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
     DEFAULT_WRITE_TIMEOUT_SECONDS: float = 5.0
+    _STREAM_CAPACITY_MAX_HEADROOM: ClassVar[int] = 4
+    _STREAM_CAPACITY_HEADROOM_DIVISOR: ClassVar[int] = 5
 
     def __init__(
         self,
@@ -694,7 +708,7 @@ class _RobinHTTP2Mux:
         self._write_failed: bool = False
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
-        self._window_event = asyncio.Event()
+        self._window_event = self._WindowEventProxy(self)
         self._release_tasks: set[asyncio.Task[None]] = set()
         self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -704,6 +718,31 @@ class _RobinHTTP2Mux:
     @property
     def draining(self) -> bool:
         return self._mux_state == self.STATE_DRAINING
+
+    def has_stream_capacity(self) -> bool:
+        """Return True when active streams stay below safe headroom under remote max_concurrent_streams."""
+        remote_max = getattr(
+            getattr(self.conn, "remote_settings", None),
+            "max_concurrent_streams",
+            None,
+        )
+        if isinstance(remote_max, int) and not isinstance(remote_max, bool):
+            if remote_max <= 0:
+                return False
+            headroom = min(
+                self._STREAM_CAPACITY_MAX_HEADROOM,
+                remote_max // self._STREAM_CAPACITY_HEADROOM_DIVISOR,
+            )
+            safe_limit = max(1, remote_max - headroom)
+            raw_outbound = getattr(self.conn, "open_outbound_streams", 0)
+            outbound_streams = (
+                raw_outbound
+                if isinstance(raw_outbound, int) and not isinstance(raw_outbound, bool)
+                else 0
+            )
+            active_streams = max(len(self.streams), outbound_streams)
+            return active_streams < safe_limit
+        return True
 
     def enter_draining(self) -> None:
         """Transition an ACTIVE mux to DRAINING, displace it from the pool, and close if empty."""
@@ -768,6 +807,7 @@ class _RobinHTTP2Mux:
         self.closed = True
         self._mux_state = self.STATE_CLOSED
         self._LIVE_MUXES.discard(self)
+        self._window_event.set()
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         closed_loop_fallback = self._loop.is_closed()
@@ -855,6 +895,9 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
+            self._window_event.set()
             self.streams.clear()
             if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
                 _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
@@ -892,6 +935,8 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
         elif isinstance(event, h2.events.StreamReset):
             if state is not None:
                 state.reset_error_code = getattr(event, "error_code", None)
@@ -902,10 +947,16 @@ class _RobinHTTP2Mux:
                 state.queue.put_nowait(None)
                 if state.ended_event is not None:
                     state.ended_event.set()
+                if state.window_event is not None:
+                    state.window_event.set()
         elif isinstance(event, h2.events.WindowUpdated):
-            self._window_event.set()
+            if sid == 0 or sid is None:
+                self._window_event.set()
+            elif state is not None and state.window_event is not None:
+                state.window_event.set()
         elif isinstance(event, h2.events.ConnectionTerminated):
             self.closed = True
+            self._window_event.set()
 
     async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()
@@ -937,6 +988,8 @@ class _RobinHTTP2Mux:
                 state.headers_ready.set_result(False)
             if state.ended_event is not None:
                 state.ended_event.set()
+            if state.window_event is not None:
+                state.window_event.set()
             state.queue.put_nowait(None)
 
     async def open_stream(
@@ -970,6 +1023,7 @@ class _RobinHTTP2Mux:
             headers={"Content-Type": "application/grpc"},
             headers_ready=asyncio.get_running_loop().create_future(),
             ended_event=asyncio.Event(),
+            window_event=asyncio.Event(),
         )
         authority = f"{self.host}:443" if ":" not in self.host else self.host
         grpc_timeout = headers.get("grpc-timeout") or (
@@ -1047,6 +1101,13 @@ class _RobinHTTP2Mux:
                                 error_kind="transport_error",
                                 mux=self,
                             )
+                        if not self.has_stream_capacity():
+                            return _robin_synthetic_response(
+                                502,
+                                "RobinService HTTP/2 concurrent stream capacity reached",
+                                error_kind="mux_capacity_exhausted",
+                                mux=self,
+                            )
                         stream_id = self.conn.get_next_available_stream_id()
                         state.stream_id = stream_id
                         self.streams[stream_id] = state
@@ -1096,6 +1157,16 @@ class _RobinHTTP2Mux:
                 )
             except (H2Error, OSError) as exc:
                 self._drop_state_and_maybe_close_sync(state.stream_id)
+                if (
+                    isinstance(exc, H2Error)
+                    and type(exc).__name__ == "TooManyStreamsError"
+                ):
+                    return _robin_synthetic_response(
+                        502,
+                        f"RobinService HTTP/2 max concurrent streams reached: {exc}",
+                        error_kind="mux_capacity_exhausted",
+                        mux=self,
+                    )
                 return _robin_synthetic_response(
                     502,
                     f"RobinService HTTP/2 send failed: {exc}",
@@ -1233,7 +1304,7 @@ class _RobinHTTP2Mux:
             )
         offset = 0
         while offset < len(data):
-            wait_for_window = False
+            wait_event: asyncio.Event | None = None
             try:
                 async with self._lock:
                     state = self.streams.get(stream_id)
@@ -1248,8 +1319,14 @@ class _RobinHTTP2Mux:
                         )
                     window = self.conn.local_flow_control_window(stream_id)
                     if window <= 0:
-                        self._window_event.clear()
-                        wait_for_window = True
+                        if state.window_event is None:
+                            state.window_event = asyncio.Event()
+                        state.window_event.clear()
+                        if self.closed or state.closed or stream_id not in self.streams:
+                            raise _m_ve_gemini_common_models.GeminiStreamError(
+                                "RobinService HTTP/2 stream is closed"
+                            )
+                        wait_event = state.window_event
                     else:
                         chunk = data[
                             offset : offset
@@ -1261,10 +1338,10 @@ class _RobinHTTP2Mux:
             finally:
                 if self._write_failed and not self.closed:
                     self.close_nowait()
-            if wait_for_window:
+            if wait_event is not None:
                 try:
                     await asyncio.wait_for(
-                        self._window_event.wait(),
+                        wait_event.wait(),
                         GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
                     )
                 except asyncio.TimeoutError as exc:
@@ -1319,6 +1396,8 @@ class _RobinHTTP2Mux:
                 state.headers_ready.set_result(False)
             if state.ended_event is not None:
                 state.ended_event.set()
+            if state.window_event is not None:
+                state.window_event.set()
             state.queue.put_nowait(None)
         try:
             # Stage 2: bounded best-effort RST_STREAM + flush

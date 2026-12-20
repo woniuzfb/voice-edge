@@ -155,6 +155,15 @@ class _RobinRunActor:
     _non_watchdog_idle_timeout_seconds: float | None = None
     _token_refresh_timeout_seconds: float | None = None
     _LIVE_ERT_CLEANUP_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
+    _TOKEN_REFRESH_INNER_GRACE_MAX_S: ClassVar[float] = 0.25
+    _TOKEN_REFRESH_INNER_GRACE_RATIO: ClassVar[float] = 0.15
+    _TOKEN_REFRESH_OUTER_GRACE_MAX_S: ClassVar[float] = 0.35
+    _TOKEN_REFRESH_OUTER_GRACE_RATIO: ClassVar[float] = 0.2
+    _IO_WAIT_OUTER_GRACE_S: ClassVar[float] = 0.25
+    _ROLLOVER_MIN_BUDGET_S: ClassVar[float] = 0.05
+    _ROLLOVER_DEGRADABLE_REFRESH_RATIO: ClassVar[float] = 0.4
+    _ROLLOVER_OPEN_RESERVE_RATIO: ClassVar[float] = 0.25
+    _ROLLOVER_OPEN_STARVED_RATIO: ClassVar[float] = 0.5
 
     pq_recovery_exhausted: bool = False
     pq_recovery_exhausted_reason: str = ""
@@ -166,6 +175,7 @@ class _RobinRunActor:
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
+    _token_refresh_fail_seq: int = 0
     budget_policy: _m_ve_gemini_robin_actor_state_machine.RobinActorBudgetPolicy = field(
         default_factory=_m_ve_gemini_robin_actor_state_machine.RobinActorBudgetPolicy
     )
@@ -868,7 +878,25 @@ class _RobinRunActor:
             if bg_task is not None and not bg_task.done() and bg_task is not cur_task:
                 bg_task.cancel()
 
-    async def _ensure_fresh_access_token(self, *, force: bool = False) -> str:
+    @staticmethod
+    def _callable_supports_kwarg(fn: object, name: str) -> bool:
+        if not callable(fn):
+            return False
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+
+    async def _ensure_fresh_access_token(
+        self,
+        *,
+        force: bool = False,
+        timeout_s: float | None = None,
+        err_out: dict[str, object] | None = None,
+    ) -> str:
         """Refresh `self.access_token` when expired, near expiry, or forced after an upstream 401."""
         cred = self.credential
         refresher = self.token_refresher
@@ -883,29 +911,122 @@ class _RobinRunActor:
         if not needs_refresh and self.access_token:
             return self.access_token
         old_token = self.access_token
-        refresh_timeout = (
-            max(0.02, float(self._token_refresh_timeout_seconds))
-            if self._token_refresh_timeout_seconds is not None
-            else 15.0
+        explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
+        if explicit_timeout:
+            assert timeout_s is not None
+            refresh_timeout = max(0.05, float(timeout_s))
+        elif (
+            self._token_refresh_timeout_seconds is not None
+            and float(self._token_refresh_timeout_seconds) > 0.0
+        ):
+            refresh_timeout = max(0.05, float(self._token_refresh_timeout_seconds))
+        else:
+            refresh_timeout = max(
+                1.0, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
+            )
+        supports_timeout_s = self._callable_supports_kwarg(refresher, "timeout_s")
+        wait_timeout = (
+            self._token_refresh_wait_timeout(refresh_timeout, outer=False)
+            if (explicit_timeout and supports_timeout_s)
+            else refresh_timeout
         )
         try:
-            refreshed = await asyncio.wait_for(
-                refresher(self.http_session, cred, force_refresh=force),
-                timeout=refresh_timeout,
-            )
+            if supports_timeout_s:
+                coro = refresher(
+                    self.http_session,
+                    cred,
+                    force_refresh=force,
+                    timeout_s=refresh_timeout,
+                )
+            else:
+                coro = refresher(self.http_session, cred, force_refresh=force)
+            refreshed = await asyncio.wait_for(coro, timeout=wait_timeout)
             if refreshed:
                 self.access_token = str(refreshed)
                 _m_ve_gemini_robin_auth._robin_migrate_account_caches(
                     old_token, self.access_token, device_id=self.device_id
                 )
-        except Exception as exc:
+            elif force:
+                self._token_refresh_fail_seq += 1
+                if err_out is not None:
+                    err_out["failed"] = True
+        except asyncio.TimeoutError:
+            self._token_refresh_fail_seq += 1
+            if err_out is not None:
+                err_out["failed"] = True
+            if explicit_timeout:
+                _llm_log.debug(
+                    "Robin actor access_token refresh timed out (run=%s force=%s budget=%.2fs)",
+                    self.run.run_id,
+                    force,
+                    refresh_timeout,
+                )
+                raise
             _llm_log.warning(
-                "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                "Robin actor access_token refresh failed (run=%s force=%s): timed out after %.2fs",
                 self.run.run_id,
                 force,
-                exc,
+                refresh_timeout,
             )
+        except Exception as exc:
+            self._token_refresh_fail_seq += 1
+            if err_out is not None:
+                err_out["failed"] = True
+            if explicit_timeout:
+                _llm_log.debug(
+                    "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                    self.run.run_id,
+                    force,
+                    exc,
+                )
+            else:
+                _llm_log.warning(
+                    "Robin actor access_token refresh failed (run=%s force=%s): %s",
+                    self.run.run_id,
+                    force,
+                    exc,
+                )
         return self.access_token
+
+    @classmethod
+    def _token_refresh_wait_timeout(cls, budget_s: float, *, outer: bool) -> float:
+        if outer:
+            grace = min(
+                cls._TOKEN_REFRESH_OUTER_GRACE_MAX_S,
+                budget_s * cls._TOKEN_REFRESH_OUTER_GRACE_RATIO,
+            )
+        else:
+            grace = min(
+                cls._TOKEN_REFRESH_INNER_GRACE_MAX_S,
+                budget_s * cls._TOKEN_REFRESH_INNER_GRACE_RATIO,
+            )
+        return budget_s + grace
+
+    def _compute_rollover_refresh_budget(
+        self, eff_timeout: float, rem: float, *, has_fallback_token: bool
+    ) -> float:
+        connect_cap = float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
+        if has_fallback_token:
+            return min(
+                rem,
+                max(
+                    self._ROLLOVER_MIN_BUDGET_S,
+                    min(
+                        eff_timeout * self._ROLLOVER_DEGRADABLE_REFRESH_RATIO,
+                        connect_cap,
+                    ),
+                ),
+            )
+        open_reserve = min(rem * self._ROLLOVER_OPEN_RESERVE_RATIO, connect_cap)
+        return max(self._ROLLOVER_MIN_BUDGET_S, rem - open_reserve)
+
+    def _is_open_budget_starved(
+        self, eff_timeout: float, open_timeout_s: float
+    ) -> bool:
+        connect_cap = float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
+        return open_timeout_s < min(
+            eff_timeout * self._ROLLOVER_OPEN_STARVED_RATIO, connect_cap
+        )
 
     def _record_pq_close_diagnostics(
         self, reason: str, *, seg_start_states: int | None = None
@@ -1035,7 +1156,7 @@ class _RobinRunActor:
                         try:
                             ert_resp, ert_iter = await asyncio.wait_for(
                                 open_task,
-                                timeout=ert_io_timeout + 0.25,
+                                timeout=ert_io_timeout + self._IO_WAIT_OUTER_GRACE_S,
                             )
                         except asyncio.CancelledError:
                             cur_task = asyncio.current_task()
@@ -3095,17 +3216,50 @@ class _RobinRunActor:
         self.decoder.on_ert_stream_rollover()
         self.run.ert_transport_state = "ROLLING_OVER"
         eff_timeout = (
-            max(0.02, float(timeout_s))
+            max(0.05, float(timeout_s))
             if timeout_s is not None
             else self._effective_pq_resume_timeout()
         )
+        deadline = time.monotonic() + eff_timeout
         try:
-            await asyncio.wait_for(
-                self._ensure_fresh_access_token(), timeout=eff_timeout
+            rem = max(0.05, deadline - time.monotonic())
+            refresh_budget = self._compute_rollover_refresh_budget(
+                eff_timeout, rem, has_fallback_token=bool(self.access_token)
             )
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            ensure_coro = (
+                ensure_fn(timeout_s=refresh_budget)
+                if supports_ensure_timeout
+                else ensure_fn()
+            )
+            ensure_wait_timeout = (
+                self._token_refresh_wait_timeout(refresh_budget, outer=True)
+                if supports_ensure_timeout
+                else refresh_budget
+            )
+            try:
+                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
+            except asyncio.TimeoutError:
+                if not self.access_token:
+                    raise
+                _llm_log.debug(
+                    "Robin ERT rollover token refresh timed out; degrading to existing token (run=%s budget=%.2fs)",
+                    self.run.run_id,
+                    refresh_budget,
+                )
             if self._is_ert_closing():
                 return False
+            if (
+                not self.access_token
+                and self.credential is not None
+                and self.token_refresher is not None
+            ):
+                return False
             shared_mux = getattr(self.response, "_mux", None)
+            open_rem = max(0.02, deadline - time.monotonic())
             open_task = asyncio.create_task(
                 _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
                     self.http_session,
@@ -3113,14 +3267,14 @@ class _RobinRunActor:
                     self.decoder.conversation_id,
                     server_token=self.server_token,
                     mux=shared_mux,
-                    timeout_s=eff_timeout,
+                    timeout_s=open_rem,
                 )
             )
             self._ert_inflight_tasks.add(open_task)
             open_task.add_done_callback(self._ert_inflight_tasks.discard)
             ert_resp, ert_iter = await asyncio.wait_for(
                 open_task,
-                timeout=eff_timeout + 0.25,
+                timeout=open_rem + self._IO_WAIT_OUTER_GRACE_S,
             )
         except asyncio.CancelledError:
             cur_task = asyncio.current_task()
@@ -4307,10 +4461,35 @@ class _RobinRunActor:
             if self.resume_turn_already_finished:
                 break
             rem_budget = budget_s - (time.monotonic() - recovery_started)
-            if rem_budget <= 0.0:
+            if rem_budget <= 0.05:
                 break
-            await self._ensure_fresh_access_token()
-            step_rec_t = min(rec_timeout, max(0.05, rem_budget))
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            refresh_cap = self._compute_rollover_refresh_budget(
+                rem_budget, rem_budget, has_fallback_token=True
+            )
+            try:
+                if supports_ensure_timeout:
+                    await asyncio.wait_for(
+                        ensure_fn(timeout_s=refresh_cap),
+                        timeout=self._token_refresh_wait_timeout(
+                            refresh_cap, outer=True
+                        ),
+                    )
+                else:
+                    await asyncio.wait_for(ensure_fn(), timeout=refresh_cap)
+            except asyncio.TimeoutError:
+                _llm_log.debug(
+                    "Robin PQ recovery reconcile token refresh timed out; continuing with existing token (run=%s budget=%.2fs)",
+                    self.run.run_id,
+                    refresh_cap,
+                )
+            rem_budget = budget_s - (time.monotonic() - recovery_started)
+            if rem_budget <= 0.05:
+                break
+            step_rec_t = min(rec_timeout, rem_budget)
             t_rec_fail = time.monotonic()
             rec_after_fail = (
                 await _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns(
@@ -4371,9 +4550,98 @@ class _RobinRunActor:
         in_h2_post_phase = False
         rollover_reason = reason or "manual"
         avoid_mux_used = avoid_mux is not None
+        token_refresh_failed = False
+        token_refresh_timed_out = False
+        token_refresh_elapsed_s = 0.0
+        open_timeout_s = eff_timeout
         try:
-            rem = max(0.02, deadline - time.monotonic())
-            await asyncio.wait_for(self._ensure_fresh_access_token(), timeout=rem)
+            rem = max(0.05, deadline - time.monotonic())
+            refresh_budget = self._compute_rollover_refresh_budget(
+                eff_timeout, rem, has_fallback_token=bool(self.access_token)
+            )
+            fail_seq_before = self._token_refresh_fail_seq
+            refresh_started = time.monotonic()
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            supports_ensure_err_out = self._callable_supports_kwarg(
+                ensure_fn, "err_out"
+            )
+            refresh_err: dict[str, object] = {}
+            try:
+                if supports_ensure_timeout and supports_ensure_err_out:
+                    ensure_coro = ensure_fn(
+                        timeout_s=refresh_budget, err_out=refresh_err
+                    )
+                elif supports_ensure_timeout:
+                    ensure_coro = ensure_fn(timeout_s=refresh_budget)
+                elif supports_ensure_err_out:
+                    ensure_coro = ensure_fn(err_out=refresh_err)
+                else:
+                    ensure_coro = ensure_fn()
+                ensure_wait_timeout = (
+                    self._token_refresh_wait_timeout(refresh_budget, outer=True)
+                    if supports_ensure_timeout
+                    else refresh_budget
+                )
+                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
+            except asyncio.TimeoutError:
+                token_refresh_elapsed_s += max(0.0, time.monotonic() - refresh_started)
+                token_refresh_failed = True
+                token_refresh_timed_out = True
+                _llm_log.debug(
+                    "Robin PQ rollover token refresh timed out (run=%s budget=%.2fs elapsed=%.2fs)",
+                    self.run.run_id,
+                    refresh_budget,
+                    token_refresh_elapsed_s,
+                )
+                if not self.access_token:
+                    raise
+            else:
+                token_refresh_elapsed_s += max(0.0, time.monotonic() - refresh_started)
+                if (
+                    bool(refresh_err.get("failed"))
+                    if supports_ensure_err_out
+                    else (self._token_refresh_fail_seq != fail_seq_before)
+                ):
+                    token_refresh_failed = True
+                if (
+                    not self.access_token
+                    and self.credential is not None
+                    and self.token_refresher is not None
+                ):
+                    open_timeout_s = max(0.0, deadline - time.monotonic())
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover_failed",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": conv_id,
+                            "request_id": req_id,
+                            "rollover_reason": rollover_reason,
+                            "http_status": 0,
+                            "grpc_status": "",
+                            "grpc_message": "",
+                            "error_kind": "token_refresh_failed",
+                            "phase": "token_refresh",
+                            "avoid_mux_used": avoid_mux_used,
+                            "triggered_avoid_mux": False,
+                            "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": True,
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
+                            "resume_turn_already_finished": bool(
+                                self.resume_turn_already_finished
+                            ),
+                        },
+                    )
+                    return None
             shared_mux = getattr(self.response, "_mux", None)
             if avoid_mux is not None and shared_mux is avoid_mux:
                 shared_mux = None
@@ -4385,7 +4653,9 @@ class _RobinRunActor:
             )
             if not account_mode_id and self.device_id:
                 cur_phase = "resolve_mode"
-                rem = max(0.02, deadline - time.monotonic())
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.0:
+                    raise asyncio.TimeoutError()
                 account_mode_id = await asyncio.wait_for(
                     _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
                         self.http_session,
@@ -4395,7 +4665,7 @@ class _RobinRunActor:
                         session_id=self.session_id,
                         category=self.mode_category,
                     ),
-                    timeout=rem,
+                    timeout=raw_rem,
                 )
             resume_frames = _m_ve_gemini_robin_payload._robin_build_resume_turn_frames(
                 conversation_id=conv_id,
@@ -4421,7 +4691,13 @@ class _RobinRunActor:
             )
             if self.server_token:
                 headers["X-Server-Token"] = self.server_token
-            rem = max(0.02, deadline - time.monotonic())
+            raw_rem = deadline - time.monotonic()
+            if raw_rem <= 0.0:
+                cur_phase = "h2_post"
+                in_h2_post_phase = False
+                raise asyncio.TimeoutError()
+            rem = max(0.02, raw_rem)
+            open_timeout_s = rem
             post_err_out.clear()
             cur_phase = "h2_post"
             in_h2_post_phase = True
@@ -4436,7 +4712,7 @@ class _RobinRunActor:
                     err_out=post_err_out,
                     timeout_s=rem,
                 ),
-                timeout=rem + 0.25,
+                timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
             )
             in_h2_post_phase = False
             if (
@@ -4455,11 +4731,104 @@ class _RobinRunActor:
                 post_err_out.clear()
                 in_h2_post_phase = False
                 cur_phase = "auth_401_token_refresh"
-                rem = max(0.02, deadline - time.monotonic())
-                refreshed = await asyncio.wait_for(
-                    self._ensure_fresh_access_token(force=True), timeout=rem
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.05:
+                    open_timeout_s = max(0.0, raw_rem)
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover_failed",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": conv_id,
+                            "request_id": req_id,
+                            "rollover_reason": rollover_reason,
+                            "http_status": 401,
+                            "grpc_status": first_401_gs,
+                            "grpc_message": first_401_gm,
+                            "error_kind": "auth_401_budget_exhausted",
+                            "phase": "auth_401_token_refresh",
+                            "avoid_mux_used": avoid_mux_used,
+                            "triggered_avoid_mux": False,
+                            "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": bool(token_refresh_failed),
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
+                            "resume_turn_already_finished": bool(
+                                self.resume_turn_already_finished
+                            ),
+                        },
+                    )
+                    return None
+                rem = raw_rem
+                force_refresh_budget = self._compute_rollover_refresh_budget(
+                    eff_timeout, rem, has_fallback_token=False
                 )
-                if not refreshed:
+                force_fail_seq_before = self._token_refresh_fail_seq
+                force_refresh_started = time.monotonic()
+                force_refresh_err: dict[str, object] = {}
+                try:
+                    if supports_ensure_timeout and supports_ensure_err_out:
+                        force_coro = ensure_fn(
+                            force=True,
+                            timeout_s=force_refresh_budget,
+                            err_out=force_refresh_err,
+                        )
+                    elif supports_ensure_timeout:
+                        force_coro = ensure_fn(
+                            force=True, timeout_s=force_refresh_budget
+                        )
+                    elif supports_ensure_err_out:
+                        force_coro = ensure_fn(force=True, err_out=force_refresh_err)
+                    else:
+                        force_coro = ensure_fn(force=True)
+                    force_wait_timeout = (
+                        self._token_refresh_wait_timeout(
+                            force_refresh_budget, outer=True
+                        )
+                        if supports_ensure_timeout
+                        else force_refresh_budget
+                    )
+                    refreshed = await asyncio.wait_for(
+                        force_coro,
+                        timeout=force_wait_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    token_refresh_elapsed_s += max(
+                        0.0, time.monotonic() - force_refresh_started
+                    )
+                    token_refresh_failed = True
+                    token_refresh_timed_out = True
+                    _llm_log.debug(
+                        "Robin PQ rollover 401 force token refresh timed out (run=%s budget=%.2fs)",
+                        self.run.run_id,
+                        force_refresh_budget,
+                    )
+                    refreshed = ""
+                else:
+                    token_refresh_elapsed_s += max(
+                        0.0, time.monotonic() - force_refresh_started
+                    )
+                    if (
+                        bool(force_refresh_err.get("failed"))
+                        if supports_ensure_err_out
+                        else (self._token_refresh_fail_seq != force_fail_seq_before)
+                    ):
+                        token_refresh_failed = True
+                force_failed_this_call = (
+                    bool(force_refresh_err.get("failed"))
+                    if supports_ensure_err_out
+                    else (self._token_refresh_fail_seq != force_fail_seq_before)
+                )
+                if not refreshed or force_failed_this_call:
+                    open_timeout_s = max(0.0, deadline - time.monotonic())
+                    budget_starved = self._is_open_budget_starved(
+                        eff_timeout, open_timeout_s
+                    )
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
                         "pq_rollover_failed",
@@ -4476,6 +4845,11 @@ class _RobinRunActor:
                             "avoid_mux_used": avoid_mux_used,
                             "triggered_avoid_mux": False,
                             "timeout_seconds": float(eff_timeout),
+                            "open_timeout_s": float(open_timeout_s),
+                            "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                            "token_refresh_failed": bool(token_refresh_failed),
+                            "token_refresh_timed_out": bool(token_refresh_timed_out),
+                            "budget_starved": bool(budget_starved),
                             "resume_turn_already_finished": bool(
                                 self.resume_turn_already_finished
                             ),
@@ -4484,7 +4858,13 @@ class _RobinRunActor:
                     return None
                 headers = dict(headers)
                 headers["Authorization"] = f"Bearer {self.access_token}"
-                rem = max(0.02, deadline - time.monotonic())
+                raw_rem = deadline - time.monotonic()
+                if raw_rem <= 0.0:
+                    cur_phase = "h2_post"
+                    in_h2_post_phase = False
+                    raise asyncio.TimeoutError()
+                rem = max(0.02, raw_rem)
+                open_timeout_s = rem
                 post_err_out.clear()
                 cur_phase = "h2_post"
                 in_h2_post_phase = True
@@ -4499,17 +4879,31 @@ class _RobinRunActor:
                         err_out=post_err_out,
                         timeout_s=rem,
                     ),
-                    timeout=rem + 0.25,
+                    timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
                 )
                 in_h2_post_phase = False
             if new_resp is None:
                 return None
             if new_resp.status >= 400:
                 synth_kind = str(getattr(new_resp, "_synthetic_error_kind", "") or "")
+                err_kind = (
+                    synth_kind
+                    or str(post_err_out.get("error_kind") or "")
+                    or f"http_{new_resp.status}"
+                )
+                budget_starved = self._is_open_budget_starved(
+                    eff_timeout, open_timeout_s
+                )
+                suppress_avoid_mux = budget_starved
+                is_timeout_error = new_resp.status == 504 or err_kind == "open_timeout"
                 triggered_avoid_mux = False
-                if synth_kind != "get_mux_timeout" and (
-                    new_resp.status in (502, 504)
-                    or synth_kind in ("open_timeout", "transport_error")
+                if (
+                    synth_kind not in ("get_mux_timeout", "mux_capacity_exhausted")
+                    and not (is_timeout_error and suppress_avoid_mux)
+                    and (
+                        new_resp.status in (502, 504)
+                        or synth_kind in ("open_timeout", "transport_error")
+                    )
                 ):
                     failed_mux = (
                         getattr(new_resp, "_mux", None)
@@ -4519,7 +4913,7 @@ class _RobinRunActor:
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
                         triggered_avoid_mux = True
-                else:
+                elif avoid_mux is None:
                     self._last_pq_rollover_failed_mux = None
                 err_detail = urllib.parse.unquote(
                     str(new_resp.headers.get("grpc-message") or "")
@@ -4537,11 +4931,6 @@ class _RobinRunActor:
                     or "requested turn to resume" in err_detail_low
                 ):
                     self.resume_turn_already_finished = True
-                err_kind = (
-                    synth_kind
-                    or str(post_err_out.get("error_kind") or "")
-                    or f"http_{new_resp.status}"
-                )
                 _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                     self.session_id,
                     "pq_rollover_failed",
@@ -4558,6 +4947,11 @@ class _RobinRunActor:
                         "avoid_mux_used": avoid_mux_used,
                         "triggered_avoid_mux": triggered_avoid_mux,
                         "timeout_seconds": float(eff_timeout),
+                        "open_timeout_s": float(open_timeout_s),
+                        "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                        "token_refresh_failed": bool(token_refresh_failed),
+                        "token_refresh_timed_out": bool(token_refresh_timed_out),
+                        "budget_starved": bool(budget_starved),
                         "resume_turn_already_finished": bool(
                             self.resume_turn_already_finished
                         ),
@@ -4569,6 +4963,10 @@ class _RobinRunActor:
                 return None
             return new_resp
         except asyncio.TimeoutError:
+            if not in_h2_post_phase:
+                open_timeout_s = max(0.0, deadline - time.monotonic())
+            budget_starved = self._is_open_budget_starved(eff_timeout, open_timeout_s)
+            suppress_avoid_mux = budget_starved
             triggered_avoid_mux = False
             if in_h2_post_phase:
                 is_get_mux_timeout = post_err_out.get(
@@ -4577,14 +4975,14 @@ class _RobinRunActor:
                     post_err_out.get("phase") == "get_mux"
                     and post_err_out.get("attempted_mux") is None
                 )
-                if not is_get_mux_timeout:
+                if not is_get_mux_timeout and not suppress_avoid_mux:
                     failed_mux = post_err_out.get("attempted_mux") or (
                         None if avoid_mux is not None else shared_mux
                     )
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
                         triggered_avoid_mux = True
-                else:
+                elif avoid_mux is None:
                     self._last_pq_rollover_failed_mux = None
             phase_val = (
                 str(post_err_out.get("phase") or cur_phase)
@@ -4610,6 +5008,11 @@ class _RobinRunActor:
                     "avoid_mux_used": avoid_mux_used,
                     "triggered_avoid_mux": triggered_avoid_mux,
                     "timeout_seconds": float(eff_timeout),
+                    "open_timeout_s": float(open_timeout_s),
+                    "token_refresh_elapsed_s": float(token_refresh_elapsed_s),
+                    "token_refresh_failed": bool(token_refresh_failed),
+                    "token_refresh_timed_out": bool(token_refresh_timed_out),
+                    "budget_starved": bool(budget_starved),
                     "resume_turn_already_finished": bool(
                         self.resume_turn_already_finished
                     ),
@@ -4779,7 +5182,7 @@ class _RobinRunActor:
                         avoid_mux=ert_avoid_mux,
                         err_out=open_err_out,
                     ),
-                    timeout=ert_open_timeout + 0.25,
+                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
                 )
             else:
                 ert_resp, ert_iter = await asyncio.wait_for(
@@ -4792,7 +5195,7 @@ class _RobinRunActor:
                         timeout_s=ert_open_timeout,
                         err_out=open_err_out,
                     ),
-                    timeout=ert_open_timeout + 0.25,
+                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
                 )
         except asyncio.TimeoutError:
             open_timed_out = True
@@ -5278,7 +5681,7 @@ class _RobinRunActor:
                             avoid_mux=presence_avoid_mux,
                             err_out=pres_err_out,
                         ),
-                        timeout=pres_timeout + 0.25,
+                        timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
                     )
                     presence_avoid_mux = None
                     return
@@ -5314,7 +5717,7 @@ class _RobinRunActor:
                                     avoid_mux=failed_mux,
                                     err_out=retry_err_out,
                                 ),
-                                timeout=pres_timeout + 0.25,
+                                timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
                             )
                             presence_avoid_mux = None
                             return
@@ -5488,7 +5891,8 @@ class _RobinRunActor:
                             try:
                                 ert_resp, ert_iter = await asyncio.wait_for(
                                     io_task,
-                                    timeout=ert_io_timeout + 0.25,
+                                    timeout=ert_io_timeout
+                                    + self._IO_WAIT_OUTER_GRACE_S,
                                 )
                             except asyncio.TimeoutError:
                                 _llm_log.warning(
