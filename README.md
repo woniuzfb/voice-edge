@@ -498,8 +498,7 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
   - Automatic Playground history persistence (`prompts/<id>`) and generated session title synchronization
 - **Model IDs** (published on `/v1/models`):
   - `gemini:aistudio/gemini-4-carbon`
-  - `gemini:aistudio/gemini-4-argon`
-  - `gemini:aistudio/gemini-4-hydrogen`
+  - `gemini:aistudio/gemini-4-helium`
   - `gemini:aistudio/gemini-4-neon`
   - Any upstream model dynamically discovered via `ListModels` (`gemini:aistudio/<model-slug>`)
 
@@ -514,8 +513,7 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
   - Dedicated `Build History (Voice Edge)` panel in the browser extension popup and automatic session title synchronization via `CreateApplet` / `GetApplet`
 - **Model IDs** (published on `/v1/models`):
   - `gemini:aistudio/gemini-4-carbon-build`
-  - `gemini:aistudio/gemini-4-argon-build`
-  - `gemini:aistudio/gemini-4-hydrogen-build`
+  - `gemini:aistudio/gemini-4-helium-build`
   - `gemini:aistudio/gemini-4-neon-build`
   - Any upstream model advertising capability `48` (`code_assistant`) in `ListModels` (`gemini:aistudio/<model-slug>-build`)
 
@@ -530,7 +528,7 @@ Voice Edge exposes three Gemini relay modes under the `gemini:` namespace over `
 - **Model IDs** (published on `/v1/models`):
   - `gemini:app/gemini-4-carbon`
   - `gemini:app/gemini-4-neon`
-  - `gemini:app/gemini-4-hydrogen`
+  - `gemini:app/gemini-4-helium`
 
 #### Public MCP User-Tool Relay (`tools/veh_relay.py`)
 

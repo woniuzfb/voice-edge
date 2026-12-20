@@ -112,7 +112,7 @@ def _dr_make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
         request_id=f"r_{run_id}",
     )
     dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
-        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
+        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run
     )
     dec.conversation_id = run.conversation_id
     dec.request_id = run.request_id
@@ -702,9 +702,9 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
     assert "Current VEH file policy: danger-full-access." in prompt_ctx
 
     spec = _m_ve_gemini_common_models.GeminiModelSpec(
-        public_id="gemini:gemini-4-argon",
-        model_slug="gemini-4-argon",
-        upstream_id="gemini-4-argon",
+        public_id="gemini:gemini-4-neon",
+        model_slug="gemini-4-neon",
+        upstream_id="gemini-4-neon",
     )
     payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
     robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")
@@ -952,9 +952,9 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
 
     # Payload path: reminder stays in prompt_context and never enters query_text
     spec = _m_ve_gemini_common_models.GeminiModelSpec(
-        public_id="gemini:gemini-4-argon",
-        model_slug="gemini-4-argon",
-        upstream_id="gemini-4-argon",
+        public_id="gemini:gemini-4-neon",
+        model_slug="gemini-4-neon",
+        upstream_id="gemini-4-neon",
     )
     payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
     robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")

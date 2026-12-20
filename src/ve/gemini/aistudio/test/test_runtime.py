@@ -64,34 +64,30 @@ from ve.gemini.robin.tool_ledger import GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS
 def test_aistudio_playground_protocol_and_routing():
     """Verify AI Studio Playground (P) model spec naming, 5-step schema pipeline, wire encoding/decoding, DSH sanitization, Playground History title sync, and debug session logs."""
     # 1. Model naming alignment (gemini:aistudio/... vs gemini:app/... + bare fallback)
-    spec_ais_high = GeminiModelSpec.from_public_id(
-        "gemini:aistudio/gemini-4-argon-high"
-    )
+    spec_ais_high = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon-high")
     assert spec_ais_high.endpoint == "aistudio"
-    assert spec_ais_high.public_id == "gemini:aistudio/gemini-4-argon-high"
-    assert spec_ais_high.upstream_id == "gemini-4-argon"
+    assert spec_ais_high.public_id == "gemini:aistudio/gemini-4-neon-high"
+    assert spec_ais_high.upstream_id == "gemini-4-neon"
     assert spec_ais_high.thinking_level == "HIGH"
     assert spec_ais_high.explicit_thinking_suffix is True
 
-    spec_app_high = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
+    spec_app_high = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_app_high.endpoint == "app"
-    assert spec_app_high.public_id == "gemini:app/gemini-4-argon-high"
-    assert spec_app_high.upstream_id == "gemini-4-argon-high"
+    assert spec_app_high.public_id == "gemini:app/gemini-4-neon-high"
+    assert spec_app_high.upstream_id == "gemini-4-neon-high"
     assert spec_app_high.thinking_level == "HIGH"
 
-    spec_bare = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec_bare = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec_bare.endpoint == "app"
-    assert spec_bare.public_id == "gemini:app/gemini-4-argon"
-    assert spec_bare.upstream_id == "gemini-4-argon-high"
+    assert spec_bare.public_id == "gemini:app/gemini-4-neon"
+    assert spec_bare.upstream_id == "gemini-4-neon-high"
 
-    spec_paren = GeminiModelSpec.from_public_id(
-        "gemini/aistudio/gemini-4-hydrogen(low)"
-    )
+    spec_paren = GeminiModelSpec.from_public_id("gemini/aistudio/gemini-4-helium(low)")
     assert spec_paren.endpoint == "aistudio"
-    assert spec_paren.upstream_id == "gemini-4-hydrogen"
+    assert spec_paren.upstream_id == "gemini-4-helium"
     assert spec_paren.thinking_level == "LOW"
 
-    # 2. Closest supported thinking level (gemini-4-argon supports [1, 2, 3], not 4=MINIMAL)
+    # 2. Closest supported thinking level (gemini-4-neon supports [1, 2, 3], not 4=MINIMAL)
     assert _ais_closest_supported_thinking_level(4, (1, 2, 3)) == 1
     assert _ais_closest_supported_thinking_level(3, (1, 2, 3)) == 3
     assert _ais_closest_supported_thinking_level(4, (4, 1, 2, 3)) == 4
@@ -104,7 +100,7 @@ def test_aistudio_playground_protocol_and_routing():
         timezone="America/Los_Angeles",
     )
     assert len(wire_s1) == 11
-    assert wire_s1[0] == "models/gemini-4-argon"
+    assert wire_s1[0] == "models/gemini-4-neon"
     assert wire_s1[1] == [[[[None, "你是什么模型，知识截止时间是什么时候？"]], "user"]]
     assert wire_s1[3][3] == 32768
     assert wire_s1[3][16] == [1, None, None, 3]
@@ -345,7 +341,7 @@ def test_aistudio_playground_protocol_and_routing():
         if kind == "AIS_STREAM" and rpc_name == "GenerateContent":
             stream_body = (
                 '[[[[[[[[null,"Thinking about identity...",null,null,null,null,null,null,null,null,null,null,1]],"model"]]]]'
-                ',[[[[[[null,"我是 Gemini 4 Argon。"],[null,"",null,null,null,null,null,null,null,null,null,null,null,null,"SIG_TURN1_PLAIN"]],"model"],1]'
+                ',[[[[[[null,"我是 Gemini 4 Neon。"],[null,"",null,null,null,null,null,null,null,null,null,null,null,null,"SIG_TURN1_PLAIN"]],"model"],1]'
                 '],null,[15,10,55,null,[[1,15]],null,[[1,10]],null,null,30],null,null,null,null,"v1_turn_1"]]]'
             )
             return [
@@ -385,20 +381,18 @@ def test_aistudio_playground_protocol_and_routing():
     os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
     try:
         # Step A: Main Turn 1 chat request
-        assert (
-            _ais_model_attribution_banner(spec_ais_high) == "使用了 4 Argon High 模型"
-        )
+        assert _ais_model_attribution_banner(spec_ais_high) == "使用了 4 Neon High 模型"
         assert (
             _ais_model_attribution_banner(
-                GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-argon")
+                GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
             )
-            == "使用了 4 Argon 模型"
+            == "使用了 4 Neon 模型"
         )
-        assert _ais_model_attribution_banner(spec_paren) == "使用了 4 Hydrogen Low 模型"
+        assert _ais_model_attribution_banner(spec_paren) == "使用了 4 Helium Low 模型"
 
         resp_main = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn1_msgs,
                 stream_mode=False,
             )
@@ -406,10 +400,10 @@ def test_aistudio_playground_protocol_and_routing():
         assert resp_main.status_code == 200
         main_data = json.loads(bytes(resp_main.body).decode("utf-8"))
         main_msg = main_data["choices"][0]["message"]
-        assert main_msg["content"] == "我是 Gemini 4 Argon。"
+        assert main_msg["content"] == "我是 Gemini 4 Neon。"
         assert (
             main_msg["reasoning_content"]
-            == "使用了 4 Argon High 模型\n\nThinking about identity..."
+            == "使用了 4 Neon High 模型\n\nThinking about identity..."
         )
         assert main_data["usage"]["prompt_tokens"] == 14
         assert main_data["usage"]["completion_tokens"] == 40
@@ -427,7 +421,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
                 "tool_calls": [
                     {
                         "id": "call_step1",
@@ -444,7 +438,7 @@ def test_aistudio_playground_protocol_and_routing():
         ]
         resp_tool_cont = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 tool_cont_msgs,
                 stream_mode=False,
             )
@@ -484,7 +478,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
                 "tool_calls": [
                     {
                         "id": "call_step1_img",
@@ -535,7 +529,7 @@ def test_aistudio_playground_protocol_and_routing():
         assert folded_tool_turn_parts[1] == [None, None, ["image/png", img_b64]]
         resp_img_cont = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 read_img_cont_msgs,
                 stream_mode=False,
             )
@@ -566,7 +560,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking...",
                 "tool_calls": [
                     {
                         "id": "call_step1_pre",
@@ -615,7 +609,7 @@ def test_aistudio_playground_protocol_and_routing():
         ]
         resp_title = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 title_req_msgs,
                 stream_mode=False,
             )
@@ -636,14 +630,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn1_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "测试第二轮回复"},
         ]
         resp_t2 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn2_msgs,
                 stream_mode=False,
             )
@@ -653,7 +647,7 @@ def test_aistudio_playground_protocol_and_routing():
         # Turn 2 is a new user turn -> emits banner once on its first thinking block
         assert (
             t2_data["choices"][0]["message"]["reasoning_content"]
-            == "使用了 4 Argon High 模型\n\nThinking about identity..."
+            == "使用了 4 Neon High 模型\n\nThinking about identity..."
         )
         assert [r[1] for r in rpc_log] == ["GenerateContent", "UpdatePrompt"]
         # Verify Turn 1 plain-text signature was recovered and attribution banner stripped from history thought
@@ -676,14 +670,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn2_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "切换账号后继续第三轮"},
         ]
         resp_t3 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn3_msgs,
                 stream_mode=False,
             )
@@ -718,14 +712,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn3_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "在账号 B 上继续第四轮"},
         ]
         resp_t4 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn4_msgs,
                 stream_mode=False,
             )
@@ -746,14 +740,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn4_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "切回账号 A 继续第五轮并补齐缺失上下文"},
         ]
         resp_t5 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn5_msgs,
                 stream_mode=False,
             )
@@ -774,7 +768,7 @@ def test_aistudio_playground_protocol_and_routing():
             "type": "AIS_READY",
             "service": "captured",
             "timezone": "Asia/Shanghai",
-            "tabUrl": "https://aistudio.google.com/u/2/prompts/new_chat?model=gemini-4-argon",
+            "tabUrl": "https://aistudio.google.com/u/2/prompts/new_chat?model=gemini-4-neon",
             "auth": {"ok": True, "authUser": "2", "tier": "TIER1"},
             "drive": {"status": "authorized"},
             "event": "ping",
@@ -903,7 +897,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_flaky = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": main_user_content}],
                         stream_mode=False,
                     )
@@ -913,7 +907,7 @@ def test_aistudio_playground_protocol_and_routing():
                 flaky_data = json.loads(bytes(resp_flaky.body).decode("utf-8"))
                 assert (
                     flaky_data["choices"][0]["message"]["content"]
-                    == "我是 Gemini 4 Argon。"
+                    == "我是 Gemini 4 Neon。"
                 )
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
@@ -969,7 +963,7 @@ def test_aistudio_playground_protocol_and_routing():
             ]
             resp_heal = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:aistudio/gemini-4-argon-high"},
+                    {"model": "gemini:aistudio/gemini-4-neon-high"},
                     stale_edit_msgs,
                     stream_mode=False,
                 )
@@ -996,7 +990,7 @@ def test_aistudio_playground_protocol_and_routing():
             # Repeating the same stale tool call ID a second time MUST NOT infinite-loop auto-heal
             resp_no_loop = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:aistudio/gemini-4-argon-high"},
+                    {"model": "gemini:aistudio/gemini-4-neon-high"},
                     stale_edit_msgs,
                     stream_mode=False,
                 )
@@ -1041,7 +1035,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_recovered = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试超时与空候选重试"}],
                         stream_mode=False,
                     )
@@ -1051,7 +1045,7 @@ def test_aistudio_playground_protocol_and_routing():
                 rec_data = json.loads(bytes(resp_recovered.body).decode("utf-8"))
                 assert (
                     rec_data["choices"][0]["message"]["content"]
-                    == "我是 Gemini 4 Argon。"
+                    == "我是 Gemini 4 Neon。"
                 )
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
@@ -1064,13 +1058,13 @@ def test_aistudio_playground_protocol_and_routing():
             rpm_msg = (
                 "You exceeded your current quota, please check your plan and billing details.\n"
                 "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_user, "
-                "limit: 10, model: gemini-4-argon, description: Generate content requests per user per minute limit exceeded.\n"
+                "limit: 10, model: gemini-4-neon, description: Generate content requests per user per minute limit exceeded.\n"
                 "Please retry in 10ms."
             )
             daily_msg = (
                 "You exceeded your current quota, please check your plan and billing details.\n"
                 "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests_per_day, "
-                "limit: 50, model: gemini-4-argon, description: GenerateRequestsPerDayPerProjectPerModel-FreeTier."
+                "limit: 50, model: gemini-4-neon, description: GenerateRequestsPerDayPerProjectPerModel-FreeTier."
             )
             is_rpm_flag, rpm_wait = _ais_classify_429_rate_limit(rpm_msg)
             assert is_rpm_flag is True and 0.5 <= rpm_wait <= 2.0
@@ -1101,7 +1095,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_rpm_ok = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试 429 RPM 自动等待重试"}],
                         stream_mode=False,
                     )
@@ -1132,7 +1126,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_daily_fail = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试 429 日额度耗尽立即报错"}],
                         stream_mode=False,
                     )
@@ -1148,29 +1142,29 @@ def test_aistudio_playground_protocol_and_routing():
             #     same-Applet continuation (`continued=True`, `wire[5]=2, wire[20]=applet_id`), `<conversation_history>` fallback,
             #     and `Build History` popup status/mutate integration:
             spec_b_default = GeminiModelSpec.from_public_id(
-                "gemini:aistudio/gemini-4-argon-build"
+                "gemini:aistudio/gemini-4-neon-build"
             )
             assert spec_b_default.endpoint == "aistudio"
             assert spec_b_default.aistudio_mode == "build"
-            assert spec_b_default.upstream_id == "gemini-4-argon"
+            assert spec_b_default.upstream_id == "gemini-4-neon"
             assert spec_b_default.thinking_level == "HIGH"
             assert (
                 _ais_model_attribution_banner(spec_b_default)
-                == "使用了 4 Argon Build 模型"
+                == "使用了 4 Neon Build 模型"
             )
 
             spec_b_low = GeminiModelSpec.from_public_id(
-                "gemini:aistudio/gemini-4-hydrogen-build-low"
+                "gemini:aistudio/gemini-4-helium-build-low"
             )
             assert spec_b_low.aistudio_mode == "build"
-            assert spec_b_low.upstream_id == "gemini-4-hydrogen"
+            assert spec_b_low.upstream_id == "gemini-4-helium"
             assert spec_b_low.thinking_level == "LOW"
 
             spec_b_paren = GeminiModelSpec.from_public_id(
-                "gemini/aistudio/gemini-4-argon-build(medium)"
+                "gemini/aistudio/gemini-4-neon-build(medium)"
             )
             assert spec_b_paren.aistudio_mode == "build"
-            assert spec_b_paren.upstream_id == "gemini-4-argon"
+            assert spec_b_paren.upstream_id == "gemini-4-neon"
             assert spec_b_paren.thinking_level == "MEDIUM"
 
             # JSON string repair for unescaped newlines and invalid backslash escapes inside fenced function_calls
@@ -1317,7 +1311,7 @@ def test_aistudio_playground_protocol_and_routing():
                                         None,
                                         1,
                                         2,
-                                        "models/gemini-4-argon",
+                                        "models/gemini-4-neon",
                                     ]
                                 ],
                                 synth_applet_id,
@@ -1403,7 +1397,7 @@ def test_aistudio_playground_protocol_and_routing():
                                     None,
                                     1,
                                     4,
-                                    "models/gemini-4-argon",
+                                    "models/gemini-4-neon",
                                     None,
                                     ["12000", "95", "4000"],
                                     synth_gen_id_1,
@@ -1435,7 +1429,7 @@ def test_aistudio_playground_protocol_and_routing():
                         None,
                         2,
                         1,
-                        "models/gemini-4-argon",
+                        "models/gemini-4-neon",
                         None,
                         ["0", "0", "0"],
                         synth_gen_id_2,
@@ -1464,7 +1458,7 @@ def test_aistudio_playground_protocol_and_routing():
                         None,
                         1,
                         1,
-                        "models/gemini-4-argon",
+                        "models/gemini-4-neon",
                         None,
                         ["13547", "73", "8192"],
                         synth_gen_id_2,
@@ -1537,7 +1531,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_b1 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-high",
+                            "model": "gemini:aistudio/gemini-4-neon-build-high",
                             "tools": dsh_tools_decl,
                         },
                         b1_msgs,
@@ -1548,7 +1542,7 @@ def test_aistudio_playground_protocol_and_routing():
                 b1_data = json.loads(bytes(resp_b1.body).decode("utf-8"))
                 b1_msg = b1_data["choices"][0]["message"]
                 assert b1_data["choices"][0]["finish_reason"] == "tool_calls"
-                assert "使用了 4 Argon Build High 模型" in b1_msg["reasoning_content"]
+                assert "使用了 4 Neon Build High 模型" in b1_msg["reasoning_content"]
                 assert "正在思考 Build 工具调用..." in b1_msg["reasoning_content"]
                 assert b1_msg["content"].strip() == "我将调用 bash 工具："
                 assert len(b1_msg["tool_calls"]) == 1
@@ -1576,7 +1570,7 @@ def test_aistudio_playground_protocol_and_routing():
                 assert len(ca_calls_1) == 1
                 w1 = ca_calls_1[-1]
                 assert w1[5] == 1
-                assert w1[7] == "models/gemini-4-argon"
+                assert w1[7] == "models/gemini-4-neon"
                 assert w1[11] == synth_applet_id
                 assert w1[13] == [2, None, 2]
                 assert w1[20] is None
@@ -1613,7 +1607,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_b2 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-high",
+                            "model": "gemini:aistudio/gemini-4-neon-build-high",
                             "tools": dsh_tools_decl,
                         },
                         b2_msgs,
@@ -1664,7 +1658,7 @@ def test_aistudio_playground_protocol_and_routing():
                 ]
                 resp_title_b1 = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-build-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-build-high"},
                         title_req_b1,
                         stream_mode=False,
                     )
@@ -1741,7 +1735,7 @@ def test_aistudio_playground_protocol_and_routing():
                             None,
                             1,
                             4,
-                            "models/gemini-4-argon",
+                            "models/gemini-4-neon",
                             None,
                             ["9000", "120", "2000"],
                             synth_gen_id_1,
@@ -1818,7 +1812,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     1,
                     1,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 inprog_step_2_part1 = [
                     [
@@ -1844,7 +1838,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     2,
                     2,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 inprog_step_2_part2 = [
                     [
@@ -1870,7 +1864,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     2,
                     1,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 evs_ms_1 = dec_multistep.feed(
                     json.dumps(
@@ -1987,7 +1981,7 @@ def test_aistudio_playground_protocol_and_routing():
                                         None,
                                         1,
                                         1,
-                                        "models/gemini-4-argon",
+                                        "models/gemini-4-neon",
                                         None,
                                         ["5000", "40", "1000"],
                                         synth_gen_bad,
@@ -2032,7 +2026,7 @@ def test_aistudio_playground_protocol_and_routing():
                                     None,
                                     2,
                                     1,
-                                    "models/gemini-4-argon",
+                                    "models/gemini-4-neon",
                                     None,
                                     ["5200", "55", "5000"],
                                     synth_gen_fixed,
@@ -2056,7 +2050,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_retry_b = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": [
                                 {
                                     "type": "function",
@@ -2131,7 +2125,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["60000", "80", "40000"],
                                 synth_gen_c1,
@@ -2161,7 +2155,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["25000", "45", "10000"],
                                 synth_gen_c2,
@@ -2181,7 +2175,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["26000", "50", "10000"],
                                 synth_gen_c3,
@@ -2201,7 +2195,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["27000", "40", "10000"],
                                 synth_gen_c4,
@@ -2236,7 +2230,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c1 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_1,
@@ -2257,7 +2251,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c2 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_2,
@@ -2282,7 +2276,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c3 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_3,
@@ -2303,7 +2297,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c4 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_4,

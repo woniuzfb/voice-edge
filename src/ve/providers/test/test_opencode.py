@@ -40,14 +40,14 @@ def test_opencode_catalog_protocol_resolution():
       <tr><td>Claude Sonnet 5</td><td>claude-sonnet-5</td><td>https://opencode.ai/inference/anthropic/v1/messages</td><td>@ai-sdk/anthropic</td></tr>
       <tr><td>GPT 6 Sol</td><td>gpt-6-sol</td><td>https://opencode.ai/inference/openai/v1/responses</td><td>@ai-sdk/openai</td></tr>
       <tr><td>DeepSeek Flash</td><td>deepseek-v4.1-flash</td><td>https://opencode.ai/inference/openai/v1/chat/completions</td><td>@ai-sdk/openai-compatible</td></tr>
-      <tr><td>Gemini Argon</td><td>gemini-4-argon</td><td>https://opencode.ai/inference/google/v1beta/models/gemini-4-argon:streamGenerateContent</td><td>@ai-sdk/google</td></tr>
+      <tr><td>Gemini Neon</td><td>gemini-4-neon</td><td>https://opencode.ai/inference/google/v1beta/models/gemini-4-neon:streamGenerateContent</td><td>@ai-sdk/google</td></tr>
     </table>
     """
     en_map = _parse_opencode_doc_protocols(en_html)
     assert en_map.get("claude-sonnet-5") == OPENCODE_PROTOCOL_MESSAGES
     assert en_map.get("gpt-6-sol") == OPENCODE_PROTOCOL_RESPONSES
     assert en_map.get("deepseek-v4.1-flash") == OPENCODE_PROTOCOL_CHAT
-    assert en_map.get("gemini-4-argon") == OPENCODE_PROTOCOL_GOOGLE
+    assert en_map.get("gemini-4-neon") == OPENCODE_PROTOCOL_GOOGLE
 
     zh_html = """
     <table>
@@ -61,7 +61,7 @@ def test_opencode_catalog_protocol_resolution():
     assert zh_map.get("claude-opus-5") == OPENCODE_PROTOCOL_MESSAGES
 
     assert _infer_opencode_protocol("claude-sonnet-5-5") == OPENCODE_PROTOCOL_MESSAGES
-    assert _infer_opencode_protocol("gemini-4-argon") == OPENCODE_PROTOCOL_GOOGLE
+    assert _infer_opencode_protocol("gemini-4-neon") == OPENCODE_PROTOCOL_GOOGLE
     assert _infer_opencode_protocol("gpt-6-luna") == OPENCODE_PROTOCOL_RESPONSES
     assert _infer_opencode_protocol("grok-4.7") == OPENCODE_PROTOCOL_RESPONSES
     assert _infer_opencode_protocol("jev-1.14") == OPENCODE_PROTOCOL_SYSTEMONE
@@ -380,9 +380,9 @@ def test_openrouter_and_opencode_reasoning_effort_mapping():
 
     # --- OpenCode Google ---
     goog_spec = OpenCodeModelSpec(
-        public_id="opencode:zen/gemini-4-argon",
+        public_id="opencode:zen/gemini-4-neon",
         endpoint=OPENCODE_ZEN_ENDPOINT,
-        upstream_id="gemini-4-argon",
+        upstream_id="gemini-4-neon",
         protocol=OPENCODE_PROTOCOL_GOOGLE,
     )
     goog_off = _opencode_google_payload(

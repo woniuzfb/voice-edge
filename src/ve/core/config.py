@@ -982,21 +982,19 @@ GEMINI_VALID_ENDPOINTS: frozenset[str] = frozenset(
 
 GEMINI_DEFAULT_ENDPOINT = GEMINI_APP_ENDPOINT
 
-GEMINI_DEFAULT_MODEL = "gemini-4-argon"
+GEMINI_DEFAULT_MODEL = "gemini-4-neon"
 
 GEMINI_APP_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
     "gemini-4-neon",
-    "gemini-4-hydrogen",
+    "gemini-4-helium",
 )
 
 GEMINI_AISTUDIO_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
-    "gemini-4-argon",
     "gemini-4-carbon-build",
-    "gemini-4-argon-build",
-    "gemini-4-hydrogen",
-    "gemini-4-hydrogen-build",
+    "gemini-4-helium",
+    "gemini-4-helium-build",
     "gemini-4-neon",
     "gemini-4-neon-build",
 )

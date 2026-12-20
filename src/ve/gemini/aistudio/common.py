@@ -34,7 +34,7 @@ from ve.protocol.sse import (
 )
 
 AISTUDIO_DEFAULT_ENTRY_URL = (
-    "https://aistudio.google.com/prompts/new_chat?model=gemini-4-argon"
+    "https://aistudio.google.com/prompts/new_chat?model=gemini-4-neon"
 )
 
 AISTUDIO_MAKERSUITE_RPC_BASE = (
@@ -138,19 +138,6 @@ class _AisModelInfo:
 
 
 _AIS_BUILTIN_MODELS: dict[str, _AisModelInfo] = {
-    "gemini-4-argon": _AisModelInfo(
-        model_id="gemini-4-argon",
-        input_limit=1048576,
-        output_limit=65536,
-        temperature=1.0,
-        top_p=0.95,
-        top_k=64,
-        capabilities=frozenset(
-            {1, 9, 10, 12, 13, 25, 42, 47, 48, 52, 62, 74, 83, 88, 91}
-        ),
-        default_thinking_level=2,
-        supported_thinking_levels=(1, 2, 3),
-    ),
     "gemini-4-carbon": _AisModelInfo(
         model_id="gemini-4-carbon",
         input_limit=1048576,
@@ -164,8 +151,8 @@ _AIS_BUILTIN_MODELS: dict[str, _AisModelInfo] = {
         default_thinking_level=2,
         supported_thinking_levels=(1, 2, 3),
     ),
-    "gemini-4-hydrogen": _AisModelInfo(
-        model_id="gemini-4-hydrogen",
+    "gemini-4-helium": _AisModelInfo(
+        model_id="gemini-4-helium",
         input_limit=1048576,
         output_limit=65536,
         temperature=1.0,
@@ -204,7 +191,7 @@ def _ais_get_model_info(model_id: str) -> _AisModelInfo:
     if dyn is not None:
         return dyn
     return _AIS_BUILTIN_MODELS.get(clean) or _AisModelInfo(
-        model_id=clean or "gemini-4-argon"
+        model_id=clean or "gemini-4-neon"
     )
 
 
@@ -409,7 +396,7 @@ def _ais_model_attribution_banner(
         clean = clean[: -len("-preview")]
     parts = [p for p in clean.split("-") if p]
     formatted = " ".join(p.capitalize() if not p[0].isdigit() else p for p in parts)
-    return f"使用了 {formatted or '4 Argon'} 模型"
+    return f"使用了 {formatted or '4 Neon'} 模型"
 
 
 def _ais_find_existing_session(

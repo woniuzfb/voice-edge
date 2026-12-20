@@ -416,7 +416,7 @@ def run_har_corpus(har_dir: Path, voice_edge_path: Path) -> int:
                     dec = ve._RobinStreamDecoder(
                         f"chatcmpl-har-{har_id}-{e_idx}",
                         1700000000,
-                        "gemini:gemini-4-argon",
+                        "gemini:gemini-4-neon",
                     )
 
                     for f_idx, frame in enumerate(frames):

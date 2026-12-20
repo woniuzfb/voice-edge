@@ -178,7 +178,7 @@ async def probe(label: str, prompt: str, model: str, tool_names: list[str]) -> i
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--label", default="probe")
-    parser.add_argument("--model", default="gemini:gemini-4-argon-high")
+    parser.add_argument("--model", default="gemini:gemini-4-neon-high")
     parser.add_argument("--prompt", default="")
     parser.add_argument(
         "--tools",

@@ -165,28 +165,28 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4018
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4016
 #    VE_VLM_KV_BITS                         3.5                                          L1552
 #    VE_VLM_KV_GROUP_SIZE                   None                                         L1558
 #    VE_VLM_QUANTIZED_KV_START              "0"                                          L1564
 #    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1566
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L3454
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3459
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3463
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3468
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3477
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3488
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3557
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4138
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45163
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45824
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45839
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21107
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21103
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21066
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21084
-#    AUTH_SYNC_ENABLED                      "1"                                          L21051
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21053
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3452
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3457
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3461
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3466
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3475
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3486
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3555
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4136
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45161
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45822
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45837
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21105
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21101
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21064
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21082
+#    AUTH_SYNC_ENABLED                      "1"                                          L21049
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21051
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
 #    VE_APP_LOG_DEBUG                           "0"                                      L1395
@@ -217,173 +217,173 @@ if sys.version_info < (3, 11):
 #    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1457
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45043
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45069
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45096
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45155
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45706
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45709
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45717
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45729
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45731
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45741
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45747
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45753
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45769
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45774
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45781
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45788
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45797
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45807
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45864
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47637
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47638
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47639
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45041
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45067
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45094
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45153
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45704
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45707
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45715
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45727
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45729
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45739
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45745
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45751
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45767
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45772
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45779
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45786
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45795
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45805
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45862
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47635
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47636
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47637
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16444
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16447
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L16449
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16456
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16459
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16463
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16472
-#    QWEN_COOKIE_HEADER                     ""                                           L16477
-#    QWEN_TOKENS                            ""                                           L16486
-#    QWEN_TOKEN                             ""                                           L16487
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16442
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16445
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16447
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16454
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16457
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16461
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16470
+#    QWEN_COOKIE_HEADER                     ""                                           L16475
+#    QWEN_TOKENS                            ""                                           L16484
+#    QWEN_TOKEN                             ""                                           L16485
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3014
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18212
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L18214
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18217
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18220
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18223
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18227
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18231
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18235
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18358
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18362
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3012
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18210
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18212
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18215
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18218
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18221
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18225
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18229
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18233
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18356
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18360
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20935
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20937
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20944
-#    DOUBAO_FP                              "doubao_voice_edge"                          L20946
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20962
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20965
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20969
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20972
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20975
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20980
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21011
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21015
-#    DOUBAO_WEB_AID                         "497858"                                     L21018
-#    DOUBAO_WEB_REGION                      "CN"                                         L21020
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21022
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21024
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21027
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21081
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21072
-#    DOUBAO_COOKIE_HEADER                   ""                                           L21388
-#    DOUBAO_SESSION_IDS                     ""                                           L21430
-#    DOUBAO_SESSION_ID                      ""                                           L21434
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21945
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21954
-#    DOUBAO_SESSION_ID_SS                   ""                                           L22136
-#    DOUBAO_SID_TT                          ""                                           L22139
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20933
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20935
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20942
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20944
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20960
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20963
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20967
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20970
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20973
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20978
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21009
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21013
+#    DOUBAO_WEB_AID                         "497858"                                     L21016
+#    DOUBAO_WEB_REGION                      "CN"                                         L21018
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21020
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21022
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21025
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21079
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21070
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21386
+#    DOUBAO_SESSION_IDS                     ""                                           L21428
+#    DOUBAO_SESSION_ID                      ""                                           L21432
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21943
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21952
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22134
+#    DOUBAO_SID_TT                          ""                                           L22137
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L26720
-#    SHAREPOINT_HOME_URL                    ""                                           L26722
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26724
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26726
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26753
-#    M365_BRIDGE_PORT                       "5003"                                       L26755
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26757
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L26759
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26762
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26766
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L26770
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26779
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L26782
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26802
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26810
-#    M365_CONV_MAP_MAX                      "1024"                                       L26980
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27640
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27657
+#    M365_ENTRY_URL                         ""                                           L26718
+#    SHAREPOINT_HOME_URL                    ""                                           L26720
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26722
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26724
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26751
+#    M365_BRIDGE_PORT                       "5003"                                       L26753
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26755
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26757
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26760
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26764
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26768
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26777
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26780
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26800
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26808
+#    M365_CONV_MAP_MAX                      "1024"                                       L26978
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27638
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27655
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L40158
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40372
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40439
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40461
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40468
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40565
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40568
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40573
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L41767
-#    MI_USER                                ""                                           L41493
-#    MI_PASS                                ""                                           L41519
-#    XIAOAI_HARDWARE                        "LX06"                                       L41521
-#    MI_DID                                 ""                                           L41523
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41526
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41530
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L41533
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41536
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41542
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41553
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41558
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41539
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41549
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L41569
-#    XIAOAI_VOICE                           "zh"                                         L41571
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L41573
-#    XIAOAI_MAX_TOKENS                      "500"                                        L41576
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L41579
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41582
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41586
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41590
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41595
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41600
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41605
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41610
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41615
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41623
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41628
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41633
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41638
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41643
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41648
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41653
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L41656
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41660
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41664
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41668
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41673
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41678
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41682
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41685
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41688
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41691
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41694
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41697
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L41700
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41703
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41710
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41716
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L41720
+#    XIAOAI_ENABLED                         "0"                                          L40156
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40370
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40437
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40459
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40466
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40563
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40566
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40571
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41765
+#    MI_USER                                ""                                           L41491
+#    MI_PASS                                ""                                           L41517
+#    XIAOAI_HARDWARE                        "LX06"                                       L41519
+#    MI_DID                                 ""                                           L41521
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41524
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41528
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41531
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41534
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41540
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41551
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41556
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41537
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41547
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41567
+#    XIAOAI_VOICE                           "zh"                                         L41569
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41571
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41574
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41577
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41580
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41584
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41588
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41593
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41598
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41603
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41608
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41613
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41621
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41626
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41631
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41636
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41641
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41646
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41651
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41654
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41658
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41662
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41666
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41671
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41676
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41680
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41683
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41686
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41689
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41692
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41695
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41698
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41701
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41708
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41714
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41718
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L50562
-#    VE_OPENCODE_API_KEYS                   ""                                           L51510
-#    VE_OPENCODE_FREE                       "1"                                          L51548
-#    VE_OPENCODE_GO                         "0"                                          L51553
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L81992
-#    VE_GEMINI_API_KEYS                     ""                                           L81996
-#    VE_GEMINI_BACKEND                      "auto"                                       L82015
-#    VE_GEMINI_PROJECT_ID                   ""                                           L82022
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59320
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50560
+#    VE_OPENCODE_API_KEYS                   ""                                           L51508
+#    VE_OPENCODE_FREE                       "1"                                          L51546
+#    VE_OPENCODE_GO                         "0"                                          L51551
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L81977
+#    VE_GEMINI_API_KEYS                     ""                                           L81981
+#    VE_GEMINI_BACKEND                      "auto"                                       L82000
+#    VE_GEMINI_PROJECT_ID                   ""                                           L82007
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59316
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2657
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2658
 #    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2659
@@ -393,27 +393,27 @@ if sys.version_info < (3, 11):
 #    VE_GEMINI_APP_BINARY                   ""                                           L2682
 #    VE_GEMINI_AGY_BINARY                   ""                                           L2697
 #    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2715
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2881
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2885
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55561
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56976
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56981
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56987
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56993
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2879
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2883
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55557
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56972
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56977
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56983
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56989
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L83138
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L83142
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L83146
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L83168
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L83532
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L83134
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L83535
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L83124
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L83112
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L83120
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L83116
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L83123
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L83127
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L83131
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L83153
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L83517
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L83119
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L83520
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L83109
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L83097
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L83105
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L83101
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -1725,8 +1725,8 @@ _OPENCODE_BASELINE_MODELS: dict[str, dict[str, Any]] = {
     "zen/claude-sonnet-4": {"protocol": OPENCODE_PROTOCOL_MESSAGES},
     "zen/claude-haiku-4-5": {"protocol": OPENCODE_PROTOCOL_MESSAGES},
     # Gemini
-    "zen/gemini-4-argon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
-    "go/gemini-4-argon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
+    "zen/gemini-4-neon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
+    "go/gemini-4-neon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.8-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.7-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.6-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
@@ -2824,21 +2824,19 @@ GEMINI_VALID_ENDPOINTS: frozenset[str] = frozenset(
 
 GEMINI_DEFAULT_ENDPOINT = GEMINI_APP_ENDPOINT
 
-GEMINI_DEFAULT_MODEL = "gemini-4-argon"
+GEMINI_DEFAULT_MODEL = "gemini-4-neon"
 
 GEMINI_APP_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
     "gemini-4-neon",
-    "gemini-4-hydrogen",
+    "gemini-4-helium",
 )
 
 GEMINI_AISTUDIO_EXPOSED_MODELS: tuple[str, ...] = (
     "gemini-4-carbon",
-    "gemini-4-argon",
     "gemini-4-carbon-build",
-    "gemini-4-argon-build",
-    "gemini-4-hydrogen",
-    "gemini-4-hydrogen-build",
+    "gemini-4-helium",
+    "gemini-4-helium-build",
     "gemini-4-neon",
     "gemini-4-neon-build",
 )
@@ -54717,14 +54715,12 @@ def _robin_resolve_model_category_and_variant(model_slug: str) -> tuple[int, str
     low = str(model_slug or "").strip().lower()
     if "flash-lite" in low or low.endswith("-lite") or low == "lite":
         return GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE, ""
-    if "hydrogen" in low or "flash" in low:
+    if "helium" in low or "flash" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_FLASH, ""
     if "pro" in low or "neon" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_PRO, ""
     if "carbon" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, ""
-    if "argon" in low or not low:
-        return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, "argon"
     return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, ""
 
 
@@ -81219,7 +81215,7 @@ class GeminiModelSpec:
         thinking_budget: int | None = None
         explicit_suffix = False
 
-        # Support parenthesized thinking suffix e.g. gemini-4-argon(high) or gemini-2.5-pro(16384)
+        # Support parenthesized thinking suffix e.g. gemini-4-neon(high) or gemini-2.5-pro(16384)
         base_slug = slug
         if slug.endswith(")") and "(" in slug:
             open_idx = slug.rfind("(")
@@ -81288,14 +81284,12 @@ class GeminiModelSpec:
                 if thinking_level is None and thinking_budget is None:
                     thinking_level = "HIGH"
             elif lower_slug in {
-                "gemini-4-argon",
                 "gemini-4-carbon",
-                "gemini-4-hydrogen",
+                "gemini-4-helium",
                 "gemini-4-neon",
             } or stripped_dash_base.lower() in {
-                "gemini-4-argon",
                 "gemini-4-carbon",
-                "gemini-4-hydrogen",
+                "gemini-4-helium",
                 "gemini-4-neon",
             }:
                 upstream_id = stripped_dash_base.lower()
@@ -81306,16 +81300,12 @@ class GeminiModelSpec:
             else:
                 upstream_id = base_slug
         else:
-            if lower_slug == "gemini-4-argon":
-                upstream_id = "gemini-4-argon-high"
-                if thinking_level is None:
-                    thinking_level = "HIGH"
-            elif lower_slug == "gemini-4-carbon":
+            if lower_slug == "gemini-4-carbon":
                 upstream_id = "gemini-4-carbon-high"
                 if thinking_level is None:
                     thinking_level = "HIGH"
-            elif lower_slug == "gemini-4-hydrogen":
-                upstream_id = "gemini-4-hydrogen-high"
+            elif lower_slug == "gemini-4-helium":
+                upstream_id = "gemini-4-helium-high"
                 if thinking_level is None:
                     thinking_level = "HIGH"
             elif lower_slug == "gemini-4-neon":
@@ -81369,11 +81359,6 @@ def _gemini_is_model(model_name: Any) -> bool:
         model_name.startswith(GEMINI_MODEL_PREFIX)
         or model_name.startswith(GEMINI_ALTERNATE_MODEL_PREFIX)
     )
-
-
-def _gemini_is_argon_model(spec: Any) -> bool:
-    slug = str(getattr(spec, "model_slug", "") or "").lower()
-    return slug.startswith("gemini-4-argon") or "argon" in slug
 
 
 def _gemini_parse_expiry_epoch(raw_expiry: Any) -> float:
@@ -92819,7 +92804,7 @@ class GeminiHTTPClient:
 
 
 AISTUDIO_DEFAULT_ENTRY_URL = (
-    "https://aistudio.google.com/prompts/new_chat?model=gemini-4-argon"
+    "https://aistudio.google.com/prompts/new_chat?model=gemini-4-neon"
 )
 
 AISTUDIO_MAKERSUITE_RPC_BASE = (
@@ -92923,19 +92908,6 @@ class _AisModelInfo:
 
 
 _AIS_BUILTIN_MODELS: dict[str, _AisModelInfo] = {
-    "gemini-4-argon": _AisModelInfo(
-        model_id="gemini-4-argon",
-        input_limit=1048576,
-        output_limit=65536,
-        temperature=1.0,
-        top_p=0.95,
-        top_k=64,
-        capabilities=frozenset(
-            {1, 9, 10, 12, 13, 25, 42, 47, 48, 52, 62, 74, 83, 88, 91}
-        ),
-        default_thinking_level=2,
-        supported_thinking_levels=(1, 2, 3),
-    ),
     "gemini-4-carbon": _AisModelInfo(
         model_id="gemini-4-carbon",
         input_limit=1048576,
@@ -92949,8 +92921,8 @@ _AIS_BUILTIN_MODELS: dict[str, _AisModelInfo] = {
         default_thinking_level=2,
         supported_thinking_levels=(1, 2, 3),
     ),
-    "gemini-4-hydrogen": _AisModelInfo(
-        model_id="gemini-4-hydrogen",
+    "gemini-4-helium": _AisModelInfo(
+        model_id="gemini-4-helium",
         input_limit=1048576,
         output_limit=65536,
         temperature=1.0,
@@ -92989,7 +92961,7 @@ def _ais_get_model_info(model_id: str) -> _AisModelInfo:
     if dyn is not None:
         return dyn
     return _AIS_BUILTIN_MODELS.get(clean) or _AisModelInfo(
-        model_id=clean or "gemini-4-argon"
+        model_id=clean or "gemini-4-neon"
     )
 
 
@@ -93205,7 +93177,7 @@ def _ais_model_attribution_banner(
         clean = clean[: -len("-preview")]
     parts = [p for p in clean.split("-") if p]
     formatted = " ".join(p.capitalize() if not p[0].isdigit() else p for p in parts)
-    return f"使用了 {formatted or '4 Argon'} 模型"
+    return f"使用了 {formatted or '4 Neon'} 模型"
 
 
 def _dsh_assistant_hop_key(asst_msg: dict[str, Any], asst_idx: int) -> str:
@@ -109333,7 +109305,7 @@ def test_harness_enabled_requires_flag_and_endpoint():
     # Endpoint unconfigured -> always off, even for opted-in models.
     assert _harness_enabled("LLM:m365-claude-opus") is False
     assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is False
-    assert _harness_enabled("gemini:aistudio/gemini-4-argon-high") is False
+    assert _harness_enabled("gemini:aistudio/gemini-4-neon-high") is False
     assert _harness_enabled("LLM:doubao") is False
     old_url = VOICE_EDGE_HARNESS_URL
     old_token = VOICE_EDGE_HARNESS_TOKEN
@@ -109345,8 +109317,8 @@ def test_harness_enabled_requires_flag_and_endpoint():
         assert _harness_enabled("LLM:m365-claude-opus") is True
         assert _harness_enabled("LLM:m365-chatgpt-6.1") is True
         assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is True
-        assert _harness_enabled("gemini:aistudio/gemini-4-argon-high") is True
-        assert _harness_enabled("gemini:gemini-4-argon") is True
+        assert _harness_enabled("gemini:aistudio/gemini-4-neon-high") is True
+        assert _harness_enabled("gemini:gemini-4-neon") is True
         # Non-opted-in browser models stay on the direct path.
         assert _harness_enabled("LLM:doubao") is False
         assert _harness_enabled("LLM:deepseek") is False
@@ -109759,14 +109731,14 @@ def test_opencode_catalog_protocol_resolution():
       <tr><td>Claude Sonnet 5</td><td>claude-sonnet-5</td><td>https://opencode.ai/inference/anthropic/v1/messages</td><td>@ai-sdk/anthropic</td></tr>
       <tr><td>GPT 6 Sol</td><td>gpt-6-sol</td><td>https://opencode.ai/inference/openai/v1/responses</td><td>@ai-sdk/openai</td></tr>
       <tr><td>DeepSeek Flash</td><td>deepseek-v4.1-flash</td><td>https://opencode.ai/inference/openai/v1/chat/completions</td><td>@ai-sdk/openai-compatible</td></tr>
-      <tr><td>Gemini Argon</td><td>gemini-4-argon</td><td>https://opencode.ai/inference/google/v1beta/models/gemini-4-argon:streamGenerateContent</td><td>@ai-sdk/google</td></tr>
+      <tr><td>Gemini Neon</td><td>gemini-4-neon</td><td>https://opencode.ai/inference/google/v1beta/models/gemini-4-neon:streamGenerateContent</td><td>@ai-sdk/google</td></tr>
     </table>
     """
     en_map = _parse_opencode_doc_protocols(en_html)
     assert en_map.get("claude-sonnet-5") == OPENCODE_PROTOCOL_MESSAGES
     assert en_map.get("gpt-6-sol") == OPENCODE_PROTOCOL_RESPONSES
     assert en_map.get("deepseek-v4.1-flash") == OPENCODE_PROTOCOL_CHAT
-    assert en_map.get("gemini-4-argon") == OPENCODE_PROTOCOL_GOOGLE
+    assert en_map.get("gemini-4-neon") == OPENCODE_PROTOCOL_GOOGLE
 
     zh_html = """
     <table>
@@ -109780,7 +109752,7 @@ def test_opencode_catalog_protocol_resolution():
     assert zh_map.get("claude-opus-5") == OPENCODE_PROTOCOL_MESSAGES
 
     assert _infer_opencode_protocol("claude-sonnet-5-5") == OPENCODE_PROTOCOL_MESSAGES
-    assert _infer_opencode_protocol("gemini-4-argon") == OPENCODE_PROTOCOL_GOOGLE
+    assert _infer_opencode_protocol("gemini-4-neon") == OPENCODE_PROTOCOL_GOOGLE
     assert _infer_opencode_protocol("gpt-6-luna") == OPENCODE_PROTOCOL_RESPONSES
     assert _infer_opencode_protocol("grok-4.7") == OPENCODE_PROTOCOL_RESPONSES
     assert _infer_opencode_protocol("jev-1.14") == OPENCODE_PROTOCOL_SYSTEMONE
@@ -110098,9 +110070,9 @@ def test_openrouter_and_opencode_reasoning_effort_mapping():
 
     # --- OpenCode Google ---
     goog_spec = OpenCodeModelSpec(
-        public_id="opencode:zen/gemini-4-argon",
+        public_id="opencode:zen/gemini-4-neon",
         endpoint=OPENCODE_ZEN_ENDPOINT,
-        upstream_id="gemini-4-argon",
+        upstream_id="gemini-4-neon",
         protocol=OPENCODE_PROTOCOL_GOOGLE,
     )
     goog_off = _opencode_google_payload(
@@ -110420,7 +110392,7 @@ def test_gemini_model_spec_and_envelopes():
 
         # Path A: Live streaming via _RobinStreamDecoder (including arbitrary byte fragmentation)
         dec_live = _RobinStreamDecoder(
-            f"chatcmpl-{label}", 1700000000, "gemini:gemini-4-argon"
+            f"chatcmpl-{label}", 1700000000, "gemini:gemini-4-neon"
         )
         emitted_deltas: list[str] = []
         step = 137
@@ -110466,10 +110438,10 @@ def test_gemini_model_spec_and_envelopes():
     # must emit the exact candidate-frame `f30` string across all languages without hardcoded locale strings.
     for srv_idx, (pre_status_attr, dynamic_server_attr) in enumerate(
         (
-            ("使用了 旧版 模型", "使用了 4 Argon 模型"),
+            ("使用了 旧版 模型", "使用了 4 Neon 模型"),
             ("使用了 旧版 模型", "使用了 4 Carbon 模型"),
             ("使用了 旧版 模型", "使用了 旧版 模型"),
-            ("Used Legacy model", "Used 4 Hydrogen model"),
+            ("Used Legacy model", "Used 4 Helium model"),
             ("Used Legacy model", "Used 3.1 Pro model"),
             ("Used Legacy model", "Used Legacy model"),
         )
@@ -110582,7 +110554,7 @@ def test_gemini_model_spec_and_envelopes():
                 ),
             )
             + _pb_bytes_field(25, "95a4c0abcba24364")
-            + _pb_bytes_field(30, b"Used 4 Argon model")
+            + _pb_bytes_field(30, b"Used 4 Neon model")
             + _pb_varint_field(41, 8),
         )
         + _pb_varint_field(2, 1),
@@ -110625,7 +110597,7 @@ def test_gemini_model_spec_and_envelopes():
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
     assert rc_after_roll_reasoning == [
-        "Used 4 Argon model\n\n",
+        "Used 4 Neon model\n\n",
         "Post-rollover thought.",
     ]
     rc_after_roll_content = "".join(
@@ -110698,15 +110670,12 @@ def test_gemini_model_spec_and_envelopes():
 
     # 2. Verify ProcessQuery 3-frame and 4-frame wire layout, connected_folders in all 3 places,
     #    model category / variant routing (f47 & f66), and optional field 48 behavior.
-    spec_argon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
-    assert spec_argon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
-    assert spec_argon.robin_mode_variant_id == "argon"
     spec_carbon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-carbon-high")
     assert spec_carbon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
     assert spec_carbon.robin_mode_variant_id == ""
-    spec_hydrogen = GeminiModelSpec.from_public_id("gemini:app/gemini-4-hydrogen-high")
-    assert spec_hydrogen.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
-    assert spec_hydrogen.robin_mode_variant_id == ""
+    spec_helium = GeminiModelSpec.from_public_id("gemini:app/gemini-4-helium-high")
+    assert spec_helium.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
+    assert spec_helium.robin_mode_variant_id == ""
     spec_neon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_neon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
     assert spec_neon.robin_mode_variant_id == ""
@@ -110762,8 +110731,8 @@ def test_gemini_model_spec_and_envelopes():
         query_text="Explain quantum computing",
         conversation_id="",
         thinking_level="HIGH",
-        mode_category=spec_argon.robin_mode_category,
-        mode_variant_id=spec_argon.robin_mode_variant_id,
+        mode_category=spec_carbon.robin_mode_category,
+        mode_variant_id="test-variant",
         include_thinking_field_48=False,
     )
     assert len(robin_frames_3) == 3
@@ -110775,15 +110744,15 @@ def test_gemini_model_spec_and_envelopes():
     # Turn 1 RequestIdentifiers (field 4) must be 3 present-empty strings: 0a 00 12 00 1a 00
     assert bytes(cgr_fields[4]) == b"\n\x00\x12\x00\x1a\x00"
     assert cgr_fields.get(47) == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
-    assert bytes(cgr_fields.get(66, b"")) == b"argon"
+    assert bytes(cgr_fields.get(66, b"")) == b"test-variant"
     assert 48 not in cgr_fields
 
     robin_frames_flash = _robin_build_process_query_frames(
         query_text="Quick question",
         conversation_id="",
         thinking_level="LOW",
-        mode_category=spec_hydrogen.robin_mode_category,
-        mode_variant_id=spec_hydrogen.robin_mode_variant_id,
+        mode_category=spec_helium.robin_mode_category,
+        mode_variant_id=spec_helium.robin_mode_variant_id,
         include_thinking_field_48=True,
     )
     f0_fl_top = {fno: val for fno, _, val in _pb_iter_fields(robin_frames_flash[0])}
@@ -111538,7 +111507,7 @@ def test_robin_action_card_marker_is_closed():
         )
 
     # (1) Card as the whole answer -> silent marker capture for bounded internal retry.
-    alone = _RobinStreamDecoder("chatcmpl-card-only", 0, "gemini:gemini-4-argon")
+    alone = _RobinStreamDecoder("chatcmpl-card-only", 0, "gemini:gemini-4-neon")
     alone_text = content(alone, frame("\n\n" + card_url))
     assert alone_text == ""
     assert "action_card_content" not in alone_text
@@ -111550,20 +111519,20 @@ def test_robin_action_card_marker_is_closed():
     # True, while an unfinished frame must leave both flags False, so an unplanned close
     # can be classified (server ended the segment vs. plain transport EOF) without guessing.
     assert alone.last_frame_completed is True
-    diag_probe = _RobinStreamDecoder("chatcmpl-diag", 0, "gemini:gemini-4-argon")
+    diag_probe = _RobinStreamDecoder("chatcmpl-diag", 0, "gemini:gemini-4-neon")
     content(diag_probe, frame("半截回答", completed=False))
     assert diag_probe.last_frame_completed is False
     assert diag_probe.last_frame_eod is False
 
     # (2) Marker appended to a real answer -> the answer survives, the marker does not.
-    tail = _RobinStreamDecoder("chatcmpl-card-tail", 0, "gemini:gemini-4-argon")
+    tail = _RobinStreamDecoder("chatcmpl-card-tail", 0, "gemini:gemini-4-neon")
     assert (
         content(tail, frame("改动都对。" + "\n\n" + card_url)).strip() == "改动都对。"
     )
     assert tail.pure_action_card_only is False
 
     # (3) Marker split across two snapshots -> not even its prefix may leak.
-    split = _RobinStreamDecoder("chatcmpl-card-split", 0, "gemini:gemini-4-argon")
+    split = _RobinStreamDecoder("chatcmpl-card-split", 0, "gemini:gemini-4-neon")
     head = "\n\nhttp://googleusercontent.com/action_card_"
     first = content(split, frame(head, completed=False))
     second = content(split, frame(head + "content/00000000000000000001"))
@@ -111580,7 +111549,7 @@ def test_robin_action_card_marker_is_closed():
         )
         return b"\x00" + len(payload).to_bytes(4, "big") + payload
 
-    legacy = _RobinStreamDecoder("chatcmpl-card-legacy", 0, "gemini:gemini-4-argon")
+    legacy = _RobinStreamDecoder("chatcmpl-card-legacy", 0, "gemini:gemini-4-neon")
     legacy_text = content(legacy, legacy_frame("是否允许执行 git status？"))
     assert legacy_text == ""
     assert legacy.pure_action_card_only is True
@@ -111588,7 +111557,7 @@ def test_robin_action_card_marker_is_closed():
 
     # (5) A `.1003.1.1.5` card may embed the same marker plus protobuf noise: the
     # readable part must survive in `action_card_clean_text`, the marker and control bytes must not.
-    noisy_card = _RobinStreamDecoder("chatcmpl-card-noisy", 0, "gemini:gemini-4-argon")
+    noisy_card = _RobinStreamDecoder("chatcmpl-card-noisy", 0, "gemini:gemini-4-neon")
     noisy_text = content(
         noisy_card,
         legacy_frame(
@@ -111842,7 +111811,7 @@ def test_robin_title_wait_yields_event_loop():
         query_text='Subagent sub-1 ("audit") finished [status: completed].\n\nhi there',
     )
     coalesced_dec = _RobinStreamDecoder(
-        "chatcmpl-title-race", 0, "gemini-4-argon", run=coalesced_run
+        "chatcmpl-title-race", 0, "gemini-4-neon", run=coalesced_run
     )
     coalesced_dec.is_completed = True
     coalesced_actor = _RobinRunActor(
@@ -111903,7 +111872,7 @@ def test_robin_session_resume_after_cache_clear():
         {"role": "user", "content": "resume me across a restart"},
     ]
     _, boot_key, full_key = _dsh_conversation_keys(
-        principal, turn1, body={"model": "gemini:gemini-4-argon"}
+        principal, turn1, body={"model": "gemini:gemini-4-neon"}
     )
     session_key = full_key or boot_key
     get_dsh_store().upsert_session(
@@ -111926,7 +111895,7 @@ def test_robin_session_resume_after_cache_clear():
         {"role": "assistant", "content": "resumed answer"},
         {"role": "user", "content": "second turn after restart"},
     ]
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     base = _gemini_base_payload(
         spec,
         {"model": spec.public_id, "stream": True},
@@ -112155,17 +112124,17 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     )
     complex_mode = (
         _pb_bytes_field(1, "bbbbbbbbbbbbbbbb")
-        + _pb_bytes_field(2, "Argon")
-        + _pb_bytes_field(16, "Argon4p0")
-        + _pb_bytes_field(19, "4 Argon")
+        + _pb_bytes_field(2, "Neon")
+        + _pb_bytes_field(16, "Neon4p0")
+        + _pb_bytes_field(19, "4 Neon")
         + _pb_varint_field(21, 1)
         + _pb_varint_field(23, GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK)
     )
-    policy_argon_cfg = _pb_bytes_field(
+    policy_neon_cfg = _pb_bytes_field(
         1,
         _pb_varint_field(3, GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK)
-        + _pb_bytes_field(5, "argon")
-        + _pb_bytes_field(6, "4 Argon"),
+        + _pb_bytes_field(5, "neon")
+        + _pb_bytes_field(6, "4 Neon"),
     ) + _pb_bytes_field(4, _pb_varint_field(1, 1) + _pb_varint_field(2, 1))
     policy_carbon_cfg = _pb_bytes_field(
         1,
@@ -112175,7 +112144,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     ) + _pb_bytes_field(4, _pb_varint_field(1, 1) + _pb_varint_field(2, 2))
     policy_msg = (
         _pb_bytes_field(1, "test_policy")
-        + _pb_bytes_field(2, policy_argon_cfg)
+        + _pb_bytes_field(2, policy_neon_cfg)
         + _pb_bytes_field(2, policy_carbon_cfg)
     )
     response = (
@@ -112204,7 +112173,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     ], parsed["selected_mode_ids"]
     assert parsed["policy_name"] == "test_policy"
     assert len(parsed["policy_configs"]) == 2
-    assert parsed["policy_configs"][0]["mode_variant_id"] == "argon"
+    assert parsed["policy_configs"][0]["mode_variant_id"] == "neon"
     assert parsed["policy_configs"][1]["mode_variant_id"] == ""
     assert parsed["policy_configs"][1]["upsell_model_id"] == "gemini-4-carbon"
     picked = _robin_select_bard_mode(parsed["modes"])
@@ -112450,7 +112419,7 @@ def test_robin_tool_handoff_never_emits_empty_tool_use():
     assert len(ledger.invocations) == 1
     assert list(ledger.by_public_id) == ["call_dup_1"]
 
-    decoder = _RobinStreamDecoder("chatcmpl-empty-tooluse", 0, "gemini:gemini-4-argon")
+    decoder = _RobinStreamDecoder("chatcmpl-empty-tooluse", 0, "gemini:gemini-4-neon")
     decoder.finish_reason = "tool_calls"
     decoder.pending_tool_calls = []
     finishes = [
@@ -112513,7 +112482,7 @@ def test_robin_mid_turn_continuation_never_forks_a_new_pq():
     run.conversation_id = "c_mid_turn"
     run.request_id = "r_mid_turn"
     decoder = _RobinStreamDecoder(
-        "chatcmpl-mid-turn", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-mid-turn", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_mid_turn"
     decoder.request_id = "r_mid_turn"
@@ -112585,7 +112554,7 @@ def test_robin_mid_turn_continuation_never_forks_a_new_pq():
             "_ve_robin_tools": tools,
             "_ve_robin_connected_folders": [_SELFTEST_WORKSPACE],
         }
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         gen, err = asyncio.run(
             client.chat_stream(spec, dict(base_payload), messages, request=None)
         )
@@ -112649,7 +112618,7 @@ def test_robin_background_output_accumulates_across_polls():
     ledger = run.tool_ledger
     ert = _CaptureERT()
     decoder = _RobinStreamDecoder(
-        "chatcmpl-bg-output", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-bg-output", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_bg_output"
     actor = _RobinRunActor(
@@ -112848,7 +112817,7 @@ def test_relay_channel_isolation_and_relay_only_submit():
     )
     ledger = run.tool_ledger
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-iso", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-iso", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_relay_iso"
     actor = _relay_test_actor(run, decoder)
@@ -113106,7 +113075,7 @@ def test_relay_mixed_batch_keeps_ert_and_relay_answers_separate():
     ledger = run.tool_ledger
     ert = _CaptureERT()
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-mixed", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-mixed", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_relay_mixed"
     actor = _relay_test_actor(run, decoder, ert)
@@ -113582,7 +113551,7 @@ def test_relay_catalog_handoff_and_veh_injection():
     )
     ledger = run.tool_ledger
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-catalog", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-catalog", 0, "gemini:gemini-4-neon", run=run
     )
     actor = _relay_test_actor(run, decoder)
     catalog = _relay_mcp_tool_catalog(ledger)
@@ -113952,10 +113921,10 @@ def test_relay_catalog_handoff_and_veh_injection():
         connected_folders=[_SELFTEST_WORKSPACE],
     )
     dec_lead = _RobinStreamDecoder(
-        "chatcmpl-relay-multi-lead", 0, "gemini:gemini-4-argon", run=run_lead
+        "chatcmpl-relay-multi-lead", 0, "gemini:gemini-4-neon", run=run_lead
     )
     dec_sub = _RobinStreamDecoder(
-        "chatcmpl-relay-multi-sub", 0, "gemini:gemini-4-argon", run=run_sub
+        "chatcmpl-relay-multi-sub", 0, "gemini:gemini-4-neon", run=run_sub
     )
     actor_lead = _relay_test_actor(run_lead, dec_lead)
     actor_sub = _relay_test_actor(run_sub, dec_sub)
@@ -114489,7 +114458,7 @@ def test_robin_long_running_tool_background_and_command_status():
         attachment_state="TOOL_HANDOFF",
     )
     run.tool_ledger = ledger
-    decoder = _RobinStreamDecoder("chatcmpl-long", 0, "gemini:gemini-4-argon", run=run)
+    decoder = _RobinStreamDecoder("chatcmpl-long", 0, "gemini:gemini-4-neon", run=run)
     decoder.pending_tool_calls = [
         {
             "id": inv.public_tool_call_id,
@@ -114603,7 +114572,7 @@ def test_robin_long_running_tool_background_and_command_status():
         )
         poll_run.tool_ledger = poll_ledger
         poll_dec = _RobinStreamDecoder(
-            "chatcmpl-poll", 0, "gemini:gemini-4-argon", run=poll_run
+            "chatcmpl-poll", 0, "gemini:gemini-4-neon", run=poll_run
         )
         poll_dec.conversation_id = "c_poll_conv"
         poll_actor = _RobinRunActor(
@@ -114938,7 +114907,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_test", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         wk_dec = _RobinStreamDecoder(
-            "chatcmpl-wk", 0, "gemini:gemini-4-argon", run=wk_run
+            "chatcmpl-wk", 0, "gemini:gemini-4-neon", run=wk_run
         )
         # Feed a ProcessQuery frame announcing an in-progress client tool (raw_status=1)
         tool_ns_pb = _pb_bytes_field(1, b"client") + _pb_bytes_field(2, b"execute_mcp")
@@ -115088,7 +115057,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_rearm", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         rm_dec = _RobinStreamDecoder(
-            "chatcmpl-wkrearm", 0, "gemini:gemini-4-argon", run=rm_run
+            "chatcmpl-wkrearm", 0, "gemini:gemini-4-neon", run=rm_run
         )
 
         def _build_pq_tool_announce(cid: bytes) -> bytes:
@@ -115267,7 +115236,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_premature", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         pd_dec = _RobinStreamDecoder(
-            "chatcmpl-wkpremature", 0, "gemini:gemini-4-argon", run=pd_run
+            "chatcmpl-wkpremature", 0, "gemini:gemini-4-neon", run=pd_run
         )
 
         def _build_pd_pq_announce(cid: bytes) -> bytes:
@@ -115365,7 +115334,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_done_race", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         done_dec = _RobinStreamDecoder(
-            "chatcmpl-wkdonerace", 0, "gemini:gemini-4-argon", run=done_run
+            "chatcmpl-wkdonerace", 0, "gemini:gemini-4-neon", run=done_run
         )
         done_dec.ert_session_complete = True
         done_dec.feed_pq_frame(_build_pd_pq_announce(b"call_done_race_1"))
@@ -115486,7 +115455,7 @@ def test_robin_long_running_tool_background_and_command_status():
             request_id="r_pq_gate_1",
         )
         dec1 = _RobinStreamDecoder(
-            "chatcmpl-pqgate1", 0, "gemini:gemini-4-argon", run=run1
+            "chatcmpl-pqgate1", 0, "gemini:gemini-4-neon", run=run1
         )
         dec1.conversation_id = "c_pq_gate_1"
         dec1.request_id = "r_pq_gate_1"
@@ -115553,7 +115522,7 @@ def test_robin_long_running_tool_background_and_command_status():
             dec1b = _RobinStreamDecoder(
                 f"chatcmpl-pqgate-{mode_label}",
                 0,
-                "gemini:gemini-4-argon",
+                "gemini:gemini-4-neon",
                 run=run1b,
             )
             dec1b.conversation_id = f"c_pq_gate_{mode_label}"
@@ -115627,7 +115596,7 @@ def test_robin_long_running_tool_background_and_command_status():
             request_id="r_pq_gate_2",
         )
         dec2 = _RobinStreamDecoder(
-            "chatcmpl-pqgate2", 0, "gemini:gemini-4-argon", run=run2
+            "chatcmpl-pqgate2", 0, "gemini:gemini-4-neon", run=run2
         )
         dec2.conversation_id = "c_pq_gate_2"
         dec2.request_id = "r_pq_gate_2"
@@ -115856,7 +115825,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_chunk_a", ert_tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_a = _RobinStreamDecoder(
-            "chatcmpl-ert-a", 0, "gemini:gemini-4-argon", run=run_a
+            "chatcmpl-ert-a", 0, "gemini:gemini-4-neon", run=run_a
         )
         dec_a.step_announced_count = 1
         dec_a.step_unmatched_pq_tool_monotonic = time.monotonic() - 1.9
@@ -115956,7 +115925,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_chunk_b", ert_tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_b = _RobinStreamDecoder(
-            "chatcmpl-ert-b", 0, "gemini:gemini-4-argon", run=run_b
+            "chatcmpl-ert-b", 0, "gemini:gemini-4-neon", run=run_b
         )
         dec_b.step_announced_count = 1
         dec_b.step_unmatched_pq_tool_monotonic = time.monotonic() - 1.0
@@ -116061,7 +116030,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_desync_d", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_d = _RobinStreamDecoder(
-            "chatcmpl-ert-d", 0, "gemini:gemini-4-argon", run=run_d
+            "chatcmpl-ert-d", 0, "gemini:gemini-4-neon", run=run_d
         )
         actor_d = _RobinRunActor(
             session_id="ert_desync_d",
@@ -116363,7 +116332,7 @@ def test_robin_long_running_tool_background_and_command_status():
 
 
 def test_gemini_stream_converter_unwraps_ccpa_and_aicode():
-    conv = _GeminiStreamConverter("chatcmpl-test", 1700000000, "gemini:gemini-4-argon")
+    conv = _GeminiStreamConverter("chatcmpl-test", 1700000000, "gemini:gemini-4-neon")
     ccpa_chunk = {
         "response": {
             "candidates": [
@@ -116618,7 +116587,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 live_s = _pb_bytes_field(
                     13, _pb_bytes_field(4, "Robin thinking...\n\n\n")
                 )
-                display_text = _pb_bytes_field(1, "Pong from Robin Argon!")
+                display_text = _pb_bytes_field(1, "Pong from Robin Neon!")
                 model_resp = _pb_bytes_field(1, "rc_server_resp_01") + _pb_bytes_field(
                     2, display_text
                 )
@@ -116631,7 +116600,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                     _pb_bytes_field(1, model_resp)
                     + _pb_bytes_field(2, resp_ids)
                     + _pb_bytes_field(6, live_s)
-                    + _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Argon 模型"))
+                    + _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Neon 模型"))
                 )
                 stream_ext = _pb_bytes_field(1, client_gen_resp)
                 if not stream_hang_mode and not tool_handoff_mode:
@@ -116683,7 +116652,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             os.environ.pop("VE_GEMINI_PROJECT_ID", None)
 
             resp = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon"},
+                {"model": "gemini:gemini-4-neon"},
                 [{"role": "user", "content": "Ping"}],
                 stream_mode=False,
             )
@@ -116698,7 +116667,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             try:
                 # Turn 1 A: completes normally -> saves A's parent (c_server_conv_99, r_server_req_01, rc_server_resp_01)
                 resp_robin = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [
                         {
                             "role": "system",
@@ -116711,10 +116680,10 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 assert resp_robin.status_code == 200
                 data_robin = json.loads(bytes(resp_robin.body).decode("utf-8"))
                 msg_robin = data_robin["choices"][0]["message"]
-                assert msg_robin["content"] == "Pong from Robin Argon!"
+                assert msg_robin["content"] == "Pong from Robin Neon!"
                 assert (
                     msg_robin["reasoning_content"]
-                    == "使用了 4 Argon 模型\n\nRobin thinking..."
+                    == "使用了 4 Neon 模型\n\nRobin thinking..."
                 )
                 assert events == ["RobinProcessQuery::::Ping Robin"]
 
@@ -116722,7 +116691,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # and no assistant/tool history MUST start a fresh conversation (`::::Ping Robin`), never reusing A!
                 events.clear()
                 resp_robin_new_session = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [{"role": "user", "content": "Ping Robin"}],
                     stream_mode=False,
                 )
@@ -116732,7 +116701,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # Test DSH session title request correlated via `boot_key` to `RobinService/ListConversations`
                 events.clear()
                 resp_title_server = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon-high"},
+                    {"model": "gemini:gemini-4-neon-high"},
                     [
                         {
                             "role": "system",
@@ -116780,16 +116749,16 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                     _gemini_discover_credentials(allow_keychain=False),
                     backend="robin",
                 )
-                spec_inst = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+                spec_inst = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
                 msgs_turn_b = [
                     {"role": "system", "content": "Dynamic system prompt v2"},
                     {"role": "user", "content": "Ping Robin"},
-                    {"role": "assistant", "content": "Pong from Robin Argon!"},
+                    {"role": "assistant", "content": "Pong from Robin Neon!"},
                     {"role": "user", "content": "Turn B will be cancelled"},
                 ]
                 base_p_b = _gemini_base_payload(
                     spec_inst,
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     msgs_turn_b,
                     credential_id=client_inst.credentials[0].credential_id,
                 )
@@ -116800,7 +116769,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 )
                 assert err_b is None and gen_stream_b is not None
                 first_sse_b = await gen_stream_b.__anext__()
-                assert "使用了 4 Argon 模型".encode("utf-8") in first_sse_b
+                assert "使用了 4 Neon 模型".encode("utf-8") in first_sse_b
                 second_sse_b = await gen_stream_b.__anext__()
                 assert b"Robin thinking..." in second_sse_b
                 await gen_stream_b.aclose()
@@ -116814,7 +116783,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # Now Turn C starts after B was cancelled -> MUST continue from A's committed parent (r_server_req_01, rc_server_resp_01)!
                 events.clear()
                 resp_robin_c = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [
                         {
                             "role": "system",
@@ -116823,7 +116792,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                         {"role": "user", "content": "Ping Robin"},
                         {
                             "role": "assistant",
-                            "content": "Pong from Robin Argon!",
+                            "content": "Pong from Robin Neon!",
                         },
                         {
                             "role": "user",
@@ -116841,7 +116810,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 tool_handoff_mode = True
                 resp_handoff = await _direct_gemini_chat_response(
                     {
-                        "model": "gemini:gemini-4-argon",
+                        "model": "gemini:gemini-4-neon",
                         "session_id": "sess_handoff_1",
                         "tools": [
                             {
@@ -116885,7 +116854,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             )
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = app_cred_json
             resp_auto = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon-high"},
+                {"model": "gemini:gemini-4-neon-high"},
                 [{"role": "user", "content": "Ping Auto Robin"}],
                 stream_mode=False,
             )
@@ -116903,17 +116872,17 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = other_cred_json
             events.clear()
             resp_cross = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon-high"},
+                {"model": "gemini:gemini-4-neon-high"},
                 [
                     {"role": "user", "content": "Ping Auto Robin"},
-                    {"role": "assistant", "content": "Pong from Robin Argon!"},
+                    {"role": "assistant", "content": "Pong from Robin Neon!"},
                     {"role": "user", "content": "Cross-account follow-up"},
                 ],
                 stream_mode=False,
             )
             assert resp_cross.status_code == 200
             assert events == [
-                "RobinProcessQuery::::User: Ping Auto Robin\n\nAssistant: Pong from Robin Argon!\n\nCross-account follow-up"
+                "RobinProcessQuery::::User: Ping Auto Robin\n\nAssistant: Pong from Robin Neon!\n\nCross-account follow-up"
             ]
         finally:
             cast(Any, aiohttp.ClientSession).post = orig_post
@@ -117020,7 +116989,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             ),
         },
     ]
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon-high")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon-high")
     base_comp = _gemini_base_payload(
         spec,
         {"model": spec.public_id, "stream": True},
@@ -117322,7 +117291,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
     spliced_run.tool_ledger.invocations[inv_edit.invocation_id] = inv_edit
     spliced_run.tool_ledger.by_public_id[inv_edit.public_tool_call_id] = inv_edit
     spliced_dec = _RobinStreamDecoder(
-        "chatcmpl-spliced", 0, "gemini:gemini-4-argon", run=spliced_run
+        "chatcmpl-spliced", 0, "gemini:gemini-4-neon", run=spliced_run
     )
     spliced_dec.conversation_id = ""
     spliced_dec.pending_tool_calls = [dict(pending_only_edit[0])]
@@ -118166,7 +118135,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             # Turn 1 with DSH `[File ...]` handle: uploads, calls ProcessFile, strips handle from UserQuery.f1, attaches UserQuery.f3
             resp_file_t1 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [{"role": "user", "content": dsh_file_user_msg}],
                     stream_mode=False,
                 )
@@ -118197,7 +118166,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             pq_captured_queries.clear()
             resp_file_t2 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {"role": "user", "content": dsh_file_user_msg},
                         {
@@ -118217,7 +118186,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             up_events.clear()
             resp_file_cached = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {
                             "role": "user",
@@ -118242,7 +118211,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             img_b64 = base64.b64encode(img_bytes).decode("ascii")
             resp_img_t1 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {
                             "role": "user",
@@ -118297,34 +118266,30 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
 def test_aistudio_playground_protocol_and_routing():
     """Verify AI Studio Playground (P) model spec naming, 5-step schema pipeline, wire encoding/decoding, DSH sanitization, Playground History title sync, and debug session logs."""
     # 1. Model naming alignment (gemini:aistudio/... vs gemini:app/... + bare fallback)
-    spec_ais_high = GeminiModelSpec.from_public_id(
-        "gemini:aistudio/gemini-4-argon-high"
-    )
+    spec_ais_high = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon-high")
     assert spec_ais_high.endpoint == "aistudio"
-    assert spec_ais_high.public_id == "gemini:aistudio/gemini-4-argon-high"
-    assert spec_ais_high.upstream_id == "gemini-4-argon"
+    assert spec_ais_high.public_id == "gemini:aistudio/gemini-4-neon-high"
+    assert spec_ais_high.upstream_id == "gemini-4-neon"
     assert spec_ais_high.thinking_level == "HIGH"
     assert spec_ais_high.explicit_thinking_suffix is True
 
-    spec_app_high = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
+    spec_app_high = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_app_high.endpoint == "app"
-    assert spec_app_high.public_id == "gemini:app/gemini-4-argon-high"
-    assert spec_app_high.upstream_id == "gemini-4-argon-high"
+    assert spec_app_high.public_id == "gemini:app/gemini-4-neon-high"
+    assert spec_app_high.upstream_id == "gemini-4-neon-high"
     assert spec_app_high.thinking_level == "HIGH"
 
-    spec_bare = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec_bare = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec_bare.endpoint == "app"
-    assert spec_bare.public_id == "gemini:app/gemini-4-argon"
-    assert spec_bare.upstream_id == "gemini-4-argon-high"
+    assert spec_bare.public_id == "gemini:app/gemini-4-neon"
+    assert spec_bare.upstream_id == "gemini-4-neon-high"
 
-    spec_paren = GeminiModelSpec.from_public_id(
-        "gemini/aistudio/gemini-4-hydrogen(low)"
-    )
+    spec_paren = GeminiModelSpec.from_public_id("gemini/aistudio/gemini-4-helium(low)")
     assert spec_paren.endpoint == "aistudio"
-    assert spec_paren.upstream_id == "gemini-4-hydrogen"
+    assert spec_paren.upstream_id == "gemini-4-helium"
     assert spec_paren.thinking_level == "LOW"
 
-    # 2. Closest supported thinking level (gemini-4-argon supports [1, 2, 3], not 4=MINIMAL)
+    # 2. Closest supported thinking level (gemini-4-neon supports [1, 2, 3], not 4=MINIMAL)
     assert _ais_closest_supported_thinking_level(4, (1, 2, 3)) == 1
     assert _ais_closest_supported_thinking_level(3, (1, 2, 3)) == 3
     assert _ais_closest_supported_thinking_level(4, (4, 1, 2, 3)) == 4
@@ -118337,7 +118302,7 @@ def test_aistudio_playground_protocol_and_routing():
         timezone="America/Los_Angeles",
     )
     assert len(wire_s1) == 11
-    assert wire_s1[0] == "models/gemini-4-argon"
+    assert wire_s1[0] == "models/gemini-4-neon"
     assert wire_s1[1] == [[[[None, "你是什么模型，知识截止时间是什么时候？"]], "user"]]
     assert wire_s1[3][3] == 32768
     assert wire_s1[3][16] == [1, None, None, 3]
@@ -118578,7 +118543,7 @@ def test_aistudio_playground_protocol_and_routing():
         if kind == "AIS_STREAM" and rpc_name == "GenerateContent":
             stream_body = (
                 '[[[[[[[[null,"Thinking about identity...",null,null,null,null,null,null,null,null,null,null,1]],"model"]]]]'
-                ',[[[[[[null,"我是 Gemini 4 Argon。"],[null,"",null,null,null,null,null,null,null,null,null,null,null,null,"SIG_TURN1_PLAIN"]],"model"],1]'
+                ',[[[[[[null,"我是 Gemini 4 Neon。"],[null,"",null,null,null,null,null,null,null,null,null,null,null,null,"SIG_TURN1_PLAIN"]],"model"],1]'
                 '],null,[15,10,55,null,[[1,15]],null,[[1,10]],null,null,30],null,null,null,null,"v1_turn_1"]]]'
             )
             return [
@@ -118618,20 +118583,18 @@ def test_aistudio_playground_protocol_and_routing():
     os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
     try:
         # Step A: Main Turn 1 chat request
-        assert (
-            _ais_model_attribution_banner(spec_ais_high) == "使用了 4 Argon High 模型"
-        )
+        assert _ais_model_attribution_banner(spec_ais_high) == "使用了 4 Neon High 模型"
         assert (
             _ais_model_attribution_banner(
-                GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-argon")
+                GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
             )
-            == "使用了 4 Argon 模型"
+            == "使用了 4 Neon 模型"
         )
-        assert _ais_model_attribution_banner(spec_paren) == "使用了 4 Hydrogen Low 模型"
+        assert _ais_model_attribution_banner(spec_paren) == "使用了 4 Helium Low 模型"
 
         resp_main = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn1_msgs,
                 stream_mode=False,
             )
@@ -118639,10 +118602,10 @@ def test_aistudio_playground_protocol_and_routing():
         assert resp_main.status_code == 200
         main_data = json.loads(bytes(resp_main.body).decode("utf-8"))
         main_msg = main_data["choices"][0]["message"]
-        assert main_msg["content"] == "我是 Gemini 4 Argon。"
+        assert main_msg["content"] == "我是 Gemini 4 Neon。"
         assert (
             main_msg["reasoning_content"]
-            == "使用了 4 Argon High 模型\n\nThinking about identity..."
+            == "使用了 4 Neon High 模型\n\nThinking about identity..."
         )
         assert main_data["usage"]["prompt_tokens"] == 14
         assert main_data["usage"]["completion_tokens"] == 40
@@ -118660,7 +118623,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
                 "tool_calls": [
                     {
                         "id": "call_step1",
@@ -118677,7 +118640,7 @@ def test_aistudio_playground_protocol_and_routing():
         ]
         resp_tool_cont = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 tool_cont_msgs,
                 stream_mode=False,
             )
@@ -118717,7 +118680,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
                 "tool_calls": [
                     {
                         "id": "call_step1_img",
@@ -118768,7 +118731,7 @@ def test_aistudio_playground_protocol_and_routing():
         assert folded_tool_turn_parts[1] == [None, None, ["image/png", img_b64]]
         resp_img_cont = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 read_img_cont_msgs,
                 stream_mode=False,
             )
@@ -118799,7 +118762,7 @@ def test_aistudio_playground_protocol_and_routing():
             {
                 "role": "assistant",
                 "content": "",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking...",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking...",
                 "tool_calls": [
                     {
                         "id": "call_step1_pre",
@@ -118848,7 +118811,7 @@ def test_aistudio_playground_protocol_and_routing():
         ]
         resp_title = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 title_req_msgs,
                 stream_mode=False,
             )
@@ -118869,14 +118832,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn1_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "测试第二轮回复"},
         ]
         resp_t2 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn2_msgs,
                 stream_mode=False,
             )
@@ -118886,7 +118849,7 @@ def test_aistudio_playground_protocol_and_routing():
         # Turn 2 is a new user turn -> emits banner once on its first thinking block
         assert (
             t2_data["choices"][0]["message"]["reasoning_content"]
-            == "使用了 4 Argon High 模型\n\nThinking about identity..."
+            == "使用了 4 Neon High 模型\n\nThinking about identity..."
         )
         assert [r[1] for r in rpc_log] == ["GenerateContent", "UpdatePrompt"]
         # Verify Turn 1 plain-text signature was recovered and attribution banner stripped from history thought
@@ -118909,14 +118872,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn2_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "切换账号后继续第三轮"},
         ]
         resp_t3 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn3_msgs,
                 stream_mode=False,
             )
@@ -118951,14 +118914,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn3_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "在账号 B 上继续第四轮"},
         ]
         resp_t4 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn4_msgs,
                 stream_mode=False,
             )
@@ -118979,14 +118942,14 @@ def test_aistudio_playground_protocol_and_routing():
             *dsh_turn4_msgs,
             {
                 "role": "assistant",
-                "content": "我是 Gemini 4 Argon。",
-                "reasoning_content": "使用了 4 Argon High 模型\n\nThinking about identity...",
+                "content": "我是 Gemini 4 Neon。",
+                "reasoning_content": "使用了 4 Neon High 模型\n\nThinking about identity...",
             },
             {"role": "user", "content": "切回账号 A 继续第五轮并补齐缺失上下文"},
         ]
         resp_t5 = asyncio.run(
             _direct_gemini_chat_response(
-                {"model": "gemini:aistudio/gemini-4-argon-high"},
+                {"model": "gemini:aistudio/gemini-4-neon-high"},
                 dsh_turn5_msgs,
                 stream_mode=False,
             )
@@ -119007,7 +118970,7 @@ def test_aistudio_playground_protocol_and_routing():
             "type": "AIS_READY",
             "service": "captured",
             "timezone": "Asia/Shanghai",
-            "tabUrl": "https://aistudio.google.com/u/2/prompts/new_chat?model=gemini-4-argon",
+            "tabUrl": "https://aistudio.google.com/u/2/prompts/new_chat?model=gemini-4-neon",
             "auth": {"ok": True, "authUser": "2", "tier": "TIER1"},
             "drive": {"status": "authorized"},
             "event": "ping",
@@ -119136,7 +119099,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_flaky = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": main_user_content}],
                         stream_mode=False,
                     )
@@ -119146,7 +119109,7 @@ def test_aistudio_playground_protocol_and_routing():
                 flaky_data = json.loads(bytes(resp_flaky.body).decode("utf-8"))
                 assert (
                     flaky_data["choices"][0]["message"]["content"]
-                    == "我是 Gemini 4 Argon。"
+                    == "我是 Gemini 4 Neon。"
                 )
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
@@ -119202,7 +119165,7 @@ def test_aistudio_playground_protocol_and_routing():
             ]
             resp_heal = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:aistudio/gemini-4-argon-high"},
+                    {"model": "gemini:aistudio/gemini-4-neon-high"},
                     stale_edit_msgs,
                     stream_mode=False,
                 )
@@ -119229,7 +119192,7 @@ def test_aistudio_playground_protocol_and_routing():
             # Repeating the same stale tool call ID a second time MUST NOT infinite-loop auto-heal
             resp_no_loop = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:aistudio/gemini-4-argon-high"},
+                    {"model": "gemini:aistudio/gemini-4-neon-high"},
                     stale_edit_msgs,
                     stream_mode=False,
                 )
@@ -119270,7 +119233,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_recovered = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试超时与空候选重试"}],
                         stream_mode=False,
                     )
@@ -119280,7 +119243,7 @@ def test_aistudio_playground_protocol_and_routing():
                 rec_data = json.loads(bytes(resp_recovered.body).decode("utf-8"))
                 assert (
                     rec_data["choices"][0]["message"]["content"]
-                    == "我是 Gemini 4 Argon。"
+                    == "我是 Gemini 4 Neon。"
                 )
             finally:
                 AIS_BROWSER_RUNTIME._custom_rpc_handler = orig_handler_e
@@ -119293,13 +119256,13 @@ def test_aistudio_playground_protocol_and_routing():
             rpm_msg = (
                 "You exceeded your current quota, please check your plan and billing details.\n"
                 "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_user, "
-                "limit: 10, model: gemini-4-argon, description: Generate content requests per user per minute limit exceeded.\n"
+                "limit: 10, model: gemini-4-neon, description: Generate content requests per user per minute limit exceeded.\n"
                 "Please retry in 10ms."
             )
             daily_msg = (
                 "You exceeded your current quota, please check your plan and billing details.\n"
                 "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests_per_day, "
-                "limit: 50, model: gemini-4-argon, description: GenerateRequestsPerDayPerProjectPerModel-FreeTier."
+                "limit: 50, model: gemini-4-neon, description: GenerateRequestsPerDayPerProjectPerModel-FreeTier."
             )
             is_rpm_flag, rpm_wait = _ais_classify_429_rate_limit(rpm_msg)
             assert is_rpm_flag is True and 0.5 <= rpm_wait <= 2.0
@@ -119330,7 +119293,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_rpm_ok = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试 429 RPM 自动等待重试"}],
                         stream_mode=False,
                     )
@@ -119361,7 +119324,7 @@ def test_aistudio_playground_protocol_and_routing():
             try:
                 resp_daily_fail = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-high"},
                         [{"role": "user", "content": "测试 429 日额度耗尽立即报错"}],
                         stream_mode=False,
                     )
@@ -119377,29 +119340,29 @@ def test_aistudio_playground_protocol_and_routing():
             #     same-Applet continuation (`continued=True`, `wire[5]=2, wire[20]=applet_id`), `<conversation_history>` fallback,
             #     and `Build History` popup status/mutate integration:
             spec_b_default = GeminiModelSpec.from_public_id(
-                "gemini:aistudio/gemini-4-argon-build"
+                "gemini:aistudio/gemini-4-neon-build"
             )
             assert spec_b_default.endpoint == "aistudio"
             assert spec_b_default.aistudio_mode == "build"
-            assert spec_b_default.upstream_id == "gemini-4-argon"
+            assert spec_b_default.upstream_id == "gemini-4-neon"
             assert spec_b_default.thinking_level == "HIGH"
             assert (
                 _ais_model_attribution_banner(spec_b_default)
-                == "使用了 4 Argon Build 模型"
+                == "使用了 4 Neon Build 模型"
             )
 
             spec_b_low = GeminiModelSpec.from_public_id(
-                "gemini:aistudio/gemini-4-hydrogen-build-low"
+                "gemini:aistudio/gemini-4-helium-build-low"
             )
             assert spec_b_low.aistudio_mode == "build"
-            assert spec_b_low.upstream_id == "gemini-4-hydrogen"
+            assert spec_b_low.upstream_id == "gemini-4-helium"
             assert spec_b_low.thinking_level == "LOW"
 
             spec_b_paren = GeminiModelSpec.from_public_id(
-                "gemini/aistudio/gemini-4-argon-build(medium)"
+                "gemini/aistudio/gemini-4-neon-build(medium)"
             )
             assert spec_b_paren.aistudio_mode == "build"
-            assert spec_b_paren.upstream_id == "gemini-4-argon"
+            assert spec_b_paren.upstream_id == "gemini-4-neon"
             assert spec_b_paren.thinking_level == "MEDIUM"
 
             # JSON string repair for unescaped newlines and invalid backslash escapes inside fenced function_calls
@@ -119546,7 +119509,7 @@ def test_aistudio_playground_protocol_and_routing():
                                         None,
                                         1,
                                         2,
-                                        "models/gemini-4-argon",
+                                        "models/gemini-4-neon",
                                     ]
                                 ],
                                 synth_applet_id,
@@ -119632,7 +119595,7 @@ def test_aistudio_playground_protocol_and_routing():
                                     None,
                                     1,
                                     4,
-                                    "models/gemini-4-argon",
+                                    "models/gemini-4-neon",
                                     None,
                                     ["12000", "95", "4000"],
                                     synth_gen_id_1,
@@ -119664,7 +119627,7 @@ def test_aistudio_playground_protocol_and_routing():
                         None,
                         2,
                         1,
-                        "models/gemini-4-argon",
+                        "models/gemini-4-neon",
                         None,
                         ["0", "0", "0"],
                         synth_gen_id_2,
@@ -119693,7 +119656,7 @@ def test_aistudio_playground_protocol_and_routing():
                         None,
                         1,
                         1,
-                        "models/gemini-4-argon",
+                        "models/gemini-4-neon",
                         None,
                         ["13547", "73", "8192"],
                         synth_gen_id_2,
@@ -119766,7 +119729,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_b1 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-high",
+                            "model": "gemini:aistudio/gemini-4-neon-build-high",
                             "tools": dsh_tools_decl,
                         },
                         b1_msgs,
@@ -119777,7 +119740,7 @@ def test_aistudio_playground_protocol_and_routing():
                 b1_data = json.loads(bytes(resp_b1.body).decode("utf-8"))
                 b1_msg = b1_data["choices"][0]["message"]
                 assert b1_data["choices"][0]["finish_reason"] == "tool_calls"
-                assert "使用了 4 Argon Build High 模型" in b1_msg["reasoning_content"]
+                assert "使用了 4 Neon Build High 模型" in b1_msg["reasoning_content"]
                 assert "正在思考 Build 工具调用..." in b1_msg["reasoning_content"]
                 assert b1_msg["content"].strip() == "我将调用 bash 工具："
                 assert len(b1_msg["tool_calls"]) == 1
@@ -119805,7 +119768,7 @@ def test_aistudio_playground_protocol_and_routing():
                 assert len(ca_calls_1) == 1
                 w1 = ca_calls_1[-1]
                 assert w1[5] == 1
-                assert w1[7] == "models/gemini-4-argon"
+                assert w1[7] == "models/gemini-4-neon"
                 assert w1[11] == synth_applet_id
                 assert w1[13] == [2, None, 2]
                 assert w1[20] is None
@@ -119842,7 +119805,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_b2 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-high",
+                            "model": "gemini:aistudio/gemini-4-neon-build-high",
                             "tools": dsh_tools_decl,
                         },
                         b2_msgs,
@@ -119893,7 +119856,7 @@ def test_aistudio_playground_protocol_and_routing():
                 ]
                 resp_title_b1 = asyncio.run(
                     _direct_gemini_chat_response(
-                        {"model": "gemini:aistudio/gemini-4-argon-build-high"},
+                        {"model": "gemini:aistudio/gemini-4-neon-build-high"},
                         title_req_b1,
                         stream_mode=False,
                     )
@@ -119970,7 +119933,7 @@ def test_aistudio_playground_protocol_and_routing():
                             None,
                             1,
                             4,
-                            "models/gemini-4-argon",
+                            "models/gemini-4-neon",
                             None,
                             ["9000", "120", "2000"],
                             synth_gen_id_1,
@@ -120047,7 +120010,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     1,
                     1,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 inprog_step_2_part1 = [
                     [
@@ -120073,7 +120036,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     2,
                     2,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 inprog_step_2_part2 = [
                     [
@@ -120099,7 +120062,7 @@ def test_aistudio_playground_protocol_and_routing():
                     None,
                     2,
                     1,
-                    "models/gemini-4-argon",
+                    "models/gemini-4-neon",
                 ]
                 evs_ms_1 = dec_multistep.feed(
                     json.dumps(
@@ -120216,7 +120179,7 @@ def test_aistudio_playground_protocol_and_routing():
                                         None,
                                         1,
                                         1,
-                                        "models/gemini-4-argon",
+                                        "models/gemini-4-neon",
                                         None,
                                         ["5000", "40", "1000"],
                                         synth_gen_bad,
@@ -120261,7 +120224,7 @@ def test_aistudio_playground_protocol_and_routing():
                                     None,
                                     2,
                                     1,
-                                    "models/gemini-4-argon",
+                                    "models/gemini-4-neon",
                                     None,
                                     ["5200", "55", "5000"],
                                     synth_gen_fixed,
@@ -120285,7 +120248,7 @@ def test_aistudio_playground_protocol_and_routing():
                 resp_retry_b = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": [
                                 {
                                     "type": "function",
@@ -120360,7 +120323,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["60000", "80", "40000"],
                                 synth_gen_c1,
@@ -120390,7 +120353,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["25000", "45", "10000"],
                                 synth_gen_c2,
@@ -120410,7 +120373,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["26000", "50", "10000"],
                                 synth_gen_c3,
@@ -120430,7 +120393,7 @@ def test_aistudio_playground_protocol_and_routing():
                                 None,
                                 1,
                                 1,
-                                "models/gemini-4-argon",
+                                "models/gemini-4-neon",
                                 None,
                                 ["27000", "40", "10000"],
                                 synth_gen_c4,
@@ -120465,7 +120428,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c1 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_1,
@@ -120486,7 +120449,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c2 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_2,
@@ -120511,7 +120474,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c3 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_3,
@@ -120532,7 +120495,7 @@ def test_aistudio_playground_protocol_and_routing():
                 r_c4 = asyncio.run(
                     _direct_gemini_chat_response(
                         {
-                            "model": "gemini:aistudio/gemini-4-argon-build-medium",
+                            "model": "gemini:aistudio/gemini-4-neon-build-medium",
                             "tools": read_tool_decl,
                         },
                         c_msgs_4,
@@ -120956,7 +120919,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         auth_method="gemini_app",
     )
     client = GeminiHTTPClient([fake_cred_a], backend=GEMINI_BACKEND_ROBIN)
-    spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
+    spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     msgs_t1 = [{"role": "user", "content": "请总结修改内容"}]
     base_t1 = _gemini_base_payload(
         spec,
@@ -121793,8 +121756,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     # Verify `_GEMINI_ATTRIBUTION_BANNER_RE` + `_GEMINI_PROGRESS_REMINDER_RE` strip both Chinese and English banners and `> ⏳` reminders:
     for banner_line in (
         "使用了 gemini-3-pro (Thinking: High) 模型\n\n",
-        "Used 4 Argon model\n\n",
-        "Used 4 Hydrogen model\n\n",
+        "Used 4 Neon model\n\n",
+        "Used 4 Helium model\n\n",
     ):
         sample_rc_with_reminder = (
             "\n\n> ⏳ 远端深度思考或重放状态中（已完成 1 次流续接，本轮已运行 14分8秒；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
@@ -123296,7 +123259,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         },
         {
             "role": "assistant",
-            "reasoning_content": "自测全部通过。\n\nUsed 4 Argon model\n\n准备输出最终答复。",
+            "reasoning_content": "自测全部通过。\n\nUsed 4 Neon model\n\n准备输出最终答复。",
             "content": "已修复并跑通全量验证。",
         },
         {"role": "user", "content": "第二轮：继续追问不应分叉"},
@@ -125239,7 +125202,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             )
             + _pb_bytes_field(1, inner_cand)
             + (
-                _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Argon 模型"))
+                _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Neon 模型"))
                 if resp_id_s
                 else b""
             )
@@ -129853,9 +129816,9 @@ def test_gemini_multi_client_refactor_and_stream_driver():
     assert res_fork_cancel["assistant"]["content"] == _VE_FORK_CANCELLED_REPLY
 
     # 5. Full AI Studio stream driver (`_selftest_drive_aistudio_turn`) for Playground & Build (`SHORT_CIRCUIT_STALE_EDIT`, `AUX_UNCOMPACT`, `SHORT_CIRCUIT_POST_NOTICE`, and live streaming `NEW_CONVERSATION_TURN` -> `IN_FLIGHT_TOOL_CONTINUATION`)
-    ais_spec = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-argon")
+    ais_spec = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
     ais_build_spec = GeminiModelSpec.from_public_id(
-        "gemini:aistudio/gemini-4-argon-build"
+        "gemini:aistudio/gemini-4-neon-build"
     )
     ais_stale_msgs: list[dict[str, Any]] = [
         {"role": "system", "content": sys_cont},
@@ -130246,7 +130209,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
                 1,
                 _pb_bytes_field(1, _pb_bytes_field(1, "rc_dbg_01"))
                 + _pb_bytes_field(25, "95a4c0abcba24364")
-                + _pb_bytes_field(30, b"Used 4 Argon model")
+                + _pb_bytes_field(30, b"Used 4 Neon model")
                 + _pb_varint_field(41, 8),
             ),
         )
@@ -130272,12 +130235,12 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         assert pq_dbg_evs[0]["attribution"] == ""
         assert pq_dbg_evs[0]["fallback_attribution"] == "Used Legacy model"
         assert pq_dbg_evs[0]["effective_attribution"] == "Used Legacy model"
-        assert pq_dbg_evs[1]["attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[1]["attribution"] == "Used 4 Neon model"
         assert pq_dbg_evs[1]["fallback_attribution"] == ""
-        assert pq_dbg_evs[1]["effective_attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[1]["effective_attribution"] == "Used 4 Neon model"
         assert pq_dbg_evs[2]["attribution"] == ""
         assert pq_dbg_evs[2]["fallback_attribution"] == "Used Legacy model"
-        assert pq_dbg_evs[2]["effective_attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[2]["effective_attribution"] == "Used 4 Neon model"
 
         # 6c. Verify `gemini:` models (`gemini:app/*`, `gemini:aistudio/*`) mirror Continue-initiated
         #     conversations (Turn 1, tool continuation, and `ChatDescriber` title turn) to `voiceedge-harness`
@@ -130344,7 +130307,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         _ve_patch_global("_harness_post", _spy_harness_post)
         AIS_BROWSER_RUNTIME._custom_rpc_handler = _mock_ais_mirror_rpc
         try:
-            # (i) Continue Turn 1 on `gemini:aistudio/gemini-4-argon-high` (streaming)
+            # (i) Continue Turn 1 on `gemini:aistudio/gemini-4-neon-high` (streaming)
             cont_mirror_msgs: list[dict[str, Any]] = [
                 {"role": "system", "content": sys_cont},
                 {"role": "user", "content": "请帮我分析 mirror 链路"},
@@ -130837,7 +130800,7 @@ def test_pq_recovery_contract():
             response_id="rc_selftest_0001",
         )
         dec_3a = _RobinStreamDecoder(
-            "chatcmpl-selftest-3a", 0, "gemini:gemini-4-argon", run=run_3a
+            "chatcmpl-selftest-3a", 0, "gemini:gemini-4-neon", run=run_3a
         )
         f_thought = _selftest_mk_pq_frame(
             "c_selftest_0001",
@@ -130975,7 +130938,7 @@ def test_pq_recovery_contract():
             dsh_tools=[{"type": "function", "function": {"name": "send_message"}}],
         )
         dec_3b = _RobinStreamDecoder(
-            "chatcmpl-selftest-3b", 0, "gemini:gemini-4-argon", run=run_3b
+            "chatcmpl-selftest-3b", 0, "gemini:gemini-4-neon", run=run_3b
         )
         dec_3b.conversation_id = "c_selftest_0002"
         dec_3b.request_id = "r_selftest_0002"
@@ -131138,7 +131101,7 @@ def test_pq_recovery_contract():
                 neg_dec = _RobinStreamDecoder(
                     f"chatcmpl-selftest-3b-neg-{neg_idx}",
                     0,
-                    "gemini:gemini-4-argon",
+                    "gemini:gemini-4-neon",
                     run=neg_run,
                 )
                 neg_dec.is_completed = True
@@ -131196,7 +131159,7 @@ def test_pq_recovery_contract():
             request_id="r_selftest_0003",
         )
         dec_3b2 = _RobinStreamDecoder(
-            "chatcmpl-selftest-3b2", 0, "gemini:gemini-4-argon", run=run_3b2
+            "chatcmpl-selftest-3b2", 0, "gemini:gemini-4-neon", run=run_3b2
         )
         dec_3b2.conversation_id = "c_selftest_0003"
         dec_3b2.request_id = "r_selftest_0003"
@@ -131270,7 +131233,7 @@ def test_relay_liveness_contract():
             request_id="r_selftest_3c",
         )
         dec_3c = _RobinStreamDecoder(
-            "chatcmpl-selftest-3c", 0, "gemini:gemini-4-argon", run=run_3c
+            "chatcmpl-selftest-3c", 0, "gemini:gemini-4-neon", run=run_3c
         )
         dec_3c.conversation_id = "c_selftest_3c"
         dec_3c.request_id = "r_selftest_3c"
@@ -131429,7 +131392,7 @@ def test_relay_liveness_contract():
             response=_StubH2Resp(),
             iterator=_ErtOneFrameIter(b""),
             decoder=_RobinStreamDecoder(
-                "cmpl-r1", 0, "gemini:gemini-4-argon", run=run_r1
+                "cmpl-r1", 0, "gemini:gemini-4-neon", run=run_r1
             ),
             run=run_r1,
         )
@@ -131442,7 +131405,7 @@ def test_relay_liveness_contract():
             response=_StubH2Resp(),
             iterator=_ErtOneFrameIter(b""),
             decoder=_RobinStreamDecoder(
-                "cmpl-r2", 0, "gemini:gemini-4-argon", run=run_r2
+                "cmpl-r2", 0, "gemini:gemini-4-neon", run=run_r2
             ),
             run=run_r2,
         )
@@ -131526,7 +131489,7 @@ def test_relay_liveness_contract():
             conversation_id="c_selftest_4",
             request_id="r_selftest_4",
         )
-        dec_4 = _RobinStreamDecoder("cmpl-4", 0, "gemini:gemini-4-argon", run=run_4)
+        dec_4 = _RobinStreamDecoder("cmpl-4", 0, "gemini:gemini-4-neon", run=run_4)
         t0 = time.monotonic()
         rec_4 = await _robin_reconcile_via_list_turns(
             cast(Any, hang_sess),
@@ -131651,7 +131614,7 @@ def test_relay_liveness_contract():
             attachment_state="TOOL_HANDOFF",
             dsh_tools=native_bg_tools,
         )
-        dec_4b = _RobinStreamDecoder("cmpl-4b", 0, "gemini:gemini-4-argon", run=run_4b)
+        dec_4b = _RobinStreamDecoder("cmpl-4b", 0, "gemini:gemini-4-neon", run=run_4b)
         actor_4b = _RobinRunActor(
             session_id="s_selftest_4b",
             session_key="boot_selftest_4b",
@@ -131802,7 +131765,7 @@ def test_relay_liveness_contract():
             request_id="r_selftest_4nw",
         )
         dec_4nw = _RobinStreamDecoder(
-            "cmpl-4nw", 0, "gemini:gemini-4-argon", run=run_4nw
+            "cmpl-4nw", 0, "gemini:gemini-4-neon", run=run_4nw
         )
         actor_4nw = _RobinRunActor(
             session_id="s_selftest_4nw",
@@ -131889,10 +131852,10 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4w1 = _RobinStreamDecoder(
-            "cmpl-4w1", 0, "gemini:gemini-4-argon", run=run_4w1
+            "cmpl-4w1", 0, "gemini:gemini-4-neon", run=run_4w1
         )
         dec_4w2 = _RobinStreamDecoder(
-            "cmpl-4w2", 0, "gemini:gemini-4-argon", run=run_4w2
+            "cmpl-4w2", 0, "gemini:gemini-4-neon", run=run_4w2
         )
         actor_4w1 = _RobinRunActor(
             session_id="s_4w1",
@@ -131956,7 +131919,7 @@ def test_relay_liveness_contract():
                 ],
             )
             dec_4w3 = _RobinStreamDecoder(
-                "cmpl-4w3", 0, "gemini:gemini-4-argon", run=run_4w3
+                "cmpl-4w3", 0, "gemini:gemini-4-neon", run=run_4w3
             )
             actor_4w3 = _RobinRunActor(
                 session_id="s_4w3",
@@ -132030,7 +131993,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4cl = _RobinStreamDecoder(
-            "cmpl-4cl", 0, "gemini:gemini-4-argon", run=run_4cl
+            "cmpl-4cl", 0, "gemini:gemini-4-neon", run=run_4cl
         )
         actor_4cl = _RobinRunActor(
             session_id="s_4cl",
@@ -132102,7 +132065,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4pq = _RobinStreamDecoder(
-            "cmpl-4pq", 0, "gemini:gemini-4-argon", run=run_4pq
+            "cmpl-4pq", 0, "gemini:gemini-4-neon", run=run_4pq
         )
 
         def _make_live_tool_frame(tools_spec: list[tuple[str, str]]) -> bytes:
@@ -132154,7 +132117,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4log = _RobinStreamDecoder(
-            "cmpl-4log", 0, "gemini:gemini-4-argon", run=run_4log
+            "cmpl-4log", 0, "gemini:gemini-4-neon", run=run_4log
         )
         actor_4log = _RobinRunActor(
             session_id="s_4log",
@@ -132215,7 +132178,7 @@ def test_relay_liveness_contract():
             attachment_state="STREAMING",
         )
         dec_4tok = _RobinStreamDecoder(
-            "cmpl-4tok", 0, "gemini:gemini-4-argon", run=run_4tok
+            "cmpl-4tok", 0, "gemini:gemini-4-neon", run=run_4tok
         )
         actor_4tok = _RobinRunActor(
             session_id="s_4tok",
@@ -132742,7 +132705,7 @@ def test_robin_invalid_url_cross_path_consistency_contract() -> None:
             client_session_id=f"boot_{tag}",
             principal_id="p_selftest",
         )
-        return _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        return _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
 
     dec1 = _mk_dec("x1")
     p1_chunks: list[dict[str, Any]] = []
@@ -132890,7 +132853,7 @@ def test_continuation_lifecycle_and_closure_contract() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
         dec.conversation_id = run.conversation_id
         ert = _CapERT()
         kwargs: dict[str, Any] = {
@@ -133241,7 +133204,7 @@ def test_relay_routing_liveness_and_barrier_contract() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -133528,7 +133491,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
         run.tool_ledger = _RobinToolLedger(
             run_id=run.run_id, dsh_tools=tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
-        dec = _RobinStreamDecoder("cmpl-lf1", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder("cmpl-lf1", 0, "gemini:gemini-4-neon", run=run)
         dec.conversation_id = run.conversation_id
         ert = _LockTrackERT()
         act = _RobinRunActor(
@@ -133730,7 +133693,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 dsh_tools=tools,
                 connected_folders=[_SELFTEST_WORKSPACE],
             )
-            d_c1 = _RobinStreamDecoder("cmpl-c1", 0, "gemini:gemini-4-argon", run=r_c1)
+            d_c1 = _RobinStreamDecoder("cmpl-c1", 0, "gemini:gemini-4-neon", run=r_c1)
             d_c1.conversation_id = r_c1.conversation_id
             ert_c1 = _LockTrackERT()
             a_c1 = _RobinRunActor(
@@ -133785,7 +133748,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             )
             r_c3a.tool_ledger = _RobinToolLedger(run_id=r_c3a.run_id, dsh_tools=tools)
             d_c3a = _RobinStreamDecoder(
-                "cmpl-c3a", 0, "gemini:gemini-4-argon", run=r_c3a
+                "cmpl-c3a", 0, "gemini:gemini-4-neon", run=r_c3a
             )
             a_c3a = _RobinRunActor(
                 session_id=r_c3a.client_session_id,
@@ -133811,7 +133774,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             )
             r_c3b.tool_ledger = _RobinToolLedger(run_id=r_c3b.run_id, dsh_tools=tools)
             d_c3b = _RobinStreamDecoder(
-                "cmpl-c3b", 0, "gemini:gemini-4-argon", run=r_c3b
+                "cmpl-c3b", 0, "gemini:gemini-4-neon", run=r_c3b
             )
             a_c3b = _RobinRunActor(
                 session_id=r_c3b.client_session_id,
@@ -133858,7 +133821,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                     run_id=r_c4b.run_id, dsh_tools=[tools[1]]
                 )
                 d_c4b = _RobinStreamDecoder(
-                    "cmpl-c4b", 0, "gemini:gemini-4-argon", run=r_c4b
+                    "cmpl-c4b", 0, "gemini:gemini-4-neon", run=r_c4b
                 )
                 a_c4b = _RobinRunActor(
                     session_id=r_c4b.client_session_id,
@@ -134018,7 +133981,7 @@ def test_tool_call_event_observability_contract() -> None:
         )
         run_obs.tool_ledger = _RobinToolLedger(run_id=run_obs.run_id, dsh_tools=[])
         dec_obs = _RobinStreamDecoder(
-            "cmpl-obs", 0, "gemini:gemini-4-argon", run=run_obs
+            "cmpl-obs", 0, "gemini:gemini-4-neon", run=run_obs
         )
         big_raw = _robin_pack_grpc_frames([_pb_bytes_field(1, "X" * 20000)])
         step = max(1, len(big_raw) // 10)
@@ -134059,7 +134022,7 @@ def test_tool_call_event_observability_contract() -> None:
                 dsh_tools=e2e_tools,
             )
             r_e1.tool_ledger = _RobinToolLedger(run_id=r_e1.run_id, dsh_tools=e2e_tools)
-            d_e1 = _RobinStreamDecoder("cmpl-e1", 0, "gemini:gemini-4-argon", run=r_e1)
+            d_e1 = _RobinStreamDecoder("cmpl-e1", 0, "gemini:gemini-4-neon", run=r_e1)
             d_e1.conversation_id = r_e1.conversation_id
 
             class _SlowTimeoutERT:
@@ -134099,7 +134062,7 @@ def test_tool_call_event_observability_contract() -> None:
                 dsh_tools=e2e_tools,
             )
             r_e2.tool_ledger = _RobinToolLedger(run_id=r_e2.run_id, dsh_tools=e2e_tools)
-            d_e2 = _RobinStreamDecoder("cmpl-e2", 0, "gemini:gemini-4-argon", run=r_e2)
+            d_e2 = _RobinStreamDecoder("cmpl-e2", 0, "gemini:gemini-4-neon", run=r_e2)
             a_e2 = _RobinRunActor(
                 session_id=r_e2.client_session_id,
                 session_key=r_e2.session_key,
@@ -134225,32 +134188,30 @@ def test_tool_call_event_observability_contract() -> None:
 
 def test_gemini_exposed_models_and_legacy_suffix_compat():
     """Verify /v1/models exposed Gemini list deduplication, suffix removal, and legacy suffix compatibility."""
-    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 8 = 11 unique)
+    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 6 = 9 unique)
     global _gemini_has_credentials
     assert GEMINI_APP_EXPOSED_MODELS == (
         "gemini-4-carbon",
         "gemini-4-neon",
-        "gemini-4-hydrogen",
+        "gemini-4-helium",
     )
     assert GEMINI_AISTUDIO_EXPOSED_MODELS == (
         "gemini-4-carbon",
-        "gemini-4-argon",
         "gemini-4-carbon-build",
-        "gemini-4-argon-build",
-        "gemini-4-hydrogen",
-        "gemini-4-hydrogen-build",
+        "gemini-4-helium",
+        "gemini-4-helium-build",
         "gemini-4-neon",
         "gemini-4-neon-build",
     )
-    assert len(GEMINI_EXPOSED_MODELS) == 11
-    assert len(set(GEMINI_EXPOSED_MODELS)) == 11
+    assert len(GEMINI_EXPOSED_MODELS) == 9
+    assert len(set(GEMINI_EXPOSED_MODELS)) == 9
     for exposed_id in GEMINI_EXPOSED_MODELS:
         for suffix in ("-high", "-medium", "-low", "-minimal"):
             assert not exposed_id.endswith(suffix), (
                 f"Unexpected thinking suffix in exposed model ID: {exposed_id}"
             )
 
-    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 8 aistudio unique IDs
+    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 6 aistudio unique IDs
     def _fake_has_creds() -> bool:
         return True
 
@@ -134270,15 +134231,13 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
     assert app_ids == [
         "gemini:app/gemini-4-carbon",
         "gemini:app/gemini-4-neon",
-        "gemini:app/gemini-4-hydrogen",
+        "gemini:app/gemini-4-helium",
     ]
     assert aistudio_ids == [
         "gemini:aistudio/gemini-4-carbon",
-        "gemini:aistudio/gemini-4-argon",
         "gemini:aistudio/gemini-4-carbon-build",
-        "gemini:aistudio/gemini-4-argon-build",
-        "gemini:aistudio/gemini-4-hydrogen",
-        "gemini:aistudio/gemini-4-hydrogen-build",
+        "gemini:aistudio/gemini-4-helium",
+        "gemini:aistudio/gemini-4-helium-build",
         "gemini:aistudio/gemini-4-neon",
         "gemini:aistudio/gemini-4-neon-build",
     ]
@@ -134289,7 +134248,7 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
             )
 
     # BUG_REPRO: parenthesized (off) maps to MINIMAL and _ve_thinking_level is an internal key
-    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(off)")
+    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon(off)")
     assert spec_paren_off.thinking_level == "MINIMAL"
     assert spec_paren_off.explicit_thinking_suffix is True
     assert "_ve_thinking_level" in _GEMINI_INTERNAL_PAYLOAD_KEYS
@@ -134322,7 +134281,7 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
     assert spec_build_low.thinking_level == "LOW"
     assert spec_build_low.explicit_thinking_suffix is True
 
-    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(medium)")
+    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon(medium)")
     assert spec_paren_med.thinking_level == "MEDIUM"
     assert spec_paren_med.explicit_thinking_suffix is True
 
@@ -134471,13 +134430,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4a. Normal same-block continuation (`Done.` + `Continue`) preserves boundary space
     dec_norm = _RobinStreamDecoder(
-        "chatcmpl-seg-norm", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-norm", 1700000000, "gemini:gemini-4-neon"
     )
     ch1 = dec_norm.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("Done."),
             response_id="rc_seg_1",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     ch2 = dec_norm.feed_pq_frame(
@@ -134488,13 +134447,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch1 + ch2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_norm == ["Used 4 Argon model\n\n", "Done.", " Continue"]
+    assert rc_norm == ["Used 4 Neon model\n\n", "Done.", " Continue"]
     assert dec_norm.emitted_reasoning_text == "Done. Continue"
     assert dec_norm.emitted_reasoning_chars == len("Done. Continue")
 
     # 4b. Late attribution banner after `Done.` must NOT swallow leading boundary space
     dec_late = _RobinStreamDecoder(
-        "chatcmpl-seg-late", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-late", 1700000000, "gemini:gemini-4-neon"
     )
     ch_l1 = dec_late.feed_pq_frame(
         _mk_pq_frame(_mk_text_state("Done."), response_id="rc_seg_2")
@@ -134503,7 +134462,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         _mk_pq_frame(
             _mk_text_state("Continue"),
             response_id="rc_seg_2",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_late = [
@@ -134511,13 +134470,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch_l1 + ch_l2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_late == ["Done.", "\n\nUsed 4 Argon model\n\n", " Continue"]
+    assert rc_late == ["Done.", "\n\nUsed 4 Neon model\n\n", " Continue"]
     assert dec_late.emitted_reasoning_text == "Done. Continue"
     assert dec_late.emitted_reasoning_chars == len("Done. Continue")
 
     # 4c. Late attribution banner after `tool` row strips leading GFM hard break `  \n`
     dec_tool_late = _RobinStreamDecoder(
-        "chatcmpl-seg-tlate", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-tlate", 1700000000, "gemini:gemini-4-neon"
     )
     ch_tl1 = dec_tool_late.feed_pq_frame(
         _mk_pq_frame(_mk_tool_state("Listing directory"))
@@ -134526,7 +134485,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         _mk_pq_frame(
             _mk_text_state("Next text"),
             response_id="rc_seg_3",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_tl = [
@@ -134534,7 +134493,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch_tl1 + ch_tl2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_tl == ["Listing directory", "\n\nUsed 4 Argon model\n\n", "Next text"]
+    assert rc_tl == ["Listing directory", "\n\nUsed 4 Neon model\n\n", "Next text"]
     assert dec_tool_late.emitted_reasoning_text == "Listing directoryNext text"
     assert dec_tool_late.emitted_reasoning_chars == len(
         dec_tool_late.emitted_reasoning_text
@@ -134542,13 +134501,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4d. PQ rollover `---` preserves boundary space AND excludes `\n\n---\n\n` from usage accounting
     dec_roll = _RobinStreamDecoder(
-        "chatcmpl-seg-roll", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-roll", 1700000000, "gemini:gemini-4-neon"
     )
     dec_roll.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("Done."),
             response_id="rc_seg_4",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     dec_roll._prior_stream_reasoning = True
@@ -134570,13 +134529,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4e. PQ rollover `---` after `tool` row strips leading GFM hard break `  \n`
     dec_troll = _RobinStreamDecoder(
-        "chatcmpl-seg-troll", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-troll", 1700000000, "gemini:gemini-4-neon"
     )
     dec_troll.feed_pq_frame(
         _mk_pq_frame(
             _mk_tool_state("Listing directory"),
             response_id="rc_seg_5",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     dec_troll._prior_stream_reasoning = True
@@ -134592,13 +134551,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
     assert dec_troll.emitted_reasoning_text == "Listing directoryAfter rollover"
 
     # 4f. Chinese boundary unaffected under late banner and `---`
-    dec_zh = _RobinStreamDecoder("chatcmpl-seg-zh", 1700000000, "gemini:gemini-4-argon")
+    dec_zh = _RobinStreamDecoder("chatcmpl-seg-zh", 1700000000, "gemini:gemini-4-neon")
     dec_zh.feed_pq_frame(_mk_pq_frame(_mk_text_state("检查配置")))
     ch_zh2 = dec_zh.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("继续"),
             response_id="rc_seg_6",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_zh2 = [
@@ -134606,7 +134565,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in ch_zh2
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_zh2 == ["\n\nUsed 4 Argon model\n\n", "。继续"]
+    assert rc_zh2 == ["\n\nUsed 4 Neon model\n\n", "。继续"]
 
 
 def test_robin_thought_segmentation_preservation_contract():
@@ -134672,16 +134631,14 @@ def test_robin_thought_segmentation_preservation_contract():
     assert proj_mix.consume_delta() == "New block tool"
 
     # 4. Usage & SQLite persistence: banner excluded from usage, SQLite `thought_rows` stores raw `row.text` only
-    dec_db = _RobinStreamDecoder(
-        "chatcmpl-pres-db", 1700000000, "gemini:gemini-4-argon"
-    )
+    dec_db = _RobinStreamDecoder("chatcmpl-pres-db", 1700000000, "gemini:gemini-4-neon")
     f1 = _pb_bytes_field(
         1003,
         _pb_bytes_field(
             1,
             _pb_bytes_field(1, _pb_bytes_field(1, b"rc_pres_db"))
             + _pb_bytes_field(6, _mk_text_state("检查 config.yaml"))
-            + _pb_bytes_field(30, b"Used 4 Argon model"),
+            + _pb_bytes_field(30, b"Used 4 Neon model"),
         ),
     )
     f2 = _pb_bytes_field(
@@ -134694,7 +134651,7 @@ def test_robin_thought_segmentation_preservation_contract():
     )
     dec_db.feed_pq_frame(f1)
     dec_db.feed_pq_frame(f2)
-    assert "Used 4 Argon model" not in dec_db.emitted_reasoning_text
+    assert "Used 4 Neon model" not in dec_db.emitted_reasoning_text
     assert dec_db.emitted_reasoning_chars == len(dec_db.emitted_reasoning_text)
     assert [r.text for r in dec_db.run.thought_projector.rows] == [
         "检查 config.yaml",
@@ -134743,7 +134700,7 @@ def test_robin_thought_segmentation_cross_path_consistency_contract():
     expected_text_only = "检查 config.yaml。确认字段。Done. Continue"
 
     # Path 1: live feed_pq_frame
-    dec_live = _RobinStreamDecoder("chatcmpl-cp-1", 1700000000, "gemini:gemini-4-argon")
+    dec_live = _RobinStreamDecoder("chatcmpl-cp-1", 1700000000, "gemini:gemini-4-neon")
     for st in raw_states:
         frame = _pb_bytes_field(
             1003,
@@ -134783,7 +134740,7 @@ def test_robin_thought_segmentation_cross_path_consistency_contract():
 
     # Path 4: legacy_thoughts fallback (candidate field 12)
     dec_legacy = _RobinStreamDecoder(
-        "chatcmpl-cp-4", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-cp-4", 1700000000, "gemini:gemini-4-neon"
     )
     legacy_cand = _pb_bytes_field(2, b"rc_cp_4") + b"".join(
         _pb_bytes_field(12, _pb_bytes_field(1, t.encode("utf-8"))) for t in text_seq
@@ -134864,7 +134821,7 @@ def test_robin_409_u1_u2_u3_idempotent_and_strip_repro():
             attachment_state="TOOL_HANDOFF",
         )
         dec = _RobinStreamDecoder(
-            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-argon", run=run
+            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-neon", run=run
         )
         ert_resp = _DummyResp()
         actor = _RobinRunActor(
@@ -135104,7 +135061,7 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         )
         run.tool_ledger.by_public_id[tc_id] = inv
         dec = _RobinStreamDecoder(
-            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-argon", run=run
+            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-neon", run=run
         )
         dec.pending_tool_calls = [
             {
@@ -135196,7 +135153,7 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         # M1(startup): Starting a new concurrent stream on the same `boot_key` in `chat_stream`
         # must not evict or kill independent live `a2`.
         async def _verify_startup_protection() -> None:
-            spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+            spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
             assert spec is not None
             cred = GeminiOAuthCredential(
                 credential_id="cred_selftest_m1",
@@ -135380,7 +135337,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
     )
     run_m3.tool_ledger.by_public_id[inv_relay.public_tool_call_id] = inv_relay
     dec_m3 = _RobinStreamDecoder(
-        "chatcmpl-m3", 1700000000, "gemini:gemini-4-argon", run=run_m3
+        "chatcmpl-m3", 1700000000, "gemini:gemini-4-neon", run=run_m3
     )
     dec_m3.ert_session_complete = True
     dec_m3.pending_tool_calls = [
@@ -135431,7 +135388,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
     )
     run_m4.tool_ledger.by_public_id[inv_m4.public_tool_call_id] = inv_m4
     dec_m4 = _RobinStreamDecoder(
-        "chatcmpl-m4", 1700000000, "gemini:gemini-4-argon", run=run_m4
+        "chatcmpl-m4", 1700000000, "gemini:gemini-4-neon", run=run_m4
     )
     dec_m4.pending_tool_calls = []
     actor_m4 = _RobinRunActor(
@@ -135530,7 +135487,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
         # M6: Drive real `GeminiHTTPClient.chat_stream` with a drifted `session_id` triggering
         # `409 tool_result_unmatched`; re-parking must bind `actor.session_id`, never the drifted key.
         async def _verify_m6_chat_stream_repark() -> None:
-            spec_m6 = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+            spec_m6 = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
             assert spec_m6 is not None
             cred_m6 = GeminiOAuthCredential(
                 credential_id="cred_selftest_m6",
@@ -135563,7 +135520,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
             )
             run_m6.tool_ledger.by_public_id[inv_m6.public_tool_call_id] = inv_m6
             dec_m6 = _RobinStreamDecoder(
-                "chatcmpl-m6", 1700000000, "gemini:gemini-4-argon", run=run_m6
+                "chatcmpl-m6", 1700000000, "gemini:gemini-4-neon", run=run_m6
             )
             dec_m6.pending_tool_calls = [
                 {
@@ -135707,7 +135664,7 @@ def test_robin_action_card_internal_retry_and_bounded_closure_repro():
 
     async def _run_all() -> None:
         lct_dec = _RobinStreamDecoder(
-            "chatcmpl-lct-card", 1700000000, "gemini:gemini-4-argon"
+            "chatcmpl-lct-card", 1700000000, "gemini:gemini-4-neon"
         )
         lct_dec.conversation_id = "c_lct_card"
         lct_dec.request_id = "r_lct_card_1"
@@ -135740,7 +135697,7 @@ def test_robin_action_card_internal_retry_and_bounded_closure_repro():
             async def close(self) -> None:
                 self.closed = True
 
-        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
         assert spec is not None
         cred = GeminiOAuthCredential(
             credential_id="cred_selftest_card",
@@ -135979,7 +135936,7 @@ def test_robin_409_and_action_card_preservation_contract():
     innocent_dec = _RobinStreamDecoder(
         "chatcmpl-pres-innocent",
         1700000000,
-        "gemini:gemini-4-argon",
+        "gemini:gemini-4-neon",
         run=innocent_run,
     )
     innocent_dec.pending_tool_calls = [
@@ -136052,7 +136009,7 @@ def test_robin_409_and_action_card_preservation_contract():
             "http://googleusercontent.com/action_card_content/00000000000000000001"
         )
         dec_p4 = _RobinStreamDecoder(
-            "chatcmpl-pres-p4", 1700000000, "gemini:gemini-4-argon"
+            "chatcmpl-pres-p4", 1700000000, "gemini:gemini-4-neon"
         )
         cand_p4 = (
             _pb_bytes_field(1, "rc_pres_p4")
@@ -136111,7 +136068,7 @@ def test_robin_409_cached_flush_drains_mux_after_reconcile_repro():
         )
         return _grpc(_pb_bytes_field(1003, _pb_bytes_field(1, inner)))
 
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     cred = GeminiOAuthCredential(
         credential_id="cred_selftest_flush",
@@ -136574,7 +136531,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_a = _RobinStreamDecoder(
-        "chatcmpl-cached-sub-a", 1700000000, "gemini:gemini-4-argon", run=run_a
+        "chatcmpl-cached-sub-a", 1700000000, "gemini:gemini-4-neon", run=run_a
     )
     dec_a.conversation_id = run_a.conversation_id
     dec_a.request_id = run_a.request_id
@@ -136616,7 +136573,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_b = _RobinStreamDecoder(
-        "chatcmpl-cached-sub-b", 1700000000, "gemini:gemini-4-argon", run=run_b
+        "chatcmpl-cached-sub-b", 1700000000, "gemini:gemini-4-neon", run=run_b
     )
     dec_b.conversation_id = run_b.conversation_id
     dec_b.pending_tool_calls = [
@@ -136649,7 +136606,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_dead = _RobinStreamDecoder(
-        "chatcmpl-dead-ro", 1700000000, "gemini:gemini-4-argon", run=run_dead
+        "chatcmpl-dead-ro", 1700000000, "gemini:gemini-4-neon", run=run_dead
     )
     actor_dead = _RobinRunActor(
         session_id="sid_selftest_dead_ro",
@@ -136704,7 +136661,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
 
 def test_robin_ask_user_question_chained_followup_repro_and_preservation():
     """BUG_REPRO & PRESERVATION: retired/flushed ask_user_question chains Turn 2 while guarding cancel/active/non-interactive."""
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     cred = GeminiOAuthCredential(
         credential_id="cred_selftest_ask",
@@ -138623,7 +138580,7 @@ def test_relay_job_id_routes_job_output_and_job_kill_without_pq() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-b3-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-b3-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -138856,7 +138813,7 @@ def test_robin_outbound_query_text_no_route_token_hint_pollution() -> None:
             access_token="tok-synth-no-rt",
             auth_method="gemini_app",
         )
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         tools: list[dict[str, object]] = [
             {
                 "type": "function",
@@ -138995,7 +138952,7 @@ def test_relay_mcp_tool_catalog_clean_without_route_token_injection() -> None:
             )
             run_p.tool_ledger = _RobinToolLedger(run_id=run_p.run_id, dsh_tools=tools)
             dec_p = _RobinStreamDecoder(
-                "cmpl-clean-plan", 0, "gemini:gemini-4-argon", run=run_p
+                "cmpl-clean-plan", 0, "gemini:gemini-4-neon", run=run_p
             )
             act_p = _RobinRunActor(
                 session_id=run_p.client_session_id,
@@ -139111,7 +139068,7 @@ def test_relay_fail_closed_preservation_when_indistinguishable() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-p6-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-p6-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -139424,7 +139381,7 @@ def test_relay_tl_id_schema_injection_and_inbound_strip() -> None:
             )
             run_a.tool_ledger = _RobinToolLedger(run_id=run_a.run_id, dsh_tools=tools)
             dec_a = _RobinStreamDecoder(
-                "cmpl-tl1-a", 0, "gemini:gemini-4-argon", run=run_a
+                "cmpl-tl1-a", 0, "gemini:gemini-4-neon", run=run_a
             )
             act_a = _RobinRunActor(
                 session_id=run_a.client_session_id,
@@ -139629,9 +139586,7 @@ def test_relay_tl_id_concurrent_exclusion_and_cas_learning() -> None:
             dsh_tools=tdefs,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tdefs)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl2-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl2-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -139981,9 +139936,7 @@ def test_relay_tl_id_stale_invalid_and_conflict_fail_closed() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl3-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl3-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -140594,9 +140547,7 @@ def test_relay_tl_id_unbound_ge2_and_zero_fail_closed() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl4-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl4-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -141231,7 +141182,7 @@ def test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq() -> None:
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
         dec = _RobinStreamDecoder(
-            f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=run
+            f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-neon", run=run
         )
         act = _RobinRunActor(
             session_id=run.client_session_id,
@@ -141617,7 +141568,7 @@ def test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq() -> None:
                     run_id=r_obj.run_id, dsh_tools=tool_defs
                 )
                 d_obj = _RobinStreamDecoder(
-                    f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=r_obj
+                    f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-neon", run=r_obj
                 )
                 a_obj = _RobinRunActor(
                     session_id=r_obj.client_session_id,
@@ -142050,7 +142001,7 @@ def test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401() -> None
             client_session_id=f"sid_d4_{tag}",
             principal_id="p_selftest",
         )
-        dec = _RobinStreamDecoder(f"cmpl-d4-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-d4-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -142991,7 +142942,7 @@ def _dr_make_submit_actor(run_id: str = "run_dyn_rem_1") -> _RobinRunActor:
         conversation_id=f"c_{run_id}",
         request_id=f"r_{run_id}",
     )
-    dec = _RobinStreamDecoder(f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run)
+    dec = _RobinStreamDecoder(f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run)
     dec.conversation_id = run.conversation_id
     dec.request_id = run.request_id
     return _RobinRunActor(
@@ -143572,9 +143523,9 @@ def test_dynamic_reminder_no_cross_turn_workspace_instructions_accumulation() ->
     assert "Current VEH file policy: danger-full-access." in prompt_ctx
 
     spec = GeminiModelSpec(
-        public_id="gemini:gemini-4-argon",
-        model_slug="gemini-4-argon",
-        upstream_id="gemini-4-argon",
+        public_id="gemini:gemini-4-neon",
+        model_slug="gemini-4-neon",
+        upstream_id="gemini-4-neon",
     )
     payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
     robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")
@@ -143816,9 +143767,9 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
 
     # Payload path: reminder stays in prompt_context and never enters query_text
     spec = GeminiModelSpec(
-        public_id="gemini:gemini-4-argon",
-        model_slug="gemini-4-argon",
-        upstream_id="gemini-4-argon",
+        public_id="gemini:gemini-4-neon",
+        model_slug="gemini-4-neon",
+        upstream_id="gemini-4-neon",
     )
     payload = _gemini_base_payload(spec, {"model": spec.public_id}, messages)
     robin_prompt_ctx = str(payload.get("_ve_robin_prompt_context") or "")
@@ -143967,7 +143918,7 @@ def _sw_make_test_actor(
         request_id=f"req_{run_id}",
     )
     decoder = _RobinStreamDecoder(
-        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
+        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = conv_id
     decoder.request_id = f"req_{run_id}"
@@ -145076,7 +145027,7 @@ def _rr_make_actor(
         conversation_id=conv_id,
         request_id=req_id,
     )
-    dec = _RobinStreamDecoder(f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run)
+    dec = _RobinStreamDecoder(f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run)
     dec.conversation_id = conv_id
     dec.request_id = req_id
     actor = _RobinRunActor(
@@ -145712,7 +145663,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
 
     async def _run() -> None:
         client = GeminiHTTPClient(credentials=[])
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         send_started = asyncio.Event()
         send_unblock = asyncio.Event()
         post_terminal_writes: list[bytes] = []
@@ -146390,7 +146341,7 @@ def test_orphaned_tool_continuation_still_returns_409() -> None:
     async def _run() -> None:
         _rr_cleanup_global_robin_state()
         client = GeminiHTTPClient(credentials=[])
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         pq_calls = 0
         orig_post = _robin_post_http2_grpc
 
@@ -146693,7 +146644,7 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
 
         # Part B: client.chat_stream continuation entry when actor is closing and aclose_ert_resources returns False
         client = GeminiHTTPClient(credentials=[])
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         actor_b = _rr_make_actor(run_id="run_c16b", conv_id="c_c16b", req_id="r_c16b")
         actor_b.session_id = "sess_c16b"
         actor_b.session_key = "sess_c16b"
@@ -153955,7 +153906,7 @@ def test_vm_bug_repro_ptc_mcp_description_and_action_card() -> None:
 
     # Drive real GeminiHTTPClient.chat_stream action card retry call site
     async def _run_chat_stream_retry() -> str:
-        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
         assert spec is not None
         cred = GeminiOAuthCredential(
             credential_id="cred_ptc_card",
@@ -155086,7 +155037,7 @@ def _era_make_cred() -> GeminiOAuthCredential:
 
 
 def _era_make_spec() -> GeminiModelSpec:
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     return spec
 
@@ -156484,7 +156435,7 @@ class _sg_DummySession:
 
 
 def _sg_make_spec() -> GeminiModelSpec:
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     return spec
 

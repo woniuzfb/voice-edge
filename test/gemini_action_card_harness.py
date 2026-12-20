@@ -100,7 +100,7 @@ def _pq_frame(
 
 def _decode(frames: list[bytes]) -> tuple[str, str, ve._RobinStreamDecoder]:
     """Feed frames through the production decoder and collect the SSE deltas."""
-    dec = ve._RobinStreamDecoder("chatcmpl-card-harness", 0, "gemini:gemini-4-argon")
+    dec = ve._RobinStreamDecoder("chatcmpl-card-harness", 0, "gemini:gemini-4-neon")
     content: list[str] = []
     reasoning: list[str] = []
     for frame in frames:
@@ -133,7 +133,7 @@ def pin_p1_2_card_only() -> list[str]:
 
     async def _run_e2e_retry_checks() -> list[str]:
         sub_failures: list[str] = []
-        spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+        spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
         assert spec is not None
         cred = ve.GeminiOAuthCredential(
             credential_id="cred_harness_card",

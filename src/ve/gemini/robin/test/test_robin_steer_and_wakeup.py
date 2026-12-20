@@ -122,7 +122,7 @@ def _sw_make_test_actor(
         request_id=f"req_{run_id}",
     )
     decoder = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
-        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
+        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = conv_id
     decoder.request_id = f"req_{run_id}"

@@ -106,7 +106,7 @@ def _make_cred() -> ve.GeminiOAuthCredential:
 
 
 def _make_spec() -> ve.GeminiModelSpec:
-    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     return spec
 

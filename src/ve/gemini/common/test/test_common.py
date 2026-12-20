@@ -295,7 +295,7 @@ def test_gemini_model_spec_and_envelopes():
 
         # Path A: Live streaming via _RobinStreamDecoder (including arbitrary byte fragmentation)
         dec_live = _RobinStreamDecoder(
-            f"chatcmpl-{label}", 1700000000, "gemini:gemini-4-argon"
+            f"chatcmpl-{label}", 1700000000, "gemini:gemini-4-neon"
         )
         emitted_deltas: list[str] = []
         step = 137
@@ -341,10 +341,10 @@ def test_gemini_model_spec_and_envelopes():
     # must emit the exact candidate-frame `f30` string across all languages without hardcoded locale strings.
     for srv_idx, (pre_status_attr, dynamic_server_attr) in enumerate(
         (
-            ("使用了 旧版 模型", "使用了 4 Argon 模型"),
+            ("使用了 旧版 模型", "使用了 4 Neon 模型"),
             ("使用了 旧版 模型", "使用了 4 Carbon 模型"),
             ("使用了 旧版 模型", "使用了 旧版 模型"),
-            ("Used Legacy model", "Used 4 Hydrogen model"),
+            ("Used Legacy model", "Used 4 Helium model"),
             ("Used Legacy model", "Used 3.1 Pro model"),
             ("Used Legacy model", "Used Legacy model"),
         )
@@ -457,7 +457,7 @@ def test_gemini_model_spec_and_envelopes():
                 ),
             )
             + _pb_bytes_field(25, "95a4c0abcba24364")
-            + _pb_bytes_field(30, b"Used 4 Argon model")
+            + _pb_bytes_field(30, b"Used 4 Neon model")
             + _pb_varint_field(41, 8),
         )
         + _pb_varint_field(2, 1),
@@ -500,7 +500,7 @@ def test_gemini_model_spec_and_envelopes():
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
     assert rc_after_roll_reasoning == [
-        "Used 4 Argon model\n\n",
+        "Used 4 Neon model\n\n",
         "Post-rollover thought.",
     ]
     rc_after_roll_content = "".join(
@@ -573,15 +573,12 @@ def test_gemini_model_spec_and_envelopes():
 
     # 2. Verify ProcessQuery 3-frame and 4-frame wire layout, connected_folders in all 3 places,
     #    model category / variant routing (f47 & f66), and optional field 48 behavior.
-    spec_argon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
-    assert spec_argon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
-    assert spec_argon.robin_mode_variant_id == "argon"
     spec_carbon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-carbon-high")
     assert spec_carbon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
     assert spec_carbon.robin_mode_variant_id == ""
-    spec_hydrogen = GeminiModelSpec.from_public_id("gemini:app/gemini-4-hydrogen-high")
-    assert spec_hydrogen.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
-    assert spec_hydrogen.robin_mode_variant_id == ""
+    spec_helium = GeminiModelSpec.from_public_id("gemini:app/gemini-4-helium-high")
+    assert spec_helium.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_FLASH
+    assert spec_helium.robin_mode_variant_id == ""
     spec_neon = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     assert spec_neon.robin_mode_category == GEMINI_ROBIN_MODE_CATEGORY_PRO
     assert spec_neon.robin_mode_variant_id == ""
@@ -637,8 +634,8 @@ def test_gemini_model_spec_and_envelopes():
         query_text="Explain quantum computing",
         conversation_id="",
         thinking_level="HIGH",
-        mode_category=spec_argon.robin_mode_category,
-        mode_variant_id=spec_argon.robin_mode_variant_id,
+        mode_category=spec_carbon.robin_mode_category,
+        mode_variant_id="test-variant",
         include_thinking_field_48=False,
     )
     assert len(robin_frames_3) == 3
@@ -650,15 +647,15 @@ def test_gemini_model_spec_and_envelopes():
     # Turn 1 RequestIdentifiers (field 4) must be 3 present-empty strings: 0a 00 12 00 1a 00
     assert bytes(cgr_fields[4]) == b"\n\x00\x12\x00\x1a\x00"
     assert cgr_fields.get(47) == GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
-    assert bytes(cgr_fields.get(66, b"")) == b"argon"
+    assert bytes(cgr_fields.get(66, b"")) == b"test-variant"
     assert 48 not in cgr_fields
 
     robin_frames_flash = _robin_build_process_query_frames(
         query_text="Quick question",
         conversation_id="",
         thinking_level="LOW",
-        mode_category=spec_hydrogen.robin_mode_category,
-        mode_variant_id=spec_hydrogen.robin_mode_variant_id,
+        mode_category=spec_helium.robin_mode_category,
+        mode_variant_id=spec_helium.robin_mode_variant_id,
         include_thinking_field_48=True,
     )
     f0_fl_top = {fno: val for fno, _, val in _pb_iter_fields(robin_frames_flash[0])}
@@ -1226,7 +1223,7 @@ def test_gemini_model_spec_and_envelopes():
 
 @selftest(domain="gemini.common", inline=True)
 def test_gemini_stream_converter_unwraps_ccpa_and_aicode():
-    conv = _GeminiStreamConverter("chatcmpl-test", 1700000000, "gemini:gemini-4-argon")
+    conv = _GeminiStreamConverter("chatcmpl-test", 1700000000, "gemini:gemini-4-neon")
     ccpa_chunk = {
         "response": {
             "candidates": [
@@ -1482,7 +1479,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 live_s = _pb_bytes_field(
                     13, _pb_bytes_field(4, "Robin thinking...\n\n\n")
                 )
-                display_text = _pb_bytes_field(1, "Pong from Robin Argon!")
+                display_text = _pb_bytes_field(1, "Pong from Robin Neon!")
                 model_resp = _pb_bytes_field(1, "rc_server_resp_01") + _pb_bytes_field(
                     2, display_text
                 )
@@ -1495,7 +1492,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                     _pb_bytes_field(1, model_resp)
                     + _pb_bytes_field(2, resp_ids)
                     + _pb_bytes_field(6, live_s)
-                    + _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Argon 模型"))
+                    + _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Neon 模型"))
                 )
                 stream_ext = _pb_bytes_field(1, client_gen_resp)
                 if not stream_hang_mode and not tool_handoff_mode:
@@ -1547,7 +1544,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             os.environ.pop("VE_GEMINI_PROJECT_ID", None)
 
             resp = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon"},
+                {"model": "gemini:gemini-4-neon"},
                 [{"role": "user", "content": "Ping"}],
                 stream_mode=False,
             )
@@ -1562,7 +1559,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             try:
                 # Turn 1 A: completes normally -> saves A's parent (c_server_conv_99, r_server_req_01, rc_server_resp_01)
                 resp_robin = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [
                         {
                             "role": "system",
@@ -1575,10 +1572,10 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 assert resp_robin.status_code == 200
                 data_robin = json.loads(bytes(resp_robin.body).decode("utf-8"))
                 msg_robin = data_robin["choices"][0]["message"]
-                assert msg_robin["content"] == "Pong from Robin Argon!"
+                assert msg_robin["content"] == "Pong from Robin Neon!"
                 assert (
                     msg_robin["reasoning_content"]
-                    == "使用了 4 Argon 模型\n\nRobin thinking..."
+                    == "使用了 4 Neon 模型\n\nRobin thinking..."
                 )
                 assert events == ["RobinProcessQuery::::Ping Robin"]
 
@@ -1586,7 +1583,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # and no assistant/tool history MUST start a fresh conversation (`::::Ping Robin`), never reusing A!
                 events.clear()
                 resp_robin_new_session = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [{"role": "user", "content": "Ping Robin"}],
                     stream_mode=False,
                 )
@@ -1596,7 +1593,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # Test DSH session title request correlated via `boot_key` to `RobinService/ListConversations`
                 events.clear()
                 resp_title_server = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon-high"},
+                    {"model": "gemini:gemini-4-neon-high"},
                     [
                         {
                             "role": "system",
@@ -1644,16 +1641,16 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                     _gemini_discover_credentials(allow_keychain=False),
                     backend="robin",
                 )
-                spec_inst = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+                spec_inst = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
                 msgs_turn_b = [
                     {"role": "system", "content": "Dynamic system prompt v2"},
                     {"role": "user", "content": "Ping Robin"},
-                    {"role": "assistant", "content": "Pong from Robin Argon!"},
+                    {"role": "assistant", "content": "Pong from Robin Neon!"},
                     {"role": "user", "content": "Turn B will be cancelled"},
                 ]
                 base_p_b = _gemini_base_payload(
                     spec_inst,
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     msgs_turn_b,
                     credential_id=client_inst.credentials[0].credential_id,
                 )
@@ -1664,7 +1661,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 )
                 assert err_b is None and gen_stream_b is not None
                 first_sse_b = await gen_stream_b.__anext__()
-                assert "使用了 4 Argon 模型".encode("utf-8") in first_sse_b
+                assert "使用了 4 Neon 模型".encode("utf-8") in first_sse_b
                 second_sse_b = await gen_stream_b.__anext__()
                 assert b"Robin thinking..." in second_sse_b
                 await gen_stream_b.aclose()
@@ -1678,7 +1675,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 # Now Turn C starts after B was cancelled -> MUST continue from A's committed parent (r_server_req_01, rc_server_resp_01)!
                 events.clear()
                 resp_robin_c = await _direct_gemini_chat_response(
-                    {"model": "gemini:gemini-4-argon"},
+                    {"model": "gemini:gemini-4-neon"},
                     [
                         {
                             "role": "system",
@@ -1687,7 +1684,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                         {"role": "user", "content": "Ping Robin"},
                         {
                             "role": "assistant",
-                            "content": "Pong from Robin Argon!",
+                            "content": "Pong from Robin Neon!",
                         },
                         {
                             "role": "user",
@@ -1705,7 +1702,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
                 tool_handoff_mode = True
                 resp_handoff = await _direct_gemini_chat_response(
                     {
-                        "model": "gemini:gemini-4-argon",
+                        "model": "gemini:gemini-4-neon",
                         "session_id": "sess_handoff_1",
                         "tools": [
                             {
@@ -1749,7 +1746,7 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             )
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = app_cred_json
             resp_auto = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon-high"},
+                {"model": "gemini:gemini-4-neon-high"},
                 [{"role": "user", "content": "Ping Auto Robin"}],
                 stream_mode=False,
             )
@@ -1767,17 +1764,17 @@ def test_gemini_end_to_end_oauth_refresh_and_ccpa_relay():
             os.environ["VE_GEMINI_OAUTH_TOKENS"] = other_cred_json
             events.clear()
             resp_cross = await _direct_gemini_chat_response(
-                {"model": "gemini:gemini-4-argon-high"},
+                {"model": "gemini:gemini-4-neon-high"},
                 [
                     {"role": "user", "content": "Ping Auto Robin"},
-                    {"role": "assistant", "content": "Pong from Robin Argon!"},
+                    {"role": "assistant", "content": "Pong from Robin Neon!"},
                     {"role": "user", "content": "Cross-account follow-up"},
                 ],
                 stream_mode=False,
             )
             assert resp_cross.status_code == 200
             assert events == [
-                "RobinProcessQuery::::User: Ping Auto Robin\n\nAssistant: Pong from Robin Argon!\n\nCross-account follow-up"
+                "RobinProcessQuery::::User: Ping Auto Robin\n\nAssistant: Pong from Robin Neon!\n\nCross-account follow-up"
             ]
         finally:
             cast(Any, aiohttp.ClientSession).post = orig_post
@@ -1885,7 +1882,7 @@ def test_tool_call_event_observability_contract() -> None:
         )
         run_obs.tool_ledger = _RobinToolLedger(run_id=run_obs.run_id, dsh_tools=[])
         dec_obs = _RobinStreamDecoder(
-            "cmpl-obs", 0, "gemini:gemini-4-argon", run=run_obs
+            "cmpl-obs", 0, "gemini:gemini-4-neon", run=run_obs
         )
         big_raw = _robin_pack_grpc_frames([_pb_bytes_field(1, "X" * 20000)])
         step = max(1, len(big_raw) // 10)
@@ -1928,7 +1925,7 @@ def test_tool_call_event_observability_contract() -> None:
                 dsh_tools=e2e_tools,
             )
             r_e1.tool_ledger = _RobinToolLedger(run_id=r_e1.run_id, dsh_tools=e2e_tools)
-            d_e1 = _RobinStreamDecoder("cmpl-e1", 0, "gemini:gemini-4-argon", run=r_e1)
+            d_e1 = _RobinStreamDecoder("cmpl-e1", 0, "gemini:gemini-4-neon", run=r_e1)
             d_e1.conversation_id = r_e1.conversation_id
 
             class _SlowTimeoutERT:
@@ -1968,7 +1965,7 @@ def test_tool_call_event_observability_contract() -> None:
                 dsh_tools=e2e_tools,
             )
             r_e2.tool_ledger = _RobinToolLedger(run_id=r_e2.run_id, dsh_tools=e2e_tools)
-            d_e2 = _RobinStreamDecoder("cmpl-e2", 0, "gemini:gemini-4-argon", run=r_e2)
+            d_e2 = _RobinStreamDecoder("cmpl-e2", 0, "gemini:gemini-4-neon", run=r_e2)
             a_e2 = _RobinRunActor(
                 session_id=r_e2.client_session_id,
                 session_key=r_e2.session_key,
@@ -2097,31 +2094,29 @@ def test_tool_call_event_observability_contract() -> None:
 @selftest(domain="gemini.common", inline=True)
 def test_gemini_exposed_models_and_legacy_suffix_compat():
     """Verify /v1/models exposed Gemini list deduplication, suffix removal, and legacy suffix compatibility."""
-    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 8 = 11 unique)
+    # BUG_REPRO (Oracle 1): /v1/models exposed lists contain only base / -build names (3 + 6 = 9 unique)
     assert GEMINI_APP_EXPOSED_MODELS == (
         "gemini-4-carbon",
         "gemini-4-neon",
-        "gemini-4-hydrogen",
+        "gemini-4-helium",
     )
     assert GEMINI_AISTUDIO_EXPOSED_MODELS == (
         "gemini-4-carbon",
-        "gemini-4-argon",
         "gemini-4-carbon-build",
-        "gemini-4-argon-build",
-        "gemini-4-hydrogen",
-        "gemini-4-hydrogen-build",
+        "gemini-4-helium",
+        "gemini-4-helium-build",
         "gemini-4-neon",
         "gemini-4-neon-build",
     )
-    assert len(GEMINI_EXPOSED_MODELS) == 11
-    assert len(set(GEMINI_EXPOSED_MODELS)) == 11
+    assert len(GEMINI_EXPOSED_MODELS) == 9
+    assert len(set(GEMINI_EXPOSED_MODELS)) == 9
     for exposed_id in GEMINI_EXPOSED_MODELS:
         for suffix in ("-high", "-medium", "-low", "-minimal"):
             assert not exposed_id.endswith(suffix), (
                 f"Unexpected thinking suffix in exposed model ID: {exposed_id}"
             )
 
-    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 8 aistudio unique IDs
+    # BUG_REPRO (Oracle 1 E2E): /v1/models route handler returns exact 3 app + 6 aistudio unique IDs
     def _fake_has_creds() -> bool:
         return True
 
@@ -2141,15 +2136,13 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
     assert app_ids == [
         "gemini:app/gemini-4-carbon",
         "gemini:app/gemini-4-neon",
-        "gemini:app/gemini-4-hydrogen",
+        "gemini:app/gemini-4-helium",
     ]
     assert aistudio_ids == [
         "gemini:aistudio/gemini-4-carbon",
-        "gemini:aistudio/gemini-4-argon",
         "gemini:aistudio/gemini-4-carbon-build",
-        "gemini:aistudio/gemini-4-argon-build",
-        "gemini:aistudio/gemini-4-hydrogen",
-        "gemini:aistudio/gemini-4-hydrogen-build",
+        "gemini:aistudio/gemini-4-helium",
+        "gemini:aistudio/gemini-4-helium-build",
         "gemini:aistudio/gemini-4-neon",
         "gemini:aistudio/gemini-4-neon-build",
     ]
@@ -2160,7 +2153,7 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
             )
 
     # BUG_REPRO: parenthesized (off) maps to MINIMAL and _ve_thinking_level is an internal key
-    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(off)")
+    spec_paren_off = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon(off)")
     assert spec_paren_off.thinking_level == "MINIMAL"
     assert spec_paren_off.explicit_thinking_suffix is True
     assert "_ve_thinking_level" in _GEMINI_INTERNAL_PAYLOAD_KEYS
@@ -2193,7 +2186,7 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
     assert spec_build_low.thinking_level == "LOW"
     assert spec_build_low.explicit_thinking_suffix is True
 
-    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon(medium)")
+    spec_paren_med = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon(medium)")
     assert spec_paren_med.thinking_level == "MEDIUM"
     assert spec_paren_med.explicit_thinking_suffix is True
 

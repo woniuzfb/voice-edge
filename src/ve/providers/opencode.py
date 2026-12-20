@@ -2771,8 +2771,8 @@ _OPENCODE_BASELINE_MODELS: dict[str, dict[str, Any]] = {
     "zen/claude-sonnet-4": {"protocol": OPENCODE_PROTOCOL_MESSAGES},
     "zen/claude-haiku-4-5": {"protocol": OPENCODE_PROTOCOL_MESSAGES},
     # Gemini
-    "zen/gemini-4-argon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
-    "go/gemini-4-argon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
+    "zen/gemini-4-neon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
+    "go/gemini-4-neon": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.8-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.7-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},
     "zen/gemini-3.6-flash": {"protocol": OPENCODE_PROTOCOL_GOOGLE},

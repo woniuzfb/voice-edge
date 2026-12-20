@@ -52,7 +52,7 @@ def sse(chunk):
 
 async def turn(messages, tools=None):
     creds = ve._gemini_discover_credentials()
-    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     client = ve.GeminiHTTPClient(creds)
     body = {"model": spec.public_id, "stream": True}
     if tools:
@@ -94,7 +94,7 @@ async def phase1(state_path: str):
     answer, _, finish, principal, _spec = await turn(messages)
     assert answer.strip(), f"phase1 produced no answer (finish={finish})"
     _, boot_key, full_key = ve._robin_conversation_keys(
-        principal, messages, body={"model": "gemini:gemini-4-argon"}
+        principal, messages, body={"model": "gemini:gemini-4-neon"}
     )
     row = session_row(boot_key, principal)
     conv = str(row.get("conversation_id") or "")
@@ -131,7 +131,7 @@ async def phase2(state_path: str):
     ]
     # The restart lookup must already resolve the old conversation before any network
     # call: this is the exact assertion that fails when a restart opens a new session.
-    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     creds = ve._gemini_discover_credentials()
     check = ve._gemini_base_payload(
         spec,

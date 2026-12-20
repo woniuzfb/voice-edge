@@ -88,7 +88,7 @@ class _sg_DummySession:
 
 def _sg_make_spec() -> _m_ve_gemini_common_models.GeminiModelSpec:
     spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
-        "gemini:gemini-4-argon"
+        "gemini:gemini-4-neon"
     )
     assert spec is not None
     return spec

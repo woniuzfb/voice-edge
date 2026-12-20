@@ -381,7 +381,7 @@ def _rr_make_actor(
         request_id=req_id,
     )
     dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
-        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-argon", run=run
+        f"chatcmpl-{run_id}", 0, "gemini:gemini-4-neon", run=run
     )
     dec.conversation_id = conv_id
     dec.request_id = req_id
@@ -1036,7 +1036,7 @@ def test_race_continuation_pop_flush_block_pq_exhaust_retry_409_e2e() -> None:
     async def _run() -> None:
         client = GeminiHTTPClient(credentials=[])
         spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
-            "gemini:app/gemini-4-argon"
+            "gemini:app/gemini-4-neon"
         )
         send_started = asyncio.Event()
         send_unblock = asyncio.Event()
@@ -1729,7 +1729,7 @@ def test_orphaned_tool_continuation_still_returns_409() -> None:
         _rr_cleanup_global_robin_state()
         client = GeminiHTTPClient(credentials=[])
         spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
-            "gemini:app/gemini-4-argon"
+            "gemini:app/gemini-4-neon"
         )
         pq_calls = 0
         orig_post = _m_ve_gemini_robin_auth._robin_post_http2_grpc
@@ -2041,7 +2041,7 @@ def test_client_continuation_entry_cleanup_timeout_still_releases_and_returns_se
         # Part B: client.chat_stream continuation entry when actor is closing and aclose_ert_resources returns False
         client = GeminiHTTPClient(credentials=[])
         spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
-            "gemini:app/gemini-4-argon"
+            "gemini:app/gemini-4-neon"
         )
         actor_b = _rr_make_actor(run_id="run_c16b", conv_id="c_c16b", req_id="r_c16b")
         actor_b.session_id = "sess_c16b"

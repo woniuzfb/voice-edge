@@ -492,8 +492,7 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
   - 自动持久化 Playground 会话历史（`prompts/<id>`）并同步生成标题
 - **模型 ID**（`/v1/models` 发布清单）：
   - `gemini:aistudio/gemini-4-carbon`
-  - `gemini:aistudio/gemini-4-argon`
-  - `gemini:aistudio/gemini-4-hydrogen`
+  - `gemini:aistudio/gemini-4-helium`
   - `gemini:aistudio/gemini-4-neon`
   - 任意由 `ListModels` 动态发现的上游模型（`gemini:aistudio/<model-slug>`）
 
@@ -508,8 +507,7 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
   - 浏览器扩展弹窗内置独立的 `Build History (Voice Edge)` 面板，并通过 `CreateApplet` / `GetApplet` 自动同步会话标题
 - **模型 ID**（`/v1/models` 发布清单）：
   - `gemini:aistudio/gemini-4-carbon-build`
-  - `gemini:aistudio/gemini-4-argon-build`
-  - `gemini:aistudio/gemini-4-hydrogen-build`
+  - `gemini:aistudio/gemini-4-helium-build`
   - `gemini:aistudio/gemini-4-neon-build`
   - 任意在 `ListModels` 中声明能力码 `48`（`code_assistant`）的上游模型（`gemini:aistudio/<model-slug>-build`）
 
@@ -524,7 +522,7 @@ Voice Edge 在 `gemini:` 命名空间下通过 `POST /v1/chat/completions` 暴�
 - **模型 ID**（`/v1/models` 发布清单）：
   - `gemini:app/gemini-4-carbon`
   - `gemini:app/gemini-4-neon`
-  - `gemini:app/gemini-4-hydrogen`
+  - `gemini:app/gemini-4-helium`
 
 #### 公网 MCP 用户工具中继（`tools/veh_relay.py`）
 

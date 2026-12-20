@@ -400,7 +400,7 @@ def test_vm_bug_repro_ptc_mcp_description_and_action_card() -> None:
     # Drive real GeminiHTTPClient.chat_stream action card retry call site
     async def _run_chat_stream_retry() -> str:
         spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
-            "gemini:gemini-4-argon"
+            "gemini:gemini-4-neon"
         )
         assert spec is not None
         cred = _m_ve_gemini_common_models.GeminiOAuthCredential(

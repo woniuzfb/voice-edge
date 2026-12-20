@@ -64,7 +64,7 @@ async def collect(gen):
 
 async def main(order: str):
     creds = ve._gemini_discover_credentials()
-    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = ve.GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     client = ve.GeminiHTTPClient(creds)
     principal = creds[0].credential_id
 

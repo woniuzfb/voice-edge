@@ -757,7 +757,7 @@ def test_harness_enabled_requires_flag_and_endpoint():
     # Endpoint unconfigured -> always off, even for opted-in models.
     assert _harness_enabled("LLM:m365-claude-opus") is False
     assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is False
-    assert _harness_enabled("gemini:aistudio/gemini-4-argon-high") is False
+    assert _harness_enabled("gemini:aistudio/gemini-4-neon-high") is False
     assert _harness_enabled("LLM:doubao") is False
     old_url = VOICE_EDGE_HARNESS_URL
     old_token = VOICE_EDGE_HARNESS_TOKEN
@@ -769,8 +769,8 @@ def test_harness_enabled_requires_flag_and_endpoint():
         assert _harness_enabled("LLM:m365-claude-opus") is True
         assert _harness_enabled("LLM:m365-chatgpt-6.1") is True
         assert _harness_enabled("gemini:app/gemini-4-carbon-medium") is True
-        assert _harness_enabled("gemini:aistudio/gemini-4-argon-high") is True
-        assert _harness_enabled("gemini:gemini-4-argon") is True
+        assert _harness_enabled("gemini:aistudio/gemini-4-neon-high") is True
+        assert _harness_enabled("gemini:gemini-4-neon") is True
         # Non-opted-in browser models stay on the direct path.
         assert _harness_enabled("LLM:doubao") is False
         assert _harness_enabled("LLM:deepseek") is False

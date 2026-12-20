@@ -655,14 +655,12 @@ def _robin_resolve_model_category_and_variant(model_slug: str) -> tuple[int, str
     low = str(model_slug or "").strip().lower()
     if "flash-lite" in low or low.endswith("-lite") or low == "lite":
         return GEMINI_ROBIN_MODE_CATEGORY_FLASH_LITE, ""
-    if "hydrogen" in low or "flash" in low:
+    if "helium" in low or "flash" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_FLASH, ""
     if "pro" in low or "neon" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_PRO, ""
     if "carbon" in low:
         return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, ""
-    if "argon" in low or not low:
-        return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, "argon"
     return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, ""
 
 
@@ -949,7 +947,7 @@ class GeminiModelSpec:
         thinking_budget: int | None = None
         explicit_suffix = False
 
-        # Support parenthesized thinking suffix e.g. gemini-4-argon(high) or gemini-2.5-pro(16384)
+        # Support parenthesized thinking suffix e.g. gemini-4-neon(high) or gemini-2.5-pro(16384)
         base_slug = slug
         if slug.endswith(")") and "(" in slug:
             open_idx = slug.rfind("(")
@@ -1018,14 +1016,12 @@ class GeminiModelSpec:
                 if thinking_level is None and thinking_budget is None:
                     thinking_level = "HIGH"
             elif lower_slug in {
-                "gemini-4-argon",
                 "gemini-4-carbon",
-                "gemini-4-hydrogen",
+                "gemini-4-helium",
                 "gemini-4-neon",
             } or stripped_dash_base.lower() in {
-                "gemini-4-argon",
                 "gemini-4-carbon",
-                "gemini-4-hydrogen",
+                "gemini-4-helium",
                 "gemini-4-neon",
             }:
                 upstream_id = stripped_dash_base.lower()
@@ -1036,16 +1032,12 @@ class GeminiModelSpec:
             else:
                 upstream_id = base_slug
         else:
-            if lower_slug == "gemini-4-argon":
-                upstream_id = "gemini-4-argon-high"
-                if thinking_level is None:
-                    thinking_level = "HIGH"
-            elif lower_slug == "gemini-4-carbon":
+            if lower_slug == "gemini-4-carbon":
                 upstream_id = "gemini-4-carbon-high"
                 if thinking_level is None:
                     thinking_level = "HIGH"
-            elif lower_slug == "gemini-4-hydrogen":
-                upstream_id = "gemini-4-hydrogen-high"
+            elif lower_slug == "gemini-4-helium":
+                upstream_id = "gemini-4-helium-high"
                 if thinking_level is None:
                     thinking_level = "HIGH"
             elif lower_slug == "gemini-4-neon":
@@ -1099,11 +1091,6 @@ def _gemini_is_model(model_name: Any) -> bool:
         model_name.startswith(GEMINI_MODEL_PREFIX)
         or model_name.startswith(GEMINI_ALTERNATE_MODEL_PREFIX)
     )
-
-
-def _gemini_is_argon_model(spec: Any) -> bool:
-    slug = str(getattr(spec, "model_slug", "") or "").lower()
-    return slug.startswith("gemini-4-argon") or "argon" in slug
 
 
 def _gemini_parse_expiry_epoch(raw_expiry: Any) -> float:

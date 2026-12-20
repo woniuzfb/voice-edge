@@ -18,7 +18,7 @@ properties that the design depends on:
 
 Usage:
     .venv/bin/python test/gemini_tool_flow_harness.py
-    .venv/bin/python test/gemini_tool_flow_harness.py --prompt "..." --model gemini:gemini-4-argon
+    .venv/bin/python test/gemini_tool_flow_harness.py --prompt "..." --model gemini:gemini-4-neon
 
 Exit code 0 means all pinned behaviours held. State is redirected to a temp dir, so the
 developer's real conversation store is untouched. No repo file is modified.
@@ -230,7 +230,7 @@ def parse_dispatch(frame):
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="gemini:gemini-4-argon")
+    parser.add_argument("--model", default="gemini:gemini-4-neon")
     parser.add_argument(
         "--prompt",
         default="请读取我工作区里的 README.md 的前 5 行并原样告诉我，必须用你可用的文件工具读取。",

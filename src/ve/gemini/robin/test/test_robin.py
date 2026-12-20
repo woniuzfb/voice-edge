@@ -522,7 +522,7 @@ def test_robin_action_card_marker_is_closed():
         )
 
     # (1) Card as the whole answer -> silent marker capture for bounded internal retry.
-    alone = _RobinStreamDecoder("chatcmpl-card-only", 0, "gemini:gemini-4-argon")
+    alone = _RobinStreamDecoder("chatcmpl-card-only", 0, "gemini:gemini-4-neon")
     alone_text = content(alone, frame("\n\n" + card_url))
     assert alone_text == ""
     assert "action_card_content" not in alone_text
@@ -534,20 +534,20 @@ def test_robin_action_card_marker_is_closed():
     # True, while an unfinished frame must leave both flags False, so an unplanned close
     # can be classified (server ended the segment vs. plain transport EOF) without guessing.
     assert alone.last_frame_completed is True
-    diag_probe = _RobinStreamDecoder("chatcmpl-diag", 0, "gemini:gemini-4-argon")
+    diag_probe = _RobinStreamDecoder("chatcmpl-diag", 0, "gemini:gemini-4-neon")
     content(diag_probe, frame("半截回答", completed=False))
     assert diag_probe.last_frame_completed is False
     assert diag_probe.last_frame_eod is False
 
     # (2) Marker appended to a real answer -> the answer survives, the marker does not.
-    tail = _RobinStreamDecoder("chatcmpl-card-tail", 0, "gemini:gemini-4-argon")
+    tail = _RobinStreamDecoder("chatcmpl-card-tail", 0, "gemini:gemini-4-neon")
     assert (
         content(tail, frame("改动都对。" + "\n\n" + card_url)).strip() == "改动都对。"
     )
     assert tail.pure_action_card_only is False
 
     # (3) Marker split across two snapshots -> not even its prefix may leak.
-    split = _RobinStreamDecoder("chatcmpl-card-split", 0, "gemini:gemini-4-argon")
+    split = _RobinStreamDecoder("chatcmpl-card-split", 0, "gemini:gemini-4-neon")
     head = "\n\nhttp://googleusercontent.com/action_card_"
     first = content(split, frame(head, completed=False))
     second = content(split, frame(head + "content/00000000000000000001"))
@@ -564,7 +564,7 @@ def test_robin_action_card_marker_is_closed():
         )
         return b"\x00" + len(payload).to_bytes(4, "big") + payload
 
-    legacy = _RobinStreamDecoder("chatcmpl-card-legacy", 0, "gemini:gemini-4-argon")
+    legacy = _RobinStreamDecoder("chatcmpl-card-legacy", 0, "gemini:gemini-4-neon")
     legacy_text = content(legacy, legacy_frame("是否允许执行 git status？"))
     assert legacy_text == ""
     assert legacy.pure_action_card_only is True
@@ -572,7 +572,7 @@ def test_robin_action_card_marker_is_closed():
 
     # (5) A `.1003.1.1.5` card may embed the same marker plus protobuf noise: the
     # readable part must survive in `action_card_clean_text`, the marker and control bytes must not.
-    noisy_card = _RobinStreamDecoder("chatcmpl-card-noisy", 0, "gemini:gemini-4-argon")
+    noisy_card = _RobinStreamDecoder("chatcmpl-card-noisy", 0, "gemini:gemini-4-neon")
     noisy_text = content(
         noisy_card,
         legacy_frame(
@@ -829,7 +829,7 @@ def test_robin_title_wait_yields_event_loop():
         query_text='Subagent sub-1 ("audit") finished [status: completed].\n\nhi there',
     )
     coalesced_dec = _RobinStreamDecoder(
-        "chatcmpl-title-race", 0, "gemini-4-argon", run=coalesced_run
+        "chatcmpl-title-race", 0, "gemini-4-neon", run=coalesced_run
     )
     coalesced_dec.is_completed = True
     coalesced_actor = _RobinRunActor(
@@ -891,7 +891,7 @@ def test_robin_session_resume_after_cache_clear():
         {"role": "user", "content": "resume me across a restart"},
     ]
     _, boot_key, full_key = _dsh_conversation_keys(
-        principal, turn1, body={"model": "gemini:gemini-4-argon"}
+        principal, turn1, body={"model": "gemini:gemini-4-neon"}
     )
     session_key = full_key or boot_key
     _m_ve_gemini_common_store.get_dsh_store().upsert_session(
@@ -914,7 +914,7 @@ def test_robin_session_resume_after_cache_clear():
         {"role": "assistant", "content": "resumed answer"},
         {"role": "user", "content": "second turn after restart"},
     ]
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     base = _gemini_base_payload(
         spec,
         {"model": spec.public_id, "stream": True},
@@ -1152,17 +1152,17 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     )
     complex_mode = (
         _pb_bytes_field(1, "bbbbbbbbbbbbbbbb")
-        + _pb_bytes_field(2, "Argon")
-        + _pb_bytes_field(16, "Argon4p0")
-        + _pb_bytes_field(19, "4 Argon")
+        + _pb_bytes_field(2, "Neon")
+        + _pb_bytes_field(16, "Neon4p0")
+        + _pb_bytes_field(19, "4 Neon")
         + _pb_varint_field(21, 1)
         + _pb_varint_field(23, GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK)
     )
-    policy_argon_cfg = _pb_bytes_field(
+    policy_neon_cfg = _pb_bytes_field(
         1,
         _pb_varint_field(3, GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK)
-        + _pb_bytes_field(5, "argon")
-        + _pb_bytes_field(6, "4 Argon"),
+        + _pb_bytes_field(5, "neon")
+        + _pb_bytes_field(6, "4 Neon"),
     ) + _pb_bytes_field(4, _pb_varint_field(1, 1) + _pb_varint_field(2, 1))
     policy_carbon_cfg = _pb_bytes_field(
         1,
@@ -1172,7 +1172,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     ) + _pb_bytes_field(4, _pb_varint_field(1, 1) + _pb_varint_field(2, 2))
     policy_msg = (
         _pb_bytes_field(1, "test_policy")
-        + _pb_bytes_field(2, policy_argon_cfg)
+        + _pb_bytes_field(2, policy_neon_cfg)
         + _pb_bytes_field(2, policy_carbon_cfg)
     )
     response = (
@@ -1201,7 +1201,7 @@ def test_robin_bard_mode_id_is_resolved_from_user_status():
     ], parsed["selected_mode_ids"]
     assert parsed["policy_name"] == "test_policy"
     assert len(parsed["policy_configs"]) == 2
-    assert parsed["policy_configs"][0]["mode_variant_id"] == "argon"
+    assert parsed["policy_configs"][0]["mode_variant_id"] == "neon"
     assert parsed["policy_configs"][1]["mode_variant_id"] == ""
     assert parsed["policy_configs"][1]["upsell_model_id"] == "gemini-4-carbon"
     picked = _robin_select_bard_mode(parsed["modes"])
@@ -1448,7 +1448,7 @@ def test_robin_tool_handoff_never_emits_empty_tool_use():
     assert len(ledger.invocations) == 1
     assert list(ledger.by_public_id) == ["call_dup_1"]
 
-    decoder = _RobinStreamDecoder("chatcmpl-empty-tooluse", 0, "gemini:gemini-4-argon")
+    decoder = _RobinStreamDecoder("chatcmpl-empty-tooluse", 0, "gemini:gemini-4-neon")
     decoder.finish_reason = "tool_calls"
     decoder.pending_tool_calls = []
     finishes = [
@@ -1512,7 +1512,7 @@ def test_robin_mid_turn_continuation_never_forks_a_new_pq():
     run.conversation_id = "c_mid_turn"
     run.request_id = "r_mid_turn"
     decoder = _RobinStreamDecoder(
-        "chatcmpl-mid-turn", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-mid-turn", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_mid_turn"
     decoder.request_id = "r_mid_turn"
@@ -1584,7 +1584,7 @@ def test_robin_mid_turn_continuation_never_forks_a_new_pq():
             "_ve_robin_tools": tools,
             "_ve_robin_connected_folders": [_SELFTEST_WORKSPACE],
         }
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         gen, err = asyncio.run(
             client.chat_stream(spec, dict(base_payload), messages, request=None)
         )
@@ -1649,7 +1649,7 @@ def test_robin_background_output_accumulates_across_polls():
     ledger = run.tool_ledger
     ert = _CaptureERT()
     decoder = _RobinStreamDecoder(
-        "chatcmpl-bg-output", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-bg-output", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_bg_output"
     actor = _RobinRunActor(
@@ -1802,7 +1802,7 @@ def test_relay_channel_isolation_and_relay_only_submit():
     )
     ledger = run.tool_ledger
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-iso", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-iso", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_relay_iso"
     actor = _relay_test_actor(run, decoder)
@@ -2061,7 +2061,7 @@ def test_relay_mixed_batch_keeps_ert_and_relay_answers_separate():
     ledger = run.tool_ledger
     ert = _CaptureERT()
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-mixed", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-mixed", 0, "gemini:gemini-4-neon", run=run
     )
     decoder.conversation_id = "c_relay_mixed"
     actor = _relay_test_actor(run, decoder, ert)
@@ -2539,7 +2539,7 @@ def test_relay_catalog_handoff_and_veh_injection():
     )
     ledger = run.tool_ledger
     decoder = _RobinStreamDecoder(
-        "chatcmpl-relay-catalog", 0, "gemini:gemini-4-argon", run=run
+        "chatcmpl-relay-catalog", 0, "gemini:gemini-4-neon", run=run
     )
     actor = _relay_test_actor(run, decoder)
     catalog = _relay_mcp_tool_catalog(ledger)
@@ -2913,10 +2913,10 @@ def test_relay_catalog_handoff_and_veh_injection():
         connected_folders=[_SELFTEST_WORKSPACE],
     )
     dec_lead = _RobinStreamDecoder(
-        "chatcmpl-relay-multi-lead", 0, "gemini:gemini-4-argon", run=run_lead
+        "chatcmpl-relay-multi-lead", 0, "gemini:gemini-4-neon", run=run_lead
     )
     dec_sub = _RobinStreamDecoder(
-        "chatcmpl-relay-multi-sub", 0, "gemini:gemini-4-argon", run=run_sub
+        "chatcmpl-relay-multi-sub", 0, "gemini:gemini-4-neon", run=run_sub
     )
     actor_lead = _relay_test_actor(run_lead, dec_lead)
     actor_sub = _relay_test_actor(run_sub, dec_sub)
@@ -3451,7 +3451,7 @@ def test_robin_long_running_tool_background_and_command_status():
         attachment_state="TOOL_HANDOFF",
     )
     run.tool_ledger = ledger
-    decoder = _RobinStreamDecoder("chatcmpl-long", 0, "gemini:gemini-4-argon", run=run)
+    decoder = _RobinStreamDecoder("chatcmpl-long", 0, "gemini:gemini-4-neon", run=run)
     decoder.pending_tool_calls = [
         {
             "id": inv.public_tool_call_id,
@@ -3565,7 +3565,7 @@ def test_robin_long_running_tool_background_and_command_status():
         )
         poll_run.tool_ledger = poll_ledger
         poll_dec = _RobinStreamDecoder(
-            "chatcmpl-poll", 0, "gemini:gemini-4-argon", run=poll_run
+            "chatcmpl-poll", 0, "gemini:gemini-4-neon", run=poll_run
         )
         poll_dec.conversation_id = "c_poll_conv"
         poll_actor = _RobinRunActor(
@@ -3898,7 +3898,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_test", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         wk_dec = _RobinStreamDecoder(
-            "chatcmpl-wk", 0, "gemini:gemini-4-argon", run=wk_run
+            "chatcmpl-wk", 0, "gemini:gemini-4-neon", run=wk_run
         )
         # Feed a ProcessQuery frame announcing an in-progress client tool (raw_status=1)
         tool_ns_pb = _pb_bytes_field(1, b"client") + _pb_bytes_field(2, b"execute_mcp")
@@ -4048,7 +4048,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_rearm", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         rm_dec = _RobinStreamDecoder(
-            "chatcmpl-wkrearm", 0, "gemini:gemini-4-argon", run=rm_run
+            "chatcmpl-wkrearm", 0, "gemini:gemini-4-neon", run=rm_run
         )
 
         def _build_pq_tool_announce(cid: bytes) -> bytes:
@@ -4227,7 +4227,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_premature", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         pd_dec = _RobinStreamDecoder(
-            "chatcmpl-wkpremature", 0, "gemini:gemini-4-argon", run=pd_run
+            "chatcmpl-wkpremature", 0, "gemini:gemini-4-neon", run=pd_run
         )
 
         def _build_pd_pq_announce(cid: bytes) -> bytes:
@@ -4325,7 +4325,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_wk_done_race", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         done_dec = _RobinStreamDecoder(
-            "chatcmpl-wkdonerace", 0, "gemini:gemini-4-argon", run=done_run
+            "chatcmpl-wkdonerace", 0, "gemini:gemini-4-neon", run=done_run
         )
         done_dec.ert_session_complete = True
         done_dec.feed_pq_frame(_build_pd_pq_announce(b"call_done_race_1"))
@@ -4446,7 +4446,7 @@ def test_robin_long_running_tool_background_and_command_status():
             request_id="r_pq_gate_1",
         )
         dec1 = _RobinStreamDecoder(
-            "chatcmpl-pqgate1", 0, "gemini:gemini-4-argon", run=run1
+            "chatcmpl-pqgate1", 0, "gemini:gemini-4-neon", run=run1
         )
         dec1.conversation_id = "c_pq_gate_1"
         dec1.request_id = "r_pq_gate_1"
@@ -4513,7 +4513,7 @@ def test_robin_long_running_tool_background_and_command_status():
             dec1b = _RobinStreamDecoder(
                 f"chatcmpl-pqgate-{mode_label}",
                 0,
-                "gemini:gemini-4-argon",
+                "gemini:gemini-4-neon",
                 run=run1b,
             )
             dec1b.conversation_id = f"c_pq_gate_{mode_label}"
@@ -4587,7 +4587,7 @@ def test_robin_long_running_tool_background_and_command_status():
             request_id="r_pq_gate_2",
         )
         dec2 = _RobinStreamDecoder(
-            "chatcmpl-pqgate2", 0, "gemini:gemini-4-argon", run=run2
+            "chatcmpl-pqgate2", 0, "gemini:gemini-4-neon", run=run2
         )
         dec2.conversation_id = "c_pq_gate_2"
         dec2.request_id = "r_pq_gate_2"
@@ -4816,7 +4816,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_chunk_a", ert_tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_a = _RobinStreamDecoder(
-            "chatcmpl-ert-a", 0, "gemini:gemini-4-argon", run=run_a
+            "chatcmpl-ert-a", 0, "gemini:gemini-4-neon", run=run_a
         )
         dec_a.step_announced_count = 1
         dec_a.step_unmatched_pq_tool_monotonic = time.monotonic() - 1.9
@@ -4916,7 +4916,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_chunk_b", ert_tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_b = _RobinStreamDecoder(
-            "chatcmpl-ert-b", 0, "gemini:gemini-4-argon", run=run_b
+            "chatcmpl-ert-b", 0, "gemini:gemini-4-neon", run=run_b
         )
         dec_b.step_announced_count = 1
         dec_b.step_unmatched_pq_tool_monotonic = time.monotonic() - 1.0
@@ -5021,7 +5021,7 @@ def test_robin_long_running_tool_background_and_command_status():
             "run_ert_desync_d", tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
         dec_d = _RobinStreamDecoder(
-            "chatcmpl-ert-d", 0, "gemini:gemini-4-argon", run=run_d
+            "chatcmpl-ert-d", 0, "gemini:gemini-4-neon", run=run_d
         )
         actor_d = _RobinRunActor(
             session_id="ert_desync_d",
@@ -5411,7 +5411,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             ),
         },
     ]
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon-high")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon-high")
     base_comp = _gemini_base_payload(
         spec,
         {"model": spec.public_id, "stream": True},
@@ -5713,7 +5713,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
     spliced_run.tool_ledger.invocations[inv_edit.invocation_id] = inv_edit
     spliced_run.tool_ledger.by_public_id[inv_edit.public_tool_call_id] = inv_edit
     spliced_dec = _RobinStreamDecoder(
-        "chatcmpl-spliced", 0, "gemini:gemini-4-argon", run=spliced_run
+        "chatcmpl-spliced", 0, "gemini:gemini-4-neon", run=spliced_run
     )
     spliced_dec.conversation_id = ""
     spliced_dec.pending_tool_calls = [dict(pending_only_edit[0])]
@@ -6559,7 +6559,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             # Turn 1 with DSH `[File ...]` handle: uploads, calls ProcessFile, strips handle from UserQuery.f1, attaches UserQuery.f3
             resp_file_t1 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [{"role": "user", "content": dsh_file_user_msg}],
                     stream_mode=False,
                 )
@@ -6590,7 +6590,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             pq_captured_queries.clear()
             resp_file_t2 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {"role": "user", "content": dsh_file_user_msg},
                         {
@@ -6610,7 +6610,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             up_events.clear()
             resp_file_cached = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {
                             "role": "user",
@@ -6635,7 +6635,7 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             img_b64 = base64.b64encode(img_bytes).decode("ascii")
             resp_img_t1 = asyncio.run(
                 _direct_gemini_chat_response(
-                    {"model": "gemini:app/gemini-4-argon-high"},
+                    {"model": "gemini:app/gemini-4-neon-high"},
                     [
                         {
                             "role": "user",
@@ -6830,7 +6830,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         auth_method="gemini_app",
     )
     client = GeminiHTTPClient([fake_cred_a], backend=GEMINI_BACKEND_ROBIN)
-    spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon-high")
+    spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon-high")
     msgs_t1 = [{"role": "user", "content": "请总结修改内容"}]
     base_t1 = _gemini_base_payload(
         spec,
@@ -7667,8 +7667,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
     # Verify `_GEMINI_ATTRIBUTION_BANNER_RE` + `_GEMINI_PROGRESS_REMINDER_RE` strip both Chinese and English banners and `> ⏳` reminders:
     for banner_line in (
         "使用了 gemini-3-pro (Thinking: High) 模型\n\n",
-        "Used 4 Argon model\n\n",
-        "Used 4 Hydrogen model\n\n",
+        "Used 4 Neon model\n\n",
+        "Used 4 Helium model\n\n",
     ):
         sample_rc_with_reminder = (
             "\n\n> ⏳ 远端深度思考或重放状态中（已完成 1 次流续接，本轮已运行 14分8秒；脚本保持连接不主动中断，如需停止可随时点击停止按钮）…\n\n"
@@ -9170,7 +9170,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         },
         {
             "role": "assistant",
-            "reasoning_content": "自测全部通过。\n\nUsed 4 Argon model\n\n准备输出最终答复。",
+            "reasoning_content": "自测全部通过。\n\nUsed 4 Neon model\n\n准备输出最终答复。",
             "content": "已修复并跑通全量验证。",
         },
         {"role": "user", "content": "第二轮：继续追问不应分叉"},
@@ -11113,7 +11113,7 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             )
             + _pb_bytes_field(1, inner_cand)
             + (
-                _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Argon 模型"))
+                _pb_bytes_field(30, _pb_bytes_field(1, "使用了 4 Neon 模型"))
                 if resp_id_s
                 else b""
             )
@@ -15574,9 +15574,9 @@ def test_gemini_multi_client_refactor_and_stream_driver():
     assert res_fork_cancel["assistant"]["content"] == _VE_FORK_CANCELLED_REPLY
 
     # 5. Full AI Studio stream driver (`_selftest_drive_aistudio_turn`) for Playground & Build (`SHORT_CIRCUIT_STALE_EDIT`, `AUX_UNCOMPACT`, `SHORT_CIRCUIT_POST_NOTICE`, and live streaming `NEW_CONVERSATION_TURN` -> `IN_FLIGHT_TOOL_CONTINUATION`)
-    ais_spec = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-argon")
+    ais_spec = GeminiModelSpec.from_public_id("gemini:aistudio/gemini-4-neon")
     ais_build_spec = GeminiModelSpec.from_public_id(
-        "gemini:aistudio/gemini-4-argon-build"
+        "gemini:aistudio/gemini-4-neon-build"
     )
     ais_stale_msgs: list[dict[str, Any]] = [
         {"role": "system", "content": sys_cont},
@@ -15967,7 +15967,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
                 1,
                 _pb_bytes_field(1, _pb_bytes_field(1, "rc_dbg_01"))
                 + _pb_bytes_field(25, "95a4c0abcba24364")
-                + _pb_bytes_field(30, b"Used 4 Argon model")
+                + _pb_bytes_field(30, b"Used 4 Neon model")
                 + _pb_varint_field(41, 8),
             ),
         )
@@ -15993,12 +15993,12 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         assert pq_dbg_evs[0]["attribution"] == ""
         assert pq_dbg_evs[0]["fallback_attribution"] == "Used Legacy model"
         assert pq_dbg_evs[0]["effective_attribution"] == "Used Legacy model"
-        assert pq_dbg_evs[1]["attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[1]["attribution"] == "Used 4 Neon model"
         assert pq_dbg_evs[1]["fallback_attribution"] == ""
-        assert pq_dbg_evs[1]["effective_attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[1]["effective_attribution"] == "Used 4 Neon model"
         assert pq_dbg_evs[2]["attribution"] == ""
         assert pq_dbg_evs[2]["fallback_attribution"] == "Used Legacy model"
-        assert pq_dbg_evs[2]["effective_attribution"] == "Used 4 Argon model"
+        assert pq_dbg_evs[2]["effective_attribution"] == "Used 4 Neon model"
 
         # 6c. Verify `gemini:` models (`gemini:app/*`, `gemini:aistudio/*`) mirror Continue-initiated
         #     conversations (Turn 1, tool continuation, and `ChatDescriber` title turn) to `voiceedge-harness`
@@ -16065,7 +16065,7 @@ def test_gemini_multi_client_refactor_and_stream_driver():
         _ve_patch_global("_harness_post", _spy_harness_post)
         AIS_BROWSER_RUNTIME._custom_rpc_handler = _mock_ais_mirror_rpc
         try:
-            # (i) Continue Turn 1 on `gemini:aistudio/gemini-4-argon-high` (streaming)
+            # (i) Continue Turn 1 on `gemini:aistudio/gemini-4-neon-high` (streaming)
             cont_mirror_msgs: list[dict[str, Any]] = [
                 {"role": "system", "content": sys_cont},
                 {"role": "user", "content": "请帮我分析 mirror 链路"},
@@ -16507,7 +16507,7 @@ def test_pq_recovery_contract():
             response_id="rc_selftest_0001",
         )
         dec_3a = _RobinStreamDecoder(
-            "chatcmpl-selftest-3a", 0, "gemini:gemini-4-argon", run=run_3a
+            "chatcmpl-selftest-3a", 0, "gemini:gemini-4-neon", run=run_3a
         )
         f_thought = _selftest_mk_pq_frame(
             "c_selftest_0001",
@@ -16645,7 +16645,7 @@ def test_pq_recovery_contract():
             dsh_tools=[{"type": "function", "function": {"name": "send_message"}}],
         )
         dec_3b = _RobinStreamDecoder(
-            "chatcmpl-selftest-3b", 0, "gemini:gemini-4-argon", run=run_3b
+            "chatcmpl-selftest-3b", 0, "gemini:gemini-4-neon", run=run_3b
         )
         dec_3b.conversation_id = "c_selftest_0002"
         dec_3b.request_id = "r_selftest_0002"
@@ -16812,7 +16812,7 @@ def test_pq_recovery_contract():
                 neg_dec = _RobinStreamDecoder(
                     f"chatcmpl-selftest-3b-neg-{neg_idx}",
                     0,
-                    "gemini:gemini-4-argon",
+                    "gemini:gemini-4-neon",
                     run=neg_run,
                 )
                 neg_dec.is_completed = True
@@ -16875,7 +16875,7 @@ def test_pq_recovery_contract():
             request_id="r_selftest_0003",
         )
         dec_3b2 = _RobinStreamDecoder(
-            "chatcmpl-selftest-3b2", 0, "gemini:gemini-4-argon", run=run_3b2
+            "chatcmpl-selftest-3b2", 0, "gemini:gemini-4-neon", run=run_3b2
         )
         dec_3b2.conversation_id = "c_selftest_0003"
         dec_3b2.request_id = "r_selftest_0003"
@@ -16950,7 +16950,7 @@ def test_relay_liveness_contract():
             request_id="r_selftest_3c",
         )
         dec_3c = _RobinStreamDecoder(
-            "chatcmpl-selftest-3c", 0, "gemini:gemini-4-argon", run=run_3c
+            "chatcmpl-selftest-3c", 0, "gemini:gemini-4-neon", run=run_3c
         )
         dec_3c.conversation_id = "c_selftest_3c"
         dec_3c.request_id = "r_selftest_3c"
@@ -17109,7 +17109,7 @@ def test_relay_liveness_contract():
             response=_StubH2Resp(),
             iterator=_ErtOneFrameIter(b""),
             decoder=_RobinStreamDecoder(
-                "cmpl-r1", 0, "gemini:gemini-4-argon", run=run_r1
+                "cmpl-r1", 0, "gemini:gemini-4-neon", run=run_r1
             ),
             run=run_r1,
         )
@@ -17122,7 +17122,7 @@ def test_relay_liveness_contract():
             response=_StubH2Resp(),
             iterator=_ErtOneFrameIter(b""),
             decoder=_RobinStreamDecoder(
-                "cmpl-r2", 0, "gemini:gemini-4-argon", run=run_r2
+                "cmpl-r2", 0, "gemini:gemini-4-neon", run=run_r2
             ),
             run=run_r2,
         )
@@ -17206,7 +17206,7 @@ def test_relay_liveness_contract():
             conversation_id="c_selftest_4",
             request_id="r_selftest_4",
         )
-        dec_4 = _RobinStreamDecoder("cmpl-4", 0, "gemini:gemini-4-argon", run=run_4)
+        dec_4 = _RobinStreamDecoder("cmpl-4", 0, "gemini:gemini-4-neon", run=run_4)
         t0 = time.monotonic()
         rec_4 = await _robin_reconcile_via_list_turns(
             cast(Any, hang_sess),
@@ -17331,7 +17331,7 @@ def test_relay_liveness_contract():
             attachment_state="TOOL_HANDOFF",
             dsh_tools=native_bg_tools,
         )
-        dec_4b = _RobinStreamDecoder("cmpl-4b", 0, "gemini:gemini-4-argon", run=run_4b)
+        dec_4b = _RobinStreamDecoder("cmpl-4b", 0, "gemini:gemini-4-neon", run=run_4b)
         actor_4b = _RobinRunActor(
             session_id="s_selftest_4b",
             session_key="boot_selftest_4b",
@@ -17482,7 +17482,7 @@ def test_relay_liveness_contract():
             request_id="r_selftest_4nw",
         )
         dec_4nw = _RobinStreamDecoder(
-            "cmpl-4nw", 0, "gemini:gemini-4-argon", run=run_4nw
+            "cmpl-4nw", 0, "gemini:gemini-4-neon", run=run_4nw
         )
         actor_4nw = _RobinRunActor(
             session_id="s_selftest_4nw",
@@ -17569,10 +17569,10 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4w1 = _RobinStreamDecoder(
-            "cmpl-4w1", 0, "gemini:gemini-4-argon", run=run_4w1
+            "cmpl-4w1", 0, "gemini:gemini-4-neon", run=run_4w1
         )
         dec_4w2 = _RobinStreamDecoder(
-            "cmpl-4w2", 0, "gemini:gemini-4-argon", run=run_4w2
+            "cmpl-4w2", 0, "gemini:gemini-4-neon", run=run_4w2
         )
         actor_4w1 = _RobinRunActor(
             session_id="s_4w1",
@@ -17636,7 +17636,7 @@ def test_relay_liveness_contract():
                 ],
             )
             dec_4w3 = _RobinStreamDecoder(
-                "cmpl-4w3", 0, "gemini:gemini-4-argon", run=run_4w3
+                "cmpl-4w3", 0, "gemini:gemini-4-neon", run=run_4w3
             )
             actor_4w3 = _RobinRunActor(
                 session_id="s_4w3",
@@ -17710,7 +17710,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4cl = _RobinStreamDecoder(
-            "cmpl-4cl", 0, "gemini:gemini-4-argon", run=run_4cl
+            "cmpl-4cl", 0, "gemini:gemini-4-neon", run=run_4cl
         )
         actor_4cl = _RobinRunActor(
             session_id="s_4cl",
@@ -17782,7 +17782,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4pq = _RobinStreamDecoder(
-            "cmpl-4pq", 0, "gemini:gemini-4-argon", run=run_4pq
+            "cmpl-4pq", 0, "gemini:gemini-4-neon", run=run_4pq
         )
 
         def _make_live_tool_frame(tools_spec: list[tuple[str, str]]) -> bytes:
@@ -17834,7 +17834,7 @@ def test_relay_liveness_contract():
             dsh_tools=fuse_dsh_tools,
         )
         dec_4log = _RobinStreamDecoder(
-            "cmpl-4log", 0, "gemini:gemini-4-argon", run=run_4log
+            "cmpl-4log", 0, "gemini:gemini-4-neon", run=run_4log
         )
         actor_4log = _RobinRunActor(
             session_id="s_4log",
@@ -17895,7 +17895,7 @@ def test_relay_liveness_contract():
             attachment_state="STREAMING",
         )
         dec_4tok = _RobinStreamDecoder(
-            "cmpl-4tok", 0, "gemini:gemini-4-argon", run=run_4tok
+            "cmpl-4tok", 0, "gemini:gemini-4-neon", run=run_4tok
         )
         actor_4tok = _RobinRunActor(
             session_id="s_4tok",
@@ -18425,7 +18425,7 @@ def test_robin_invalid_url_cross_path_consistency_contract() -> None:
             client_session_id=f"boot_{tag}",
             principal_id="p_selftest",
         )
-        return _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        return _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
 
     dec1 = _mk_dec("x1")
     p1_chunks: list[dict[str, Any]] = []
@@ -18574,7 +18574,7 @@ def test_continuation_lifecycle_and_closure_contract() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
         dec.conversation_id = run.conversation_id
         ert = _CapERT()
         kwargs: dict[str, Any] = {
@@ -18926,7 +18926,7 @@ def test_relay_routing_liveness_and_barrier_contract() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -19214,7 +19214,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
         run.tool_ledger = _RobinToolLedger(
             run_id=run.run_id, dsh_tools=tools, connected_folders=[_SELFTEST_WORKSPACE]
         )
-        dec = _RobinStreamDecoder("cmpl-lf1", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder("cmpl-lf1", 0, "gemini:gemini-4-neon", run=run)
         dec.conversation_id = run.conversation_id
         ert = _LockTrackERT()
         act = _RobinRunActor(
@@ -19416,7 +19416,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                 dsh_tools=tools,
                 connected_folders=[_SELFTEST_WORKSPACE],
             )
-            d_c1 = _RobinStreamDecoder("cmpl-c1", 0, "gemini:gemini-4-argon", run=r_c1)
+            d_c1 = _RobinStreamDecoder("cmpl-c1", 0, "gemini:gemini-4-neon", run=r_c1)
             d_c1.conversation_id = r_c1.conversation_id
             ert_c1 = _LockTrackERT()
             a_c1 = _RobinRunActor(
@@ -19471,7 +19471,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             )
             r_c3a.tool_ledger = _RobinToolLedger(run_id=r_c3a.run_id, dsh_tools=tools)
             d_c3a = _RobinStreamDecoder(
-                "cmpl-c3a", 0, "gemini:gemini-4-argon", run=r_c3a
+                "cmpl-c3a", 0, "gemini:gemini-4-neon", run=r_c3a
             )
             a_c3a = _RobinRunActor(
                 session_id=r_c3a.client_session_id,
@@ -19497,7 +19497,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
             )
             r_c3b.tool_ledger = _RobinToolLedger(run_id=r_c3b.run_id, dsh_tools=tools)
             d_c3b = _RobinStreamDecoder(
-                "cmpl-c3b", 0, "gemini:gemini-4-argon", run=r_c3b
+                "cmpl-c3b", 0, "gemini:gemini-4-neon", run=r_c3b
             )
             a_c3b = _RobinRunActor(
                 session_id=r_c3b.client_session_id,
@@ -19544,7 +19544,7 @@ def test_large_frame_keepalive_and_combo_matrix_contract() -> None:
                     run_id=r_c4b.run_id, dsh_tools=[tools[1]]
                 )
                 d_c4b = _RobinStreamDecoder(
-                    "cmpl-c4b", 0, "gemini:gemini-4-argon", run=r_c4b
+                    "cmpl-c4b", 0, "gemini:gemini-4-neon", run=r_c4b
                 )
                 a_c4b = _RobinRunActor(
                     session_id=r_c4b.client_session_id,
@@ -19746,13 +19746,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4a. Normal same-block continuation (`Done.` + `Continue`) preserves boundary space
     dec_norm = _RobinStreamDecoder(
-        "chatcmpl-seg-norm", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-norm", 1700000000, "gemini:gemini-4-neon"
     )
     ch1 = dec_norm.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("Done."),
             response_id="rc_seg_1",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     ch2 = dec_norm.feed_pq_frame(
@@ -19763,13 +19763,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch1 + ch2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_norm == ["Used 4 Argon model\n\n", "Done.", " Continue"]
+    assert rc_norm == ["Used 4 Neon model\n\n", "Done.", " Continue"]
     assert dec_norm.emitted_reasoning_text == "Done. Continue"
     assert dec_norm.emitted_reasoning_chars == len("Done. Continue")
 
     # 4b. Late attribution banner after `Done.` must NOT swallow leading boundary space
     dec_late = _RobinStreamDecoder(
-        "chatcmpl-seg-late", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-late", 1700000000, "gemini:gemini-4-neon"
     )
     ch_l1 = dec_late.feed_pq_frame(
         _mk_pq_frame(_mk_text_state("Done."), response_id="rc_seg_2")
@@ -19778,7 +19778,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         _mk_pq_frame(
             _mk_text_state("Continue"),
             response_id="rc_seg_2",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_late = [
@@ -19786,13 +19786,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch_l1 + ch_l2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_late == ["Done.", "\n\nUsed 4 Argon model\n\n", " Continue"]
+    assert rc_late == ["Done.", "\n\nUsed 4 Neon model\n\n", " Continue"]
     assert dec_late.emitted_reasoning_text == "Done. Continue"
     assert dec_late.emitted_reasoning_chars == len("Done. Continue")
 
     # 4c. Late attribution banner after `tool` row strips leading GFM hard break `  \n`
     dec_tool_late = _RobinStreamDecoder(
-        "chatcmpl-seg-tlate", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-tlate", 1700000000, "gemini:gemini-4-neon"
     )
     ch_tl1 = dec_tool_late.feed_pq_frame(
         _mk_pq_frame(_mk_tool_state("Listing directory"))
@@ -19801,7 +19801,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         _mk_pq_frame(
             _mk_text_state("Next text"),
             response_id="rc_seg_3",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_tl = [
@@ -19809,7 +19809,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in (ch_tl1 + ch_tl2)
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_tl == ["Listing directory", "\n\nUsed 4 Argon model\n\n", "Next text"]
+    assert rc_tl == ["Listing directory", "\n\nUsed 4 Neon model\n\n", "Next text"]
     assert dec_tool_late.emitted_reasoning_text == "Listing directoryNext text"
     assert dec_tool_late.emitted_reasoning_chars == len(
         dec_tool_late.emitted_reasoning_text
@@ -19817,13 +19817,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4d. PQ rollover `---` preserves boundary space AND excludes `\n\n---\n\n` from usage accounting
     dec_roll = _RobinStreamDecoder(
-        "chatcmpl-seg-roll", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-roll", 1700000000, "gemini:gemini-4-neon"
     )
     dec_roll.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("Done."),
             response_id="rc_seg_4",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     dec_roll._prior_stream_reasoning = True
@@ -19845,13 +19845,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
 
     # 4e. PQ rollover `---` after `tool` row strips leading GFM hard break `  \n`
     dec_troll = _RobinStreamDecoder(
-        "chatcmpl-seg-troll", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-seg-troll", 1700000000, "gemini:gemini-4-neon"
     )
     dec_troll.feed_pq_frame(
         _mk_pq_frame(
             _mk_tool_state("Listing directory"),
             response_id="rc_seg_5",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     dec_troll._prior_stream_reasoning = True
@@ -19867,13 +19867,13 @@ def test_robin_thought_segmentation_bug_repro_contract():
     assert dec_troll.emitted_reasoning_text == "Listing directoryAfter rollover"
 
     # 4f. Chinese boundary unaffected under late banner and `---`
-    dec_zh = _RobinStreamDecoder("chatcmpl-seg-zh", 1700000000, "gemini:gemini-4-argon")
+    dec_zh = _RobinStreamDecoder("chatcmpl-seg-zh", 1700000000, "gemini:gemini-4-neon")
     dec_zh.feed_pq_frame(_mk_pq_frame(_mk_text_state("检查配置")))
     ch_zh2 = dec_zh.feed_pq_frame(
         _mk_pq_frame(
             _mk_text_state("继续"),
             response_id="rc_seg_6",
-            attribution="Used 4 Argon model",
+            attribution="Used 4 Neon model",
         )
     )
     rc_zh2 = [
@@ -19881,7 +19881,7 @@ def test_robin_thought_segmentation_bug_repro_contract():
         for c in ch_zh2
         if c["choices"][0]["delta"].get("reasoning_content")
     ]
-    assert rc_zh2 == ["\n\nUsed 4 Argon model\n\n", "。继续"]
+    assert rc_zh2 == ["\n\nUsed 4 Neon model\n\n", "。继续"]
 
 
 @selftest(domain="gemini.robin", inline=True)
@@ -19948,16 +19948,14 @@ def test_robin_thought_segmentation_preservation_contract():
     assert proj_mix.consume_delta() == "New block tool"
 
     # 4. Usage & SQLite persistence: banner excluded from usage, SQLite `thought_rows` stores raw `row.text` only
-    dec_db = _RobinStreamDecoder(
-        "chatcmpl-pres-db", 1700000000, "gemini:gemini-4-argon"
-    )
+    dec_db = _RobinStreamDecoder("chatcmpl-pres-db", 1700000000, "gemini:gemini-4-neon")
     f1 = _pb_bytes_field(
         1003,
         _pb_bytes_field(
             1,
             _pb_bytes_field(1, _pb_bytes_field(1, b"rc_pres_db"))
             + _pb_bytes_field(6, _mk_text_state("检查 config.yaml"))
-            + _pb_bytes_field(30, b"Used 4 Argon model"),
+            + _pb_bytes_field(30, b"Used 4 Neon model"),
         ),
     )
     f2 = _pb_bytes_field(
@@ -19970,7 +19968,7 @@ def test_robin_thought_segmentation_preservation_contract():
     )
     dec_db.feed_pq_frame(f1)
     dec_db.feed_pq_frame(f2)
-    assert "Used 4 Argon model" not in dec_db.emitted_reasoning_text
+    assert "Used 4 Neon model" not in dec_db.emitted_reasoning_text
     assert dec_db.emitted_reasoning_chars == len(dec_db.emitted_reasoning_text)
     assert [r.text for r in dec_db.run.thought_projector.rows] == [
         "检查 config.yaml",
@@ -20020,7 +20018,7 @@ def test_robin_thought_segmentation_cross_path_consistency_contract():
     expected_text_only = "检查 config.yaml。确认字段。Done. Continue"
 
     # Path 1: live feed_pq_frame
-    dec_live = _RobinStreamDecoder("chatcmpl-cp-1", 1700000000, "gemini:gemini-4-argon")
+    dec_live = _RobinStreamDecoder("chatcmpl-cp-1", 1700000000, "gemini:gemini-4-neon")
     for st in raw_states:
         frame = _pb_bytes_field(
             1003,
@@ -20060,7 +20058,7 @@ def test_robin_thought_segmentation_cross_path_consistency_contract():
 
     # Path 4: legacy_thoughts fallback (candidate field 12)
     dec_legacy = _RobinStreamDecoder(
-        "chatcmpl-cp-4", 1700000000, "gemini:gemini-4-argon"
+        "chatcmpl-cp-4", 1700000000, "gemini:gemini-4-neon"
     )
     legacy_cand = _pb_bytes_field(2, b"rc_cp_4") + b"".join(
         _pb_bytes_field(12, _pb_bytes_field(1, t.encode("utf-8"))) for t in text_seq
@@ -20142,7 +20140,7 @@ def test_robin_409_u1_u2_u3_idempotent_and_strip_repro():
             attachment_state="TOOL_HANDOFF",
         )
         dec = _RobinStreamDecoder(
-            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-argon", run=run
+            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-neon", run=run
         )
         ert_resp = _DummyResp()
         actor = _RobinRunActor(
@@ -20383,7 +20381,7 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         )
         run.tool_ledger.by_public_id[tc_id] = inv
         dec = _RobinStreamDecoder(
-            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-argon", run=run
+            f"chatcmpl-{run_id}", 1700000000, "gemini:gemini-4-neon", run=run
         )
         dec.pending_tool_calls = [
             {
@@ -20493,7 +20491,7 @@ def test_robin_409_m1_m2_concurrent_subagent_and_startup_repro():
         # M1(startup): Starting a new concurrent stream on the same `boot_key` in `chat_stream`
         # must not evict or kill independent live `a2`.
         async def _verify_startup_protection() -> None:
-            spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+            spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
             assert spec is not None
             cred = GeminiOAuthCredential(
                 credential_id="cred_selftest_m1",
@@ -20691,7 +20689,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
     )
     run_m3.tool_ledger.by_public_id[inv_relay.public_tool_call_id] = inv_relay
     dec_m3 = _RobinStreamDecoder(
-        "chatcmpl-m3", 1700000000, "gemini:gemini-4-argon", run=run_m3
+        "chatcmpl-m3", 1700000000, "gemini:gemini-4-neon", run=run_m3
     )
     dec_m3.ert_session_complete = True
     dec_m3.pending_tool_calls = [
@@ -20742,7 +20740,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
     )
     run_m4.tool_ledger.by_public_id[inv_m4.public_tool_call_id] = inv_m4
     dec_m4 = _RobinStreamDecoder(
-        "chatcmpl-m4", 1700000000, "gemini:gemini-4-argon", run=run_m4
+        "chatcmpl-m4", 1700000000, "gemini:gemini-4-neon", run=run_m4
     )
     dec_m4.pending_tool_calls = []
     actor_m4 = _RobinRunActor(
@@ -20841,7 +20839,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
         # M6: Drive real `GeminiHTTPClient.chat_stream` with a drifted `session_id` triggering
         # `409 tool_result_unmatched`; re-parking must bind `actor.session_id`, never the drifted key.
         async def _verify_m6_chat_stream_repark() -> None:
-            spec_m6 = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+            spec_m6 = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
             assert spec_m6 is not None
             cred_m6 = GeminiOAuthCredential(
                 credential_id="cred_selftest_m6",
@@ -20874,7 +20872,7 @@ def test_robin_409_m3_m4_m5_m6_mixed_relay_and_retired_repro():
             )
             run_m6.tool_ledger.by_public_id[inv_m6.public_tool_call_id] = inv_m6
             dec_m6 = _RobinStreamDecoder(
-                "chatcmpl-m6", 1700000000, "gemini:gemini-4-argon", run=run_m6
+                "chatcmpl-m6", 1700000000, "gemini:gemini-4-neon", run=run_m6
             )
             dec_m6.pending_tool_calls = [
                 {
@@ -21027,7 +21025,7 @@ def test_robin_action_card_internal_retry_and_bounded_closure_repro():
 
     async def _run_all() -> None:
         lct_dec = _RobinStreamDecoder(
-            "chatcmpl-lct-card", 1700000000, "gemini:gemini-4-argon"
+            "chatcmpl-lct-card", 1700000000, "gemini:gemini-4-neon"
         )
         lct_dec.conversation_id = "c_lct_card"
         lct_dec.request_id = "r_lct_card_1"
@@ -21060,7 +21058,7 @@ def test_robin_action_card_internal_retry_and_bounded_closure_repro():
             async def close(self) -> None:
                 self.closed = True
 
-        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
         assert spec is not None
         cred = GeminiOAuthCredential(
             credential_id="cred_selftest_card",
@@ -21300,7 +21298,7 @@ def test_robin_409_and_action_card_preservation_contract():
     innocent_dec = _RobinStreamDecoder(
         "chatcmpl-pres-innocent",
         1700000000,
-        "gemini:gemini-4-argon",
+        "gemini:gemini-4-neon",
         run=innocent_run,
     )
     innocent_dec.pending_tool_calls = [
@@ -21376,7 +21374,7 @@ def test_robin_409_and_action_card_preservation_contract():
             "http://googleusercontent.com/action_card_content/00000000000000000001"
         )
         dec_p4 = _RobinStreamDecoder(
-            "chatcmpl-pres-p4", 1700000000, "gemini:gemini-4-argon"
+            "chatcmpl-pres-p4", 1700000000, "gemini:gemini-4-neon"
         )
         cand_p4 = (
             _pb_bytes_field(1, "rc_pres_p4")
@@ -21436,7 +21434,7 @@ def test_robin_409_cached_flush_drains_mux_after_reconcile_repro():
         )
         return _grpc(_pb_bytes_field(1003, _pb_bytes_field(1, inner)))
 
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     cred = GeminiOAuthCredential(
         credential_id="cred_selftest_flush",
@@ -21900,7 +21898,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_a = _RobinStreamDecoder(
-        "chatcmpl-cached-sub-a", 1700000000, "gemini:gemini-4-argon", run=run_a
+        "chatcmpl-cached-sub-a", 1700000000, "gemini:gemini-4-neon", run=run_a
     )
     dec_a.conversation_id = run_a.conversation_id
     dec_a.request_id = run_a.request_id
@@ -21942,7 +21940,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_b = _RobinStreamDecoder(
-        "chatcmpl-cached-sub-b", 1700000000, "gemini:gemini-4-argon", run=run_b
+        "chatcmpl-cached-sub-b", 1700000000, "gemini:gemini-4-neon", run=run_b
     )
     dec_b.conversation_id = run_b.conversation_id
     dec_b.pending_tool_calls = [
@@ -21975,7 +21973,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
         attachment_state="TOOL_HANDOFF",
     )
     dec_dead = _RobinStreamDecoder(
-        "chatcmpl-dead-ro", 1700000000, "gemini:gemini-4-argon", run=run_dead
+        "chatcmpl-dead-ro", 1700000000, "gemini:gemini-4-neon", run=run_dead
     )
     actor_dead = _RobinRunActor(
         session_id="sid_selftest_dead_ro",
@@ -22039,7 +22037,7 @@ def test_robin_409_cached_handoff_subagent_and_readonly_probe_repro():
 @selftest(domain="gemini.robin", inline=True)
 def test_robin_ask_user_question_chained_followup_repro_and_preservation():
     """BUG_REPRO & PRESERVATION: retired/flushed ask_user_question chains Turn 2 while guarding cancel/active/non-interactive."""
-    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-argon")
+    spec = GeminiModelSpec.from_public_id("gemini:gemini-4-neon")
     assert spec is not None
     cred = GeminiOAuthCredential(
         credential_id="cred_selftest_ask",
@@ -23085,7 +23083,7 @@ def test_relay_job_id_routes_job_output_and_job_kill_without_pq() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-b3-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-b3-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -23321,7 +23319,7 @@ def test_robin_outbound_query_text_no_route_token_hint_pollution() -> None:
             access_token="tok-synth-no-rt",
             auth_method="gemini_app",
         )
-        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-argon")
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
         tools: list[dict[str, object]] = [
             {
                 "type": "function",
@@ -23464,7 +23462,7 @@ def test_relay_mcp_tool_catalog_clean_without_route_token_injection() -> None:
             )
             run_p.tool_ledger = _RobinToolLedger(run_id=run_p.run_id, dsh_tools=tools)
             dec_p = _RobinStreamDecoder(
-                "cmpl-clean-plan", 0, "gemini:gemini-4-argon", run=run_p
+                "cmpl-clean-plan", 0, "gemini:gemini-4-neon", run=run_p
             )
             act_p = _RobinRunActor(
                 session_id=run_p.client_session_id,
@@ -23581,7 +23579,7 @@ def test_relay_fail_closed_preservation_when_indistinguishable() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(f"cmpl-p6-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-p6-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -23901,7 +23899,7 @@ def test_relay_tl_id_schema_injection_and_inbound_strip() -> None:
             )
             run_a.tool_ledger = _RobinToolLedger(run_id=run_a.run_id, dsh_tools=tools)
             dec_a = _RobinStreamDecoder(
-                "cmpl-tl1-a", 0, "gemini:gemini-4-argon", run=run_a
+                "cmpl-tl1-a", 0, "gemini:gemini-4-neon", run=run_a
             )
             act_a = _RobinRunActor(
                 session_id=run_a.client_session_id,
@@ -24107,9 +24105,7 @@ def test_relay_tl_id_concurrent_exclusion_and_cas_learning() -> None:
             dsh_tools=tdefs,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tdefs)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl2-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl2-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -24460,9 +24456,7 @@ def test_relay_tl_id_stale_invalid_and_conflict_fail_closed() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl3-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl3-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -25074,9 +25068,7 @@ def test_relay_tl_id_unbound_ge2_and_zero_fail_closed() -> None:
             dsh_tools=tools,
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
-        dec = _RobinStreamDecoder(
-            f"cmpl-tl4-{tag}", 0, "gemini:gemini-4-argon", run=run
-        )
+        dec = _RobinStreamDecoder(f"cmpl-tl4-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
@@ -25713,7 +25705,7 @@ def test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq() -> None:
         )
         run.tool_ledger = _RobinToolLedger(run_id=run.run_id, dsh_tools=tools)
         dec = _RobinStreamDecoder(
-            f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=run
+            f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-neon", run=run
         )
         act = _RobinRunActor(
             session_id=run.client_session_id,
@@ -26099,7 +26091,7 @@ def test_relay_tl_id_cross_turn_stale_fallback_and_pending_pq() -> None:
                     run_id=r_obj.run_id, dsh_tools=tool_defs
                 )
                 d_obj = _RobinStreamDecoder(
-                    f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-argon", run=r_obj
+                    f"cmpl-tlr2-{tag}", 0, "gemini:gemini-4-neon", run=r_obj
                 )
                 a_obj = _RobinRunActor(
                     session_id=r_obj.client_session_id,
@@ -26535,7 +26527,7 @@ def test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401() -> None
             client_session_id=f"sid_d4_{tag}",
             principal_id="p_selftest",
         )
-        dec = _RobinStreamDecoder(f"cmpl-d4-{tag}", 0, "gemini:gemini-4-argon", run=run)
+        dec = _RobinStreamDecoder(f"cmpl-d4-{tag}", 0, "gemini:gemini-4-neon", run=run)
         act = _RobinRunActor(
             session_id=run.client_session_id,
             session_key=run.session_key,
