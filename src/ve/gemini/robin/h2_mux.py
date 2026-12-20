@@ -279,6 +279,21 @@ class _RobinHTTP2StreamContent:
                     await writer.drain()
                 for chunk in chunks_to_yield:
                     yield chunk
+            grpc_status = response.headers.get("grpc-status")
+            raw_gs = str(grpc_status).strip() if grpc_status is not None else ""
+            if raw_gs and raw_gs != "0":
+                parsed_gs: int | None = None
+                try:
+                    parsed_gs = int(raw_gs)
+                except ValueError:
+                    parsed_gs = None
+                detail = urllib.parse.unquote(
+                    response.headers.get("grpc-message") or ""
+                )
+                raise _m_ve_gemini_common_models.GeminiStreamError(
+                    detail or f"RobinService gRPC error (grpc-status={raw_gs})",
+                    grpc_status=parsed_gs,
+                )
         finally:
             if not response.keep_open:
                 response._close(reset=not response._ended)
@@ -400,10 +415,17 @@ class _RobinMuxContent:
                 raise item
             yield bytes(item)
         grpc_status = state.headers.get("grpc-status")
-        if grpc_status not in (None, "", "0"):
+        raw_gs = str(grpc_status).strip() if grpc_status is not None else ""
+        if raw_gs and raw_gs != "0":
+            parsed_gs: int | None = None
+            try:
+                parsed_gs = int(raw_gs)
+            except ValueError:
+                parsed_gs = None
             detail = urllib.parse.unquote(state.headers.get("grpc-message") or "")
             raise _m_ve_gemini_common_models.GeminiStreamError(
-                detail or f"RobinService gRPC error (grpc-status={grpc_status})"
+                detail or f"RobinService gRPC error (grpc-status={raw_gs})",
+                grpc_status=parsed_gs,
             )
 
     async def read_all(self) -> bytes:

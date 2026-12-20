@@ -150,6 +150,7 @@ class _RobinRunActor:
     _reconcile_timeout_seconds: float | None = None
     _ert_io_timeout_seconds: float | None = None
     _pq_recovery_backoff_base_seconds: float = 0.5
+    _pq_rollover_retry_backoff_base_seconds: float | None = None
     _relay_tool_wait_max_seconds: float | None = None
     _non_watchdog_idle_timeout_seconds: float | None = None
     _token_refresh_timeout_seconds: float | None = None
@@ -339,24 +340,99 @@ class _RobinRunActor:
         finally:
             await self.mux_queue.put(("pq_err", exc))
 
+    async def _release_pq_response_async(
+        self, resp: object | None, *, reset: bool = True
+    ) -> None:
+        """Release a PQ HTTP/2 response asynchronously via bounded `arelease`, with sync fallback."""
+        if resp is None:
+            return
+        keep_open_attr = "keep_open"
+        try:
+            setattr(resp, keep_open_attr, False)
+        except Exception:
+            pass
+        arelease_fn = getattr(resp, "arelease", None)
+        release_fn = getattr(resp, "release", None)
+        if callable(arelease_fn):
+            try:
+                rel_res = arelease_fn(reset=reset)
+                if inspect.isawaitable(rel_res):
+                    await asyncio.wait_for(rel_res, timeout=0.15)
+            except asyncio.CancelledError:
+                if callable(release_fn):
+                    try:
+                        release_fn()
+                    except Exception:
+                        pass
+                raise
+            except Exception:
+                if callable(release_fn):
+                    try:
+                        release_fn()
+                    except Exception:
+                        pass
+        elif callable(release_fn):
+            try:
+                release_fn()
+            except Exception:
+                pass
+
+    async def _cancel_and_cleanup_rollover_task(
+        self,
+        task: asyncio.Task[_m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None]
+        | asyncio.Task[bool],
+    ) -> None:
+        """Cancel an in-flight rollover task and release any uncommitted response returned on race."""
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                cur = asyncio.current_task()
+                if (cur is not None and cur.cancelling() > 0) or not task.done():
+                    raise
+                return
+            except Exception:
+                return
+            else:
+                res = task.result()
+                if res is not None and not isinstance(res, bool):
+                    await self._release_pq_response_async(res, reset=True)
+                return
+        try:
+            res = task.result()
+        except (asyncio.CancelledError, Exception):
+            return
+        if res is not None and not isinstance(res, bool):
+            await self._release_pq_response_async(res, reset=True)
+
     async def _call_rollover_pq_stream(
-        self, *, avoid_mux: object | None = None
+        self, *, avoid_mux: object | None = None, reason: str = ""
     ) -> bool:
         """Invoke `_rollover_pq_stream` while staying compatible with zero-arg and timeout_s-only test stubs."""
-        if avoid_mux is None:
+        if avoid_mux is None and not reason:
             return await self._rollover_pq_stream()
         fn = self._rollover_pq_stream
         accepts_avoid = False
+        accepts_reason = False
         try:
             sig = inspect.signature(fn)
-            if "avoid_mux" in sig.parameters or any(
+            has_varkw = any(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-            ):
+            )
+            if "avoid_mux" in sig.parameters or has_varkw:
                 accepts_avoid = True
+            if "reason" in sig.parameters or has_varkw:
+                accepts_reason = True
         except (TypeError, ValueError):
             accepts_avoid = False
+            accepts_reason = False
+        if accepts_avoid and accepts_reason:
+            return await fn(avoid_mux=avoid_mux, reason=reason)
         if accepts_avoid:
             return await fn(avoid_mux=avoid_mux)
+        if accepts_reason:
+            return await fn(reason=reason)
         return await fn()
 
     def __getattribute__(self, name: str) -> Any:
@@ -3210,12 +3286,85 @@ class _RobinRunActor:
         _m_ve_gemini_robin_pq_recovery._RobinPqFault | None,
     ]:
         """Pump one ProcessQuery stream segment until finished or EOF/fault."""
+        caller_recovery_wait_task = recovery_wait_task
+        abnormal_exit = False
         next_pq_task: asyncio.Task[bytes] | None = None
+        prepare_rollover_task: (
+            asyncio.Task[_m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None] | None
+        ) = None
+        stub_rollover_task: asyncio.Task[bool] | None = None
+        stub_old_resp: object | None = None
+        stub_old_opened: float | None = None
+        rollover_mode = ""
+        rollover_planned_reason = ""
+        rollover_deadline: float | None = None
+        rollover_failures = 0
+        pending_new_resp: _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None = None
         active_recovery_fault: _m_ve_gemini_robin_pq_recovery._RobinPqFault | None = (
             None
         )
+
+        def _can_rollover() -> bool:
+            return (
+                self.run.execution_state != "TERMINAL"
+                and self.run.cancellation_state == "NONE"
+                and not self.decoder.is_completed
+                and not self.resume_turn_already_finished
+            )
+
         try:
             while True:
+                active_rollover_task: (
+                    asyncio.Task[_m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None]
+                    | asyncio.Task[bool]
+                    | None
+                ) = (
+                    prepare_rollover_task
+                    if prepare_rollover_task is not None
+                    else stub_rollover_task
+                )
+                if (
+                    use_rollover_watchdog
+                    and active_rollover_task is None
+                    and _can_rollover()
+                    and time.monotonic() >= next_rollover_deadline
+                ):
+                    if self.decoder.conversation_id and self.decoder.request_id:
+                        rollover_planned_reason = (
+                            f"planned_{int(round(GEMINI_PQ_ROLLOVER_SECONDS))}s"
+                        )
+                        use_prepare = (
+                            type(self)._rollover_pq_stream
+                            is _RobinRunActor._rollover_pq_stream
+                            and "_rollover_pq_stream" not in self.__dict__
+                        )
+                        if use_prepare:
+                            rollover_mode = "prepare"
+                            eff_timeout = self._effective_pq_resume_timeout()
+                            rollover_deadline = time.monotonic() + eff_timeout
+                            prepare_rollover_task = asyncio.create_task(
+                                self._prepare_pq_rollover_stream(
+                                    timeout_s=eff_timeout,
+                                    avoid_mux=self._last_pq_rollover_failed_mux,
+                                    reason=rollover_planned_reason,
+                                )
+                            )
+                            active_rollover_task = prepare_rollover_task
+                        else:
+                            rollover_mode = "legacy_stub"
+                            rollover_deadline = None
+                            stub_old_resp = self.response
+                            stub_old_opened = self.pq_opened_monotonic
+                            stub_rollover_task = asyncio.create_task(
+                                self._call_rollover_pq_stream(
+                                    avoid_mux=self._last_pq_rollover_failed_mux,
+                                    reason=rollover_planned_reason,
+                                )
+                            )
+                            active_rollover_task = stub_rollover_task
+                    else:
+                        next_rollover_deadline = time.monotonic() + 0.5
+
                 if next_pq_task is None:
                     next_pq_task = _m_ve_gemini_robin_payload._robin_start_anext_future(
                         cur_iter
@@ -3223,23 +3372,37 @@ class _RobinRunActor:
                 if recovery_wait_task is None and self.recovery_event is not None:
                     recovery_wait_task = asyncio.create_task(self.recovery_event.wait())
                 pq_task: asyncio.Task[bytes] = next_pq_task
-                wait_set: set[asyncio.Task[bytes] | asyncio.Task[bool]] = {pq_task}
+                wait_set: set[
+                    asyncio.Task[bytes]
+                    | asyncio.Task[bool]
+                    | asyncio.Task[_m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None]
+                ] = {pq_task}
                 if recovery_wait_task is not None:
                     wait_set.add(recovery_wait_task)
+                if prepare_rollover_task is not None:
+                    wait_set.add(prepare_rollover_task)
+                elif stub_rollover_task is not None:
+                    wait_set.add(stub_rollover_task)
+
+                idle_cap = 0.0
                 if use_rollover_watchdog:
-                    remaining = max(0.5, next_rollover_deadline - time.monotonic())
-                    done, _ = await asyncio.wait(
-                        wait_set,
-                        timeout=remaining,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    if active_rollover_task is not None or not _can_rollover():
+                        wait_timeout: float | None = None
+                    else:
+                        wait_timeout = max(
+                            0.0, next_rollover_deadline - time.monotonic()
+                        )
                 else:
                     idle_cap = self._effective_non_watchdog_idle_cap()
-                    done, _ = await asyncio.wait(
-                        wait_set,
-                        timeout=idle_cap,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    wait_timeout = idle_cap
+
+                done, _ = await asyncio.wait(
+                    wait_set,
+                    timeout=wait_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+
+                # Step 1: recovery_wait_task has highest priority
                 if recovery_wait_task is not None and recovery_wait_task in done:
                     recovery_wait_task = None
                     if self.recovery_event is not None:
@@ -3249,10 +3412,6 @@ class _RobinRunActor:
                     self.pending_recovery_fault = None
                     if req_fault is not None and req_epoch == self.recovery_epoch:
                         active_recovery_fault = req_fault
-                        await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                            pq_task
-                        )
-                        next_pq_task = None
                         return (
                             "eof",
                             cur_iter,
@@ -3264,90 +3423,241 @@ class _RobinRunActor:
                             active_recovery_fault,
                         )
                     continue
+
+                # Step 2: harvest rollover task completion if it completed in this turn
+                rollover_done_this_turn = False
+                stub_ok = False
+                if prepare_rollover_task is not None and prepare_rollover_task in done:
+                    done_prep = prepare_rollover_task
+                    prepare_rollover_task = None
+                    rollover_done_this_turn = True
+                    try:
+                        pending_new_resp = done_prep.result()
+                    except asyncio.CancelledError:
+                        pending_new_resp = None
+                    except Exception as roll_exc:
+                        _llm_log.debug(
+                            "Robin PQ prepare rollover raised (run=%s): %s",
+                            self.run.run_id,
+                            roll_exc,
+                        )
+                        pending_new_resp = None
+                elif stub_rollover_task is not None and stub_rollover_task in done:
+                    done_stub = stub_rollover_task
+                    stub_rollover_task = None
+                    rollover_done_this_turn = True
+                    try:
+                        stub_ok = bool(done_stub.result())
+                    except asyncio.CancelledError:
+                        stub_ok = False
+                    except Exception as roll_exc:
+                        _llm_log.debug(
+                            "Robin PQ legacy rollover raised (run=%s): %s",
+                            self.run.run_id,
+                            roll_exc,
+                        )
+                        stub_ok = False
+
                 if not done:
                     if use_rollover_watchdog:
-                        # Planned rollover is never deferred by WAITING_TOOLS.
-                        if (
-                            self.run.execution_state != "TERMINAL"
-                            and self.decoder.conversation_id
-                            and self.decoder.request_id
-                        ):
-                            planned_reason = (
-                                f"planned_{int(round(GEMINI_PQ_ROLLOVER_SECONDS))}s"
-                            )
-                            self._record_pq_close_diagnostics(
-                                planned_reason,
-                                seg_start_states=progress_at_stream_open[0],
-                            )
-                            rolled = await self._call_rollover_pq_stream(
-                                avoid_mux=self._last_pq_rollover_failed_mux
-                            )
-                            if rolled:
-                                next_rollover_deadline = (
-                                    self.pq_opened_monotonic
-                                    + GEMINI_PQ_ROLLOVER_SECONDS
-                                )
-                                in_unplanned_reconnect = False
-                                progress_at_stream_open = (
-                                    len(self.run.state_tape.entries),
-                                    len(self.run.answer_projector.committed_text),
-                                )
-                                live_max_at_stream_open = (
-                                    self.run.state_tape.max_stream_live_states
-                                )
-                                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
-                                    self.session_id,
-                                    "pq_rollover",
-                                    {
-                                        "run_id": self.run.run_id,
-                                        "conversation_id": self.decoder.conversation_id,
-                                        "request_id": self.decoder.request_id,
-                                        "reason": planned_reason,
-                                    },
-                                )
-                                await self.mux_queue.put(("pq_rollover", None))
-                                await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                                    pq_task
-                                )
-                                next_pq_task = None
-                                cur_iter = self.iterator
-                                continue
-                        # Back off 5s if rollover is not yet possible or failed so we never spin at 10Hz
-                        next_rollover_deadline = time.monotonic() + 5.0
                         continue
-                    await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                        pq_task
-                    )
-                    next_pq_task = None
                     raise asyncio.TimeoutError(
                         f"ProcessQuery idle timeout after {idle_cap:.1f}s"
                     )
-                next_pq_task = None
-                try:
-                    raw_bytes = pq_task.result()
-                except (
-                    _m_ve_gemini_common_models.GeminiStreamError,
-                    H2Error,
-                    OSError,
-                    asyncio.TimeoutError,
-                ) as pq_exc:
-                    fault = self._pq_handle_stream_exception(pq_exc)
-                    if fault is None:
-                        break
-                    active_recovery_fault = fault
-                    return (
-                        "eof",
-                        cur_iter,
-                        next_rollover_deadline,
-                        in_unplanned_reconnect,
-                        progress_at_stream_open,
-                        live_max_at_stream_open,
-                        recovery_wait_task,
-                        active_recovery_fault,
+
+                # Step 3: process old stream task if it completed in this turn
+                if pq_task in done:
+                    next_pq_task = None
+                    try:
+                        raw_bytes = pq_task.result()
+                    except StopAsyncIteration:
+                        if (
+                            rollover_done_this_turn
+                            and (pending_new_resp is not None or stub_ok)
+                            and _can_rollover()
+                        ):
+                            pass
+                        else:
+                            return (
+                                "eof",
+                                cur_iter,
+                                next_rollover_deadline,
+                                in_unplanned_reconnect,
+                                progress_at_stream_open,
+                                live_max_at_stream_open,
+                                recovery_wait_task,
+                                active_recovery_fault,
+                            )
+                    except (
+                        _m_ve_gemini_common_models.GeminiStreamError,
+                        H2Error,
+                        OSError,
+                        asyncio.TimeoutError,
+                    ) as pq_exc:
+                        seamless_handoff = False
+                        if (
+                            rollover_done_this_turn
+                            and (pending_new_resp is not None or stub_ok)
+                            and _can_rollover()
+                        ):
+                            hdr_resp = (
+                                stub_old_resp
+                                if rollover_mode == "legacy_stub"
+                                and stub_old_resp is not None
+                                else self.response
+                            )
+                            resp_hdrs = getattr(hdr_resp, "headers", None) or {}
+                            raw_gs = resp_hdrs.get("grpc-status")
+                            resp_gs: int | None = None
+                            if raw_gs is not None and str(raw_gs).strip():
+                                try:
+                                    resp_gs = int(str(raw_gs).strip())
+                                except (TypeError, ValueError):
+                                    resp_gs = None
+                            ro_fault = (
+                                _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+                                    pq_exc, grpc_status=resp_gs
+                                )
+                            )
+                            ro_plan = (
+                                _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
+                                    ro_fault,
+                                    self._build_pq_run_context(
+                                        attempt=0, elapsed_recovery_s=0.0
+                                    ),
+                                )
+                            )
+                            if ro_plan.action in (
+                                "RESUME_WITH_BACKOFF",
+                                "RECONCILE_THEN_RESUME",
+                            ):
+                                seamless_handoff = True
+                        if not seamless_handoff:
+                            fault = self._pq_handle_stream_exception(pq_exc)
+                            if fault is None:
+                                break
+                            active_recovery_fault = fault
+                            return (
+                                "eof",
+                                cur_iter,
+                                next_rollover_deadline,
+                                in_unplanned_reconnect,
+                                progress_at_stream_open,
+                                live_max_at_stream_open,
+                                recovery_wait_task,
+                                active_recovery_fault,
+                            )
+                    else:
+                        if raw_bytes:
+                            self._pq_scan_initial_identities(raw_bytes, id_scan_buf)
+                            await self.mux_queue.put(("pq", bytes(raw_bytes)))
+                        if not rollover_done_this_turn:
+                            continue
+
+                # Step 4: finalize rollover completion (success or backoff on failure)
+                if rollover_done_this_turn:
+                    commit_deadline = rollover_deadline
+                    rollover_deadline = None
+                    if pending_new_resp is None and not stub_ok:
+                        stub_old_resp = None
+                        stub_old_opened = None
+                        rollover_failures += 1
+                        base_s = (
+                            self._pq_rollover_retry_backoff_base_seconds
+                            if self._pq_rollover_retry_backoff_base_seconds is not None
+                            else 5.0
+                        )
+                        backoff_s = min(
+                            60.0,
+                            max(0.0, float(base_s))
+                            * (2 ** min(rollover_failures - 1, 4)),
+                        )
+                        next_rollover_deadline = time.monotonic() + backoff_s
+                        continue
+
+                    if rollover_mode == "prepare" and not _can_rollover():
+                        if pending_new_resp is not None:
+                            discard_resp = pending_new_resp
+                            pending_new_resp = None
+                            await self._release_pq_response_async(
+                                discard_resp, reset=True
+                            )
+                        stub_old_resp = None
+                        stub_old_opened = None
+                        continue
+
+                    if next_pq_task is not None:
+                        pq_to_clean = next_pq_task
+                        next_pq_task = None
+                        await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                            pq_to_clean
+                        )
+
+                    if not _can_rollover():
+                        if pending_new_resp is not None:
+                            drop_resp = pending_new_resp
+                            pending_new_resp = None
+                            await self._release_pq_response_async(drop_resp, reset=True)
+                        elif rollover_mode == "legacy_stub" and stub_ok:
+                            cur_iter = self.iterator
+                        stub_old_resp = None
+                        stub_old_opened = None
+                        continue
+
+                    if rollover_mode == "prepare":
+                        commit_resp = pending_new_resp
+                        pending_new_resp = None
+                        if commit_resp is not None:
+                            await self._commit_pq_rollover_stream(
+                                commit_resp,
+                                reason=rollover_planned_reason,
+                                seg_start_states=progress_at_stream_open[0],
+                                deadline=commit_deadline,
+                            )
+                    else:
+                        stub_new_resp = self.response
+                        stub_new_opened = self.pq_opened_monotonic
+                        try:
+                            if stub_old_resp is not None:
+                                self.response = stub_old_resp
+                            if stub_old_opened is not None:
+                                self.pq_opened_monotonic = stub_old_opened
+                            self._record_pq_close_diagnostics(
+                                rollover_planned_reason,
+                                seg_start_states=progress_at_stream_open[0],
+                            )
+                        finally:
+                            self.response = stub_new_resp
+                            self.pq_opened_monotonic = max(
+                                stub_new_opened, time.monotonic()
+                            )
+                            stub_old_resp = None
+                            stub_old_opened = None
+
+                    rollover_failures = 0
+                    in_unplanned_reconnect = False
+                    progress_at_stream_open = (
+                        len(self.run.state_tape.entries),
+                        len(self.run.answer_projector.committed_text),
                     )
-                if raw_bytes:
-                    self._pq_scan_initial_identities(raw_bytes, id_scan_buf)
-                    await self.mux_queue.put(("pq", bytes(raw_bytes)))
+                    live_max_at_stream_open = self.run.state_tape.max_stream_live_states
+                    next_rollover_deadline = (
+                        max(self.pq_opened_monotonic, time.monotonic())
+                        + GEMINI_PQ_ROLLOVER_SECONDS
+                    )
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": self.decoder.conversation_id,
+                            "request_id": self.decoder.request_id,
+                            "reason": rollover_planned_reason,
+                        },
+                    )
+                    await self.mux_queue.put(("pq_rollover", None))
+                    cur_iter = self.iterator
+                    continue
             return (
                 "done",
                 cur_iter,
@@ -3358,21 +3668,60 @@ class _RobinRunActor:
                 recovery_wait_task,
                 None,
             )
-        except StopAsyncIteration:
-            await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(next_pq_task)
-            return (
-                "eof",
-                cur_iter,
-                next_rollover_deadline,
-                in_unplanned_reconnect,
-                progress_at_stream_open,
-                live_max_at_stream_open,
-                recovery_wait_task,
-                active_recovery_fault,
-            )
         except BaseException:
-            await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(next_pq_task)
+            abnormal_exit = True
             raise
+        finally:
+            try:
+                if next_pq_task is not None:
+                    pq_fin = next_pq_task
+                    next_pq_task = None
+                    await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(pq_fin)
+            finally:
+                try:
+                    fin_rollover_task: (
+                        asyncio.Task[
+                            _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None
+                        ]
+                        | asyncio.Task[bool]
+                        | None
+                    ) = (
+                        prepare_rollover_task
+                        if prepare_rollover_task is not None
+                        else stub_rollover_task
+                    )
+                    prepare_rollover_task = None
+                    stub_rollover_task = None
+                    rollover_deadline = None
+                    if fin_rollover_task is not None:
+                        await self._cancel_and_cleanup_rollover_task(fin_rollover_task)
+                finally:
+                    try:
+                        if pending_new_resp is not None:
+                            drop_fin = pending_new_resp
+                            pending_new_resp = None
+                            await self._release_pq_response_async(drop_fin, reset=True)
+                    finally:
+                        if (
+                            abnormal_exit
+                            and recovery_wait_task is not None
+                            and recovery_wait_task is not caller_recovery_wait_task
+                        ):
+                            rec_fin = recovery_wait_task
+                            recovery_wait_task = None
+                            if not rec_fin.done():
+                                rec_fin.cancel()
+                                try:
+                                    await rec_fin
+                                except asyncio.CancelledError:
+                                    cur_task = asyncio.current_task()
+                                    if (
+                                        cur_task is not None
+                                        and cur_task.cancelling() > 0
+                                    ) or not rec_fin.done():
+                                        raise
+                                except Exception:
+                                    pass
 
     async def _pq_handle_unplanned_eof(
         self,
@@ -3934,7 +4283,8 @@ class _RobinRunActor:
             self._pq_resume_timeout_seconds = step_resume_t
             try:
                 rolled_step = await self._call_rollover_pq_stream(
-                    avoid_mux=self._last_pq_rollover_failed_mux
+                    avoid_mux=self._last_pq_rollover_failed_mux,
+                    reason="recovery_retry",
                 )
             finally:
                 self._pq_resume_timeout_seconds = prev_resume_t
@@ -3996,24 +4346,31 @@ class _RobinRunActor:
                 break
         return False, time.monotonic() - recovery_started
 
-    async def _rollover_pq_stream(
-        self, *, timeout_s: float | None = None, avoid_mux: object | None = None
-    ) -> bool:
-        """Execute bounded `resumeTurn` ProcessQuery rollover on the shared HTTP/2 connection."""
+    async def _prepare_pq_rollover_stream(
+        self,
+        *,
+        timeout_s: float | None = None,
+        avoid_mux: object | None = None,
+        reason: str = "",
+    ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None:
+        """Prepare a new `resumeTurn` ProcessQuery stream without mutating active stream state."""
         conv_id = self.decoder.conversation_id
         req_id = self.decoder.request_id
         if not (conv_id and req_id):
-            return False
+            return None
         eff_timeout = (
             max(0.02, float(timeout_s))
             if timeout_s is not None
             else self._effective_pq_resume_timeout()
         )
         deadline = time.monotonic() + eff_timeout
-        new_resp: Any = None
+        new_resp: _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None = None
         shared_mux: _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux | None = None
         post_err_out: dict[str, object] = {}
+        cur_phase = "token_refresh"
         in_h2_post_phase = False
+        rollover_reason = reason or "manual"
+        avoid_mux_used = avoid_mux is not None
         try:
             rem = max(0.02, deadline - time.monotonic())
             await asyncio.wait_for(self._ensure_fresh_access_token(), timeout=rem)
@@ -4027,6 +4384,7 @@ class _RobinRunActor:
                 )
             )
             if not account_mode_id and self.device_id:
+                cur_phase = "resolve_mode"
                 rem = max(0.02, deadline - time.monotonic())
                 account_mode_id = await asyncio.wait_for(
                     _m_ve_gemini_robin_auth._robin_resolve_bard_mode_id(
@@ -4063,9 +4421,9 @@ class _RobinRunActor:
             )
             if self.server_token:
                 headers["X-Server-Token"] = self.server_token
-            self.run.pq_transport_state = "ROLLING_OVER"
             rem = max(0.02, deadline - time.monotonic())
             post_err_out.clear()
+            cur_phase = "h2_post"
             in_h2_post_phase = True
             new_resp = await asyncio.wait_for(
                 _m_ve_gemini_robin_auth._robin_post_http2_grpc(
@@ -4086,37 +4444,69 @@ class _RobinRunActor:
                 and self.credential is not None
                 and self.token_refresher is not None
             ):
+                first_401_gs = str(new_resp.headers.get("grpc-status") or "")
+                first_401_gm = urllib.parse.unquote(
+                    str(new_resp.headers.get("grpc-message") or "")
+                )
                 self._last_pq_rollover_failed_mux = None
-                new_resp.release()
+                resp_401 = new_resp
                 new_resp = None
+                await self._release_pq_response_async(resp_401, reset=True)
+                post_err_out.clear()
+                in_h2_post_phase = False
+                cur_phase = "auth_401_token_refresh"
                 rem = max(0.02, deadline - time.monotonic())
                 refreshed = await asyncio.wait_for(
                     self._ensure_fresh_access_token(force=True), timeout=rem
                 )
-                if refreshed:
-                    headers = dict(headers)
-                    headers["Authorization"] = f"Bearer {self.access_token}"
-                    rem = max(0.02, deadline - time.monotonic())
-                    post_err_out.clear()
-                    in_h2_post_phase = True
-                    new_resp = await asyncio.wait_for(
-                        _m_ve_gemini_robin_auth._robin_post_http2_grpc(
-                            _m_ve_gemini_common_models.GEMINI_ROBIN_PROD_URL,
-                            headers,
-                            payload,
-                            end_stream=True,
-                            mux=shared_mux,
-                            avoid_mux=avoid_mux,
-                            err_out=post_err_out,
-                            timeout_s=rem,
-                        ),
-                        timeout=rem + 0.25,
+                if not refreshed:
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "pq_rollover_failed",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": conv_id,
+                            "request_id": req_id,
+                            "rollover_reason": rollover_reason,
+                            "http_status": 401,
+                            "grpc_status": first_401_gs,
+                            "grpc_message": first_401_gm,
+                            "error_kind": "auth_401_refresh_failed",
+                            "phase": "auth_401_token_refresh",
+                            "avoid_mux_used": avoid_mux_used,
+                            "triggered_avoid_mux": False,
+                            "timeout_seconds": float(eff_timeout),
+                            "resume_turn_already_finished": bool(
+                                self.resume_turn_already_finished
+                            ),
+                        },
                     )
-                    in_h2_post_phase = False
+                    return None
+                headers = dict(headers)
+                headers["Authorization"] = f"Bearer {self.access_token}"
+                rem = max(0.02, deadline - time.monotonic())
+                post_err_out.clear()
+                cur_phase = "h2_post"
+                in_h2_post_phase = True
+                new_resp = await asyncio.wait_for(
+                    _m_ve_gemini_robin_auth._robin_post_http2_grpc(
+                        _m_ve_gemini_common_models.GEMINI_ROBIN_PROD_URL,
+                        headers,
+                        payload,
+                        end_stream=True,
+                        mux=shared_mux,
+                        avoid_mux=avoid_mux,
+                        err_out=post_err_out,
+                        timeout_s=rem,
+                    ),
+                    timeout=rem + 0.25,
+                )
+                in_h2_post_phase = False
             if new_resp is None:
-                return False
+                return None
             if new_resp.status >= 400:
                 synth_kind = str(getattr(new_resp, "_synthetic_error_kind", "") or "")
+                triggered_avoid_mux = False
                 if synth_kind != "get_mux_timeout" and (
                     new_resp.status in (502, 504)
                     or synth_kind in ("open_timeout", "transport_error")
@@ -4128,6 +4518,7 @@ class _RobinRunActor:
                     )
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
+                        triggered_avoid_mux = True
                 else:
                     self._last_pq_rollover_failed_mux = None
                 err_detail = urllib.parse.unquote(
@@ -4146,36 +4537,39 @@ class _RobinRunActor:
                     or "requested turn to resume" in err_detail_low
                 ):
                     self.resume_turn_already_finished = True
-                new_resp.release()
+                err_kind = (
+                    synth_kind
+                    or str(post_err_out.get("error_kind") or "")
+                    or f"http_{new_resp.status}"
+                )
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "pq_rollover_failed",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": conv_id,
+                        "request_id": req_id,
+                        "rollover_reason": rollover_reason,
+                        "http_status": int(new_resp.status),
+                        "grpc_status": str(new_resp.headers.get("grpc-status") or ""),
+                        "grpc_message": err_detail,
+                        "error_kind": err_kind,
+                        "phase": str(post_err_out.get("phase") or cur_phase),
+                        "avoid_mux_used": avoid_mux_used,
+                        "triggered_avoid_mux": triggered_avoid_mux,
+                        "timeout_seconds": float(eff_timeout),
+                        "resume_turn_already_finished": bool(
+                            self.resume_turn_already_finished
+                        ),
+                    },
+                )
+                resp_failed = new_resp
                 new_resp = None
-                return False
-            self._last_pq_rollover_failed_mux = None
-            try:
-                self.response.keep_open = False
-                self.response.release()
-            except Exception:
-                pass
-            new_resp.keep_open = True
-            self.response = new_resp
-            self.iterator = new_resp.content.iter_any()
-            new_resp = None
-            self.pq_opened_monotonic = time.monotonic()
-            self.run.pq_transport_state = "OPEN"
-            if (
-                self.has_robin_tools
-                and conv_id
-                and not self._is_ert_closing()
-                and self.ert_response is None
-                and not self.decoder._ert_pending_tool_calls()
-                and not self.run.tool_ledger.has_active_background_or_dispatched(
-                    source="ert"
-                )
-            ):
-                await self._rollover_ert_stream(
-                    timeout_s=max(0.02, deadline - time.monotonic())
-                )
-            return True
+                await self._release_pq_response_async(resp_failed, reset=True)
+                return None
+            return new_resp
         except asyncio.TimeoutError:
+            triggered_avoid_mux = False
             if in_h2_post_phase:
                 is_get_mux_timeout = post_err_out.get(
                     "error_kind"
@@ -4189,19 +4583,122 @@ class _RobinRunActor:
                     )
                     if failed_mux is not None:
                         self._last_pq_rollover_failed_mux = failed_mux
+                        triggered_avoid_mux = True
                 else:
                     self._last_pq_rollover_failed_mux = None
-            _llm_log.warning(
-                "Robin PQ resumeTurn rollover timed out after %.1fs (run=%s)",
-                eff_timeout,
-                self.run.run_id,
+            phase_val = (
+                str(post_err_out.get("phase") or cur_phase)
+                if in_h2_post_phase
+                else cur_phase
+            )
+            err_kind_val = (
+                str(post_err_out.get("error_kind") or "") if in_h2_post_phase else ""
+            ) or "timeout"
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "pq_rollover_failed",
+                {
+                    "run_id": self.run.run_id,
+                    "conversation_id": conv_id,
+                    "request_id": req_id,
+                    "rollover_reason": rollover_reason,
+                    "http_status": 0,
+                    "grpc_status": "",
+                    "grpc_message": "",
+                    "error_kind": err_kind_val,
+                    "phase": phase_val,
+                    "avoid_mux_used": avoid_mux_used,
+                    "triggered_avoid_mux": triggered_avoid_mux,
+                    "timeout_seconds": float(eff_timeout),
+                    "resume_turn_already_finished": bool(
+                        self.resume_turn_already_finished
+                    ),
+                },
             )
             if new_resp is not None:
-                try:
-                    new_resp.release()
-                except Exception:
-                    pass
+                resp_to_drop = new_resp
+                new_resp = None
+                await self._release_pq_response_async(resp_to_drop, reset=True)
+            return None
+        except BaseException:
+            if new_resp is not None:
+                resp_to_drop = new_resp
+                new_resp = None
+                await self._release_pq_response_async(resp_to_drop, reset=True)
+            raise
+
+    async def _commit_pq_rollover_stream(
+        self,
+        new_resp: _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
+        *,
+        reason: str = "",
+        seg_start_states: int | None = None,
+        deadline: float | None = None,
+    ) -> None:
+        """Atomically switch active PQ stream to `new_resp`, then release old stream and optionally rollover ERT."""
+        try:
+            new_iter = new_resp.content.iter_any()
+            if reason and reason != "recovery_retry":
+                self._record_pq_close_diagnostics(
+                    reason, seg_start_states=seg_start_states
+                )
+            old_resp = self.response
+            try:
+                new_resp.keep_open = True
+            except Exception:
+                pass
+            self.response = new_resp
+            self.iterator = new_iter
+            self.pq_opened_monotonic = time.monotonic()
+            self.run.pq_transport_state = "OPEN"
+            self._last_pq_rollover_failed_mux = None
+        except BaseException:
+            await self._release_pq_response_async(new_resp, reset=True)
+            raise
+        await self._release_pq_response_async(old_resp, reset=True)
+        conv_id = self.decoder.conversation_id
+        if (
+            self.has_robin_tools
+            and conv_id
+            and not self._is_ert_closing()
+            and self.ert_response is None
+            and not self.decoder._ert_pending_tool_calls()
+            and not self.run.tool_ledger.has_active_background_or_dispatched(
+                source="ert"
+            )
+        ):
+            ert_timeout = (
+                max(0.02, deadline - time.monotonic()) if deadline is not None else None
+            )
+            await self._rollover_ert_stream(timeout_s=ert_timeout)
+
+    async def _rollover_pq_stream(
+        self,
+        *,
+        timeout_s: float | None = None,
+        avoid_mux: object | None = None,
+        reason: str = "",
+    ) -> bool:
+        """Execute bounded `resumeTurn` ProcessQuery rollover on the shared HTTP/2 connection."""
+        eff_timeout = (
+            max(0.02, float(timeout_s))
+            if timeout_s is not None
+            else self._effective_pq_resume_timeout()
+        )
+        deadline = time.monotonic() + eff_timeout
+        new_resp = await self._prepare_pq_rollover_stream(
+            timeout_s=eff_timeout,
+            avoid_mux=avoid_mux,
+            reason=reason,
+        )
+        if new_resp is None:
             return False
+        await self._commit_pq_rollover_stream(
+            new_resp,
+            reason=reason,
+            deadline=deadline,
+        )
+        return True
 
     def _handle_ert_session_complete_wakeup(self) -> None:
         """Clear only ERT-sourced pending calls and chunks on RemoteToolSessionComplete."""
@@ -4788,12 +5285,14 @@ class _RobinRunActor:
                 except asyncio.CancelledError:
                     raise
                 except asyncio.TimeoutError:
-                    err_kind = str(pres_err_out.get("error_kind") or "")
-                    phase = str(pres_err_out.get("phase") or "")
+                    first_err_kind = str(pres_err_out.get("error_kind") or "")
+                    first_phase = str(pres_err_out.get("phase") or "")
+                    retry_phase = ""
+                    retry_err_kind = ""
                     failed_mux = pres_err_out.get("attempted_mux") or chosen_mux
                     avoid_mux_retried = False
                     if (
-                        err_kind in ("open_timeout", "read_timeout")
+                        first_err_kind in ("open_timeout", "read_timeout")
                         and failed_mux is not None
                         and not _presence_should_stop()
                     ):
@@ -4822,12 +5321,31 @@ class _RobinRunActor:
                         except asyncio.CancelledError:
                             raise
                         except asyncio.TimeoutError:
-                            phase = str(retry_err_out.get("phase") or phase)
-                            err_kind = str(retry_err_out.get("error_kind") or err_kind)
+                            retry_phase = str(retry_err_out.get("phase") or "unknown")
+                            retry_err_kind = str(
+                                retry_err_out.get("error_kind") or "timeout"
+                            )
                             failed_mux_2 = retry_err_out.get("attempted_mux")
                             if failed_mux_2 is not None:
                                 presence_avoid_mux = failed_mux_2
                         except Exception as retry_exc:
+                            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                                self.session_id,
+                                "presence_timeout",
+                                {
+                                    "run_id": self.run.run_id,
+                                    "kind": "initial" if is_initial else "periodic",
+                                    "conv_id": conv_id,
+                                    "first_phase": first_phase or "unknown",
+                                    "first_error_kind": first_err_kind or "unknown",
+                                    "retry_phase": str(
+                                        retry_err_out.get("phase") or ""
+                                    ),
+                                    "retry_error_kind": type(retry_exc).__name__,
+                                    "avoid_mux_retried": True,
+                                    "timeout_seconds": float(pres_timeout),
+                                },
+                            )
                             _llm_log.debug(
                                 "Robin %s presence avoid_mux retry failed (run=%s): %s",
                                 "initial" if is_initial else "periodic",
@@ -4835,26 +5353,38 @@ class _RobinRunActor:
                                 retry_exc,
                             )
                             return
-                    _llm_log.warning(
-                        "Robin %s presence timed out after %.1fs (run=%s phase=%s error_kind=%s avoid_mux_retried=%s)",
-                        "initial" if is_initial else "periodic",
-                        pres_timeout,
-                        self.run.run_id,
-                        phase or "unknown",
-                        err_kind or "unknown",
-                        avoid_mux_retried,
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "presence_timeout",
+                        {
+                            "run_id": self.run.run_id,
+                            "kind": "initial" if is_initial else "periodic",
+                            "conv_id": conv_id,
+                            "first_phase": first_phase or "unknown",
+                            "first_error_kind": first_err_kind or "unknown",
+                            "retry_phase": retry_phase,
+                            "retry_error_kind": retry_err_kind,
+                            "avoid_mux_retried": avoid_mux_retried,
+                            "timeout_seconds": float(pres_timeout),
+                        },
                     )
             except asyncio.CancelledError:
                 raise
             except asyncio.TimeoutError:
-                _llm_log.warning(
-                    "Robin %s presence timed out after %.1fs (run=%s phase=%s error_kind=%s avoid_mux_retried=%s)",
-                    "initial" if is_initial else "periodic",
-                    pres_timeout,
-                    self.run.run_id,
-                    "token_refresh",
-                    "token_refresh_timeout",
-                    False,
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "presence_timeout",
+                    {
+                        "run_id": self.run.run_id,
+                        "kind": "initial" if is_initial else "periodic",
+                        "conv_id": conv_id,
+                        "first_phase": "token_refresh",
+                        "first_error_kind": "token_refresh_timeout",
+                        "retry_phase": "",
+                        "retry_error_kind": "",
+                        "avoid_mux_retried": False,
+                        "timeout_seconds": float(pres_timeout),
+                    },
                 )
             except Exception as pres_exc:
                 _llm_log.debug(

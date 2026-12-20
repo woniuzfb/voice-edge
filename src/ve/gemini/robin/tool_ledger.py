@@ -1426,7 +1426,9 @@ def _robin_register_dsh_tool_call(
     return inv, None
 
 
-GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES = 28672
+# 0 disables artificial default client-side byte truncation (live Robin ERT verified >= 1 MiB untruncated);
+# callers may still pass an explicit positive `max_frame_bytes` to enforce a custom frame budget.
+GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES = 0
 
 
 def _robin_detect_veh_preset_mode(

@@ -5537,7 +5537,10 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
     ).fetchone()[0]
     assert cnt == 1, f"expected 1 row in sessions for c_comp_1, got {cnt}"
 
-    # 3. §9.4: list_mcp frame byte-budget check (untruncated > 23,507B and <= 28,672B)
+    # 3. list_mcp frame byte-budget regression:
+    #    (A) default GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES == 0 never truncates large mixed-UTF8 context (> 40 KiB)
+    #    (B) explicit max_context_chars=8000 truncation remains effective
+    #    (C) explicit max_frame_bytes=28672 binary middle-truncation fallback remains enforced
     synth_tools = [
         {
             "type": "function",
@@ -5554,23 +5557,40 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
         for i in range(24)
     ]
     long_pctx = (
-        "AGENTS_HEADER\n" + ("中" * 3564) + ("x" * 6542)
-    )  # 10,120 chars, 17,248 UTF-8 bytes
-    assert len(long_pctx) == 10120
-    assert len(long_pctx.encode("utf-8")) == 17248
+        "HEAD_MARKER\n"
+        + ("中" * 7000)
+        + ("x" * 6000)
+        + "\nMID_MARKER\n"
+        + ("中" * 7000)
+        + ("y" * 6000)
+        + "\nTAIL_MARKER"
+    )
+    assert len(long_pctx) > 12000
+    assert len(long_pctx.encode("utf-8")) > 40960
     ledger_mcp = _RobinToolLedger(
         "run_mcp_bytes",
         synth_tools,
-        prompt_context=long_pctx + "\nTAIL_MARKER_PRESERVED",
+        prompt_context=long_pctx,
         connected_folders=[_SELFTEST_WORKSPACE],
     )
     full_frame = ledger_mcp.build_list_mcp_response_frame()
+    assert GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES == 0
+    assert len(full_frame) > 28672
+    assert b"...[middle truncated]..." not in full_frame
+    assert b"HEAD_MARKER" in full_frame
+    assert b"MID_MARKER" in full_frame
+    assert b"TAIL_MARKER" in full_frame
+
     trunc_8k_frame = ledger_mcp.build_list_mcp_response_frame(max_context_chars=8000)
-    assert b"TAIL_MARKER_PRESERVED" in full_frame
-    assert b"TAIL_MARKER_PRESERVED" not in trunc_8k_frame
+    assert b"TAIL_MARKER" not in trunc_8k_frame
     assert len(full_frame) > len(trunc_8k_frame)
-    assert len(full_frame) <= GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES
-    assert 32768 - len(full_frame) >= 4096
+
+    capped_frame = ledger_mcp.build_list_mcp_response_frame(max_frame_bytes=28672)
+    assert len(capped_frame) <= 28672
+    assert b"...[middle truncated]..." in capped_frame
+    assert b"HEAD_MARKER" in capped_frame
+    assert b"TAIL_MARKER" in capped_frame
+    assert b"MID_MARKER" not in capped_frame
 
     # 4. Mid-turn spliced user notices (`agent/inbox/spliced` after `role == "tool"`),
     #    3-state `submit_tool_results`, and `_robin_store_continuation` narrow parent guard:

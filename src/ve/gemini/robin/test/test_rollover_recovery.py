@@ -4033,11 +4033,18 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
             _rr_setattr(asyncio, "sleep", orig_sleep)
 
-        # Part B: get_mux_timeout does NOT evict healthy mux, logs WARNING, and keeps loop alive
+        # Part B: get_mux_timeout does NOT evict healthy mux, logs debug event (0 WARNING), and keeps loop alive
+        orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
         warnings_seen: list[str] = []
+        debug_events: list[tuple[str, str, dict[str, object]]] = []
 
         def _cap_warn(msg: str, *args: object, **_kw: object) -> None:
             warnings_seen.append(msg % args if args else msg)
+
+        def _cap_debug(
+            session_id: str, event_type: str, data: dict[str, object]
+        ) -> None:
+            debug_events.append((session_id, event_type, dict(data)))
 
         dial_calls = 0
 
@@ -4065,6 +4072,7 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
             return await orig_sleep(delay, *args, **kwargs)
 
         _ve_patch_global("_robin_get_http2_mux", _get_mux_timeout_then_ok)
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
         _rr_setattr(asyncio, "sleep", _virt_sleep_b)
         _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", _cap_warn)
         try:
@@ -4083,10 +4091,21 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
                 f"and loop must survive to tick 2 (got dial_calls={dial_calls})"
             )
             assert null_pk_mux.draining is False
-            assert any("presence timed out" in w for w in warnings_seen)
+            assert warnings_seen == [], (
+                f"Expected 0 WARNING on get_mux_timeout, got: {warnings_seen}"
+            )
+            pres_evs = [ev[2] for ev in debug_events if ev[1] == "presence_timeout"]
+            assert len(pres_evs) == 1, (
+                f"Expected presence_timeout debug event: {debug_events}"
+            )
+            assert pres_evs[0].get("run_id") == "run_pres_get_mux_to"
+            assert pres_evs[0].get("first_phase") == "get_mux"
+            assert pres_evs[0].get("first_error_kind") == "get_mux_timeout"
+            assert pres_evs[0].get("avoid_mux_retried") is False
         finally:
             _ = tick_ev
             _ve_patch_global("_robin_get_http2_mux", orig_get_mux)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
             _rr_setattr(asyncio, "sleep", orig_sleep)
             _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", orig_warn)
             _rr_cleanup_global_robin_state()
@@ -4094,4 +4113,1223 @@ def test_presence_non_escapable_timeout_and_pool_key_none_preservation() -> None
     _rr_run_async_with_task_guard(
         _run(),
         test_id="test_presence_non_escapable_timeout_and_pool_key_none_preservation",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 27 [BUG_REPRO #1] Presence two-hop timeout & PQ rollover failure debug events
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_presence_two_hop_timeout_and_pq_rollover_failure_debug_events_repro() -> None:
+    """Presence timeouts & PQ rollover failures log structured debug events with 0 WARNINGs and no fake pq_stream_closed."""
+
+    async def _run() -> None:
+        orig_send_pres = _m_ve_gemini_robin_turn_reconcile._robin_send_report_presence
+        orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+        orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
+        orig_warn = _m_ve_gemini_robin_actor._llm_log.warning
+        orig_sleep = asyncio.sleep
+        orig_rollover_s = _m_ve_gemini_robin_actor.GEMINI_PQ_ROLLOVER_SECONDS
+
+        warnings_seen: list[str] = []
+        debug_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _cap_warn(msg: str, *args: object, **_kw: object) -> None:
+            warnings_seen.append(msg % args if args else str(msg))
+
+        def _cap_debug(
+            session_id: str, event_type: str, data: dict[str, object]
+        ) -> None:
+            debug_events.append((session_id, event_type, dict(data)))
+
+        class _StalledMux:
+            def __init__(self) -> None:
+                self.closed = False
+                self.draining = False
+                self.pool_key = None
+
+        stalled_mux = _StalledMux()
+
+        # Part A1: two-hop presence timeout preserves first hop + retry hop with 0 WARNING
+        a1_calls = 0
+
+        async def _pres_two_hop_timeout(*_args: object, **kwargs: object) -> bool:
+            nonlocal a1_calls
+            a1_calls += 1
+            err_out = kwargs.get("err_out")
+            if isinstance(err_out, dict):
+                if a1_calls == 1:
+                    err_out["phase"] = "open_stream"
+                    err_out["error_kind"] = "open_timeout"
+                    err_out["attempted_mux"] = stalled_mux
+                else:
+                    err_out["phase"] = "get_mux"
+                    err_out["error_kind"] = "get_mux_timeout"
+            raise asyncio.TimeoutError("simulated presence timeout")
+
+        async def _stop_after_initial(
+            delay: float, *args: object, **kwargs: object
+        ) -> object:
+            if (
+                delay
+                >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+            ):
+                actor_a1._ert_closing = True
+                return None
+            return await orig_sleep(delay, *args, **kwargs)
+
+        _ve_patch_global("_robin_send_report_presence", _pres_two_hop_timeout)
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
+        _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", _cap_warn)
+        _rr_setattr(asyncio, "sleep", _stop_after_initial)
+        try:
+            actor_a1 = _rr_make_actor(run_id="run_repro1_a1")
+            actor_a1.bard_mode_id = "mode_fixed"
+            actor_a1._ert_io_timeout_seconds = 0.05
+            _rr_setattr(actor_a1, "response", _rr_StubResp(mux=stalled_mux))
+            actor_a1.ert_response = None
+            await asyncio.wait_for(
+                actor_a1._presence_driver_loop("conv_pres_2hop", send_initial=True),
+                timeout=0.5,
+            )
+            assert warnings_seen == [], (
+                f"Expected 0 WARNING on presence timeout, got: {warnings_seen}"
+            )
+            pres_evs = [ev for ev in debug_events if ev[1] == "presence_timeout"]
+            assert len(pres_evs) == 1, (
+                f"Expected 1 presence_timeout debug event, got: {debug_events}"
+            )
+            d1 = pres_evs[0][2]
+            assert d1.get("run_id") == "run_repro1_a1"
+            assert d1.get("kind") == "initial"
+            assert d1.get("conv_id") == "conv_pres_2hop"
+            assert d1.get("first_phase") == "open_stream"
+            assert d1.get("first_error_kind") == "open_timeout"
+            assert d1.get("retry_phase") == "get_mux"
+            assert d1.get("retry_error_kind") == "get_mux_timeout"
+            assert d1.get("avoid_mux_retried") is True
+
+            # Part A2: avoid_mux retry raises non-TimeoutError -> still logs presence_timeout preserving first hop
+            debug_events.clear()
+            a2_calls = 0
+
+            async def _pres_retry_non_timeout(*_args: object, **kwargs: object) -> bool:
+                nonlocal a2_calls
+                a2_calls += 1
+                err_out = kwargs.get("err_out")
+                if a2_calls == 1:
+                    if isinstance(err_out, dict):
+                        err_out["phase"] = "read_body"
+                        err_out["error_kind"] = "read_timeout"
+                        err_out["attempted_mux"] = stalled_mux
+                    raise asyncio.TimeoutError("first hop read timeout")
+                raise RuntimeError("retry transport failure")
+
+            async def _stop_a2(delay: float, *args: object, **kwargs: object) -> object:
+                if (
+                    delay
+                    >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+                ):
+                    actor_a2._ert_closing = True
+                    return None
+                return await orig_sleep(delay, *args, **kwargs)
+
+            _ve_patch_global("_robin_send_report_presence", _pres_retry_non_timeout)
+            _rr_setattr(asyncio, "sleep", _stop_a2)
+            actor_a2 = _rr_make_actor(run_id="run_repro1_a2")
+            actor_a2.bard_mode_id = "mode_fixed"
+            actor_a2._ert_io_timeout_seconds = 0.05
+            _rr_setattr(actor_a2, "response", _rr_StubResp(mux=stalled_mux))
+            actor_a2.ert_response = None
+            await asyncio.wait_for(
+                actor_a2._presence_driver_loop(
+                    "conv_pres_retry_exc", send_initial=True
+                ),
+                timeout=0.5,
+            )
+            assert warnings_seen == []
+            pres_evs2 = [ev for ev in debug_events if ev[1] == "presence_timeout"]
+            assert len(pres_evs2) == 1, (
+                f"Expected presence_timeout on retry exc: {debug_events}"
+            )
+            d2 = pres_evs2[0][2]
+            assert d2.get("first_phase") == "read_body"
+            assert d2.get("first_error_kind") == "read_timeout"
+            assert d2.get("retry_error_kind") == "RuntimeError"
+            assert d2.get("avoid_mux_retried") is True
+
+            # Part A3: initial presence token_refresh_timeout -> debug event & 0 WARNING
+            debug_events.clear()
+
+            async def _stop_a3(delay: float, *args: object, **kwargs: object) -> object:
+                if (
+                    delay
+                    >= _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+                ):
+                    actor_a3._ert_closing = True
+                    return None
+                return await orig_sleep(delay, *args, **kwargs)
+
+            _rr_setattr(asyncio, "sleep", _stop_a3)
+            actor_a3 = _rr_make_actor(run_id="run_repro1_a3")
+            actor_a3.bard_mode_id = "mode_fixed"
+            actor_a3._ert_io_timeout_seconds = 0.05
+
+            async def _tok_refresh_timeout(*_a: object, **_kw: object) -> bool:
+                raise asyncio.TimeoutError("token refresh timeout")
+
+            _rr_setattr(actor_a3, "_ensure_fresh_access_token", _tok_refresh_timeout)
+            await asyncio.wait_for(
+                actor_a3._presence_driver_loop("conv_pres_tok_to", send_initial=True),
+                timeout=0.5,
+            )
+            assert warnings_seen == []
+            pres_evs3 = [ev for ev in debug_events if ev[1] == "presence_timeout"]
+            assert len(pres_evs3) == 1
+            assert pres_evs3[0][2].get("first_phase") == "token_refresh"
+            assert pres_evs3[0][2].get("first_error_kind") == "token_refresh_timeout"
+            assert pres_evs3[0][2].get("avoid_mux_retried") is False
+
+            # Part B1: PQ rollover 504 / 503 / 401 refresh fail / TimeoutError -> debug events, 0 WARNING
+            debug_events.clear()
+            actor_b = _rr_make_actor(
+                run_id="run_repro1_b1", conv_id="c_b1", req_id="r_b1"
+            )
+            actor_b.bard_mode_id = "mode_fixed"
+            actor_b._pq_resume_timeout_seconds = 0.2
+            actor_b.credential = object()
+            actor_b.token_refresher = object()
+
+            async def _tok_refresh_fail_on_force(*, force: bool = False) -> bool:
+                return not force
+
+            _rr_setattr(
+                actor_b, "_ensure_fresh_access_token", _tok_refresh_fail_on_force
+            )
+
+            roll_sig = inspect.signature(actor_b._rollover_pq_stream)
+            has_reason_param = "reason" in roll_sig.parameters
+
+            async def _call_roll(reason_val: str) -> bool:
+                if has_reason_param:
+                    return await actor_b._rollover_pq_stream(reason=reason_val)
+                return await actor_b._rollover_pq_stream()
+
+            post_step = 0
+
+            async def _fake_post_failures(*_a: object, **kw: object) -> object:
+                nonlocal post_step
+                post_step += 1
+                err_out = kw.get("err_out")
+                if post_step == 1:
+                    r504 = _robin_synthetic_response(504, "open timed out")
+                    _rr_setattr(r504, "_synthetic_error_kind", "open_timeout")
+                    _rr_setattr(r504, "_mux", stalled_mux)
+                    return r504
+                if post_step == 2:
+                    r503 = _rr_StubResp(status=503)
+                    r503.headers["grpc-status"] = "14"
+                    r503.headers["grpc-message"] = "backend%20unavailable"
+                    return r503
+                if post_step == 3:
+                    r401 = _rr_StubResp(status=401)
+                    r401.headers["grpc-status"] = "16"
+                    r401.headers["grpc-message"] = "unauthenticated"
+                    return r401
+                if isinstance(err_out, dict):
+                    err_out["phase"] = "open_stream"
+                    err_out["error_kind"] = "open_timeout"
+                    err_out["attempted_mux"] = stalled_mux
+                raise asyncio.TimeoutError("rollover post timeout")
+
+            _ve_patch_global("_robin_post_http2_grpc", _fake_post_failures)
+            for rsn in ("planned_270s", "planned_270s", "planned_270s", "planned_270s"):
+                ok = await _call_roll(rsn)
+                assert ok is False
+            assert warnings_seen == [], (
+                f"Expected 0 WARNING on PQ rollover fail/timeout: {warnings_seen}"
+            )
+            fail_evs = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+            assert len(fail_evs) == 4, (
+                f"Expected 4 pq_rollover_failed events, got {len(fail_evs)}: {debug_events}"
+            )
+            assert fail_evs[0].get("http_status") == 504
+            assert fail_evs[0].get("error_kind") == "open_timeout"
+            assert fail_evs[0].get("triggered_avoid_mux") is True
+            assert fail_evs[0].get("run_id") == "run_repro1_b1"
+            assert fail_evs[1].get("http_status") == 503
+            assert fail_evs[1].get("grpc_status") == "14"
+            assert fail_evs[1].get("grpc_message") == "backend unavailable"
+            assert fail_evs[2].get("http_status") == 401
+            assert fail_evs[2].get("error_kind") == "auth_401_refresh_failed"
+            assert fail_evs[2].get("phase") == "auth_401_token_refresh"
+            assert fail_evs[2].get("grpc_status") == "16"
+            assert fail_evs[3].get("error_kind") == "open_timeout"
+            assert fail_evs[3].get("phase") == "open_stream"
+
+            # Part B2: planned rollover failure in _pq_pump_single_stream_iteration must NOT emit fake pq_stream_closed
+            debug_events.clear()
+            _ve_patch_global("GEMINI_PQ_ROLLOVER_SECONDS", 0.05)
+            post_hit = asyncio.Event()
+
+            async def _post_fail_once(*_a: object, **_kw: object) -> object:
+                post_hit.set()
+                r = _robin_synthetic_response(504, "planned fail")
+                _rr_setattr(r, "_synthetic_error_kind", "open_timeout")
+                return r
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_fail_once)
+            unblock_iter = asyncio.Event()
+            actor_b2 = _rr_make_actor(
+                run_id="run_repro1_b2",
+                conv_id="c_b2",
+                req_id="r_b2",
+                iterator=_rr_BlockingAsyncIter(unblock_iter),
+            )
+            actor_b2.bard_mode_id = "mode_fixed"
+            actor_b2._pq_resume_timeout_seconds = 0.2
+            actor_b2.recovery_event = None
+            pump_task = asyncio.create_task(
+                actor_b2._pq_pump_single_stream_iteration(
+                    cur_iter=actor_b2.iterator,
+                    use_rollover_watchdog=True,
+                    next_rollover_deadline=time.monotonic() + 0.02,
+                    in_unplanned_reconnect=False,
+                    id_scan_buf=bytearray(),
+                    progress_at_stream_open=(0, 0),
+                    live_max_at_stream_open=0,
+                    recovery_wait_task=None,
+                )
+            )
+            try:
+                await asyncio.wait_for(post_hit.wait(), timeout=1.5)
+                await _rr_yield_loop_tick()
+                unblock_iter.set()
+                await asyncio.wait_for(pump_task, timeout=1.0)
+            finally:
+                unblock_iter.set()
+                if not pump_task.done():
+                    pump_task.cancel()
+                    await asyncio.gather(pump_task, return_exceptions=True)
+            fake_closed = [ev[2] for ev in debug_events if ev[1] == "pq_stream_closed"]
+            assert fake_closed == [], (
+                f"Failed planned rollover must not emit fake pq_stream_closed: {fake_closed}"
+            )
+
+            # Part B3: first recovery rollover hop (avoid_mux=None) preserves reason="recovery_retry"
+            debug_events.clear()
+            actor_b3 = _rr_make_actor(
+                run_id="run_repro1_b3", conv_id="c_b3", req_id="r_b3"
+            )
+            actor_b3.bard_mode_id = "mode_fixed"
+            actor_b3._pq_recovery_budget_seconds = 0.2
+            actor_b3._pq_resume_timeout_seconds = 0.1
+            actor_b3._last_pq_rollover_failed_mux = None
+            rec_calls = 0
+
+            async def _post_fail_recovery(*_a: object, **_kw: object) -> object:
+                nonlocal rec_calls
+                rec_calls += 1
+                actor_b3.resume_turn_already_finished = True
+                r = _rr_StubResp(status=503)
+                r.headers["grpc-status"] = "14"
+                return r
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_fail_recovery)
+            await actor_b3._pq_run_recovery_rollover_loop(None)
+            rec_fails = [ev[2] for ev in debug_events if ev[1] == "pq_rollover_failed"]
+            assert len(rec_fails) == 1
+            assert rec_fails[0].get("rollover_reason") == "recovery_retry", (
+                f"First recovery hop must preserve reason='recovery_retry', got: {rec_fails[0]}"
+            )
+        finally:
+            _ve_patch_global("GEMINI_PQ_ROLLOVER_SECONDS", orig_rollover_s)
+            _ve_patch_global("_robin_send_report_presence", orig_send_pres)
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            _rr_setattr(_m_ve_gemini_robin_actor._llm_log, "warning", orig_warn)
+            _rr_setattr(asyncio, "sleep", orig_sleep)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_presence_two_hop_timeout_and_pq_rollover_failure_debug_events_repro",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 28 [BUG_REPRO #2] Non-blocking slow rollover, concurrent handoff, backoff & cancel cleanup
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_pq_slow_rollover_non_blocking_old_stream_and_cancel_cleanup_repro() -> None:
+    """Slow rollover does not block old stream reads/errors; concurrent handoff preserves tail frame, single release, backoff & cancel cleanup."""
+
+    async def _run() -> None:
+        orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+        orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
+        orig_rollover_s = _m_ve_gemini_robin_actor.GEMINI_PQ_ROLLOVER_SECONDS
+
+        class _QueueIter:
+            def __init__(self) -> None:
+                self.q: asyncio.Queue[object] = asyncio.Queue()
+
+            def __aiter__(self) -> _QueueIter:
+                return self
+
+            async def __anext__(self) -> bytes:
+                item = await self.q.get()
+                if item is None:
+                    raise StopAsyncIteration
+                if isinstance(item, BaseException):
+                    raise item
+                assert isinstance(item, bytes)
+                return item
+
+        class _TrackResp(_m_ve_gemini_robin_h2_mux._RobinHTTP2Response):
+            def __init__(self, *, it: object = None, status: int = 200) -> None:
+                super().__init__(
+                    status,
+                    {},
+                    reader=None,
+                    writer=None,
+                    conn=None,
+                    stream_id=0,
+                )
+                self._it = it if it is not None else _QueueIter()
+                self.keep_open = True
+                self.released = False
+                self.arelease_calls = 0
+                self.sync_release_calls = 0
+                _rr_setattr(self, "content", self)
+
+            def iter_any(self) -> object:
+                return self._it
+
+            async def arelease(self, *, reset: bool = False) -> None:
+                _ = reset
+                self.arelease_calls += 1
+                self.released = True
+                self._done = True
+
+            def release(self) -> None:
+                self.sync_release_calls += 1
+                self.released = True
+                self._done = True
+
+        debug_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _cap_debug(
+            session_id: str, event_type: str, data: dict[str, object]
+        ) -> None:
+            debug_events.append((session_id, event_type, dict(data)))
+
+        _ve_patch_global("_gemini_debug_log_event", _cap_debug)
+        _ve_patch_global("GEMINI_PQ_ROLLOVER_SECONDS", 0.05)
+
+        try:
+            # Part A: slow rollover in progress does not block old stream frame or grpc-status=4 error
+            roll_started = asyncio.Event()
+            roll_release = asyncio.Event()
+
+            async def _slow_post(*_a: object, **_kw: object) -> object:
+                roll_started.set()
+                await roll_release.wait()
+                return _TrackResp()
+
+            _ve_patch_global("_robin_post_http2_grpc", _slow_post)
+            old_iter_a = _QueueIter()
+            old_resp_a = _TrackResp(it=old_iter_a)
+            old_resp_a.headers["grpc-status"] = "4"
+            actor_a = _rr_make_actor(
+                run_id="run_repro2_a",
+                conv_id="c_r2a",
+                req_id="r_r2a",
+                response=old_resp_a,
+                iterator=old_iter_a,
+            )
+            actor_a.bard_mode_id = "mode_fixed"
+            actor_a._pq_resume_timeout_seconds = 5.0
+            actor_a.recovery_event = None
+            actor_a.run.submission_state = "IDENTIFIED"
+
+            pump_a = asyncio.create_task(
+                actor_a._pq_pump_single_stream_iteration(
+                    cur_iter=old_iter_a,
+                    use_rollover_watchdog=True,
+                    next_rollover_deadline=time.monotonic() + 0.02,
+                    in_unplanned_reconnect=False,
+                    id_scan_buf=bytearray(),
+                    progress_at_stream_open=(0, 0),
+                    live_max_at_stream_open=0,
+                    recovery_wait_task=None,
+                )
+            )
+            try:
+                await asyncio.wait_for(roll_started.wait(), timeout=1.5)
+                old_iter_a.q.put_nowait(b"old-frame-during-slow-rollover")
+                try:
+                    ev_kind, ev_payload = await asyncio.wait_for(
+                        actor_a.mux_queue.get(), timeout=0.3
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise AssertionError(
+                        "Old stream frame was blocked while slow rollover was pending"
+                    ) from exc
+                assert (
+                    ev_kind == "pq" and ev_payload == b"old-frame-during-slow-rollover"
+                )
+
+                # Now deliver grpc-status=4 error on old stream while rollover is still blocked
+                err_sig = inspect.signature(
+                    _m_ve_gemini_common_models.GeminiStreamError.__init__
+                )
+                if "grpc_status" in err_sig.parameters:
+                    g_err = _m_ve_gemini_common_models.GeminiStreamError(
+                        "Deadline expired before operation could complete.",
+                        grpc_status=4,
+                    )
+                else:
+                    g_err = _m_ve_gemini_common_models.GeminiStreamError(
+                        "Deadline expired before operation could complete."
+                    )
+                old_iter_a.q.put_nowait(g_err)
+                try:
+                    res_a = await asyncio.wait_for(pump_a, timeout=0.4)
+                except asyncio.TimeoutError as exc:
+                    raise AssertionError(
+                        "Old stream grpc-status=4 error was blocked by slow rollover"
+                    ) from exc
+                assert res_a[0] == "eof"
+                assert res_a[7] is not None
+                assert res_a[7].kind == "TRANSPORT_OR_RPC_TRANSIENT"
+            finally:
+                roll_release.set()
+                if not pump_a.done():
+                    pump_a.cancel()
+                    await asyncio.gather(pump_a, return_exceptions=True)
+
+            # Part B: concurrent handoff preserves tail frame, releases old resp once, and tolerates rollover exception
+            debug_events.clear()
+            roll_started_b = asyncio.Event()
+            roll_release_b = asyncio.Event()
+            new_iter_b = _QueueIter()
+            new_resp_b = _TrackResp(it=new_iter_b)
+            b_calls = 0
+
+            async def _post_exc_then_ok(*_a: object, **_kw: object) -> object:
+                nonlocal b_calls
+                b_calls += 1
+                if b_calls == 1:
+                    raise RuntimeError("transient prepare bug")
+                roll_started_b.set()
+                await roll_release_b.wait()
+                return new_resp_b
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_exc_then_ok)
+            old_iter_b = _QueueIter()
+            old_resp_b = _TrackResp(it=old_iter_b)
+            actor_b = _rr_make_actor(
+                run_id="run_repro2_b",
+                conv_id="c_r2b",
+                req_id="r_r2b",
+                response=old_resp_b,
+                iterator=old_iter_b,
+            )
+            actor_b.bard_mode_id = "mode_fixed"
+            actor_b.has_robin_tools = False
+            actor_b.recovery_event = None
+            actor_b._pq_resume_timeout_seconds = 2.0
+            if hasattr(actor_b, "_pq_rollover_retry_backoff_base_seconds"):
+                _rr_setattr(actor_b, "_pq_rollover_retry_backoff_base_seconds", 0.02)
+
+            pump_b = asyncio.create_task(
+                actor_b._pq_pump_single_stream_iteration(
+                    cur_iter=old_iter_b,
+                    use_rollover_watchdog=True,
+                    next_rollover_deadline=time.monotonic() + 0.01,
+                    in_unplanned_reconnect=False,
+                    id_scan_buf=bytearray(),
+                    progress_at_stream_open=(0, 0),
+                    live_max_at_stream_open=0,
+                    recovery_wait_task=None,
+                )
+            )
+            try:
+                await asyncio.wait_for(roll_started_b.wait(), timeout=1.5)
+                old_iter_b.q.put_nowait(b"tail-frame-before-handoff")
+                roll_release_b.set()
+                seen_events: list[tuple[str, object]] = []
+                for _ in range(2):
+                    seen_events.append(
+                        await asyncio.wait_for(actor_b.mux_queue.get(), timeout=0.5)
+                    )
+                assert ("pq", b"tail-frame-before-handoff") in seen_events
+                assert ("pq_rollover", None) in seen_events
+                assert old_resp_b.arelease_calls == 1
+                assert old_resp_b.sync_release_calls == 0
+                assert actor_b.response is new_resp_b
+                closed_evs = [
+                    ev[2] for ev in debug_events if ev[1] == "pq_stream_closed"
+                ]
+                assert len(closed_evs) == 1
+                new_iter_b.q.put_nowait(None)
+                res_b = await asyncio.wait_for(pump_b, timeout=0.5)
+                assert res_b[0] == "eof"
+            finally:
+                roll_release_b.set()
+                new_iter_b.q.put_nowait(None)
+                if not pump_b.done():
+                    pump_b.cancel()
+                    await asyncio.gather(pump_b, return_exceptions=True)
+
+            # Part C: exponential backoff verified via virtual clock + cancel releases uncommitted new_resp
+            class _FakeTime:
+                def __init__(self, start: float) -> None:
+                    self.now = start
+
+                def monotonic(self) -> float:
+                    return self.now
+
+                def time(self) -> float:
+                    return self.now
+
+            fake_clock = _FakeTime(1000.0)
+            prev_t = _rr_set_actor_time(fake_clock)
+            try:
+                fail_times: list[float] = []
+                fail_ev_1 = asyncio.Event()
+                fail_ev_2 = asyncio.Event()
+                fail_ev_3 = asyncio.Event()
+
+                async def _post_always_fail(*_a: object, **_kw: object) -> object:
+                    fail_times.append(fake_clock.monotonic())
+                    if len(fail_times) == 1:
+                        fail_ev_1.set()
+                    elif len(fail_times) == 2:
+                        fail_ev_2.set()
+                    elif len(fail_times) == 3:
+                        fail_ev_3.set()
+                    return _robin_synthetic_response(504, "fail")
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_always_fail)
+                iter_c = _QueueIter()
+                actor_c = _rr_make_actor(
+                    run_id="run_repro2_c",
+                    conv_id="c_r2c",
+                    req_id="r_r2c",
+                    response=_TrackResp(it=iter_c),
+                    iterator=iter_c,
+                )
+                actor_c.bard_mode_id = "mode_fixed"
+                actor_c.recovery_event = None
+                if hasattr(actor_c, "_pq_rollover_retry_backoff_base_seconds"):
+                    _rr_setattr(actor_c, "_pq_rollover_retry_backoff_base_seconds", 5.0)
+                pump_c = asyncio.create_task(
+                    actor_c._pq_pump_single_stream_iteration(
+                        cur_iter=iter_c,
+                        use_rollover_watchdog=True,
+                        next_rollover_deadline=1000.0,
+                        in_unplanned_reconnect=False,
+                        id_scan_buf=bytearray(),
+                        progress_at_stream_open=(0, 0),
+                        live_max_at_stream_open=0,
+                        recovery_wait_task=None,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(fail_ev_1.wait(), timeout=0.5)
+                    await _rr_yield_loop_tick()
+                    await _rr_yield_loop_tick()
+                    # Advance 4.0s (< 5.0s first backoff): must NOT retry yet
+                    fake_clock.now += 4.0
+                    iter_c.q.put_nowait(b"tick1")
+                    await asyncio.wait_for(actor_c.mux_queue.get(), timeout=0.3)
+                    await _rr_yield_loop_tick()
+                    assert len(fail_times) == 1, (
+                        f"Retried too early at +4s: {fail_times}"
+                    )
+
+                    # Advance +1.5s (total +5.5s >= 5.0s): 2nd attempt triggers
+                    fake_clock.now += 1.5
+                    iter_c.q.put_nowait(b"tick2")
+                    await asyncio.wait_for(actor_c.mux_queue.get(), timeout=0.3)
+                    await asyncio.wait_for(fail_ev_2.wait(), timeout=0.5)
+                    await _rr_yield_loop_tick()
+                    await _rr_yield_loop_tick()
+                    assert len(fail_times) == 2
+
+                    # Advance +8.0s (< 10.0s second backoff): must NOT retry yet
+                    fake_clock.now += 8.0
+                    iter_c.q.put_nowait(b"tick3")
+                    await asyncio.wait_for(actor_c.mux_queue.get(), timeout=0.3)
+                    await _rr_yield_loop_tick()
+                    assert len(fail_times) == 2, (
+                        f"Expected 10s exponential backoff after 2nd failure, retried at +8s: {fail_times}"
+                    )
+
+                    # Advance +2.5s (total +10.5s >= 10.0s): 3rd attempt triggers
+                    fake_clock.now += 2.5
+                    iter_c.q.put_nowait(b"tick4")
+                    await asyncio.wait_for(actor_c.mux_queue.get(), timeout=0.3)
+                    await asyncio.wait_for(fail_ev_3.wait(), timeout=0.5)
+                    assert len(fail_times) == 3
+                finally:
+                    pump_c.cancel()
+                    await asyncio.gather(pump_c, return_exceptions=True)
+            finally:
+                _rr_set_actor_time(prev_t)
+
+            # Part D1: cancelling pump while rollover is in-flight cleans up task with 0 leaked tasks
+            cancel_started = asyncio.Event()
+            cancel_gate = asyncio.Event()
+            uncommitted_resp = _TrackResp()
+
+            async def _post_cancel_race(*_a: object, **_kw: object) -> object:
+                cancel_started.set()
+                await cancel_gate.wait()
+                return uncommitted_resp
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_cancel_race)
+            iter_d = _QueueIter()
+            actor_d = _rr_make_actor(
+                run_id="run_repro2_d",
+                conv_id="c_r2d",
+                req_id="r_r2d",
+                response=_TrackResp(it=iter_d),
+                iterator=iter_d,
+            )
+            actor_d.bard_mode_id = "mode_fixed"
+            actor_d.recovery_event = asyncio.Event()
+            pump_d = asyncio.create_task(
+                actor_d._pq_pump_single_stream_iteration(
+                    cur_iter=iter_d,
+                    use_rollover_watchdog=True,
+                    next_rollover_deadline=time.monotonic() + 0.01,
+                    in_unplanned_reconnect=False,
+                    id_scan_buf=bytearray(),
+                    progress_at_stream_open=(0, 0),
+                    live_max_at_stream_open=0,
+                    recovery_wait_task=None,
+                )
+            )
+            try:
+                await asyncio.wait_for(cancel_started.wait(), timeout=1.5)
+                pump_d.cancel()
+                await asyncio.gather(pump_d, return_exceptions=True)
+            finally:
+                cancel_gate.set()
+
+            # Part D2: exit/recovery race where prepare_rollover_task already returned uncommitted_resp -> released by finally
+            uncommitted_resp2 = _TrackResp()
+
+            async def _post_ready_then_recovery(*_a: object, **_kw: object) -> object:
+                actor_d2.pending_recovery_fault = (
+                    _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+                        "Deadline expired before operation could complete.",
+                        grpc_status=4,
+                    )
+                )
+                actor_d2.pending_recovery_epoch = actor_d2.recovery_epoch
+                assert actor_d2.recovery_event is not None
+                actor_d2.recovery_event.set()
+                return uncommitted_resp2
+
+            _ve_patch_global("_robin_post_http2_grpc", _post_ready_then_recovery)
+            iter_d2 = _QueueIter()
+            actor_d2 = _rr_make_actor(
+                run_id="run_repro2_d2",
+                conv_id="c_r2d2",
+                req_id="r_r2d2",
+                response=_TrackResp(it=iter_d2),
+                iterator=iter_d2,
+            )
+            actor_d2.bard_mode_id = "mode_fixed"
+            actor_d2.recovery_event = asyncio.Event()
+            res_d2 = await asyncio.wait_for(
+                actor_d2._pq_pump_single_stream_iteration(
+                    cur_iter=iter_d2,
+                    use_rollover_watchdog=True,
+                    next_rollover_deadline=time.monotonic() + 0.01,
+                    in_unplanned_reconnect=False,
+                    id_scan_buf=bytearray(),
+                    progress_at_stream_open=(0, 0),
+                    live_max_at_stream_open=0,
+                    recovery_wait_task=None,
+                ),
+                timeout=1.5,
+            )
+            assert res_d2[0] == "eof"
+            assert uncommitted_resp2.released is True, (
+                "Uncommitted rollover response returned on exit race must be released by finally"
+            )
+            assert uncommitted_resp2.arelease_calls == 1
+            assert actor_d2.response is not uncommitted_resp2
+
+            # Part E: prepare path shares single eff_timeout budget with _commit_pq_rollover_stream -> _rollover_ert_stream
+            fake_clock_e = _FakeTime(2000.0)
+            prev_t_e = _rr_set_actor_time(fake_clock_e)
+            try:
+                # E1: normal deduction (eff_timeout=1.0, prepare takes 0.4s -> ERT gets ~0.6s)
+                post_timeouts_e1: list[object] = []
+                ert_timeouts_e1: list[float | None] = []
+                ert_called_e1 = asyncio.Event()
+                new_iter_e1 = _QueueIter()
+
+                async def _post_e1(*_a: object, **kw: object) -> object:
+                    post_timeouts_e1.append(kw.get("timeout_s"))
+                    fake_clock_e.now += 0.4
+                    return _TrackResp(it=new_iter_e1)
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_e1)
+                iter_e1 = _QueueIter()
+                actor_e1 = _rr_make_actor(
+                    run_id="run_repro2_e1",
+                    conv_id="c_ert_budget",
+                    req_id="r_e1",
+                    response=_TrackResp(it=iter_e1),
+                    iterator=iter_e1,
+                )
+                actor_e1.bard_mode_id = "mode_fixed"
+                actor_e1.has_robin_tools = True
+                actor_e1.ert_response = None
+                actor_e1._pq_resume_timeout_seconds = 1.0
+                actor_e1.recovery_event = None
+
+                async def _fake_ert_rollover_e1(
+                    *, timeout_s: float | None = None
+                ) -> bool:
+                    ert_timeouts_e1.append(timeout_s)
+                    ert_called_e1.set()
+                    return True
+
+                _rr_setattr(actor_e1, "_rollover_ert_stream", _fake_ert_rollover_e1)
+                pump_e1 = asyncio.create_task(
+                    actor_e1._pq_pump_single_stream_iteration(
+                        cur_iter=iter_e1,
+                        use_rollover_watchdog=True,
+                        next_rollover_deadline=2000.0,
+                        in_unplanned_reconnect=False,
+                        id_scan_buf=bytearray(),
+                        progress_at_stream_open=(0, 0),
+                        live_max_at_stream_open=0,
+                        recovery_wait_task=None,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(ert_called_e1.wait(), timeout=1.5)
+                    new_iter_e1.q.put_nowait(None)
+                    await asyncio.wait_for(pump_e1, timeout=1.5)
+                finally:
+                    new_iter_e1.q.put_nowait(None)
+                    if not pump_e1.done():
+                        pump_e1.cancel()
+                        await asyncio.gather(pump_e1, return_exceptions=True)
+
+                assert len(post_timeouts_e1) == 1
+                assert isinstance(post_timeouts_e1[0], (int, float))
+                assert 0.95 <= float(post_timeouts_e1[0]) <= 1.05, (
+                    f"Expected prepare timeout_s ~1.0, got {post_timeouts_e1[0]!r}"
+                )
+                assert len(ert_timeouts_e1) == 1
+                assert (
+                    ert_timeouts_e1[0] is not None and 0.55 < ert_timeouts_e1[0] <= 0.65
+                ), (
+                    f"Expected ERT remaining timeout_s in (0.55, 0.65], got {ert_timeouts_e1[0]!r}"
+                )
+
+                # E2: over-budget clamp (eff_timeout=1.0, prepare takes 1.2s -> ERT clamped to 0.02s)
+                ert_timeouts_e2: list[float | None] = []
+                ert_called_e2 = asyncio.Event()
+                new_iter_e2 = _QueueIter()
+
+                async def _post_e2(*_a: object, **_kw: object) -> object:
+                    fake_clock_e.now += 1.2
+                    return _TrackResp(it=new_iter_e2)
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_e2)
+                iter_e2 = _QueueIter()
+                actor_e2 = _rr_make_actor(
+                    run_id="run_repro2_e2",
+                    conv_id="c_ert_budget",
+                    req_id="r_e2",
+                    response=_TrackResp(it=iter_e2),
+                    iterator=iter_e2,
+                )
+                actor_e2.bard_mode_id = "mode_fixed"
+                actor_e2.has_robin_tools = True
+                actor_e2.ert_response = None
+                actor_e2._pq_resume_timeout_seconds = 1.0
+                actor_e2.recovery_event = None
+
+                async def _fake_ert_rollover_e2(
+                    *, timeout_s: float | None = None
+                ) -> bool:
+                    ert_timeouts_e2.append(timeout_s)
+                    ert_called_e2.set()
+                    return True
+
+                _rr_setattr(actor_e2, "_rollover_ert_stream", _fake_ert_rollover_e2)
+                pump_e2 = asyncio.create_task(
+                    actor_e2._pq_pump_single_stream_iteration(
+                        cur_iter=iter_e2,
+                        use_rollover_watchdog=True,
+                        next_rollover_deadline=fake_clock_e.monotonic(),
+                        in_unplanned_reconnect=False,
+                        id_scan_buf=bytearray(),
+                        progress_at_stream_open=(0, 0),
+                        live_max_at_stream_open=0,
+                        recovery_wait_task=None,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(ert_called_e2.wait(), timeout=1.5)
+                    new_iter_e2.q.put_nowait(None)
+                    await asyncio.wait_for(pump_e2, timeout=1.5)
+                finally:
+                    new_iter_e2.q.put_nowait(None)
+                    if not pump_e2.done():
+                        pump_e2.cancel()
+                        await asyncio.gather(pump_e2, return_exceptions=True)
+
+                assert len(ert_timeouts_e2) == 1
+                assert ert_timeouts_e2[0] == 0.02, (
+                    f"Expected over-budget ERT timeout_s clamped to 0.02, got {ert_timeouts_e2[0]!r}"
+                )
+
+                # E3: cross-retry does NOT reuse stale rollover_deadline from failed round 1
+                e3_calls = 0
+                fail_ev_e3 = asyncio.Event()
+                ert_timeouts_e3: list[float | None] = []
+                ert_called_e3 = asyncio.Event()
+                new_iter_e3 = _QueueIter()
+
+                async def _post_e3(*_a: object, **_kw: object) -> object:
+                    nonlocal e3_calls
+                    e3_calls += 1
+                    if e3_calls == 1:
+                        fake_clock_e.now += 1.2
+                        fail_ev_e3.set()
+                        return _robin_synthetic_response(504, "fail_round_1")
+                    fake_clock_e.now += 0.3
+                    return _TrackResp(it=new_iter_e3)
+
+                _ve_patch_global("_robin_post_http2_grpc", _post_e3)
+                iter_e3 = _QueueIter()
+                actor_e3 = _rr_make_actor(
+                    run_id="run_repro2_e3",
+                    conv_id="c_ert_budget",
+                    req_id="r_e3",
+                    response=_TrackResp(it=iter_e3),
+                    iterator=iter_e3,
+                )
+                actor_e3.bard_mode_id = "mode_fixed"
+                actor_e3.has_robin_tools = True
+                actor_e3.ert_response = None
+                actor_e3._pq_resume_timeout_seconds = 1.0
+                actor_e3._pq_rollover_retry_backoff_base_seconds = 5.0
+                actor_e3.recovery_event = None
+
+                async def _fake_ert_rollover_e3(
+                    *, timeout_s: float | None = None
+                ) -> bool:
+                    ert_timeouts_e3.append(timeout_s)
+                    ert_called_e3.set()
+                    return True
+
+                _rr_setattr(actor_e3, "_rollover_ert_stream", _fake_ert_rollover_e3)
+                pump_e3 = asyncio.create_task(
+                    actor_e3._pq_pump_single_stream_iteration(
+                        cur_iter=iter_e3,
+                        use_rollover_watchdog=True,
+                        next_rollover_deadline=fake_clock_e.monotonic(),
+                        in_unplanned_reconnect=False,
+                        id_scan_buf=bytearray(),
+                        progress_at_stream_open=(0, 0),
+                        live_max_at_stream_open=0,
+                        recovery_wait_task=None,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(fail_ev_e3.wait(), timeout=1.5)
+                    await _rr_yield_loop_tick()
+                    await _rr_yield_loop_tick()
+                    fake_clock_e.now += 6.0
+                    iter_e3.q.put_nowait(b"wake_e3")
+                    await asyncio.wait_for(ert_called_e3.wait(), timeout=1.5)
+                    new_iter_e3.q.put_nowait(None)
+                    await asyncio.wait_for(pump_e3, timeout=1.5)
+                finally:
+                    new_iter_e3.q.put_nowait(None)
+                    if not pump_e3.done():
+                        pump_e3.cancel()
+                        await asyncio.gather(pump_e3, return_exceptions=True)
+
+                assert e3_calls == 2
+                assert len(ert_timeouts_e3) == 1
+                assert (
+                    ert_timeouts_e3[0] is not None and 0.65 < ert_timeouts_e3[0] <= 0.75
+                ), (
+                    f"Expected fresh round-2 ERT timeout_s in (0.65, 0.75], got {ert_timeouts_e3[0]!r}"
+                )
+            finally:
+                _rr_set_actor_time(prev_t_e)
+        finally:
+            _ve_patch_global("GEMINI_PQ_ROLLOVER_SECONDS", orig_rollover_s)
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+            _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_pq_slow_rollover_non_blocking_old_stream_and_cancel_cleanup_repro",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 29 [BUG_REPRO #3] grpc-status preserved on GeminiStreamError & Deadline expired classification
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_grpc_status_preserved_on_stream_error_and_deadline_expired_classification_repro() -> (
+    None
+):
+    """Mux & non-mux HTTP/2 stream errors preserve grpc_status; Deadline expired/exceeded classifies as transient."""
+
+    async def _run() -> None:
+        # Part A: _RobinMuxContent.iter_any preserves grpc_status=4
+        mux_a, _, _, _ = _rr_make_stub_mux(auto_status=200)
+        try:
+            st_a = _RobinHTTP2StreamState(
+                stream_id=7,
+                queue=asyncio.Queue(),
+                headers={
+                    "grpc-status": "4",
+                    "grpc-message": "Deadline%20expired%20before%20operation%20could%20complete.",
+                },
+                status=200,
+            )
+            st_a.queue.put_nowait(None)
+            resp_a = _RobinMuxResponse(mux_a, st_a)
+            caught_a: Exception | None = None
+            try:
+                async for _ in resp_a.content.iter_any():
+                    pass
+            except _m_ve_gemini_common_models.GeminiStreamError as exc:
+                caught_a = exc
+            assert caught_a is not None, (
+                "Expected GeminiStreamError from _RobinMuxContent"
+            )
+            assert "Deadline expired before operation could complete." in str(caught_a)
+            assert getattr(caught_a, "grpc_status", None) == 4, (
+                f"Expected grpc_status=4 on GeminiStreamError, got {getattr(caught_a, 'grpc_status', None)!r}"
+            )
+        finally:
+            mux_a.close_nowait()
+            await _rr_yield_loop_tick()
+
+        # Part B: _RobinHTTP2StreamContent.iter_any validates non-zero grpc-status trailer & preserves grpc_status=4
+        reader_b = _rr_BlockingReader()
+        writer_b = _rr_FakeWriter()
+        conn_b = _rr_StubH2Conn(auto_status=200)
+        tr_ev = h2.events.TrailersReceived(
+            stream_id=1,
+            headers=[
+                (b"grpc-status", b"4"),
+                (
+                    b"grpc-message",
+                    b"Deadline%20expired%20before%20operation%20could%20complete.",
+                ),
+            ],
+        )
+        end_ev = h2.events.StreamEnded(stream_id=1)
+        conn_b.receive_events_queue.append([tr_ev, end_ev])
+        reader_b.feed(b"raw")
+        resp_b = _m_ve_gemini_robin_h2_mux._RobinHTTP2Response(
+            200,
+            {},
+            reader=cast(asyncio.StreamReader, reader_b),
+            writer=cast(asyncio.StreamWriter, writer_b),
+            conn=cast(h2.connection.H2Connection, conn_b),
+            stream_id=1,
+        )
+        caught_b: Exception | None = None
+        try:
+            async for _ in resp_b.content.iter_any():
+                pass
+        except _m_ve_gemini_common_models.GeminiStreamError as exc:
+            caught_b = exc
+        assert caught_b is not None, (
+            "_RobinHTTP2StreamContent.iter_any must raise GeminiStreamError on non-zero grpc-status trailer"
+        )
+        assert getattr(caught_b, "grpc_status", None) == 4, (
+            f"Expected grpc_status=4 on non-mux GeminiStreamError, got {getattr(caught_b, 'grpc_status', None)!r}"
+        )
+
+        # Part C: Deadline expired / DEADLINE EXCEEDED without header classifies as TRANSPORT_OR_RPC_TRANSIENT
+        f1 = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            "Deadline expired before operation could complete."
+        )
+        assert f1.kind == "TRANSPORT_OR_RPC_TRANSIENT", (
+            f"Expected TRANSPORT_OR_RPC_TRANSIENT for Deadline expired, got {f1.kind}"
+        )
+        f2 = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            "DEADLINE EXCEEDED"
+        )
+        assert f2.kind == "TRANSPORT_OR_RPC_TRANSIENT", (
+            f"Expected TRANSPORT_OR_RPC_TRANSIENT for DEADLINE EXCEEDED, got {f2.kind}"
+        )
+        assert _m_ve_gemini_robin_pq_recovery._robin_is_transient_pq_stream_error(
+            "Deadline expired before operation could complete."
+        )
+
+        # Part D: _RobinPqFaultError preserves fault.grpc_status
+        f_with_gs = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            "Deadline expired before operation could complete.", grpc_status=4
+        )
+        ferr = _m_ve_gemini_robin_pq_recovery._RobinPqFaultError(
+            "Deadline expired before operation could complete.", fault=f_with_gs
+        )
+        assert getattr(ferr, "grpc_status", None) == 4
+        _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_grpc_status_preserved_on_stream_error_and_deadline_expired_classification_repro",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Case 30 [PRESERVATION #4] Baseline contracts for stream content, fault classification & rollover mux/auth
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_pq_rollover_and_classification_baseline_preservation() -> None:
+    """Preserves grpc-status=0/no-trailer stream end, non-transient classification, get_mux_timeout & avoid_mux semantics."""
+
+    async def _run() -> None:
+        orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
+
+        # Part A: _RobinHTTP2StreamContent ends cleanly on grpc-status=0 and on no trailers
+        for trailer_hdrs in (
+            [(b"grpc-status", b"0")],
+            [],
+        ):
+            r_ok = _rr_BlockingReader()
+            w_ok = _rr_FakeWriter()
+            c_ok = _rr_StubH2Conn(auto_status=200)
+            evs: list[object] = [
+                h2.events.DataReceived(
+                    stream_id=1, data=b"ok_chunk", flow_controlled_length=8
+                )
+            ]
+            if trailer_hdrs:
+                evs.append(
+                    h2.events.TrailersReceived(stream_id=1, headers=trailer_hdrs)
+                )
+            evs.append(h2.events.StreamEnded(stream_id=1))
+            c_ok.receive_events_queue.append(evs)
+            r_ok.feed(b"raw")
+            resp_ok = _m_ve_gemini_robin_h2_mux._RobinHTTP2Response(
+                200,
+                {},
+                reader=cast(asyncio.StreamReader, r_ok),
+                writer=cast(asyncio.StreamWriter, w_ok),
+                conn=cast(h2.connection.H2Connection, c_ok),
+                stream_id=1,
+            )
+            got = bytearray()
+            async for chunk in resp_ok.content.iter_any():
+                got.extend(chunk)
+            assert bytes(got) == b"ok_chunk"
+
+        # Part B: Non-transient errors are NOT misclassified as TRANSPORT_OR_RPC_TRANSIENT
+        for msg, gs in (
+            ("unauthenticated request", 16),
+            ("permission denied", 7),
+            ("resource exhausted quota", 8),
+            ("invalid argument", 3),
+            ("unexpected opaque server payload", None),
+        ):
+            fault = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+                msg, grpc_status=gs
+            )
+            assert fault.kind != "TRANSPORT_OR_RPC_TRANSIENT", (
+                f"Non-transient error ({msg!r}, gs={gs}) misclassified as transient: {fault}"
+            )
+
+        # Part C: get_mux_timeout preserves healthy mux, non-401 skips force token refresh, open_timeout triggers avoid_mux
+        class _HealthyMux:
+            def __init__(self) -> None:
+                self.closed = False
+                self.draining = False
+
+        healthy_mux = _HealthyMux()
+        stalled_mux = _HealthyMux()
+        force_refresh_calls = 0
+
+        actor = _rr_make_actor(
+            run_id="run_pres4",
+            conv_id="c_p4",
+            req_id="r_p4",
+            response=_rr_StubResp(mux=healthy_mux),
+            has_robin_tools=False,
+        )
+        actor.bard_mode_id = "mode_fixed"
+        actor.credential = object()
+        actor.token_refresher = object()
+        actor._pq_resume_timeout_seconds = 0.2
+
+        async def _track_refresh(*, force: bool = False) -> bool:
+            nonlocal force_refresh_calls
+            if force:
+                force_refresh_calls += 1
+            return True
+
+        _rr_setattr(actor, "_ensure_fresh_access_token", _track_refresh)
+
+        seen_avoid: list[object] = []
+        step = 0
+
+        async def _post_seq(*_a: object, **kw: object) -> object:
+            nonlocal step
+            step += 1
+            seen_avoid.append(kw.get("avoid_mux"))
+            if step == 1:
+                r_gm = _robin_synthetic_response(504, "get_mux timed out")
+                _rr_setattr(r_gm, "_synthetic_error_kind", "get_mux_timeout")
+                return r_gm
+            if step == 2:
+                return _rr_StubResp(status=503)
+            if step == 3:
+                r_ot = _robin_synthetic_response(504, "open timed out")
+                _rr_setattr(r_ot, "_synthetic_error_kind", "open_timeout")
+                _rr_setattr(r_ot, "_mux", stalled_mux)
+                return r_ot
+            return _rr_StubResp(status=200)
+
+        _ve_patch_global("_robin_post_http2_grpc", _post_seq)
+        try:
+            assert await actor._rollover_pq_stream() is False
+            assert actor._last_pq_rollover_failed_mux is None
+            assert healthy_mux.closed is False and healthy_mux.draining is False
+
+            assert await actor._rollover_pq_stream() is False
+            assert force_refresh_calls == 0
+
+            assert await actor._rollover_pq_stream() is False
+            assert actor._last_pq_rollover_failed_mux is stalled_mux
+
+            assert (
+                await actor._call_rollover_pq_stream(
+                    avoid_mux=actor._last_pq_rollover_failed_mux
+                )
+                is True
+            )
+            assert seen_avoid[-1] is stalled_mux
+            assert actor._last_pq_rollover_failed_mux is None
+        finally:
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_h2)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_pq_rollover_and_classification_baseline_preservation",
     )

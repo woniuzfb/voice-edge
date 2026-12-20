@@ -93,6 +93,8 @@ _ROBIN_PQ_TRANSIENT_OLD_STATUS_KEYWORDS: tuple[str, ...] = (
     "transport has been closed",
     "unavailable",
     "deadline_exceeded",
+    "deadline expired",
+    "deadline exceeded",
     "cancelled",
 )
 
@@ -101,6 +103,8 @@ _ROBIN_PQ_TRANSIENT_RPC_KEYWORDS: tuple[str, ...] = (
     "createinteractionbidistream",
     "interactionservice",
     "deadline_exceeded",
+    "deadline expired",
+    "deadline exceeded",
     "stalled waiting for channel",
     "rpcstreamexception",
     "rpcclientflowexception",
@@ -432,5 +436,5 @@ class _RobinPqFaultError(GeminiStreamError):
     """Stream error carrying a pre-classified `_RobinPqFault` across queue boundaries."""
 
     def __init__(self, message: str, *, fault: _RobinPqFault) -> None:
-        super().__init__(message)
+        super().__init__(message, grpc_status=fault.grpc_status)
         self.fault = fault

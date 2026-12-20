@@ -1236,6 +1236,16 @@ def _gemini_env_project_id() -> str:
 class GeminiStreamError(RuntimeError):
     """Raised when an upstream Gemini stream reports an error."""
 
+    def __init__(
+        self,
+        *args: object,
+        grpc_status: int | None = None,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(*args)
+        self.grpc_status: int | None = grpc_status
+        self.http_status: int | None = http_status
+
 
 class _GeminiStreamConverter(_OpenCodeGoogleConverter):
     """Unwraps CCPA `{"response": ...}` envelopes before delegating to Google SSE converter."""
