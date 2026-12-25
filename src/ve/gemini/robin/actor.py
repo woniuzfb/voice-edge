@@ -23,9 +23,11 @@ from typing import (
 from h2.exceptions import H2Error
 import aiohttp
 import asyncio
+import base64
 from dataclasses import dataclass, field
 import inspect
 import json
+import os
 import re
 import time
 import urllib.parse
@@ -1818,11 +1820,27 @@ class _RobinRunActor:
             inv.carrier_dispatched_monotonic = 0.0
             inv.carrier_wait_duration_seconds = 0.0
             inv.status = "REPORTED"
+            raw_mcp_images = out_item.get("_ve_mcp_images")
+            relay_images: list[dict[str, str]] = (
+                [
+                    {
+                        "mime_type": str(img["mime_type"]),
+                        "data_b64": str(img["data_b64"]),
+                    }
+                    for img in raw_mcp_images
+                    if isinstance(img, dict)
+                    and isinstance(img.get("mime_type"), str)
+                    and isinstance(img.get("data_b64"), str)
+                ]
+                if isinstance(raw_mcp_images, list)
+                else []
+            )
             rec.relay_deliveries.append(
                 _m_ve_gemini_robin_tool_ledger._RobinRelayDelivery(
                     inv=inv,
                     result_dict=projected_dict,
                     is_error=_m_ve_gemini_common_models._dsh_is_tool_error(out_str),
+                    images=relay_images,
                 )
             )
             state.regular_targets.append(
@@ -1886,6 +1904,25 @@ class _RobinRunActor:
                     if consumed_pending:
                         rec.consumed_spliced_notices_by_frame_idx[first_frame_idx] = (
                             consumed_pending
+                        )
+                    raw_ert_images = out_item.get("_ve_mcp_images")
+                    ert_images: list[dict[str, str]] = (
+                        [
+                            {
+                                "mime_type": str(img["mime_type"]),
+                                "data_b64": str(img["data_b64"]),
+                            }
+                            for img in raw_ert_images
+                            if isinstance(img, dict)
+                            and isinstance(img.get("mime_type"), str)
+                            and isinstance(img.get("data_b64"), str)
+                        ]
+                        if isinstance(raw_ert_images, list)
+                        else []
+                    )
+                    if ert_images:
+                        rec.ert_image_frame_items.append(
+                            (first_frame_idx, out_item, ert_images)
                         )
                 state.regular_targets.append(
                     (
@@ -2344,6 +2381,7 @@ class _RobinRunActor:
                                 )
                             if t_inv is not None:
                                 t_inv.last_response_frame = new_frame_bytes
+                            rec.ert_harness_notice_by_frame_idx[t_idx] = notice_text
                             rec.notice_attached_channel = "ert"
                     if rec.notice_attached_channel:
                         if t1_hit:
@@ -2420,6 +2458,361 @@ class _RobinRunActor:
         self._finalize_batch_delivery_reconcile(state)
         return rec
 
+    async def _upload_and_patch_ert_image_frames(
+        self, rec: _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile
+    ) -> None:
+        """Upload ERT tool-output images to `bard-storage` (without `ProcessFile`) and patch `FunctionResponse.f4`."""
+        if not rec.ert_image_frame_items or self._is_ert_closing():
+            return
+
+        def _patch_ert_frame(
+            frame_idx: int,
+            out_item: dict[str, object],
+            attachments: list[dict[str, str]],
+            note_text: str,
+        ) -> None:
+            if not (0 <= frame_idx < len(rec.frames)):
+                return
+            patched_item: dict[str, object] = dict(out_item)
+            saved_notice = rec.ert_harness_notice_by_frame_idx.get(frame_idx, "")
+            if saved_notice:
+                patched_item["_robin_harness_notice"] = saved_notice
+            if attachments:
+                patched_item["_robin_ert_attachments"] = attachments
+            if note_text:
+                patched_item["_robin_image_upload_note"] = note_text
+            patched_frames = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+                [patched_item]
+            )
+            if not patched_frames:
+                return
+            new_frame_bytes = patched_frames[0]
+            rec.frames[frame_idx] = new_frame_bytes
+            if frame_idx < len(rec.frame_records):
+                (
+                    old_tc_id,
+                    old_inv,
+                    old_prev_status,
+                    old_prev_result,
+                    _old_bytes,
+                ) = rec.frame_records[frame_idx]
+                rec.frame_records[frame_idx] = (
+                    old_tc_id,
+                    old_inv,
+                    old_prev_status,
+                    old_prev_result,
+                    new_frame_bytes,
+                )
+                if old_inv is not None:
+                    old_inv.last_response_frame = new_frame_bytes
+
+        def _resolve_image_file_name(
+            frame_idx: int, out_item: dict[str, object], mime_type: str
+        ) -> str:
+            path_keys = (
+                "file_path",
+                "TargetFile",
+                "AbsolutePath",
+                "FilePath",
+                "filepath",
+                "path",
+            )
+            for key in ("file_path", "path"):
+                val = out_item.get(key)
+                if isinstance(val, str) and val.strip():
+                    base = os.path.basename(val.strip())
+                    if base:
+                        return base
+            if 0 <= frame_idx < len(rec.frame_records):
+                inv_obj = rec.frame_records[frame_idx][1]
+                if inv_obj is not None:
+                    for arg_map in (inv_obj.adapted_args, inv_obj.orig_args):
+                        if not isinstance(arg_map, dict):
+                            continue
+                        for key in path_keys:
+                            val = arg_map.get(key)
+                            if isinstance(val, str) and val.strip():
+                                base = os.path.basename(val.strip())
+                                if base:
+                                    return base
+            ext_map = {
+                "image/png": "png",
+                "image/jpeg": "jpg",
+                "image/jpg": "jpg",
+                "image/webp": "webp",
+                "image/gif": "gif",
+                "image/heic": "heic",
+                "image/heif": "heif",
+                "image/bmp": "bmp",
+                "image/tiff": "tiff",
+            }
+            ext = ext_map.get(mime_type.lower(), "")
+            if not ext and "/" in mime_type:
+                raw_sub = mime_type.split("/", 1)[1].strip().lower()
+                cleaned_sub = "".join(ch for ch in raw_sub if ch.isalnum())
+                ext = cleaned_sub or "png"
+            return f"image.{ext or 'png'}"
+
+        total_image_count = sum(len(imgs) for _, _, imgs in rec.ert_image_frame_items)
+        total_image_b64_bytes = sum(
+            len(str(img.get("data_b64") or ""))
+            for _, _, imgs in rec.ert_image_frame_items
+            for img in imgs
+        )
+        if (
+            self.http_session is None
+            or getattr(self.http_session, "closed", False)
+            or not self.access_token
+        ):
+            for frame_idx, out_item, _imgs in rec.ert_image_frame_items:
+                _patch_ert_frame(
+                    frame_idx,
+                    out_item,
+                    [],
+                    "Image attachment upload unavailable: missing HTTP session or access token.",
+                )
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_image_upload",
+                {
+                    "image_count": total_image_count,
+                    "image_b64_bytes": total_image_b64_bytes,
+                    "ert_attached_count": 0,
+                    "upload_failed_count": total_image_count,
+                },
+            )
+            return
+
+        limits = _m_ve_gemini_robin_auth._robin_account_upload_limits(self.access_token)
+        max_files = int(
+            limits.get("max_attachments")
+            or _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_MAX_FILES
+        )
+        max_file_bytes = int(
+            limits.get("max_file_bytes")
+            or _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_MAX_BYTES
+        )
+        timeout_s = max(30.0, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS))
+
+        frame_items_by_idx: dict[int, dict[str, object]] = {}
+        frame_notes: dict[int, list[str]] = {}
+        frame_attachments: dict[int, list[dict[str, str]]] = {}
+        upload_failed_count = 0
+        work_items: list[
+            tuple[int, _m_ve_gemini_common_models._RobinAttachmentSpec]
+        ] = []
+
+        for frame_idx, out_item, norm_images in rec.ert_image_frame_items:
+            frame_items_by_idx[frame_idx] = out_item
+            frame_notes.setdefault(frame_idx, [])
+            frame_attachments.setdefault(frame_idx, [])
+            selected_images = norm_images
+            if max_files > 0 and len(norm_images) > max_files:
+                dropped = len(norm_images) - max_files
+                upload_failed_count += dropped
+                frame_notes[frame_idx].append(
+                    f"Skipped {dropped} image(s) exceeding account attachment limit ({max_files})."
+                )
+                selected_images = norm_images[:max_files]
+            for img in selected_images:
+                mime_type = str(img.get("mime_type") or "").strip().lower()
+                data_b64 = str(img.get("data_b64") or "").strip()
+                if not mime_type.startswith("image/") or not data_b64:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        "Skipped invalid image entry (missing mime_type or base64 data)."
+                    )
+                    continue
+                b64_pad = (
+                    2
+                    if data_b64.endswith("==")
+                    else (1 if data_b64.endswith("=") else 0)
+                )
+                decoded_est = max(0, (len(data_b64) * 3 // 4) - b64_pad)
+                if decoded_est > max_file_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        f"Skipped oversized image exceeding {max_file_bytes} bytes."
+                    )
+                    continue
+                try:
+                    raw_bytes = base64.b64decode(data_b64, validate=True)
+                except Exception:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        "Skipped malformed base64 image payload."
+                    )
+                    continue
+                if not raw_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append("Skipped empty image payload.")
+                    continue
+                if len(raw_bytes) > max_file_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        f"Skipped oversized image ({len(raw_bytes)} bytes > {max_file_bytes} bytes)."
+                    )
+                    continue
+                file_name = _resolve_image_file_name(frame_idx, out_item, mime_type)
+                spec = _m_ve_gemini_common_models._RobinAttachmentSpec(
+                    file_name=file_name,
+                    mime_type=mime_type,
+                    raw_bytes=raw_bytes,
+                    file_type=1,
+                )
+                work_items.append((frame_idx, spec))
+
+        refresh_lock = asyncio.Lock()
+        refreshed_once = False
+        sem = asyncio.Semaphore(4)
+
+        def _is_http_401(exc: Exception) -> bool:
+            return getattr(exc, "status", None) == 401 or "status=401" in str(exc)
+
+        async def _upload_one(
+            frame_idx: int, spec: _m_ve_gemini_common_models._RobinAttachmentSpec
+        ) -> tuple[int, dict[str, str] | None, str]:
+            nonlocal refreshed_once
+            async with sem:
+                if self._is_ert_closing():
+                    return frame_idx, None, ""
+                used_token = self.access_token
+                if not used_token:
+                    return (
+                        frame_idx,
+                        None,
+                        "Skipped image upload: access token unavailable.",
+                    )
+                try:
+                    uploaded = await asyncio.wait_for(
+                        _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
+                            self.http_session,
+                            used_token,
+                            spec,
+                            device_id=self.device_id,
+                            bard_mode_id=self.bard_mode_id or None,
+                            server_token=self.server_token,
+                            session_id=self.session_id,
+                            run_process_file=False,
+                        ),
+                        timeout=timeout_s,
+                    )
+                    if self._is_ert_closing():
+                        return frame_idx, None, ""
+                    return (
+                        frame_idx,
+                        {
+                            "blob_id": uploaded.blob_id,
+                            "mime_type": uploaded.mime_type or spec.mime_type,
+                            "file_name": uploaded.file_name or spec.file_name,
+                        },
+                        "",
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if not _is_http_401(exc) or self._is_ert_closing():
+                        return (
+                            frame_idx,
+                            None,
+                            f"Image upload failed ({type(exc).__name__}).",
+                        )
+                    retry_token = ""
+                    async with refresh_lock:
+                        if self.access_token and self.access_token != used_token:
+                            retry_token = self.access_token
+                        elif (
+                            not refreshed_once
+                            and self.credential is not None
+                            and self.token_refresher is not None
+                        ):
+                            refreshed_once = True
+                            try:
+                                new_token = await self._ensure_fresh_access_token(
+                                    force=True
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                new_token = ""
+                            if new_token and new_token != used_token:
+                                retry_token = new_token
+                    if not retry_token or self._is_ert_closing():
+                        return (
+                            frame_idx,
+                            None,
+                            "Image upload failed after HTTP 401 (token refresh unavailable).",
+                        )
+                    try:
+                        uploaded_retry = await asyncio.wait_for(
+                            _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
+                                self.http_session,
+                                retry_token,
+                                spec,
+                                device_id=self.device_id,
+                                bard_mode_id=self.bard_mode_id or None,
+                                server_token=self.server_token,
+                                session_id=self.session_id,
+                                run_process_file=False,
+                            ),
+                            timeout=timeout_s,
+                        )
+                        if self._is_ert_closing():
+                            return frame_idx, None, ""
+                        return (
+                            frame_idx,
+                            {
+                                "blob_id": uploaded_retry.blob_id,
+                                "mime_type": uploaded_retry.mime_type or spec.mime_type,
+                                "file_name": uploaded_retry.file_name or spec.file_name,
+                            },
+                            "",
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as retry_exc:
+                        return (
+                            frame_idx,
+                            None,
+                            f"Image upload retry failed ({type(retry_exc).__name__}).",
+                        )
+
+        ert_attached_count = 0
+        if work_items:
+            upload_results = await asyncio.gather(
+                *(_upload_one(f_idx, sp) for f_idx, sp in work_items),
+                return_exceptions=False,
+            )
+            if self._is_ert_closing():
+                return
+            for f_idx, att_dict, err_note in upload_results:
+                if att_dict is not None and att_dict.get("blob_id"):
+                    frame_attachments[f_idx].append(att_dict)
+                    ert_attached_count += 1
+                elif err_note:
+                    upload_failed_count += 1
+                    frame_notes[f_idx].append(err_note)
+
+        if self._is_ert_closing():
+            return
+        for frame_idx, out_item in frame_items_by_idx.items():
+            atts = frame_attachments.get(frame_idx, [])
+            notes = frame_notes.get(frame_idx, [])
+            note_text = " ".join(notes).strip()
+            if atts or note_text:
+                _patch_ert_frame(frame_idx, out_item, atts, note_text)
+
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            self.session_id,
+            "ert_image_upload",
+            {
+                "image_count": total_image_count,
+                "image_b64_bytes": total_image_b64_bytes,
+                "ert_attached_count": ert_attached_count,
+                "upload_failed_count": upload_failed_count,
+            },
+        )
+
     async def submit_tool_results(
         self,
         messages: Sequence[Any],
@@ -2490,6 +2883,9 @@ class _RobinRunActor:
             self._relay_finalize_tool_submit(rec)
         ert_status = "ok"
         if rec.ert_touched and not pure_ert_absorb_with_remaining:
+            if rec.ert_image_frame_items:
+                await self._upload_and_patch_ert_image_frames(rec)
+                self.last_tool_submit_monotonic = time.monotonic()
             ert_status = await self._finalize_ert_tool_submit(rec)
             if ert_status == "send_failed":
                 if rec.relay_deliveries:
@@ -2739,7 +3135,10 @@ class _RobinRunActor:
             if delivery.carrier:
                 inv.relay_carrier_ctx = {}
             _m_ve_gemini_robin_relay_client._relay_settle(
-                job_id, delivery.result_dict, is_error=delivery.is_error
+                job_id,
+                delivery.result_dict,
+                is_error=delivery.is_error,
+                images=delivery.images or None,
             )
 
     # ------------------------------------------------------------------
@@ -6282,7 +6681,9 @@ def _robin_extract_delta_tool_outputs(
 ) -> list[dict[str, Any]]:
     """Extract `role == "tool"` messages and any spliced `role == "user"` notices after the last `assistant` message."""
     trailing: list[dict[str, Any]] = []
+    raw_tool_msgs: list[dict[str, object]] = []
     tail_user_msgs_after_asst: list[dict[str, Any]] = []
+    last_asst_msg: dict[str, object] | None = None
     for msg in reversed(list(messages)):
         if not isinstance(msg, dict):
             continue
@@ -6292,12 +6693,14 @@ def _robin_extract_delta_tool_outputs(
                 msg
             ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(msg):
                 continue
+            last_asst_msg = msg
             break
         if role == "tool":
             if _m_ve_gemini_common_store._dsh_extract_ve_fork_choice_from_tool_msg(msg)[
                 0
             ]:
                 continue
+            raw_tool_msgs.append(msg)
             trailing.append(
                 {
                     "tool_call_id": str(
@@ -6313,6 +6716,7 @@ def _robin_extract_delta_tool_outputs(
         elif role == "user":
             tail_user_msgs_after_asst.append(msg)
     trailing.reverse()
+    raw_tool_msgs.reverse()
     tail_user_msgs_after_asst.reverse()
     has_crashed_or_aborted_tool = any(
         _m_ve_gemini_common_store._dsh_is_crashed_tool_output(
@@ -6324,6 +6728,12 @@ def _robin_extract_delta_tool_outputs(
         for t in trailing
     )
     seen_turn_boundary = False
+    injected_media_rem = (
+        _m_ve_gemini_common_models._dsh_count_tool_injected_media_quota(
+            last_asst_msg, raw_tool_msgs
+        )
+    )
+    injected_image_batches: list[list[dict[str, str]]] = []
     notice_order: list[str] = []
     notice_counts: dict[str, int] = {}
     silent_dedup_notices: set[str] = set()
@@ -6339,6 +6749,20 @@ def _robin_extract_delta_tool_outputs(
             for c in u_ctx
         ):
             seen_turn_boundary = True
+        if (
+            injected_media_rem > 0
+            and not seen_turn_boundary
+            and _m_ve_gemini_common_store._dsh_is_tool_injected_media_user_msg(
+                u_msg, last_asst_msg
+            )
+        ):
+            injected_media_rem -= 1
+            imgs = _m_ve_gemini_robin_payload._dsh_extract_message_data_url_images(
+                u_msg
+            )
+            if imgs:
+                injected_image_batches.append(imgs)
+            continue
         if seen_turn_boundary or has_crashed_or_aborted_tool:
             plain_u_s = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
                 raw_u
@@ -6381,34 +6805,156 @@ def _robin_extract_delta_tool_outputs(
         if pending_tool_calls
         else trailing
     )
-    if spliced_user_notices and reconciled:
+    if (spliced_user_notices or injected_image_batches) and reconciled:
         pending_name_by_id: dict[str, str] = {}
+        call_name_by_id: dict[str, str] = {}
+        call_args_by_id: dict[str, dict[str, object]] = {}
+        mcp_tool_by_id: dict[str, str] = {}
+        if isinstance(last_asst_msg, dict):
+            raw_last_tcs = last_asst_msg.get("tool_calls")
+            for tc in raw_last_tcs if isinstance(raw_last_tcs, list) else ():
+                if not isinstance(tc, dict):
+                    continue
+                tc_id = str(tc.get("id") or tc.get("tool_call_id") or "").strip()
+                fn_obj = tc.get("function")
+                tc_name = str(
+                    (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
+                    or tc.get("name")
+                    or ""
+                ).strip()
+                if tc_id and tc_name:
+                    call_name_by_id[tc_id] = tc_name
+                raw_tc_args = (
+                    fn_obj.get("arguments")
+                    if isinstance(fn_obj, dict)
+                    else tc.get("arguments")
+                )
+                parsed_tc_args: dict[str, object] | None = None
+                if isinstance(raw_tc_args, dict):
+                    parsed_tc_args = raw_tc_args
+                elif isinstance(raw_tc_args, str) and raw_tc_args.strip().startswith(
+                    "{"
+                ):
+                    try:
+                        loaded_tc_args = json.loads(raw_tc_args)
+                        if isinstance(loaded_tc_args, dict):
+                            parsed_tc_args = loaded_tc_args
+                    except Exception:
+                        parsed_tc_args = None
+                if tc_id and parsed_tc_args is not None:
+                    call_args_by_id[tc_id] = parsed_tc_args
         for ptc in pending_tool_calls or ():
             if not isinstance(ptc, dict):
                 continue
             pid = str(ptc.get("id") or ptc.get("tool_call_id") or "").strip()
-            pname = str(ptc.get("name") or "").strip()
+            pname = str(ptc.get("_orig_call_name") or ptc.get("name") or "").strip()
             if not pname and isinstance(ptc.get("function"), dict):
                 pname = str(ptc["function"].get("name") or "").strip()
             if pid and pname:
                 pending_name_by_id[pid] = pname
-        target_idx = len(reconciled) - 1
-        for idx in range(len(reconciled) - 1, -1, -1):
-            rec_item = reconciled[idx]
-            rid = str(rec_item.get("tool_call_id") or rec_item.get("id") or "").strip()
-            rname = str(rec_item.get("name") or "").strip() or pending_name_by_id.get(
-                rid, ""
+                call_name_by_id[pid] = pname
+            mcp_t = str(ptc.get("_mcp_tool") or "").strip()
+            if pid and mcp_t:
+                mcp_tool_by_id[pid] = mcp_t
+            ptc_args = ptc.get("_orig_args")
+            if not isinstance(ptc_args, dict):
+                ptc_args = ptc.get("args")
+            if pid and isinstance(ptc_args, dict):
+                call_args_by_id[pid] = ptc_args
+        is_error_by_id: dict[str, bool] = {}
+        for rtm in raw_tool_msgs:
+            if not isinstance(rtm, dict):
+                continue
+            rtm_id = str(rtm.get("tool_call_id") or rtm.get("id") or "").strip()
+            if rtm_id:
+                is_error_by_id[rtm_id] = bool(rtm.get("is_error"))
+        if injected_image_batches:
+            image_tool_names = frozenset(
+                {"read_image", "view_file", "office_render", "run_code"}
             )
-            if (
-                _m_ve_gemini_robin_tool_ledger._robin_strip_tool_prefix(rname)
-                != "list_mcp"
-            ):
-                target_idx = idx
-                break
-        reconciled[target_idx] = dict(reconciled[target_idx])
-        reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
-            spliced_user_notices
-        )
+            image_target_indices: list[int] = []
+            for idx, rec_item in enumerate(reconciled):
+                rid = str(
+                    rec_item.get("tool_call_id") or rec_item.get("id") or ""
+                ).strip()
+                rname = str(rec_item.get("name") or "").strip() or call_name_by_id.get(
+                    rid, ""
+                )
+                rargs = call_args_by_id.get(rid)
+                # Unwrap ERT `execute_mcp` envelopes (e.g., `client:execute_mcp(ToolName="read_image")`)
+                # so the underlying image-producing tool is matched consistently with media quota accounting.
+                effective_name = (
+                    _m_ve_gemini_common_models._dsh_resolve_effective_tool_name(
+                        rname, rargs
+                    )
+                )
+                if effective_name == "execute_mcp" and rid in mcp_tool_by_id:
+                    effective_name = (
+                        _m_ve_gemini_common_models._dsh_resolve_effective_tool_name(
+                            mcp_tool_by_id[rid], None
+                        )
+                    )
+                if effective_name not in image_tool_names:
+                    continue
+                if effective_name == "view_file" and isinstance(rargs, dict):
+                    nested_args = rargs.get("Arguments") or rargs.get("arguments")
+                    path_src = nested_args if isinstance(nested_args, dict) else rargs
+                    path_val = str(
+                        path_src.get("AbsolutePath")
+                        or path_src.get("file_path")
+                        or path_src.get("path")
+                        or ""
+                    ).strip()
+                    if (
+                        path_val
+                        and not _m_ve_gemini_common_models._IMAGE_PATH_EXT_RE.search(
+                            path_val
+                        )
+                    ):
+                        continue
+                if _m_ve_gemini_common_models._dsh_is_failed_tool_output(
+                    str(rec_item.get("output") or ""),
+                    is_error=is_error_by_id.get(rid, False),
+                ):
+                    continue
+                image_target_indices.append(idx)
+            for batch_idx, img_batch in enumerate(injected_image_batches):
+                if image_target_indices:
+                    t_idx = (
+                        image_target_indices[batch_idx]
+                        if batch_idx < len(image_target_indices)
+                        else image_target_indices[-1]
+                    )
+                else:
+                    t_idx = len(reconciled) - 1
+                item_copy = dict(reconciled[t_idx])
+                existing_imgs = item_copy.get("_ve_mcp_images")
+                merged_imgs: list[dict[str, str]] = (
+                    list(existing_imgs) if isinstance(existing_imgs, list) else []
+                )
+                merged_imgs.extend(img_batch)
+                item_copy["_ve_mcp_images"] = merged_imgs
+                reconciled[t_idx] = item_copy
+        if spliced_user_notices:
+            target_idx = len(reconciled) - 1
+            for idx in range(len(reconciled) - 1, -1, -1):
+                rec_item = reconciled[idx]
+                rid = str(
+                    rec_item.get("tool_call_id") or rec_item.get("id") or ""
+                ).strip()
+                rname = str(
+                    rec_item.get("name") or ""
+                ).strip() or pending_name_by_id.get(rid, "")
+                if (
+                    _m_ve_gemini_robin_tool_ledger._robin_strip_tool_prefix(rname)
+                    != "list_mcp"
+                ):
+                    target_idx = idx
+                    break
+            reconciled[target_idx] = dict(reconciled[target_idx])
+            reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
+                spliced_user_notices
+            )
     return reconciled
 
 

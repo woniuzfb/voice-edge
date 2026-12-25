@@ -165,255 +165,255 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4016
-#    VE_VLM_KV_BITS                         3.5                                          L1552
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L1558
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1564
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1566
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L3452
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3457
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3461
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3466
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3475
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3486
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3555
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4136
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45161
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45822
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45837
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21105
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21101
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21064
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21082
-#    AUTH_SYNC_ENABLED                      "1"                                          L21049
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21051
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4020
+#    VE_VLM_KV_BITS                         3.5                                          L1556
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L1562
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1568
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1570
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3456
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3461
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3465
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3470
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3479
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3490
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3559
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4140
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45216
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45877
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45892
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21109
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21105
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21068
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21086
+#    AUTH_SYNC_ENABLED                      "1"                                          L21053
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21055
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L1395
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L1397
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1399
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1401
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1403
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1408
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1413
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1415
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1417
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1419
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L1421
-#    VE_HUD_LOG_DEBUG                           "0"                                      L1423
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1425
-#    VE_KWS_LOG_DEBUG                           "0"                                      L1427
-#    VE_LLM_LOG_DEBUG                           "0"                                      L1429
-#    VE_M365_LOG_DEBUG                          "0"                                      L1431
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1433
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1438
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1443
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L1445
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L1447
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1449
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1451
-#    VE_TTS_LOG_DEBUG                           "0"                                      L1453
-#    VE_VLM_LOG_DEBUG                           "0"                                      L1455
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1457
+#    VE_APP_LOG_DEBUG                           "0"                                      L1399
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L1401
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1403
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1405
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1407
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1412
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1417
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1419
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1421
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1423
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L1425
+#    VE_HUD_LOG_DEBUG                           "0"                                      L1427
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1429
+#    VE_KWS_LOG_DEBUG                           "0"                                      L1431
+#    VE_LLM_LOG_DEBUG                           "0"                                      L1433
+#    VE_M365_LOG_DEBUG                          "0"                                      L1435
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1437
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1442
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1447
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L1449
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L1451
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1453
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1455
+#    VE_TTS_LOG_DEBUG                           "0"                                      L1457
+#    VE_VLM_LOG_DEBUG                           "0"                                      L1459
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1461
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45041
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45067
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45094
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45153
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45704
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45707
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45715
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45727
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45729
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45739
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45745
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45751
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45767
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45772
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45779
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45786
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45795
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45805
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45862
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47635
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47636
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47637
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45096
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45122
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45149
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45208
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45759
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45762
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45770
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45782
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45784
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45794
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45800
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45806
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45822
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45827
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45834
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45841
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45850
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45860
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45917
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47690
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47691
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47692
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16442
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16445
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L16447
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16454
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16457
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16461
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16470
-#    QWEN_COOKIE_HEADER                     ""                                           L16475
-#    QWEN_TOKENS                            ""                                           L16484
-#    QWEN_TOKEN                             ""                                           L16485
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16446
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16449
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16451
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16458
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16461
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16465
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16474
+#    QWEN_COOKIE_HEADER                     ""                                           L16479
+#    QWEN_TOKENS                            ""                                           L16488
+#    QWEN_TOKEN                             ""                                           L16489
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3012
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18210
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L18212
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18215
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18218
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18221
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18225
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18229
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18233
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18356
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18360
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3016
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18214
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18216
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18219
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18222
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18225
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18229
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18233
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18237
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18360
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18364
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20933
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20935
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20942
-#    DOUBAO_FP                              "doubao_voice_edge"                          L20944
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20960
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20963
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20967
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20970
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20973
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20978
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21009
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21013
-#    DOUBAO_WEB_AID                         "497858"                                     L21016
-#    DOUBAO_WEB_REGION                      "CN"                                         L21018
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21020
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21022
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21025
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21079
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21070
-#    DOUBAO_COOKIE_HEADER                   ""                                           L21386
-#    DOUBAO_SESSION_IDS                     ""                                           L21428
-#    DOUBAO_SESSION_ID                      ""                                           L21432
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21943
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21952
-#    DOUBAO_SESSION_ID_SS                   ""                                           L22134
-#    DOUBAO_SID_TT                          ""                                           L22137
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20937
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20939
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20946
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20948
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20964
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20967
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20971
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20974
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20977
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20982
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21013
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21017
+#    DOUBAO_WEB_AID                         "497858"                                     L21020
+#    DOUBAO_WEB_REGION                      "CN"                                         L21022
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21024
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21026
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21029
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21083
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21074
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21390
+#    DOUBAO_SESSION_IDS                     ""                                           L21432
+#    DOUBAO_SESSION_ID                      ""                                           L21436
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21947
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21956
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22138
+#    DOUBAO_SID_TT                          ""                                           L22141
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L26718
-#    SHAREPOINT_HOME_URL                    ""                                           L26720
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26722
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26724
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26751
-#    M365_BRIDGE_PORT                       "5003"                                       L26753
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26755
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L26757
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26760
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26764
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L26768
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26777
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L26780
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26800
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26808
-#    M365_CONV_MAP_MAX                      "1024"                                       L26978
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27638
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27655
+#    M365_ENTRY_URL                         ""                                           L26722
+#    SHAREPOINT_HOME_URL                    ""                                           L26724
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26726
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26728
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26755
+#    M365_BRIDGE_PORT                       "5003"                                       L26757
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26759
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26761
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26764
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26768
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26772
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26781
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26784
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26804
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26812
+#    M365_CONV_MAP_MAX                      "1024"                                       L26982
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27642
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27659
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L40156
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40370
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40437
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40459
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40466
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40563
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40566
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40571
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L41765
-#    MI_USER                                ""                                           L41491
-#    MI_PASS                                ""                                           L41517
-#    XIAOAI_HARDWARE                        "LX06"                                       L41519
-#    MI_DID                                 ""                                           L41521
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41524
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41528
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L41531
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41534
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41540
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41551
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41556
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41537
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41547
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L41567
-#    XIAOAI_VOICE                           "zh"                                         L41569
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L41571
-#    XIAOAI_MAX_TOKENS                      "500"                                        L41574
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L41577
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41580
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41584
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41588
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41593
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41598
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41603
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41608
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41613
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41621
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41626
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41631
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41636
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41641
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41646
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41651
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L41654
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41658
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41662
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41666
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41671
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41676
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41680
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41683
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41686
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41689
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41692
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41695
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L41698
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41701
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41708
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41714
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L41718
+#    XIAOAI_ENABLED                         "0"                                          L40211
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40425
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40492
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40514
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40521
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40618
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40621
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40626
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41820
+#    MI_USER                                ""                                           L41546
+#    MI_PASS                                ""                                           L41572
+#    XIAOAI_HARDWARE                        "LX06"                                       L41574
+#    MI_DID                                 ""                                           L41576
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41579
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41583
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41586
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41589
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41595
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41606
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41611
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41592
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41602
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41622
+#    XIAOAI_VOICE                           "zh"                                         L41624
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41626
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41629
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41632
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41635
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41639
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41643
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41648
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41653
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41658
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41663
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41668
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41676
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41681
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41686
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41691
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41696
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41701
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41706
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41709
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41713
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41717
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41721
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41726
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41731
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41735
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41738
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41741
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41744
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41747
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41750
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41753
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41756
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41763
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41769
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41773
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L50560
-#    VE_OPENCODE_API_KEYS                   ""                                           L51508
-#    VE_OPENCODE_FREE                       "1"                                          L51546
-#    VE_OPENCODE_GO                         "0"                                          L51551
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L81977
-#    VE_GEMINI_API_KEYS                     ""                                           L81981
-#    VE_GEMINI_BACKEND                      "auto"                                       L82000
-#    VE_GEMINI_PROJECT_ID                   ""                                           L82007
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59316
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2657
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2658
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2659
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2660
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2661
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2662
-#    VE_GEMINI_APP_BINARY                   ""                                           L2682
-#    VE_GEMINI_AGY_BINARY                   ""                                           L2697
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2715
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2879
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2883
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55557
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L56972
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L56977
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L56983
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L56989
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50615
+#    VE_OPENCODE_API_KEYS                   ""                                           L51563
+#    VE_OPENCODE_FREE                       "1"                                          L51601
+#    VE_OPENCODE_GO                         "0"                                          L51606
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L83100
+#    VE_GEMINI_API_KEYS                     ""                                           L83104
+#    VE_GEMINI_BACKEND                      "auto"                                       L83123
+#    VE_GEMINI_PROJECT_ID                   ""                                           L83130
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59514
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2661
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2662
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2663
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2664
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2665
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2666
+#    VE_GEMINI_APP_BINARY                   ""                                           L2686
+#    VE_GEMINI_AGY_BINARY                   ""                                           L2701
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2719
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2883
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2887
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55701
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L57149
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L57154
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L57160
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L57166
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L83123
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L83127
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L83131
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L83153
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L83517
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L83119
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L83520
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L83109
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L83097
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L83105
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L83101
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L84376
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L84380
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L84384
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L84406
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L84770
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L84372
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L84773
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L84362
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L84350
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L84358
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L84354
 # 合计 230 个唯一环境变量。
 # ============================================================================
 
@@ -807,6 +807,10 @@ class RobinRunStateProtocol(Protocol):
     pending_chained_prompt_context: str
     last_high_watermark_warn_step: int
     last_wait_agent_warn_step: int
+    opened_mono: float
+    usage_account_key: str
+    usage_abort_event: asyncio.Event | None
+    usage_abort_reason: str
 
     @property
     def dsh_tools(self) -> Sequence[object]: ...
@@ -37471,7 +37475,6 @@ def _handle_escape_during_question_recording() -> bool:
     return True
 
 
-# ==================== Global Dictation (Ctrl+Opt Double-Tap) ====================
 def _cancel_question_or_stop_speaking_from_esc():
     with QUESTION_RECORDING_LOCK:
         question_active = QUESTION_RECORDING_ACTIVE
@@ -37486,14 +37489,60 @@ def _cancel_question_or_stop_speaking_from_esc():
     return True
 
 
+# ==================== Global Dictation (Ctrl+Opt Double-Tap) ====================
+def _has_active_global_esc_target() -> bool:
+    """Return True if any active speech/TTS/recording session can be cancelled by global Esc.
+
+    Each lock is acquired and released independently (never nested) to prevent
+    lock-order inversions.
+    """
+    with QUESTION_RECORDING_LOCK:
+        if QUESTION_RECORDING_ACTIVE:
+            return True
+
+    with _dictation_state_lock:
+        if _dictation_state in ("recording", "processing"):
+            return True
+
+    vc = _voice_chat_subsystem
+    if vc is not None and (
+        vc._wake_dictation_active.is_set() or vc._wake_speaking_active.is_set()
+    ):
+        return True
+
+    with CURRENT_CANCEL_LOCK:
+        if IS_SPEAKING or CURRENT_CANCEL_EVENT is not None:
+            return True
+
+    if (
+        _TTS_PREEMPT_KWS.is_set()
+        or not TTS_TEXT_QUEUE.empty()
+        or not GLOBAL_AUDIO_QUEUE.empty()
+    ):
+        return True
+
+    merge_buf = tts_merge_buffer
+    with merge_buf._lock:
+        if bool(merge_buf._buffer):
+            return True
+
+    cancel_mgr = cancel_manager
+    with cancel_mgr._lock:
+        if bool(cancel_mgr._active_ffmpeg_processes):
+            return True
+
+    return False
+
+
 def _handle_escape_keydown_global():
     """
     Handle Escape keydown.
 
     Behavior:
     - During dictation: single ESC cancels dictation and is swallowed.
-    - Otherwise: double-tap ESC cancels active question / stops speaking.
-      First ESC passes through; second ESC is swallowed.
+    - When another cancellable session (question recording, TTS, voice chat) is active:
+      double-tap ESC cancels it. First ESC passes through; second ESC is swallowed.
+    - When idle (no active target): ESC passes through with no side effects.
     """
     global _last_esc_tap_at, _suppress_esc_until
     pass
@@ -37510,7 +37559,13 @@ def _handle_escape_keydown_global():
         _suppress_esc_until = now + 0.35
         return True
 
-    # Not dictating: double-tap ESC.
+    # Idle: no cancellable target is active, so ignore Esc completely without
+    # arming double-tap detection or triggering cancellation side effects.
+    if not _has_active_global_esc_target():
+        _last_esc_tap_at = 0.0
+        return False
+
+    # Not dictating, with an active cancellable target: double-tap ESC.
     if now - _last_esc_tap_at <= ESC_DOUBLE_TAP_WINDOW:
         _last_esc_tap_at = 0.0
         _suppress_esc_until = now + 0.35
@@ -54209,6 +54264,95 @@ GEMINI_ROBIN_PROCESS_FILE_URL = (
     "assistant.mobile.robin.RobinService/ProcessFile"
 )
 
+GEMINI_ROBIN_GET_USAGE_INFO_URL = (
+    "https://robinfrontend-pa.googleapis.com/"
+    "assistant.mobile.robin.RobinService/GetUsageInfo"
+)
+
+_ROBIN_USAGE_RATIO_EPS: float = 1e-6
+
+_ROBIN_USAGE_QUERY_TIMEOUT_S: float = 10.0
+
+_ROBIN_USAGE_QUERY_MAX_RETRIES: int = 2
+
+_ROBIN_USAGE_RETRY_BASE_DELAY_S: float = 0.5
+
+_ROBIN_USAGE_SAFE_ZONE_RATIO: float = 0.90
+
+_ROBIN_USAGE_HIGH_FREQ_RATIO: float = 0.70
+
+_ROBIN_USAGE_MAX_TURN_DELTA_RATIO: float = 0.24
+
+_ROBIN_USAGE_SETTLE_GRACE_S: float = 2.0
+
+_ROBIN_USAGE_RUN_END_HISTORY_MAX: int = 64
+
+
+@dataclass
+class _RobinUsageWindow:
+    """One usage quota window parsed from `RobinService/GetUsageInfo`."""
+
+    bucket_id: int
+    ratio: float
+    reset_at_epoch: float = 0.0
+    remaining: int | None = None
+    total: int | None = None
+    label: str = ""
+
+    @property
+    def is_exhausted(self) -> bool:
+        return bool(
+            self.ratio >= 1.0 - _ROBIN_USAGE_RATIO_EPS
+            or (
+                self.remaining is not None
+                and self.total is not None
+                and self.total > 0
+                and self.remaining <= 0
+            )
+        )
+
+    @property
+    def is_safe_zone(self) -> bool:
+        return bool(
+            self.is_exhausted
+            or self.ratio >= _ROBIN_USAGE_SAFE_ZONE_RATIO - _ROBIN_USAGE_RATIO_EPS
+        )
+
+
+@dataclass
+class _RobinUsageSnapshot:
+    """Account usage snapshot parsed from `RobinService/GetUsageInfo`."""
+
+    current_usage: _RobinUsageWindow | None = None
+    weekly_limit: _RobinUsageWindow | None = None
+    fetched_mono: float = 0.0
+    fetched_epoch: float = 0.0
+
+    @property
+    def windows(self) -> tuple[_RobinUsageWindow, ...]:
+        out: list[_RobinUsageWindow] = []
+        if self.current_usage is not None:
+            out.append(self.current_usage)
+        if self.weekly_limit is not None:
+            out.append(self.weekly_limit)
+        return tuple(out)
+
+    @property
+    def max_ratio(self) -> float:
+        wins = self.windows
+        if not wins:
+            return 0.0
+        return max(w.ratio for w in wins)
+
+    @property
+    def is_exhausted(self) -> bool:
+        return any(w.is_exhausted for w in self.windows)
+
+    @property
+    def is_safe_zone(self) -> bool:
+        return any(w.is_safe_zone for w in self.windows)
+
+
 GEMINI_ROBIN_UPLOAD_URL = "https://push.clients6.google.com/upload/"
 
 GEMINI_ROBIN_UPLOAD_TENANT_ID = "bard-storage"
@@ -56601,6 +56745,7 @@ def _robin_build_execute_remote_tools_result_frame(
     response_dict: dict[str, Any],
     *,
     call_id_present: bool = True,
+    attachments: Sequence[Mapping[str, str]] | None = None,
 ) -> bytes:
     """Build ExecuteRemoteToolsRequest FunctionResponse frame."""
     clean_name = str(name or "").strip()
@@ -56611,7 +56756,36 @@ def _robin_build_execute_remote_tools_result_frame(
     fn_resp = _pb_bytes_field(1, clean_name)
     if call_id_present or call_id:
         fn_resp += _pb_bytes_field(2, str(call_id or ""))
-    fn_resp += _pb_bytes_field(3, _pb_encode_struct(response_dict))
+    _internal_keys = (
+        "_ve_mcp_images",
+        "_robin_ert_attachments",
+        "_robin_image_upload_note",
+    )
+    safe_response_dict = (
+        {k: v for k, v in response_dict.items() if k not in _internal_keys}
+        if isinstance(response_dict, dict)
+        and any(k in response_dict for k in _internal_keys)
+        else response_dict
+    )
+    fn_resp += _pb_bytes_field(3, _pb_encode_struct(safe_response_dict))
+    if attachments:
+        for att in attachments:
+            if not isinstance(att, Mapping):
+                continue
+            blob_id = str(att.get("blob_id") or "").strip()
+            mime_type = str(att.get("mime_type") or "").strip()
+            file_name = str(att.get("file_name") or "").strip() or "image.png"
+            if not blob_id or not mime_type:
+                continue
+            att_pb = _robin_build_file_attachment_pb(
+                blob_id=blob_id,
+                mime_type=mime_type,
+                file_name=file_name,
+                file_type=1,
+                cache_key="",
+                storage_type=1,
+            )
+            fn_resp += _pb_bytes_field(4, att_pb)
     return _pb_bytes_field(2, _pb_bytes_field(1, fn_resp))
 
 
@@ -56926,6 +57100,9 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     harness_notice = str(item.get("_robin_harness_notice") or "").strip()
     if harness_notice:
         struct_dict["harness_notice"] = harness_notice
+    img_note = str(item.get("_robin_image_upload_note") or "").strip()
+    if img_note:
+        struct_dict["image_upload_note"] = img_note
     return struct_dict
 
 
@@ -57111,12 +57288,33 @@ def _robin_build_execute_remote_tools_result_frames(
             else ""
         )
         wire_id_present = bool(item.get("wire_call_id_present", True))
+        raw_ert_atts = item.get("_robin_ert_attachments")
+        ert_atts: list[dict[str, str]] | None = None
+        if isinstance(raw_ert_atts, list):
+            valid_atts: list[dict[str, str]] = []
+            for raw_att in raw_ert_atts:
+                if not isinstance(raw_att, dict):
+                    continue
+                b_id = str(raw_att.get("blob_id") or "").strip()
+                m_type = str(raw_att.get("mime_type") or "").strip()
+                f_name = str(raw_att.get("file_name") or "").strip()
+                if b_id and m_type:
+                    valid_atts.append(
+                        {
+                            "blob_id": b_id,
+                            "mime_type": m_type,
+                            "file_name": f_name or "image.png",
+                        }
+                    )
+            if valid_atts:
+                ert_atts = valid_atts
         frames.append(
             _robin_build_execute_remote_tools_result_frame(
                 name=orig_name,
                 call_id=wire_call_id,
                 response_dict=_robin_project_tool_result_dict(item),
                 call_id_present=wire_id_present,
+                attachments=ert_atts,
             )
         )
     return frames
@@ -63245,6 +63443,12 @@ def _robin_extract_turn_attachments(
     return out
 
 
+_RASTER_IMAGE_PATH_EXT_RE = re.compile(
+    r"\.(?:png|jpe?g|webp|gif|heic|heif|bmp|tiff?)\s*$",
+    re.IGNORECASE,
+)
+
+
 # =============================================================================
 # Layer 4: ToolLedger, MCP Bridge & Native Tool Adapters
 # =============================================================================
@@ -64122,6 +64326,12 @@ def _robin_adapt_caller_tool(
                 end_line = start + limit - 1
             except (TypeError, ValueError):
                 pass
+        if (
+            not has_range
+            and "read_image" in local_tool_names
+            and _RASTER_IMAGE_PATH_EXT_RE.search(file_path)
+        ):
+            return "read_image", {"file_path": file_path}
         if "read" in local_tool_names:
             return "read", {
                 "file_path": file_path,
@@ -64144,8 +64354,6 @@ def _robin_adapt_caller_tool(
                 "startLine": start,
                 "endLine": end_line,
             }
-        if "read_image" in local_tool_names and _IMAGE_PATH_EXT_RE.search(file_path):
-            return "read_image", {"file_path": file_path}
         if "bash" in local_tool_names and file_path:
             sed_cmd = f"sed -n {start},{end_line}p {shlex.quote(file_path)}"
             return "bash", _build_shell_call_args(
@@ -65738,6 +65946,7 @@ class _RobinRelayDelivery:
     result_dict: dict[str, Any]
     is_error: bool = False
     carrier: bool = False
+    images: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -65773,6 +65982,10 @@ class _RobinToolOutputReconcile:
         default_factory=dict
     )
     frame_notice_meta_by_idx: dict[int, tuple[int, str]] = field(default_factory=dict)
+    ert_image_frame_items: list[tuple[int, dict[str, object], list[dict[str, str]]]] = (
+        field(default_factory=list)
+    )
+    ert_harness_notice_by_frame_idx: dict[int, str] = field(default_factory=dict)
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:
@@ -65810,7 +66023,11 @@ def _relay_drop_waiter(key: str) -> None:
 
 
 def _relay_settle(
-    key: str, result_dict: dict[str, Any], *, is_error: bool = False
+    key: str,
+    result_dict: dict[str, Any],
+    *,
+    is_error: bool = False,
+    images: Sequence[dict[str, str]] | None = None,
 ) -> bool:
     """Answer one Relay HTTP request. Returns False when it was already answered.
 
@@ -65823,7 +66040,23 @@ def _relay_settle(
     fut = _RELAY_HTTP_WAITERS.pop(norm, None)
     if fut is None or fut.done():
         return False
-    payload = {"result": dict(result_dict or {}), "is_error": bool(is_error)}
+    payload: dict[str, object] = {
+        "result": dict(result_dict or {}),
+        "is_error": bool(is_error),
+    }
+    if images:
+        clean_images: list[dict[str, str]] = [
+            {
+                "mime_type": str(img["mime_type"]),
+                "data_b64": str(img["data_b64"]),
+            }
+            for img in images
+            if isinstance(img, dict)
+            and isinstance(img.get("mime_type"), str)
+            and isinstance(img.get("data_b64"), str)
+        ]
+        if clean_images:
+            payload["images"] = clean_images
 
     def _deliver() -> None:
         if not fut.done():
@@ -65898,6 +66131,10 @@ class _RobinRunState:
     step_wait_agent_timed_out: bool = False
     step_had_other_tool: bool = False
     step_had_upstream_delivery: bool = False
+    opened_mono: float = 0.0
+    usage_account_key: str = ""
+    usage_abort_event: asyncio.Event | None = None
+    usage_abort_reason: str = ""
 
     # Orthogonal state dimensions
     submission_state: str = "PREPARED"  # PREPARED / SENT / IDENTIFIED / UNKNOWN
@@ -66022,7 +66259,470 @@ _ROBIN_SESSION_STATE_CACHE: OrderedDict[str, _RobinSessionState] = OrderedDict()
 
 _ROBIN_ACTIVE_RUNS: dict[str, RobinRunStateProtocol] = {}
 
+
+def _dsh_extract_message_data_url_images(
+    msg: dict[str, object],
+) -> list[dict[str, str]]:
+    """Extract validated `data:image/<subtype>;base64,<b64>` images from a chat message."""
+    if not isinstance(msg, dict):
+        return []
+    raw_content = msg.get("content")
+    if not isinstance(raw_content, list):
+        return []
+    out: list[dict[str, str]] = []
+    for block in raw_content:
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "").strip().lower()
+        raw_url = ""
+        if btype == "image_url":
+            img_obj = block.get("image_url")
+            if isinstance(img_obj, dict):
+                raw_url = str(img_obj.get("url") or "").strip()
+            elif isinstance(img_obj, str):
+                raw_url = img_obj.strip()
+        elif btype == "input_image":
+            img_obj = block.get("image_url")
+            if isinstance(img_obj, dict):
+                raw_url = str(img_obj.get("url") or "").strip()
+            elif isinstance(img_obj, str):
+                raw_url = img_obj.strip()
+            elif isinstance(block.get("url"), str):
+                raw_url = str(block.get("url") or "").strip()
+        else:
+            continue
+        if not raw_url or not raw_url.lower().startswith("data:"):
+            continue
+        comma_idx = raw_url.find(",")
+        if comma_idx <= 5:
+            continue
+        header_part = raw_url[5:comma_idx]
+        b64_raw = raw_url[comma_idx + 1 :]
+        header_tokens = [
+            tok.strip().lower() for tok in header_part.split(";") if tok.strip()
+        ]
+        if not header_tokens or "base64" not in header_tokens[1:]:
+            continue
+        mime_type = header_tokens[0]
+        if (
+            not mime_type.startswith("image/")
+            or len(mime_type) <= 6
+            or any(ch.isspace() for ch in mime_type)
+        ):
+            continue
+        b64_clean = "".join(b64_raw.split())
+        if not b64_clean:
+            continue
+        try:
+            decoded = base64.b64decode(b64_clean, validate=True)
+        except Exception:
+            continue
+        if not decoded:
+            continue
+        out.append({"mime_type": mime_type, "data_b64": b64_clean})
+    return out
+
+
+def _robin_parse_usage_info_response(
+    raw_bytes: bytes,
+    *,
+    fetched_mono: float = 0.0,
+    fetched_epoch: float = 0.0,
+) -> _RobinUsageSnapshot | None:
+    """Parse `RobinService/GetUsageInfo` gRPC or raw protobuf payload into a usage snapshot.
+
+    Matches buckets by `f3.f1` enum (`1` = 5h current usage, `2` = weekly limit,
+    `3` = ignored) and handles Proto3 zero-value omission (`f2.f2` absent -> `0.0`,
+    `total > 0` with `f2.f5` absent -> `remaining = 0`).
+    """
+    if not raw_bytes:
+        return None
+    frames = _robin_unpack_grpc_frames(bytearray(raw_bytes)) or [raw_bytes]
+    current_usage: _RobinUsageWindow | None = None
+    weekly_limit: _RobinUsageWindow | None = None
+    for frame in frames:
+        if not frame:
+            continue
+        for fno, wtype, val in _pb_iter_fields(frame):
+            if fno != 3 or wtype != 2 or not isinstance(val, (bytes, bytearray)):
+                continue
+            bucket_id = 0
+            detail_bytes: bytes | None = None
+            for efno, ewtype, eval_ in _pb_iter_fields(bytes(val)):
+                if efno == 1 and ewtype == 0 and isinstance(eval_, int):
+                    bucket_id = eval_
+                elif (
+                    efno == 2 and ewtype == 2 and isinstance(eval_, (bytes, bytearray))
+                ):
+                    detail_bytes = bytes(eval_)
+            if bucket_id not in (1, 2) or detail_bytes is None:
+                continue
+            ratio = 0.0
+            ratio_malformed = False
+            reset_at_epoch = 0.0
+            remaining: int | None = None
+            total: int | None = None
+            for dfno, dwtype, dval in _pb_iter_fields(detail_bytes):
+                if dfno == 1 and dwtype == 2 and isinstance(dval, (bytes, bytearray)):
+                    ts_sec = 0
+                    ts_nanos = 0
+                    for (
+                        tfno,
+                        twtype,
+                        tval,
+                    ) in _pb_iter_fields(bytes(dval)):
+                        if tfno == 1 and twtype == 0 and isinstance(tval, int):
+                            ts_sec = tval
+                        elif tfno == 2 and twtype == 0 and isinstance(tval, int):
+                            ts_nanos = tval
+                    if ts_sec > 0:
+                        frac = (
+                            float(ts_nanos) / 1e9
+                            if 0 <= ts_nanos < 1_000_000_000
+                            else 0.0
+                        )
+                        reset_at_epoch = float(ts_sec) + frac
+                elif dfno == 2:
+                    if (
+                        dwtype != 5
+                        or not isinstance(dval, (bytes, bytearray))
+                        or len(dval) != 4
+                    ):
+                        ratio_malformed = True
+                        break
+                    parsed_ratio = float(struct.unpack("<f", bytes(dval))[0])
+                    if not math.isfinite(parsed_ratio) or parsed_ratio < 0.0:
+                        ratio_malformed = True
+                        break
+                    ratio = parsed_ratio
+                elif dfno == 5 and dwtype == 0 and isinstance(dval, int):
+                    remaining = dval
+                elif dfno == 6 and dwtype == 0 and isinstance(dval, int):
+                    total = dval
+            if ratio_malformed:
+                continue
+            if total is not None and total > 0 and remaining is None:
+                remaining = 0
+            label = "current_usage" if bucket_id == 1 else "weekly_limit"
+            win = _RobinUsageWindow(
+                bucket_id=bucket_id,
+                ratio=ratio,
+                reset_at_epoch=reset_at_epoch,
+                remaining=remaining,
+                total=total,
+                label=label,
+            )
+            if bucket_id == 1:
+                current_usage = win
+            else:
+                weekly_limit = win
+    if current_usage is None and weekly_limit is None:
+        return None
+    return _RobinUsageSnapshot(
+        current_usage=current_usage,
+        weekly_limit=weekly_limit,
+        fetched_mono=float(fetched_mono),
+        fetched_epoch=float(fetched_epoch),
+    )
+
+
 _ROBIN_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _robin_usage_account_key(credential_id: str | None) -> str:
+    """Normalize a Robin credential identifier into a stable usage-guard account key."""
+    cleaned = str(credential_id or "").strip()
+    return cleaned if cleaned else "default"
+
+
+@dataclass
+class _RobinUsageAccountState:
+    """Per-account usage limits state for event/turn-driven admission and abort guarding."""
+
+    opened_turn_seq: int = 0
+    last_query_anchor_turn_seq: int = 0
+    snapshot: _RobinUsageSnapshot | None = None
+    inflight_task: asyncio.Task[None] | None = None
+    last_exhausted_cutoff_mono: float | None = None
+    ended_run_monos: list[float] = field(default_factory=list)
+
+
+class _RobinUsageGuard:
+    """Asynchronous, non-blocking, turn-driven usage limits guard for Robin accounts."""
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, _RobinUsageAccountState] = {}
+
+    def _get_state(self, account_key: str) -> _RobinUsageAccountState:
+        norm = _robin_usage_account_key(account_key)
+        st = self._accounts.get(norm)
+        if st is None:
+            st = _RobinUsageAccountState()
+            self._accounts[norm] = st
+        return st
+
+    def reset(self) -> None:
+        """Synchronously cancel any in-flight usage tasks and clear all account states."""
+        cur_task: asyncio.Task[object] | None = None
+        try:
+            cur_task = asyncio.current_task()
+        except RuntimeError:
+            cur_task = None
+        for st in list(self._accounts.values()):
+            t = st.inflight_task
+            if t is not None and not t.done() and t is not cur_task:
+                t.cancel()
+            st.inflight_task = None
+        self._accounts.clear()
+
+    async def aclose(self) -> None:
+        """Cancel and await all in-flight usage tasks, then clear all account states."""
+        cur_task = asyncio.current_task()
+        tasks: list[asyncio.Task[None]] = []
+        for st in list(self._accounts.values()):
+            t = st.inflight_task
+            if t is not None and not t.done() and t is not cur_task:
+                t.cancel()
+                tasks.append(t)
+            st.inflight_task = None
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._accounts.clear()
+
+    def record_run_ended(
+        self, account_key: str, *, ended_mono: float | None = None
+    ) -> None:
+        """Record a terminal remote run settlement timestamp for conservative cutoff math."""
+        st = self._get_state(account_key)
+        t_end = time.monotonic() if ended_mono is None else float(ended_mono)
+        st.ended_run_monos.append(t_end)
+        max_len = _ROBIN_USAGE_RUN_END_HISTORY_MAX
+        if len(st.ended_run_monos) > max_len:
+            del st.ended_run_monos[: len(st.ended_run_monos) - max_len]
+
+    def record_turn_opened(self, account_key: str) -> int:
+        """Increment and return the monotonic opened-turn sequence for an account."""
+        st = self._get_state(account_key)
+        st.opened_turn_seq += 1
+        return st.opened_turn_seq
+
+    def required_gap_turns(self, account_key: str) -> int:
+        """Return how many new turns may open before the next async usage query."""
+        st = self._get_state(account_key)
+        if st.snapshot is None:
+            return 1
+        u = st.snapshot.max_ratio
+        high_freq = _ROBIN_USAGE_HIGH_FREQ_RATIO
+        eps = _ROBIN_USAGE_RATIO_EPS
+        if u >= high_freq - eps:
+            return 1
+        step = _ROBIN_USAGE_MAX_TURN_DELTA_RATIO
+        return max(1, int((high_freq - u + eps) // step))
+
+    def check_new_turn_allowed(
+        self, account_key: str, *, now_epoch: float | None = None
+    ) -> tuple[bool, str, bool]:
+        """O(1) synchronous safe-zone admission check.
+
+        Returns `(allowed, reason, needs_refresh)`.
+        """
+        st = self._get_state(account_key)
+        snap = st.snapshot
+        if snap is None or not snap.is_safe_zone:
+            return True, "", False
+        blocked_wins = [w for w in snap.windows if w.is_safe_zone]
+        if not blocked_wins:
+            return True, "", False
+        now_ts = time.time() if now_epoch is None else float(now_epoch)
+        if all(
+            w.reset_at_epoch > 0.0 and now_ts >= w.reset_at_epoch for w in blocked_wins
+        ):
+            st.snapshot = None
+            st.last_exhausted_cutoff_mono = None
+            return True, "", True
+        for w in blocked_wins:
+            if w.reset_at_epoch > 0.0 and now_ts < w.reset_at_epoch:
+                pct = min(100.0, max(0.0, w.ratio * 100.0))
+                label = w.label or f"bucket_{w.bucket_id}"
+                return (
+                    False,
+                    f"Robin usage quota reached safe zone ({label}: {pct:.1f}%); "
+                    f"refusing new turn until reset.",
+                    False,
+                )
+        w0 = blocked_wins[0]
+        pct0 = min(100.0, max(0.0, w0.ratio * 100.0))
+        label0 = w0.label or f"bucket_{w0.bucket_id}"
+        return (
+            False,
+            f"Robin usage quota reached safe zone ({label0}: {pct0:.1f}%); "
+            f"awaiting usage refresh.",
+            True,
+        )
+
+    def should_abort_run(
+        self, account_key: str, opened_mono: float
+    ) -> tuple[bool, str]:
+        """Return `(True, reason)` iff `opened_mono` strictly exceeds the active 100% cutoff."""
+        st = self._get_state(account_key)
+        cutoff = st.last_exhausted_cutoff_mono
+        if cutoff is not None and opened_mono > cutoff:
+            return (
+                True,
+                "Robin usage quota exhausted (100%); aborting newly opened turn.",
+            )
+        return False, ""
+
+    def _apply_snapshot(
+        self,
+        account_key: str,
+        snap: _RobinUsageSnapshot,
+        *,
+        query_anchor_mono: float,
+        query_anchor_turn_seq: int,
+        done_mono: float,
+    ) -> None:
+        norm = _robin_usage_account_key(account_key)
+        st = self._get_state(norm)
+        st.snapshot = snap
+        if query_anchor_turn_seq > st.last_query_anchor_turn_seq:
+            st.last_query_anchor_turn_seq = query_anchor_turn_seq
+        if not snap.is_exhausted:
+            st.last_exhausted_cutoff_mono = None
+            return
+        grace = _ROBIN_USAGE_SETTLE_GRACE_S
+        t_cutoff = query_anchor_mono
+        win_lo = query_anchor_mono - grace
+        for t_end in st.ended_run_monos:
+            if win_lo <= t_end <= done_mono:
+                cand = t_end + grace
+                if cand > t_cutoff:
+                    t_cutoff = cand
+        st.last_exhausted_cutoff_mono = t_cutoff
+        abort_reason = "Robin usage quota exhausted (100%); aborting newly opened turn."
+        for run_obj in list(_ROBIN_ACTIVE_RUNS.values()):
+            run_acct = _robin_usage_account_key(
+                getattr(run_obj, "usage_account_key", "")
+                or getattr(run_obj, "principal_id", "")
+            )
+            if run_acct != norm:
+                continue
+            run_opened = float(getattr(run_obj, "opened_mono", 0.0) or 0.0)
+            if run_opened > t_cutoff:
+                run_obj.usage_abort_reason = abort_reason
+                ev = getattr(run_obj, "usage_abort_event", None)
+                if ev is not None:
+                    ev.set()
+
+    def maybe_trigger_query(
+        self,
+        account_key: str,
+        fetch_fn: Callable[[], Awaitable[_RobinUsageSnapshot | None]],
+        *,
+        force: bool = False,
+    ) -> asyncio.Task[None] | None:
+        """Schedule a single-flight background usage query when due or forced."""
+        norm = _robin_usage_account_key(account_key)
+        st = self._get_state(norm)
+        if st.inflight_task is not None and not st.inflight_task.done():
+            return None
+        pending_turns = st.opened_turn_seq - st.last_query_anchor_turn_seq
+        if not force and pending_turns < self.required_gap_turns(norm):
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        query_anchor_mono = time.monotonic()
+        query_anchor_turn_seq = st.opened_turn_seq
+
+        async def _runner() -> None:
+            max_retries = _ROBIN_USAGE_QUERY_MAX_RETRIES
+            base_delay = _ROBIN_USAGE_RETRY_BASE_DELAY_S
+            try:
+                snap: _RobinUsageSnapshot | None = None
+                for attempt in range(max_retries + 1):
+                    if (
+                        self._accounts.get(norm) is not st
+                        or st.inflight_task is not asyncio.current_task()
+                    ):
+                        return
+                    try:
+                        snap = await fetch_fn()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        _llm_log.debug(
+                            "Robin GetUsageInfo attempt %d/%d failed (account=%s): %s",
+                            attempt + 1,
+                            max_retries + 1,
+                            norm,
+                            exc,
+                        )
+                        snap = None
+                    if snap is not None:
+                        if (
+                            self._accounts.get(norm) is not st
+                            or st.inflight_task is not asyncio.current_task()
+                        ):
+                            return
+                        self._apply_snapshot(
+                            norm,
+                            snap,
+                            query_anchor_mono=query_anchor_mono,
+                            query_anchor_turn_seq=query_anchor_turn_seq,
+                            done_mono=time.monotonic(),
+                        )
+                        return
+                    if attempt < max_retries:
+                        if (
+                            self._accounts.get(norm) is not st
+                            or st.inflight_task is not asyncio.current_task()
+                        ):
+                            return
+                        await asyncio.sleep(base_delay * (2**attempt))
+                if (
+                    self._accounts.get(norm) is not st
+                    or st.inflight_task is not asyncio.current_task()
+                ):
+                    return
+                _llm_log.warning(
+                    "Robin GetUsageInfo failed after %d attempts (account=%s); "
+                    "preserving existing state",
+                    max_retries + 1,
+                    norm,
+                )
+            finally:
+                if st.inflight_task is asyncio.current_task():
+                    st.inflight_task = None
+
+        task: asyncio.Task[None] = loop.create_task(_runner())
+        st.inflight_task = task
+        _ROBIN_BG_TASKS.add(task)
+        task.add_done_callback(_ROBIN_BG_TASKS.discard)
+        return task
+
+
+_ROBIN_USAGE_GUARD = _RobinUsageGuard()
+
+
+def _robin_register_active_run(run: RobinRunStateProtocol) -> None:
+    """Register an active Robin run in `_ROBIN_ACTIVE_RUNS`."""
+    _ROBIN_ACTIVE_RUNS[run.run_id] = run
+
+
+def _robin_unregister_active_run(
+    run_id: str, *, record_ended: bool
+) -> RobinRunStateProtocol | None:
+    """Unregister a Robin run, optionally recording terminal end time for usage guard."""
+    removed = _ROBIN_ACTIVE_RUNS.pop(run_id, None)
+    if record_ended and removed is not None:
+        acct = _robin_usage_account_key(
+            getattr(removed, "usage_account_key", "")
+            or getattr(removed, "principal_id", "")
+        )
+        _ROBIN_USAGE_GUARD.record_run_ended(acct)
+    return removed
 
 
 def _dsh_last_effective_non_sys_msg(
@@ -66946,10 +67646,6 @@ def _gemini_parse_transcript(
             has_u_media = _dsh_user_msg_has_media_blocks(rev_m)
             if not effective_last_role and (u_clean or has_u_media):
                 effective_last_role = r
-            if u_clean:
-                tail_spliced_user_texts.append(u_clean)
-            elif has_u_media:
-                tail_spliced_user_texts.append("[attachment]")
         elif r == "assistant":
             if _dsh_is_ve_fork_assistant_msg(rev_m) or _dsh_is_empty_assistant_stub(
                 rev_m
@@ -66968,7 +67664,6 @@ def _gemini_parse_transcript(
     if not effective_last_role:
         effective_last_role = last_role
     tail_tool_outputs.reverse()
-    tail_spliced_user_texts.reverse()
     tail_user_msgs.reverse()
     tail_user_msg_indices.reverse()
 
@@ -66999,6 +67694,7 @@ def _gemini_parse_transcript(
         raw_u_m = _dsh_extract_message_plain_text(um)
         u_clean_m, u_ctx_m = _dsh_split_user_text_and_context(raw_u_m)
         u_clean_m = u_clean_m.strip()
+        has_u_media_m = _dsh_user_msg_has_media_blocks(um)
         if any(
             _dsh_is_turn_boundary_context_block(
                 c, allow_turn1_step1=(has_prior_turn or bool(last_asst_tc_ids))
@@ -67006,7 +67702,7 @@ def _gemini_parse_transcript(
             for c in u_ctx_m
         ):
             seen_turn_boundary = True
-        if not u_clean_m and not _dsh_user_msg_has_media_blocks(um):
+        if not u_clean_m and not has_u_media_m:
             if (
                 not seen_turn_boundary
                 and not tail_human_user_texts
@@ -67014,17 +67710,22 @@ def _gemini_parse_transcript(
             ):
                 tail_notice_user_count += 1
             continue
-        if _dsh_is_job_notice_text(u_clean_m) and not _dsh_user_msg_has_media_blocks(
-            um
-        ):
+        if _dsh_is_job_notice_text(u_clean_m) and not has_u_media_m:
+            tail_spliced_user_texts.append(u_clean_m)
             tail_notice_user_count += 1
             continue
-        if injected_media_rem > 0 and _dsh_is_tool_injected_media_user_msg(
-            um, last_asst_msg_for_hop
+        if (
+            injected_media_rem > 0
+            and not seen_turn_boundary
+            and _dsh_is_tool_injected_media_user_msg(um, last_asst_msg_for_hop)
         ):
             injected_media_rem -= 1
             tail_notice_user_count += 1
             continue
+        if u_clean_m:
+            tail_spliced_user_texts.append(u_clean_m)
+        elif has_u_media_m:
+            tail_spliced_user_texts.append("[attachment]")
         u_after_notice = _dsh_strip_job_notice_prefix(u_clean_m)
         msg_specs = _robin_extract_message_attachments(um)
         if (
@@ -70815,11 +71516,27 @@ class _RobinRunActor:
             inv.carrier_dispatched_monotonic = 0.0
             inv.carrier_wait_duration_seconds = 0.0
             inv.status = "REPORTED"
+            raw_mcp_images = out_item.get("_ve_mcp_images")
+            relay_images: list[dict[str, str]] = (
+                [
+                    {
+                        "mime_type": str(img["mime_type"]),
+                        "data_b64": str(img["data_b64"]),
+                    }
+                    for img in raw_mcp_images
+                    if isinstance(img, dict)
+                    and isinstance(img.get("mime_type"), str)
+                    and isinstance(img.get("data_b64"), str)
+                ]
+                if isinstance(raw_mcp_images, list)
+                else []
+            )
             rec.relay_deliveries.append(
                 _RobinRelayDelivery(
                     inv=inv,
                     result_dict=projected_dict,
                     is_error=_dsh_is_tool_error(out_str),
+                    images=relay_images,
                 )
             )
             state.regular_targets.append(
@@ -70879,6 +71596,25 @@ class _RobinRunActor:
                     if consumed_pending:
                         rec.consumed_spliced_notices_by_frame_idx[first_frame_idx] = (
                             consumed_pending
+                        )
+                    raw_ert_images = out_item.get("_ve_mcp_images")
+                    ert_images: list[dict[str, str]] = (
+                        [
+                            {
+                                "mime_type": str(img["mime_type"]),
+                                "data_b64": str(img["data_b64"]),
+                            }
+                            for img in raw_ert_images
+                            if isinstance(img, dict)
+                            and isinstance(img.get("mime_type"), str)
+                            and isinstance(img.get("data_b64"), str)
+                        ]
+                        if isinstance(raw_ert_images, list)
+                        else []
+                    )
+                    if ert_images:
+                        rec.ert_image_frame_items.append(
+                            (first_frame_idx, out_item, ert_images)
                         )
                 state.regular_targets.append(
                     (
@@ -71326,6 +72062,7 @@ class _RobinRunActor:
                                 )
                             if t_inv is not None:
                                 t_inv.last_response_frame = new_frame_bytes
+                            rec.ert_harness_notice_by_frame_idx[t_idx] = notice_text
                             rec.notice_attached_channel = "ert"
                     if rec.notice_attached_channel:
                         if t1_hit:
@@ -71402,6 +72139,355 @@ class _RobinRunActor:
         self._finalize_batch_delivery_reconcile(state)
         return rec
 
+    async def _upload_and_patch_ert_image_frames(
+        self, rec: _RobinToolOutputReconcile
+    ) -> None:
+        """Upload ERT tool-output images to `bard-storage` (without `ProcessFile`) and patch `FunctionResponse.f4`."""
+        if not rec.ert_image_frame_items or self._is_ert_closing():
+            return
+
+        def _patch_ert_frame(
+            frame_idx: int,
+            out_item: dict[str, object],
+            attachments: list[dict[str, str]],
+            note_text: str,
+        ) -> None:
+            if not (0 <= frame_idx < len(rec.frames)):
+                return
+            patched_item: dict[str, object] = dict(out_item)
+            saved_notice = rec.ert_harness_notice_by_frame_idx.get(frame_idx, "")
+            if saved_notice:
+                patched_item["_robin_harness_notice"] = saved_notice
+            if attachments:
+                patched_item["_robin_ert_attachments"] = attachments
+            if note_text:
+                patched_item["_robin_image_upload_note"] = note_text
+            patched_frames = _robin_build_execute_remote_tools_result_frames(
+                [patched_item]
+            )
+            if not patched_frames:
+                return
+            new_frame_bytes = patched_frames[0]
+            rec.frames[frame_idx] = new_frame_bytes
+            if frame_idx < len(rec.frame_records):
+                (
+                    old_tc_id,
+                    old_inv,
+                    old_prev_status,
+                    old_prev_result,
+                    _old_bytes,
+                ) = rec.frame_records[frame_idx]
+                rec.frame_records[frame_idx] = (
+                    old_tc_id,
+                    old_inv,
+                    old_prev_status,
+                    old_prev_result,
+                    new_frame_bytes,
+                )
+                if old_inv is not None:
+                    old_inv.last_response_frame = new_frame_bytes
+
+        def _resolve_image_file_name(
+            frame_idx: int, out_item: dict[str, object], mime_type: str
+        ) -> str:
+            path_keys = (
+                "file_path",
+                "TargetFile",
+                "AbsolutePath",
+                "FilePath",
+                "filepath",
+                "path",
+            )
+            for key in ("file_path", "path"):
+                val = out_item.get(key)
+                if isinstance(val, str) and val.strip():
+                    base = os.path.basename(val.strip())
+                    if base:
+                        return base
+            if 0 <= frame_idx < len(rec.frame_records):
+                inv_obj = rec.frame_records[frame_idx][1]
+                if inv_obj is not None:
+                    for arg_map in (inv_obj.adapted_args, inv_obj.orig_args):
+                        if not isinstance(arg_map, dict):
+                            continue
+                        for key in path_keys:
+                            val = arg_map.get(key)
+                            if isinstance(val, str) and val.strip():
+                                base = os.path.basename(val.strip())
+                                if base:
+                                    return base
+            ext_map = {
+                "image/png": "png",
+                "image/jpeg": "jpg",
+                "image/jpg": "jpg",
+                "image/webp": "webp",
+                "image/gif": "gif",
+                "image/heic": "heic",
+                "image/heif": "heif",
+                "image/bmp": "bmp",
+                "image/tiff": "tiff",
+            }
+            ext = ext_map.get(mime_type.lower(), "")
+            if not ext and "/" in mime_type:
+                raw_sub = mime_type.split("/", 1)[1].strip().lower()
+                cleaned_sub = "".join(ch for ch in raw_sub if ch.isalnum())
+                ext = cleaned_sub or "png"
+            return f"image.{ext or 'png'}"
+
+        total_image_count = sum(len(imgs) for _, _, imgs in rec.ert_image_frame_items)
+        total_image_b64_bytes = sum(
+            len(str(img.get("data_b64") or ""))
+            for _, _, imgs in rec.ert_image_frame_items
+            for img in imgs
+        )
+        if (
+            self.http_session is None
+            or getattr(self.http_session, "closed", False)
+            or not self.access_token
+        ):
+            for frame_idx, out_item, _imgs in rec.ert_image_frame_items:
+                _patch_ert_frame(
+                    frame_idx,
+                    out_item,
+                    [],
+                    "Image attachment upload unavailable: missing HTTP session or access token.",
+                )
+            _gemini_debug_log_event(
+                self.session_id,
+                "ert_image_upload",
+                {
+                    "image_count": total_image_count,
+                    "image_b64_bytes": total_image_b64_bytes,
+                    "ert_attached_count": 0,
+                    "upload_failed_count": total_image_count,
+                },
+            )
+            return
+
+        limits = _robin_account_upload_limits(self.access_token)
+        max_files = int(limits.get("max_attachments") or GEMINI_ROBIN_UPLOAD_MAX_FILES)
+        max_file_bytes = int(
+            limits.get("max_file_bytes") or GEMINI_ROBIN_UPLOAD_MAX_BYTES
+        )
+        timeout_s = max(30.0, float(GEMINI_CONNECT_TIMEOUT_SECONDS))
+
+        frame_items_by_idx: dict[int, dict[str, object]] = {}
+        frame_notes: dict[int, list[str]] = {}
+        frame_attachments: dict[int, list[dict[str, str]]] = {}
+        upload_failed_count = 0
+        work_items: list[tuple[int, _RobinAttachmentSpec]] = []
+
+        for frame_idx, out_item, norm_images in rec.ert_image_frame_items:
+            frame_items_by_idx[frame_idx] = out_item
+            frame_notes.setdefault(frame_idx, [])
+            frame_attachments.setdefault(frame_idx, [])
+            selected_images = norm_images
+            if max_files > 0 and len(norm_images) > max_files:
+                dropped = len(norm_images) - max_files
+                upload_failed_count += dropped
+                frame_notes[frame_idx].append(
+                    f"Skipped {dropped} image(s) exceeding account attachment limit ({max_files})."
+                )
+                selected_images = norm_images[:max_files]
+            for img in selected_images:
+                mime_type = str(img.get("mime_type") or "").strip().lower()
+                data_b64 = str(img.get("data_b64") or "").strip()
+                if not mime_type.startswith("image/") or not data_b64:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        "Skipped invalid image entry (missing mime_type or base64 data)."
+                    )
+                    continue
+                b64_pad = (
+                    2
+                    if data_b64.endswith("==")
+                    else (1 if data_b64.endswith("=") else 0)
+                )
+                decoded_est = max(0, (len(data_b64) * 3 // 4) - b64_pad)
+                if decoded_est > max_file_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        f"Skipped oversized image exceeding {max_file_bytes} bytes."
+                    )
+                    continue
+                try:
+                    raw_bytes = base64.b64decode(data_b64, validate=True)
+                except Exception:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        "Skipped malformed base64 image payload."
+                    )
+                    continue
+                if not raw_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append("Skipped empty image payload.")
+                    continue
+                if len(raw_bytes) > max_file_bytes:
+                    upload_failed_count += 1
+                    frame_notes[frame_idx].append(
+                        f"Skipped oversized image ({len(raw_bytes)} bytes > {max_file_bytes} bytes)."
+                    )
+                    continue
+                file_name = _resolve_image_file_name(frame_idx, out_item, mime_type)
+                spec = _RobinAttachmentSpec(
+                    file_name=file_name,
+                    mime_type=mime_type,
+                    raw_bytes=raw_bytes,
+                    file_type=1,
+                )
+                work_items.append((frame_idx, spec))
+
+        refresh_lock = asyncio.Lock()
+        refreshed_once = False
+        sem = asyncio.Semaphore(4)
+
+        def _is_http_401(exc: Exception) -> bool:
+            return getattr(exc, "status", None) == 401 or "status=401" in str(exc)
+
+        async def _upload_one(
+            frame_idx: int, spec: _RobinAttachmentSpec
+        ) -> tuple[int, dict[str, str] | None, str]:
+            nonlocal refreshed_once
+            async with sem:
+                if self._is_ert_closing():
+                    return frame_idx, None, ""
+                used_token = self.access_token
+                if not used_token:
+                    return (
+                        frame_idx,
+                        None,
+                        "Skipped image upload: access token unavailable.",
+                    )
+                try:
+                    uploaded = await asyncio.wait_for(
+                        _robin_upload_and_process_single_file(
+                            self.http_session,
+                            used_token,
+                            spec,
+                            device_id=self.device_id,
+                            bard_mode_id=self.bard_mode_id or None,
+                            server_token=self.server_token,
+                            session_id=self.session_id,
+                            run_process_file=False,
+                        ),
+                        timeout=timeout_s,
+                    )
+                    if self._is_ert_closing():
+                        return frame_idx, None, ""
+                    return (
+                        frame_idx,
+                        {
+                            "blob_id": uploaded.blob_id,
+                            "mime_type": uploaded.mime_type or spec.mime_type,
+                            "file_name": uploaded.file_name or spec.file_name,
+                        },
+                        "",
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if not _is_http_401(exc) or self._is_ert_closing():
+                        return (
+                            frame_idx,
+                            None,
+                            f"Image upload failed ({type(exc).__name__}).",
+                        )
+                    retry_token = ""
+                    async with refresh_lock:
+                        if self.access_token and self.access_token != used_token:
+                            retry_token = self.access_token
+                        elif (
+                            not refreshed_once
+                            and self.credential is not None
+                            and self.token_refresher is not None
+                        ):
+                            refreshed_once = True
+                            try:
+                                new_token = await self._ensure_fresh_access_token(
+                                    force=True
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                new_token = ""
+                            if new_token and new_token != used_token:
+                                retry_token = new_token
+                    if not retry_token or self._is_ert_closing():
+                        return (
+                            frame_idx,
+                            None,
+                            "Image upload failed after HTTP 401 (token refresh unavailable).",
+                        )
+                    try:
+                        uploaded_retry = await asyncio.wait_for(
+                            _robin_upload_and_process_single_file(
+                                self.http_session,
+                                retry_token,
+                                spec,
+                                device_id=self.device_id,
+                                bard_mode_id=self.bard_mode_id or None,
+                                server_token=self.server_token,
+                                session_id=self.session_id,
+                                run_process_file=False,
+                            ),
+                            timeout=timeout_s,
+                        )
+                        if self._is_ert_closing():
+                            return frame_idx, None, ""
+                        return (
+                            frame_idx,
+                            {
+                                "blob_id": uploaded_retry.blob_id,
+                                "mime_type": uploaded_retry.mime_type or spec.mime_type,
+                                "file_name": uploaded_retry.file_name or spec.file_name,
+                            },
+                            "",
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as retry_exc:
+                        return (
+                            frame_idx,
+                            None,
+                            f"Image upload retry failed ({type(retry_exc).__name__}).",
+                        )
+
+        ert_attached_count = 0
+        if work_items:
+            upload_results = await asyncio.gather(
+                *(_upload_one(f_idx, sp) for f_idx, sp in work_items),
+                return_exceptions=False,
+            )
+            if self._is_ert_closing():
+                return
+            for f_idx, att_dict, err_note in upload_results:
+                if att_dict is not None and att_dict.get("blob_id"):
+                    frame_attachments[f_idx].append(att_dict)
+                    ert_attached_count += 1
+                elif err_note:
+                    upload_failed_count += 1
+                    frame_notes[f_idx].append(err_note)
+
+        if self._is_ert_closing():
+            return
+        for frame_idx, out_item in frame_items_by_idx.items():
+            atts = frame_attachments.get(frame_idx, [])
+            notes = frame_notes.get(frame_idx, [])
+            note_text = " ".join(notes).strip()
+            if atts or note_text:
+                _patch_ert_frame(frame_idx, out_item, atts, note_text)
+
+        _gemini_debug_log_event(
+            self.session_id,
+            "ert_image_upload",
+            {
+                "image_count": total_image_count,
+                "image_b64_bytes": total_image_b64_bytes,
+                "ert_attached_count": ert_attached_count,
+                "upload_failed_count": upload_failed_count,
+            },
+        )
+
     async def submit_tool_results(
         self,
         messages: Sequence[Any],
@@ -71472,6 +72558,9 @@ class _RobinRunActor:
             self._relay_finalize_tool_submit(rec)
         ert_status = "ok"
         if rec.ert_touched and not pure_ert_absorb_with_remaining:
+            if rec.ert_image_frame_items:
+                await self._upload_and_patch_ert_image_frames(rec)
+                self.last_tool_submit_monotonic = time.monotonic()
             ert_status = await self._finalize_ert_tool_submit(rec)
             if ert_status == "send_failed":
                 if rec.relay_deliveries:
@@ -71716,7 +72805,12 @@ class _RobinRunActor:
             job_id = str((ctx or {}).get("relay_job_id") or "")
             if delivery.carrier:
                 inv.relay_carrier_ctx = {}
-            _relay_settle(job_id, delivery.result_dict, is_error=delivery.is_error)
+            _relay_settle(
+                job_id,
+                delivery.result_dict,
+                is_error=delivery.is_error,
+                images=delivery.images or None,
+            )
 
     # ------------------------------------------------------------------
     # Relay adapter (public MCP HTTP channel)
@@ -76203,7 +77297,7 @@ def _robin_release_parked_stream_sync(
     # A released actor can no longer answer public MCP requests for its Relay calls.
     item._relay_cancel_pending("cancelled because the run was released")
     _relay_clear_active_run(item.run)
-    _ROBIN_ACTIVE_RUNS.pop(item.run.run_id, None)
+    _robin_unregister_active_run(item.run.run_id, record_ended=True)
     item.pending_tool_calls.clear()
     item.decoder.pending_tool_calls.clear()
     item.run.pending_chained_followup_texts.clear()
@@ -76395,7 +77489,7 @@ async def _robin_shutdown_close_all_async() -> None:
         except Exception:
             pass
         _relay_clear_active_run(actor.run)
-        _ROBIN_ACTIVE_RUNS.pop(actor.run.run_id, None)
+        _robin_unregister_active_run(actor.run.run_id, record_ended=True)
         for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
             t = getattr(actor, task_attr, None)
             if t is not None and not t.done() and t is not cur_task:
@@ -76409,6 +77503,7 @@ async def _robin_shutdown_close_all_async() -> None:
                 except Exception:
                     pass
         await _close_aiohttp_session_shielded(actor.http_session)
+    await _ROBIN_USAGE_GUARD.aclose()
     await _robin_flush_deferred_aborts()
 
     # Stage 1: bounded graceful wait for in-flight cleanup, release, and abort tasks
@@ -79524,9 +80619,10 @@ async def _robin_upload_and_process_single_file(
     bard_mode_id: str | None = None,
     server_token: str = "",
     session_id: str = "default",
+    run_process_file: bool = True,
 ) -> _RobinAttachmentSpec:
-    """Upload a single file to `bard-storage` and preprocess via `ProcessFile`."""
-    if spec.blob_id and spec.cache_key:
+    """Upload a single file to `bard-storage` and optionally preprocess via `ProcessFile`."""
+    if spec.blob_id and (not run_process_file or spec.cache_key):
         return spec
     account_key = _robin_account_key(access_token) if access_token else "default"
     limits = _robin_account_upload_limits(access_token)
@@ -79538,20 +80634,30 @@ async def _robin_upload_and_process_single_file(
         hashlib.sha256(spec.raw_bytes).hexdigest() if spec.raw_bytes else ""
     )
     now = time.monotonic()
+    reused_cached_blob = ""
     if digest and not spec.blob_id:
         with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
             cached_entry = _ROBIN_UPLOADED_FILE_CACHE.get((account_key, digest))
         if cached_entry is not None:
             c_blob, c_cache_key, c_ts = cached_entry
-            if c_blob and c_cache_key and (now - c_ts) < cache_ttl:
-                return replace(
-                    spec,
-                    sha256=digest,
-                    blob_id=c_blob,
-                    cache_key=c_cache_key,
-                )
+            if c_blob and (now - c_ts) < cache_ttl:
+                if not run_process_file:
+                    return replace(
+                        spec,
+                        sha256=digest,
+                        blob_id=c_blob,
+                        cache_key=c_cache_key,
+                    )
+                if c_cache_key:
+                    return replace(
+                        spec,
+                        sha256=digest,
+                        blob_id=c_blob,
+                        cache_key=c_cache_key,
+                    )
+                reused_cached_blob = c_blob
 
-    blob_id = spec.blob_id
+    blob_id = spec.blob_id or reused_cached_blob
     if not blob_id:
         raw_bytes = spec.raw_bytes
         if not raw_bytes:
@@ -79668,6 +80774,23 @@ async def _robin_upload_and_process_single_file(
         )
 
     spec_with_blob = replace(spec, sha256=digest, blob_id=blob_id)
+    if not run_process_file:
+        if digest and blob_id:
+            with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+                write_now = time.monotonic()
+                existing = _ROBIN_UPLOADED_FILE_CACHE.get((account_key, digest))
+                if not (
+                    existing is not None
+                    and existing[1]
+                    and (write_now - existing[2]) < cache_ttl
+                ):
+                    _ROBIN_UPLOADED_FILE_CACHE[(account_key, digest)] = (
+                        blob_id,
+                        "",
+                        write_now,
+                    )
+        return spec_with_blob
+
     cache_key = spec_with_blob.cache_key
     if not cache_key:
         cache_key = await _robin_call_process_file(
@@ -82203,7 +83326,9 @@ def _robin_extract_delta_tool_outputs(
 ) -> list[dict[str, Any]]:
     """Extract `role == "tool"` messages and any spliced `role == "user"` notices after the last `assistant` message."""
     trailing: list[dict[str, Any]] = []
+    raw_tool_msgs: list[dict[str, object]] = []
     tail_user_msgs_after_asst: list[dict[str, Any]] = []
+    last_asst_msg: dict[str, object] | None = None
     for msg in reversed(list(messages)):
         if not isinstance(msg, dict):
             continue
@@ -82211,10 +83336,12 @@ def _robin_extract_delta_tool_outputs(
         if role == "assistant":
             if _dsh_is_ve_fork_assistant_msg(msg) or _dsh_is_empty_assistant_stub(msg):
                 continue
+            last_asst_msg = msg
             break
         if role == "tool":
             if _dsh_extract_ve_fork_choice_from_tool_msg(msg)[0]:
                 continue
+            raw_tool_msgs.append(msg)
             trailing.append(
                 {
                     "tool_call_id": str(
@@ -82228,6 +83355,7 @@ def _robin_extract_delta_tool_outputs(
         elif role == "user":
             tail_user_msgs_after_asst.append(msg)
     trailing.reverse()
+    raw_tool_msgs.reverse()
     tail_user_msgs_after_asst.reverse()
     has_crashed_or_aborted_tool = any(
         _dsh_is_crashed_tool_output(str(t.get("output") or ""))
@@ -82235,6 +83363,10 @@ def _robin_extract_delta_tool_outputs(
         for t in trailing
     )
     seen_turn_boundary = False
+    injected_media_rem = _dsh_count_tool_injected_media_quota(
+        last_asst_msg, raw_tool_msgs
+    )
+    injected_image_batches: list[list[dict[str, str]]] = []
     notice_order: list[str] = []
     notice_counts: dict[str, int] = {}
     silent_dedup_notices: set[str] = set()
@@ -82248,6 +83380,16 @@ def _robin_extract_delta_tool_outputs(
             for c in u_ctx
         ):
             seen_turn_boundary = True
+        if (
+            injected_media_rem > 0
+            and not seen_turn_boundary
+            and _dsh_is_tool_injected_media_user_msg(u_msg, last_asst_msg)
+        ):
+            injected_media_rem -= 1
+            imgs = _dsh_extract_message_data_url_images(u_msg)
+            if imgs:
+                injected_image_batches.append(imgs)
+            continue
         if seen_turn_boundary or has_crashed_or_aborted_tool:
             plain_u_s = _dsh_split_user_text_and_context(raw_u)[0].strip()
             if plain_u_s and _dsh_is_job_notice_text(plain_u_s):
@@ -82283,31 +83425,142 @@ def _robin_extract_delta_tool_outputs(
         if pending_tool_calls
         else trailing
     )
-    if spliced_user_notices and reconciled:
+    if (spliced_user_notices or injected_image_batches) and reconciled:
         pending_name_by_id: dict[str, str] = {}
+        call_name_by_id: dict[str, str] = {}
+        call_args_by_id: dict[str, dict[str, object]] = {}
+        mcp_tool_by_id: dict[str, str] = {}
+        if isinstance(last_asst_msg, dict):
+            raw_last_tcs = last_asst_msg.get("tool_calls")
+            for tc in raw_last_tcs if isinstance(raw_last_tcs, list) else ():
+                if not isinstance(tc, dict):
+                    continue
+                tc_id = str(tc.get("id") or tc.get("tool_call_id") or "").strip()
+                fn_obj = tc.get("function")
+                tc_name = str(
+                    (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
+                    or tc.get("name")
+                    or ""
+                ).strip()
+                if tc_id and tc_name:
+                    call_name_by_id[tc_id] = tc_name
+                raw_tc_args = (
+                    fn_obj.get("arguments")
+                    if isinstance(fn_obj, dict)
+                    else tc.get("arguments")
+                )
+                parsed_tc_args: dict[str, object] | None = None
+                if isinstance(raw_tc_args, dict):
+                    parsed_tc_args = raw_tc_args
+                elif isinstance(raw_tc_args, str) and raw_tc_args.strip().startswith(
+                    "{"
+                ):
+                    try:
+                        loaded_tc_args = json.loads(raw_tc_args)
+                        if isinstance(loaded_tc_args, dict):
+                            parsed_tc_args = loaded_tc_args
+                    except Exception:
+                        parsed_tc_args = None
+                if tc_id and parsed_tc_args is not None:
+                    call_args_by_id[tc_id] = parsed_tc_args
         for ptc in pending_tool_calls or ():
             if not isinstance(ptc, dict):
                 continue
             pid = str(ptc.get("id") or ptc.get("tool_call_id") or "").strip()
-            pname = str(ptc.get("name") or "").strip()
+            pname = str(ptc.get("_orig_call_name") or ptc.get("name") or "").strip()
             if not pname and isinstance(ptc.get("function"), dict):
                 pname = str(ptc["function"].get("name") or "").strip()
             if pid and pname:
                 pending_name_by_id[pid] = pname
-        target_idx = len(reconciled) - 1
-        for idx in range(len(reconciled) - 1, -1, -1):
-            rec_item = reconciled[idx]
-            rid = str(rec_item.get("tool_call_id") or rec_item.get("id") or "").strip()
-            rname = str(rec_item.get("name") or "").strip() or pending_name_by_id.get(
-                rid, ""
+                call_name_by_id[pid] = pname
+            mcp_t = str(ptc.get("_mcp_tool") or "").strip()
+            if pid and mcp_t:
+                mcp_tool_by_id[pid] = mcp_t
+            ptc_args = ptc.get("_orig_args")
+            if not isinstance(ptc_args, dict):
+                ptc_args = ptc.get("args")
+            if pid and isinstance(ptc_args, dict):
+                call_args_by_id[pid] = ptc_args
+        is_error_by_id: dict[str, bool] = {}
+        for rtm in raw_tool_msgs:
+            if not isinstance(rtm, dict):
+                continue
+            rtm_id = str(rtm.get("tool_call_id") or rtm.get("id") or "").strip()
+            if rtm_id:
+                is_error_by_id[rtm_id] = bool(rtm.get("is_error"))
+        if injected_image_batches:
+            image_tool_names = frozenset(
+                {"read_image", "view_file", "office_render", "run_code"}
             )
-            if _robin_strip_tool_prefix(rname) != "list_mcp":
-                target_idx = idx
-                break
-        reconciled[target_idx] = dict(reconciled[target_idx])
-        reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
-            spliced_user_notices
-        )
+            image_target_indices: list[int] = []
+            for idx, rec_item in enumerate(reconciled):
+                rid = str(
+                    rec_item.get("tool_call_id") or rec_item.get("id") or ""
+                ).strip()
+                rname = str(rec_item.get("name") or "").strip() or call_name_by_id.get(
+                    rid, ""
+                )
+                rargs = call_args_by_id.get(rid)
+                # Unwrap ERT `execute_mcp` envelopes (e.g., `client:execute_mcp(ToolName="read_image")`)
+                # so the underlying image-producing tool is matched consistently with media quota accounting.
+                effective_name = _dsh_resolve_effective_tool_name(rname, rargs)
+                if effective_name == "execute_mcp" and rid in mcp_tool_by_id:
+                    effective_name = _dsh_resolve_effective_tool_name(
+                        mcp_tool_by_id[rid], None
+                    )
+                if effective_name not in image_tool_names:
+                    continue
+                if effective_name == "view_file" and isinstance(rargs, dict):
+                    nested_args = rargs.get("Arguments") or rargs.get("arguments")
+                    path_src = nested_args if isinstance(nested_args, dict) else rargs
+                    path_val = str(
+                        path_src.get("AbsolutePath")
+                        or path_src.get("file_path")
+                        or path_src.get("path")
+                        or ""
+                    ).strip()
+                    if path_val and not _IMAGE_PATH_EXT_RE.search(path_val):
+                        continue
+                if _dsh_is_failed_tool_output(
+                    str(rec_item.get("output") or ""),
+                    is_error=is_error_by_id.get(rid, False),
+                ):
+                    continue
+                image_target_indices.append(idx)
+            for batch_idx, img_batch in enumerate(injected_image_batches):
+                if image_target_indices:
+                    t_idx = (
+                        image_target_indices[batch_idx]
+                        if batch_idx < len(image_target_indices)
+                        else image_target_indices[-1]
+                    )
+                else:
+                    t_idx = len(reconciled) - 1
+                item_copy = dict(reconciled[t_idx])
+                existing_imgs = item_copy.get("_ve_mcp_images")
+                merged_imgs: list[dict[str, str]] = (
+                    list(existing_imgs) if isinstance(existing_imgs, list) else []
+                )
+                merged_imgs.extend(img_batch)
+                item_copy["_ve_mcp_images"] = merged_imgs
+                reconciled[t_idx] = item_copy
+        if spliced_user_notices:
+            target_idx = len(reconciled) - 1
+            for idx in range(len(reconciled) - 1, -1, -1):
+                rec_item = reconciled[idx]
+                rid = str(
+                    rec_item.get("tool_call_id") or rec_item.get("id") or ""
+                ).strip()
+                rname = str(
+                    rec_item.get("name") or ""
+                ).strip() or pending_name_by_id.get(rid, "")
+                if _robin_strip_tool_prefix(rname) != "list_mcp":
+                    target_idx = idx
+                    break
+            reconciled[target_idx] = dict(reconciled[target_idx])
+            reconciled[target_idx]["_spliced_user_notice"] = "\n\n".join(
+                spliced_user_notices
+            )
     return reconciled
 
 
@@ -85438,15 +86691,36 @@ def _relay_validate_tool_args(schema: dict[str, Any], args: Any) -> str:
 
 
 def _relay_mcp_tool_result(
-    result_dict: dict[str, Any], *, is_error: bool = False
+    result_dict: dict[str, Any],
+    *,
+    is_error: bool = False,
+    images: Sequence[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
+    image_blocks: list[dict[str, str]] = []
+    if images:
+        for img in images:
+            if not isinstance(img, dict):
+                continue
+            mime_type = str(img.get("mime_type") or "").strip().lower()
+            data_b64 = str(img.get("data_b64") or "").strip()
+            if mime_type.startswith("image/") and data_b64:
+                image_blocks.append(
+                    {
+                        "type": "image",
+                        "data": data_b64,
+                        "mimeType": mime_type,
+                    }
+                )
+    content: list[dict[str, str]] = [
+        {
+            "type": "text",
+            "text": json.dumps(result_dict, ensure_ascii=False),
+        }
+    ]
+    if image_blocks:
+        content.extend(image_blocks)
     return {
-        "content": [
-            {
-                "type": "text",
-                "text": json.dumps(result_dict, ensure_ascii=False),
-            }
-        ],
+        "content": content,
         "isError": bool(is_error),
     }
 
@@ -85841,7 +87115,12 @@ async def _relay_mcp_tools_call(
     )
 
     def _emit_relay_done(
-        *, outcome: str, wait_owner: str, error_class: str = "", res_obj: Any = None
+        *,
+        outcome: str,
+        wait_owner: str,
+        error_class: str = "",
+        res_obj: Any = None,
+        images: Sequence[dict[str, str]] | None = None,
     ) -> None:
         res_len = 0
         if res_obj is not None:
@@ -85849,6 +87128,25 @@ async def _relay_mcp_tools_call(
                 res_len = len(json.dumps(res_obj, ensure_ascii=False, default=str))
             except Exception:
                 res_len = 0
+        img_count = 0
+        img_b64_bytes = 0
+        if images:
+            for img in images:
+                if not isinstance(img, dict):
+                    continue
+                m_type = str(img.get("mime_type") or "").strip().lower()
+                d_b64 = str(img.get("data_b64") or "").strip()
+                if m_type.startswith("image/") and d_b64:
+                    img_count += 1
+                    img_b64_bytes += len(d_b64)
+        extra_meta: dict[str, object] | None = (
+            {
+                "image_count": img_count,
+                "image_b64_bytes": img_b64_bytes,
+            }
+            if img_count > 0
+            else None
+        )
         _emit_tool_call_event(
             relay_sid,
             phase="relay_http_done",
@@ -85864,6 +87162,7 @@ async def _relay_mcp_tools_call(
             outcome=outcome,
             error_class=error_class,
             payload_len=res_len,
+            extra=extra_meta,
         )
 
     ledger_r = getattr(actor.run, "tool_ledger", None)
@@ -85884,11 +87183,14 @@ async def _relay_mcp_tools_call(
                 outcome="error" if payload.get("is_error") else "ok",
                 wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
                 res_obj=res_dict,
+                images=payload.get("images"),
             )
             return _relay_jsonrpc_result(
                 rpc_id,
                 _relay_mcp_tool_result(
-                    res_dict, is_error=bool(payload.get("is_error"))
+                    res_dict,
+                    is_error=bool(payload.get("is_error")),
+                    images=payload.get("images"),
                 ),
             )
         if state == "abort":
@@ -85929,12 +87231,14 @@ async def _relay_mcp_tools_call(
                     outcome="error" if payload.get("is_error") else "ok",
                     wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
                     res_obj=res_dict,
+                    images=payload.get("images"),
                 )
                 return _relay_jsonrpc_result(
                     rpc_id,
                     _relay_mcp_tool_result(
                         res_dict,
                         is_error=bool(payload.get("is_error")),
+                        images=payload.get("images"),
                     ),
                 )
             if handoff is not None:
@@ -86006,10 +87310,15 @@ async def _relay_mcp_tools_call(
         outcome="error" if payload.get("is_error") else "ok",
         wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
         res_obj=res_dict,
+        images=payload.get("images"),
     )
     return _relay_jsonrpc_result(
         rpc_id,
-        _relay_mcp_tool_result(res_dict, is_error=bool(payload.get("is_error"))),
+        _relay_mcp_tool_result(
+            res_dict,
+            is_error=bool(payload.get("is_error")),
+            images=payload.get("images"),
+        ),
     )
 
 
@@ -88336,6 +89645,178 @@ class GeminiHTTPClient:
         self._last_title_source = "fallback_query"
         return query_norm if query_norm else "新会话"
 
+    def _resolve_usage_auth_tokens(self, account_key: str) -> tuple[str, str]:
+        """Resolve cached OAuth `(access_token, server_token)` for `account_key` without network I/O."""
+        norm_key = _robin_usage_account_key(account_key)
+        cand_cred: GeminiOAuthCredential | None = None
+        for cred in self.credentials:
+            if getattr(cred, "is_api_key", False):
+                continue
+            c_key = _robin_usage_account_key(getattr(cred, "credential_id", ""))
+            if c_key == norm_key:
+                cand_cred = cred
+                break
+        if cand_cred is None and norm_key == "default":
+            for cred in self.credentials:
+                if getattr(cred, "is_api_key", False):
+                    continue
+                if self.backend == GEMINI_BACKEND_ROBIN or (
+                    self.backend == GEMINI_BACKEND_AUTO
+                    and cred.auth_method == "gemini_app"
+                ):
+                    cand_cred = cred
+                    break
+        if cand_cred is None:
+            return "", ""
+        is_robin_target = self.backend == GEMINI_BACKEND_ROBIN or (
+            self.backend == GEMINI_BACKEND_AUTO
+            and cand_cred.auth_method == "gemini_app"
+        )
+        if not is_robin_target:
+            return "", ""
+        access_tok = str(getattr(cand_cred, "access_token", "") or "").strip()
+        server_tok = str(
+            getattr(cand_cred, "server_token", "")
+            or getattr(cand_cred, "_ve_robin_server_token", "")
+            or ""
+        ).strip()
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cand_cred.credential_id)
+        if cached is not None:
+            c_access = str(cached[0] or "").strip()
+            if c_access:
+                access_tok = c_access
+        return access_tok, server_tok
+
+    async def _fetch_usage_info(
+        self, account_key: str, *, server_token: str = ""
+    ) -> _RobinUsageSnapshot | None:
+        """Send unary `RobinService/GetUsageInfo` gRPC request and parse usage snapshot."""
+        access_token, resolved_server_token = self._resolve_usage_auth_tokens(
+            account_key
+        )
+        if not access_token:
+            return None
+        effective_server_token = str(
+            server_token or resolved_server_token or ""
+        ).strip()
+        headers = _robin_apply_standard_grpc_headers(
+            {
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/grpc",
+                "TE": "trailers",
+                "grpc-accept-encoding": "identity,deflate,gzip",
+                "User-Agent": GEMINI_ROBIN_GRPC_USER_AGENT,
+                "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+                "Accept-Language": "en",
+            },
+            compressed=True,
+        )
+        if effective_server_token:
+            headers["X-Server-Token"] = effective_server_token
+        payload = _robin_pack_grpc_frames([b""], compress=True)
+        timeout_s = _ROBIN_USAGE_QUERY_TIMEOUT_S
+        url = GEMINI_ROBIN_GET_USAGE_INFO_URL
+        resp = await asyncio.wait_for(
+            _robin_post_http2_grpc(
+                url,
+                headers,
+                payload,
+                end_stream=True,
+                timeout_s=timeout_s,
+            ),
+            timeout=timeout_s + 0.5,
+        )
+        raw = b""
+        http_status = 0
+        grpc_status = ""
+        try:
+            raw = await asyncio.wait_for(resp.read(), timeout=timeout_s)
+            http_status = int(getattr(resp, "status", 0) or 0)
+            for container_attr in ("headers", "trailers"):
+                container = getattr(resp, container_attr, None)
+                if isinstance(container, Mapping):
+                    for raw_k, raw_v in container.items():
+                        if str(
+                            raw_k or ""
+                        ).strip().lower() == "grpc-status" and raw_v not in (None, ""):
+                            grpc_status = str(raw_v).strip()
+        finally:
+            if hasattr(resp, "release"):
+                try:
+                    resp.release()
+                except Exception:
+                    pass
+        if http_status != 200 or grpc_status not in ("", "0"):
+            return None
+        return _robin_parse_usage_info_response(
+            raw,
+            fetched_mono=time.monotonic(),
+            fetched_epoch=time.time(),
+        )
+
+    def _maybe_trigger_usage_query(
+        self, account_key: str, *, force: bool = False
+    ) -> asyncio.Task[None] | None:
+        """Schedule background `GetUsageInfo` query only when a valid OAuth token is available."""
+        # In production `_open_stream` lives on the class, never on `self.__dict__`.
+        # When an offline harness replaces `_open_stream` on an instance without also
+        # overriding `_fetch_usage_info`, skip the background HTTP/2 usage probe so it
+        # does not issue live network requests or leave pending tasks behind.
+        if "_open_stream" in self.__dict__ and "_fetch_usage_info" not in self.__dict__:
+            return None
+        access_tok, _ = self._resolve_usage_auth_tokens(account_key)
+        if not access_tok:
+            return None
+
+        async def _do_fetch() -> _RobinUsageSnapshot | None:
+            return await self._fetch_usage_info(account_key)
+
+        return _ROBIN_USAGE_GUARD.maybe_trigger_query(
+            account_key, _do_fetch, force=force
+        )
+
+    def _reconcile_post_open_usage_guard(
+        self,
+        run: _RobinRunState,
+        *,
+        initial_account_key: str,
+        final_account_key: str,
+        opened_mono: float,
+        is_controlled_turn: bool,
+    ) -> None:
+        """Re-verify usage cutoff and credential fallback bidirectionally after `_open_stream`."""
+        if not is_controlled_turn:
+            return
+        guard = _ROBIN_USAGE_GUARD
+        run.usage_account_key = final_account_key
+        if run.usage_abort_event is None:
+            run.usage_abort_event = asyncio.Event()
+        should_abort, abort_reason = guard.should_abort_run(
+            final_account_key, opened_mono
+        )
+        if should_abort:
+            run.usage_abort_reason = abort_reason
+            run.usage_abort_event.set()
+            return
+        if final_account_key != initial_account_key:
+            allowed_b, block_reason_b, needs_refresh_b = guard.check_new_turn_allowed(
+                final_account_key, now_epoch=time.time()
+            )
+            if not allowed_b:
+                if needs_refresh_b:
+                    self._maybe_trigger_usage_query(final_account_key, force=True)
+                run.usage_abort_reason = (
+                    block_reason_b
+                    or "Robin usage quota reached safe zone; aborting fallback turn."
+                )
+                run.usage_abort_event.set()
+                return
+            run.usage_abort_event.clear()
+            run.usage_abort_reason = ""
+            guard.record_turn_opened(final_account_key)
+            self._maybe_trigger_usage_query(final_account_key, force=needs_refresh_b)
+
     async def chat_stream(
         self,
         spec: GeminiModelSpec,
@@ -88671,7 +90152,33 @@ class GeminiHTTPClient:
                         },
                     ]
 
+        turn_opened_mono = 0.0
+        usage_acct_key = _robin_usage_account_key(active_principal)
+        is_controlled_new_turn = False
         if actor is not None:
+            if (
+                not flush_cached_actor_only
+                and actor.run.usage_abort_event is not None
+                and actor.run.usage_abort_event.is_set()
+            ):
+                abort_msg = (
+                    str(getattr(actor.run, "usage_abort_reason", "") or "").strip()
+                    or "Robin usage quota exhausted (100%); aborting parked turn."
+                )
+                _robin_release_parked_stream_sync(actor, abort_remote=True)
+                return (
+                    None,
+                    JSONResponse(
+                        {
+                            "error": {
+                                "message": abort_msg,
+                                "type": "gemini_upstream_error",
+                                "code": "robin_usage_limit_exhausted",
+                            }
+                        },
+                        status_code=429,
+                    ),
+                )
             if (
                 has_robin_tools
                 and actor.run.dsh_tools
@@ -88969,6 +90476,41 @@ class GeminiHTTPClient:
                     ),
                 )
             await _robin_flush_deferred_aborts()
+            turn_opened_mono = time.monotonic()
+            usage_acct_key = _robin_usage_account_key(active_principal)
+            is_controlled_new_turn = (
+                req_kind == TurnRequestKind.NEW_CONVERSATION_TURN
+                and not is_auxiliary_req
+            )
+            if is_controlled_new_turn:
+                (
+                    usage_allowed,
+                    usage_block_reason,
+                    usage_needs_refresh,
+                ) = _ROBIN_USAGE_GUARD.check_new_turn_allowed(
+                    usage_acct_key, now_epoch=time.time()
+                )
+                if not usage_allowed:
+                    if usage_needs_refresh:
+                        self._maybe_trigger_usage_query(usage_acct_key, force=True)
+                    return (
+                        None,
+                        JSONResponse(
+                            {
+                                "error": {
+                                    "message": usage_block_reason
+                                    or "Robin usage quota reached safe zone; refusing new turn.",
+                                    "type": "gemini_upstream_error",
+                                    "code": "robin_usage_limit_safe_zone",
+                                }
+                            },
+                            status_code=429,
+                        ),
+                    )
+                _ROBIN_USAGE_GUARD.record_turn_opened(usage_acct_key)
+                self._maybe_trigger_usage_query(
+                    usage_acct_key, force=usage_needs_refresh
+                )
             init_prov_epoch = 0
             resolved_sess: _RobinSessionState | None = None
             if not is_auxiliary_req:
@@ -89100,39 +90642,56 @@ class GeminiHTTPClient:
                         veh_mcp_tools_hash=str(
                             base_payload.get("_ve_relay_veh_tools_hash") or ""
                         ),
+                        opened_mono=(
+                            turn_opened_mono if is_controlled_new_turn else 0.0
+                        ),
+                        usage_account_key=usage_acct_key,
+                        usage_abort_event=(
+                            asyncio.Event() if is_controlled_new_turn else None
+                        ),
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
-                    _ROBIN_ACTIVE_RUNS[pre_run.run_id] = pre_run
+                    _robin_register_active_run(pre_run)
                     if pre_run.dsh_tools:
                         _relay_bind_active_run(pre_run, None)
 
                 opened_cand, err_resp = await self._open_stream(spec, base_payload)
                 if err_resp is not None or opened_cand is None:
                     if pre_run is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(pre_run.run_id, None)
+                        _robin_unregister_active_run(pre_run.run_id, record_ended=False)
                         _relay_clear_active_run(pre_run)
                     return None, err_resp
                 opened_local = opened_cand
                 opened = opened_cand
                 if pre_run is not None:
                     if opened.backend == GEMINI_BACKEND_ROBIN and opened.run is None:
+                        final_usage_acct = _robin_usage_account_key(
+                            opened.credential_id or active_principal
+                        )
                         pre_run.principal_id = opened.credential_id or active_principal
                         pre_run.submission_state = "SENT"
                         pre_run.execution_state = "RUNNING"
                         opened.run = pre_run
+                        self._reconcile_post_open_usage_guard(
+                            pre_run,
+                            initial_account_key=usage_acct_key,
+                            final_account_key=final_usage_acct,
+                            opened_mono=turn_opened_mono,
+                            is_controlled_turn=is_controlled_new_turn,
+                        )
                         get_dsh_store().save_run(pre_run)
                     else:
-                        _ROBIN_ACTIVE_RUNS.pop(pre_run.run_id, None)
+                        _robin_unregister_active_run(pre_run.run_id, record_ended=False)
                         _relay_clear_active_run(pre_run)
             except BaseException:
                 active_run = (
                     opened_local.run if opened_local is not None else None
                 ) or pre_run
                 if active_run is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(active_run.run_id, None)
+                    _robin_unregister_active_run(active_run.run_id, record_ended=False)
                     _relay_clear_active_run(active_run)
                 if opened_local is not None:
                     try:
@@ -89161,6 +90720,9 @@ class GeminiHTTPClient:
             if opened.run is not None:
                 run = opened.run
             else:
+                final_usage_acct_notools = _robin_usage_account_key(
+                    opened.credential_id or active_principal
+                )
                 run = _RobinRunState(
                     run_id=f"run_{uuid.uuid4().hex[:12]}",
                     session_key=session_key,
@@ -89198,13 +90760,25 @@ class GeminiHTTPClient:
                     veh_mcp_tools_hash=str(
                         base_payload.get("_ve_relay_veh_tools_hash") or ""
                     ),
+                    opened_mono=(turn_opened_mono if is_controlled_new_turn else 0.0),
+                    usage_account_key=final_usage_acct_notools,
+                    usage_abort_event=(
+                        asyncio.Event() if is_controlled_new_turn else None
+                    ),
                     submission_state="SENT",
                     execution_state="RUNNING",
                     attachment_state="STREAMING",
                     identity_ready_event=asyncio.Event(),
                 )
                 opened.run = run
-                _ROBIN_ACTIVE_RUNS[run.run_id] = run
+                _robin_register_active_run(run)
+                self._reconcile_post_open_usage_guard(
+                    run,
+                    initial_account_key=usage_acct_key,
+                    final_account_key=final_usage_acct_notools,
+                    opened_mono=turn_opened_mono,
+                    is_controlled_turn=is_controlled_new_turn,
+                )
                 get_dsh_store().save_run(run)
 
             est_msgs_for_tok = (
@@ -89451,7 +91025,9 @@ class GeminiHTTPClient:
             else:
                 active_run_handoff = opened.run
                 if active_run_handoff is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(active_run_handoff.run_id, None)
+                    _robin_unregister_active_run(
+                        active_run_handoff.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(active_run_handoff)
                 try:
                     if hasattr(opened.response, "release"):
@@ -90067,9 +91643,37 @@ class GeminiHTTPClient:
         decoder = attempt.decoder
         flush_cached_actor_only = attempt.flush_cached_actor_only
         mux_q = actor.mux_queue
+        usage_abort_ev = getattr(attempt.run, "usage_abort_event", None)
         kind: str = ""
         item: object = None
         while True:
+            if usage_abort_ev is not None and usage_abort_ev.is_set():
+                abort_msg = (
+                    str(getattr(attempt.run, "usage_abort_reason", "") or "").strip()
+                    or "Robin usage quota exhausted (100%); aborting newly opened turn."
+                )
+                abort_code = (
+                    "robin_usage_limit_safe_zone"
+                    if (
+                        "safe zone" in abort_msg.lower()
+                        and "100%" not in abort_msg
+                        and "exhausted" not in abort_msg.lower()
+                    )
+                    else "robin_usage_limit_exhausted"
+                )
+                err_payload: dict[str, dict[str, str]] = {
+                    "error": {
+                        "message": abort_msg,
+                        "type": "gemini_upstream_error",
+                        "code": abort_code,
+                    }
+                }
+                yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode(
+                    "utf-8"
+                )
+                yield b"data: [DONE]\n\n"
+                state.event_loop_break = True
+                return
             if state.request is not None and hasattr(state.request, "is_disconnected"):
                 try:
                     if await state.request.is_disconnected():
@@ -90104,10 +91708,64 @@ class GeminiHTTPClient:
                     break
                 cur_get_timeout = min(cur_get_timeout, rem_pre_id)
             try:
-                kind, item = await asyncio.wait_for(
-                    mux_q.get(), timeout=cur_get_timeout
+                if usage_abort_ev is None:
+                    kind, item = await asyncio.wait_for(
+                        mux_q.get(), timeout=cur_get_timeout
+                    )
+                    break
+                get_task: asyncio.Task[tuple[str, object]] = asyncio.create_task(
+                    mux_q.get()
                 )
-                break
+                abort_task: asyncio.Task[bool] = asyncio.create_task(
+                    usage_abort_ev.wait()
+                )
+                done_tasks: set[
+                    asyncio.Task[tuple[str, object]] | asyncio.Task[bool]
+                ] = set()
+                try:
+                    done_tasks, _ = await asyncio.wait(
+                        {get_task, abort_task},
+                        timeout=cur_get_timeout,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for pending_t in (get_task, abort_task):
+                        if not pending_t.done():
+                            pending_t.cancel()
+                    await asyncio.gather(get_task, abort_task, return_exceptions=True)
+                if abort_task in done_tasks or usage_abort_ev.is_set():
+                    abort_msg = (
+                        str(
+                            getattr(attempt.run, "usage_abort_reason", "") or ""
+                        ).strip()
+                        or "Robin usage quota exhausted (100%); aborting newly opened turn."
+                    )
+                    abort_code = (
+                        "robin_usage_limit_safe_zone"
+                        if (
+                            "safe zone" in abort_msg.lower()
+                            and "100%" not in abort_msg
+                            and "exhausted" not in abort_msg.lower()
+                        )
+                        else "robin_usage_limit_exhausted"
+                    )
+                    err_payload = {
+                        "error": {
+                            "message": abort_msg,
+                            "type": "gemini_upstream_error",
+                            "code": abort_code,
+                        }
+                    }
+                    yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode(
+                        "utf-8"
+                    )
+                    yield b"data: [DONE]\n\n"
+                    state.event_loop_break = True
+                    return
+                if get_task in done_tasks:
+                    kind, item = get_task.result()
+                    break
+                raise asyncio.TimeoutError()
             except asyncio.TimeoutError:
                 now_mono = time.monotonic()
                 if (
@@ -90411,6 +92069,7 @@ class GeminiHTTPClient:
             )
             coalesce_sec = max(0.0, float(coalesce_ms) / 1000.0)
             coalesce_deadline = time.monotonic() + coalesce_sec
+            usage_abort_ev_coal = getattr(attempt.run, "usage_abort_event", None)
             while True:
                 now_coal = time.monotonic()
                 rem_wait = coalesce_deadline - now_coal
@@ -90428,21 +92087,54 @@ class GeminiHTTPClient:
                     rem_wait = min(rem_wait, rem_pre_id_coal)
                 if rem_wait <= 0:
                     break
-                try:
-                    nxt_kind, nxt_item = await asyncio.wait_for(
-                        mux_q.get(), timeout=rem_wait
-                    )
-                except asyncio.TimeoutError:
-                    now_coal_to = time.monotonic()
-                    if (
-                        not state.is_auxiliary_req
-                        and not flush_cached_actor_only
-                        and not self._attempt_has_remote_id(attempt)
-                        and (now_coal_to - state.attempt_started_monotonic)
-                        >= state.pre_identity_timeout
-                    ):
-                        self._fail_pre_identity_timeout(state, attempt, now_coal_to)
-                    break
+                if usage_abort_ev_coal is not None:
+                    if usage_abort_ev_coal.is_set():
+                        break
+                    get_task = asyncio.create_task(mux_q.get())
+                    abort_task = asyncio.create_task(usage_abort_ev_coal.wait())
+                    try:
+                        done_tasks, _ = await asyncio.wait(
+                            {get_task, abort_task},
+                            timeout=rem_wait,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    finally:
+                        for t_pending in (get_task, abort_task):
+                            if not t_pending.done():
+                                t_pending.cancel()
+                        await asyncio.gather(
+                            get_task, abort_task, return_exceptions=True
+                        )
+                    if abort_task in done_tasks or usage_abort_ev_coal.is_set():
+                        break
+                    if not done_tasks:
+                        now_coal_to = time.monotonic()
+                        if (
+                            not state.is_auxiliary_req
+                            and not flush_cached_actor_only
+                            and not self._attempt_has_remote_id(attempt)
+                            and (now_coal_to - state.attempt_started_monotonic)
+                            >= state.pre_identity_timeout
+                        ):
+                            self._fail_pre_identity_timeout(state, attempt, now_coal_to)
+                        break
+                    nxt_kind, nxt_item = get_task.result()
+                else:
+                    try:
+                        nxt_kind, nxt_item = await asyncio.wait_for(
+                            mux_q.get(), timeout=rem_wait
+                        )
+                    except asyncio.TimeoutError:
+                        now_coal_to = time.monotonic()
+                        if (
+                            not state.is_auxiliary_req
+                            and not flush_cached_actor_only
+                            and not self._attempt_has_remote_id(attempt)
+                            and (now_coal_to - state.attempt_started_monotonic)
+                            >= state.pre_identity_timeout
+                        ):
+                            self._fail_pre_identity_timeout(state, attempt, now_coal_to)
+                        break
                 if nxt_kind == "ert_chunks":
                     nxt_ert_list = self._prepare_ert_chunk_list(
                         state, attempt, nxt_item
@@ -90615,6 +92307,10 @@ class GeminiHTTPClient:
                 else:
                     mux_q.put_nowait((nxt_kind, nxt_item))
                     break
+            if usage_abort_ev_coal is not None and usage_abort_ev_coal.is_set():
+                attempt.normal_completion_or_handoff = False
+                attempt.upstream_failed = False
+                return
             if attempt.upstream_failed or attempt.normal_completion_or_handoff:
                 state.event_loop_break = True
                 return
@@ -91119,6 +92815,12 @@ class GeminiHTTPClient:
                 next_payload.pop("_ve_relay_inject_veh_mention", None)
                 next_payload.pop("_ve_relay_veh_tools_hash", None)
 
+                initial_card_acct = _robin_usage_account_key(
+                    run.usage_account_key or state.active_principal
+                )
+                card_opened_mono = (
+                    time.monotonic() if not state.is_auxiliary_req else 0.0
+                )
                 next_pre_run_card: _RobinRunState | None = None
                 if state.has_robin_tools:
                     next_pre_run_card = _RobinRunState(
@@ -91145,13 +92847,19 @@ class GeminiHTTPClient:
                         synced_turn_count=run.synced_turn_count,
                         base_context_tokens=run.base_context_tokens,
                         initial_messages=list(run.initial_messages),
+                        opened_mono=card_opened_mono,
+                        usage_account_key=initial_card_acct,
+                        usage_abort_event=(
+                            asyncio.Event() if not state.is_auxiliary_req else None
+                        ),
+                        usage_abort_reason="",
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
                     attempt.pending_next_pre_run = next_pre_run_card
-                    _ROBIN_ACTIVE_RUNS[next_pre_run_card.run_id] = next_pre_run_card
+                    _robin_register_active_run(next_pre_run_card)
                     if next_pre_run_card.dsh_tools:
                         _relay_bind_active_run(next_pre_run_card, None)
 
@@ -91168,7 +92876,7 @@ class GeminiHTTPClient:
                         state.boot_key,
                         state.full_key,
                     )
-                    _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                    _robin_unregister_active_run(run.run_id, record_ended=False)
                     _relay_clear_active_run(run)
                     for task_attr in (
                         "pq_pump_task",
@@ -91227,11 +92935,91 @@ class GeminiHTTPClient:
                             synced_turn_count=run.synced_turn_count,
                             base_context_tokens=run.base_context_tokens,
                             initial_messages=list(run.initial_messages),
+                            opened_mono=card_opened_mono,
+                            usage_account_key=initial_card_acct,
+                            usage_abort_event=(
+                                asyncio.Event() if not state.is_auxiliary_req else None
+                            ),
+                            usage_abort_reason="",
                             submission_state="SENT",
                             execution_state="RUNNING",
                             attachment_state="STREAMING",
                             identity_ready_event=asyncio.Event(),
                         )
+                    final_card_acct = _robin_usage_account_key(
+                        next_opened_card.credential_id or state.active_principal
+                    )
+                    self._reconcile_post_open_usage_guard(
+                        next_run_card,
+                        initial_account_key=initial_card_acct,
+                        final_account_key=final_card_acct,
+                        opened_mono=card_opened_mono
+                        if not state.is_auxiliary_req
+                        else 0.0,
+                        is_controlled_turn=not state.is_auxiliary_req,
+                    )
+                    if (
+                        next_run_card.usage_abort_event is not None
+                        and next_run_card.usage_abort_event.is_set()
+                    ):
+                        _robin_unregister_active_run(
+                            next_run_card.run_id, record_ended=False
+                        )
+                        _relay_clear_active_run(next_run_card)
+                        for task_attr_new in (
+                            "pq_pump_task",
+                            "ert_pump_task",
+                            "presence_task",
+                        ):
+                            t_new = getattr(next_opened_card, task_attr_new, None)
+                            if t_new is not None and not t_new.done():
+                                t_new.cancel()
+                        if next_opened_card.ert_response is not None:
+                            try:
+                                next_opened_card.ert_response.keep_open = False
+                                next_opened_card.ert_response.release()
+                            except Exception:
+                                pass
+                        try:
+                            next_opened_card.response.keep_open = False
+                            next_opened_card.response.release()
+                        except Exception:
+                            pass
+                        await _close_aiohttp_session_shielded(next_opened_card.session)
+                        attempt.normal_completion_or_handoff = False
+                        _robin_rollback_attempt_continuation(
+                            attempt,
+                            session_id=session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            credential_id=actor.credential_id,
+                            messages=state.messages,
+                            mid_turn_compacted=state.mid_turn_compacted,
+                        )
+                        card_abort_msg = (
+                            str(next_run_card.usage_abort_reason or "").strip()
+                            or "Robin usage quota reached safe zone; aborting fallback turn."
+                        )
+                        card_abort_code = (
+                            "robin_usage_limit_exhausted"
+                            if "100%" in card_abort_msg
+                            or "exhausted" in card_abort_msg.lower()
+                            else "robin_usage_limit_safe_zone"
+                        )
+                        card_err_payload: dict[str, dict[str, str]] = {
+                            "error": {
+                                "message": card_abort_msg,
+                                "type": "gemini_upstream_error",
+                                "code": card_abort_code,
+                            }
+                        }
+                        yield f"data: {json.dumps(card_err_payload, ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
+                        yield b"data: [DONE]\n\n"
+                        state.outcome_break = True
+                        return
                     next_run_card.pending_chained_followup_texts = saved_chained_texts
                     next_run_card.pending_chained_followup_attachments = (
                         saved_chained_attachments
@@ -91242,7 +93030,7 @@ class GeminiHTTPClient:
                     next_run_card.pending_chained_prompt_context = (
                         saved_chained_prompt_ctx
                     )
-                    _ROBIN_ACTIVE_RUNS[next_run_card.run_id] = next_run_card
+                    _robin_register_active_run(next_run_card)
                     get_dsh_store().save_run(next_run_card)
                     next_decoder_card = _RobinStreamDecoder(
                         state.completion_id,
@@ -91317,7 +93105,9 @@ class GeminiHTTPClient:
                 else:
                     attempt.pending_next_pre_run = None
                     if next_pre_run_card is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(next_pre_run_card.run_id, None)
+                        _robin_unregister_active_run(
+                            next_pre_run_card.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(next_pre_run_card)
             if retried_ok:
                 state.continue_loop = True
@@ -91707,7 +93497,7 @@ class GeminiHTTPClient:
                     state.boot_key,
                     state.full_key,
                 )
-                _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                _robin_unregister_active_run(run.run_id, record_ended=True)
                 _relay_clear_active_run(run)
                 for task_attr in (
                     "pq_pump_task",
@@ -91730,6 +93520,52 @@ class GeminiHTTPClient:
                     pass
                 await _close_aiohttp_session_shielded(actor.http_session)
                 attempt.actor_closed = True
+
+                next_turn_opened_mono = time.monotonic()
+                next_usage_acct = _robin_usage_account_key(
+                    actor.credential_id or state.active_principal
+                )
+                if not state.is_auxiliary_req:
+                    (
+                        next_usage_allowed,
+                        next_usage_reason,
+                        next_usage_needs_refresh,
+                    ) = _ROBIN_USAGE_GUARD.check_new_turn_allowed(
+                        next_usage_acct, now_epoch=time.time()
+                    )
+                    if not next_usage_allowed:
+                        if next_usage_needs_refresh:
+                            self._maybe_trigger_usage_query(next_usage_acct, force=True)
+                        _robin_rollback_attempt_continuation(
+                            attempt,
+                            session_id=session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            credential_id=actor.credential_id,
+                            messages=state.messages,
+                            mid_turn_compacted=state.mid_turn_compacted,
+                        )
+                        err_obj_safe_zone: dict[str, str] = {
+                            "message": next_usage_reason
+                            or "Robin usage quota reached safe zone; refusing chained follow-up turn.",
+                            "type": "gemini_upstream_error",
+                            "code": "robin_usage_limit_safe_zone",
+                        }
+                        for final_chunk in decoder.finalize():
+                            yield f"data: {json.dumps(final_chunk, ensure_ascii=False)}\n\n".encode(
+                                "utf-8"
+                            )
+                        yield f"data: {json.dumps({'error': err_obj_safe_zone}, ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
+                        yield b"data: [DONE]\n\n"
+                        state.outcome_break = True
+                        return
+                    _ROBIN_USAGE_GUARD.record_turn_opened(next_usage_acct)
+                    self._maybe_trigger_usage_query(
+                        next_usage_acct, force=next_usage_needs_refresh
+                    )
 
                 next_payload = dict(state.base_payload)
                 next_payload["_ve_robin_conv_id"] = flushed_conv_id
@@ -91779,13 +93615,20 @@ class GeminiHTTPClient:
                         synced_turn_count=run.synced_turn_count + 2,
                         base_context_tokens=flushed_ctx_tokens,
                         initial_messages=list(state.messages),
+                        opened_mono=(
+                            next_turn_opened_mono if not state.is_auxiliary_req else 0.0
+                        ),
+                        usage_account_key=next_usage_acct,
+                        usage_abort_event=(
+                            asyncio.Event() if not state.is_auxiliary_req else None
+                        ),
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
                     attempt.pending_next_pre_run = next_pre_run
-                    _ROBIN_ACTIVE_RUNS[next_pre_run.run_id] = next_pre_run
+                    _robin_register_active_run(next_pre_run)
                     if next_pre_run.dsh_tools:
                         _relay_bind_active_run(next_pre_run, None)
 
@@ -91795,7 +93638,9 @@ class GeminiHTTPClient:
                 if next_err is not None or next_opened is None:
                     attempt.pending_next_pre_run = None
                     if next_pre_run is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(next_pre_run.run_id, None)
+                        _robin_unregister_active_run(
+                            next_pre_run.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(next_pre_run)
                     _robin_rollback_attempt_continuation(
                         attempt,
@@ -91868,6 +93713,9 @@ class GeminiHTTPClient:
                     return
                 else:
                     attempt.pending_next_pre_run = None
+                    final_next_acct = _robin_usage_account_key(
+                        next_opened.credential_id or state.active_principal
+                    )
                     if next_pre_run is not None:
                         next_run = next_pre_run
                         next_run.principal_id = (
@@ -91903,12 +93751,28 @@ class GeminiHTTPClient:
                             synced_turn_count=run.synced_turn_count + 2,
                             base_context_tokens=flushed_ctx_tokens,
                             initial_messages=list(state.messages),
+                            opened_mono=(
+                                next_turn_opened_mono
+                                if not state.is_auxiliary_req
+                                else 0.0
+                            ),
+                            usage_account_key=final_next_acct,
+                            usage_abort_event=(
+                                asyncio.Event() if not state.is_auxiliary_req else None
+                            ),
                             submission_state="SENT",
                             execution_state="RUNNING",
                             attachment_state="STREAMING",
                             identity_ready_event=asyncio.Event(),
                         )
-                    _ROBIN_ACTIVE_RUNS[next_run.run_id] = next_run
+                    _robin_register_active_run(next_run)
+                    self._reconcile_post_open_usage_guard(
+                        next_run,
+                        initial_account_key=next_usage_acct,
+                        final_account_key=final_next_acct,
+                        opened_mono=next_turn_opened_mono,
+                        is_controlled_turn=not state.is_auxiliary_req,
+                    )
                     get_dsh_store().save_run(next_run)
                     next_decoder = _RobinStreamDecoder(
                         state.completion_id,
@@ -92356,6 +94220,9 @@ class GeminiHTTPClient:
             abort_attempted = False
             abort_ok: bool | None = None
             rollback_done = False
+            usage_aborted = bool(
+                run.usage_abort_event is not None and run.usage_abort_event.is_set()
+            )
             trigger_reason = (
                 "unhandled_exception"
                 if attempt.unhandled_exc_summary
@@ -92374,7 +94241,11 @@ class GeminiHTTPClient:
                                     attempt.normal_completion_or_handoff
                                     or decoder.is_completed
                                 )
-                                else "stream_closed_early"
+                                else (
+                                    "usage_limit_exhausted"
+                                    if usage_aborted
+                                    else "stream_closed_early"
+                                )
                             )
                         )
                     )
@@ -92382,7 +94253,9 @@ class GeminiHTTPClient:
             )
             try:
                 if attempt.pending_next_pre_run is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(attempt.pending_next_pre_run.run_id, None)
+                    _robin_unregister_active_run(
+                        attempt.pending_next_pre_run.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(attempt.pending_next_pre_run)
                     attempt.pending_next_pre_run = None
                 # Per-attempt Exact User Cancellation Rule:
@@ -92412,9 +94285,12 @@ class GeminiHTTPClient:
                     run.pending_chained_followup_attachments.clear()
                     run.pending_chained_pre_user_messages.clear()
                     run.pending_chained_prompt_context = ""
-                    actor._relay_cancel_pending(
-                        "cancelled because the client disconnected"
+                    relay_cancel_reason = (
+                        (run.usage_abort_reason or "usage_limit_exhausted")
+                        if usage_aborted
+                        else "cancelled because the client disconnected"
                     )
+                    actor._relay_cancel_pending(relay_cancel_reason)
                     _robin_evict_specific_parked_actor(
                         actor,
                         session_id,
@@ -92522,7 +94398,7 @@ class GeminiHTTPClient:
                     and attempt.handed_off_to_parked
                 ):
                     attempt.actor_closed = True
-                    _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                    _robin_unregister_active_run(run.run_id, record_ended=True)
                     _relay_clear_active_run(run)
                     actor._ert_closing = True
                     cur_t = asyncio.current_task()
@@ -92745,7 +94621,19 @@ class GeminiHTTPClient:
                     if isinstance(chunk.get("error"), dict):
                         err_obj = chunk["error"]
                         err_str = str(err_obj.get("message") or "").lower()
-                        status_c = 429 if "quota" in err_str else 502
+                        err_code = str(err_obj.get("code") or "").strip().lower()
+                        status_c = (
+                            429
+                            if (
+                                "quota" in err_str
+                                or err_code
+                                in (
+                                    "robin_usage_limit_safe_zone",
+                                    "robin_usage_limit_exhausted",
+                                )
+                            )
+                            else 502
+                        )
                         return JSONResponse({"error": err_obj}, status_code=status_c)
                     if chunk.get("id"):
                         completion_id = str(chunk["id"])
@@ -93231,6 +95119,57 @@ _DSH_PTC_RENDERED_IMAGE_CAPTION_RE = re.compile(
 )
 
 
+def _dsh_resolve_effective_tool_name(fn_name: str, args_raw: object) -> str:
+    """Return the normalized bare tool name, unwrapping `execute_mcp` wrappers."""
+    raw = str(fn_name or "").strip()
+    if ":" in raw:
+        raw = raw.rsplit(":", 1)[-1]
+    if "." in raw:
+        raw = raw.rsplit(".", 1)[-1]
+    bare = raw.strip().lower()
+    if bare != "execute_mcp":
+        return bare
+    parsed_args: dict[str, object] | None = None
+    if isinstance(args_raw, dict):
+        parsed_args = args_raw
+    elif isinstance(args_raw, str) and args_raw.strip().startswith("{"):
+        try:
+            loaded = json.loads(args_raw)
+            if isinstance(loaded, dict):
+                parsed_args = loaded
+        except Exception:
+            parsed_args = None
+    if parsed_args is not None:
+        inner = str(
+            parsed_args.get("ToolName") or parsed_args.get("tool_name") or ""
+        ).strip()
+        if inner:
+            if ":" in inner:
+                inner = inner.rsplit(":", 1)[-1]
+            if "." in inner:
+                inner = inner.rsplit(".", 1)[-1]
+            return inner.strip().lower()
+    return bare
+
+
+def _dsh_is_failed_tool_output(out_text: str, *, is_error: bool = False) -> bool:
+    """Return True when a tool result represents an error/failed execution."""
+    if is_error:
+        return True
+    stripped = str(out_text or "").strip()
+    lower = stripped.lower()
+    if lower.startswith("error:") or "file not found" in lower:
+        return True
+    if stripped.startswith("{"):
+        try:
+            loaded = json.loads(stripped)
+        except Exception:
+            loaded = None
+        if isinstance(loaded, dict) and bool(loaded.get("error")):
+            return True
+    return False
+
+
 def _dsh_is_tool_injected_media_user_msg(
     user_msg: dict[str, Any], asst_msg: dict[str, Any] | None
 ) -> bool:
@@ -93249,10 +95188,14 @@ def _dsh_is_tool_injected_media_user_msg(
             (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
             or tc.get("name")
             or ""
-        ).lower()
-        if "read_image" in fn_name or "view_file" in fn_name:
+        )
+        raw_args = (
+            fn_obj.get("arguments") if isinstance(fn_obj, dict) else tc.get("arguments")
+        )
+        eff_name = _dsh_resolve_effective_tool_name(fn_name, raw_args)
+        if "read_image" in eff_name or "view_file" in eff_name:
             has_img_tool = True
-        if "run_code" in fn_name or "office_render" in fn_name:
+        if "run_code" in eff_name or "office_render" in eff_name:
             has_ptc_tool = True
     if not has_img_tool and not has_ptc_tool:
         return False
@@ -93284,6 +95227,7 @@ def _dsh_count_tool_injected_media_quota(
     if not isinstance(asst_msg, dict):
         return 0
     tool_out_by_id: dict[str, str] = {}
+    is_error_by_id: dict[str, bool] = {}
     if isinstance(tool_msgs, Sequence):
         for tm in tool_msgs:
             if not isinstance(tm, dict):
@@ -93291,6 +95235,7 @@ def _dsh_count_tool_injected_media_quota(
             tid = str(tm.get("tool_call_id") or tm.get("id") or "").strip()
             if tid:
                 tool_out_by_id[tid] = _dsh_stringify_tool_output(tm.get("content"))
+                is_error_by_id[tid] = bool(tm.get("is_error"))
     quota = 0
     for tc in asst_msg.get("tool_calls") or []:
         if not isinstance(tc, dict):
@@ -93301,16 +95246,15 @@ def _dsh_count_tool_injected_media_quota(
             (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
             or tc.get("name")
             or ""
-        ).lower()
-        is_ptc = "run_code" in fn_name or "office_render" in fn_name
-        if not is_ptc and "read_image" not in fn_name and "view_file" not in fn_name:
+        )
+        raw_args = (
+            fn_obj.get("arguments") if isinstance(fn_obj, dict) else tc.get("arguments")
+        )
+        eff_name = _dsh_resolve_effective_tool_name(fn_name, raw_args)
+        is_ptc = "run_code" in eff_name or "office_render" in eff_name
+        if not is_ptc and "read_image" not in eff_name and "view_file" not in eff_name:
             continue
-        if not is_ptc and "view_file" in fn_name and "read_image" not in fn_name:
-            raw_args = (
-                fn_obj.get("arguments")
-                if isinstance(fn_obj, dict)
-                else tc.get("arguments")
-            )
+        if not is_ptc and "view_file" in eff_name and "read_image" not in eff_name:
             args_str = (
                 json.dumps(raw_args, ensure_ascii=False)
                 if isinstance(raw_args, dict)
@@ -93324,17 +95268,21 @@ def _dsh_count_tool_injected_media_quota(
                 except Exception:
                     p_args = {}
                 if isinstance(p_args, dict):
+                    nested_args = p_args.get("Arguments") or p_args.get("arguments")
+                    path_src = nested_args if isinstance(nested_args, dict) else p_args
                     path_val = str(
-                        p_args.get("AbsolutePath")
-                        or p_args.get("file_path")
-                        or p_args.get("path")
+                        path_src.get("AbsolutePath")
+                        or path_src.get("file_path")
+                        or path_src.get("path")
                         or ""
                     ).strip()
                     if path_val and not _IMAGE_PATH_EXT_RE.search(path_val):
                         continue
-        if tc_id and tc_id in tool_out_by_id:
-            t_out_s = tool_out_by_id[tc_id].strip().lower()
-            if t_out_s.startswith("error:") or "file not found" in t_out_s:
+        if tc_id and (tc_id in tool_out_by_id or is_error_by_id.get(tc_id, False)):
+            if _dsh_is_failed_tool_output(
+                tool_out_by_id.get(tc_id, ""),
+                is_error=is_error_by_id.get(tc_id, False),
+            ):
                 continue
         quota += 8 if is_ptc else 1
     return quota
@@ -105825,6 +107773,373 @@ def test_question_recording_enter_stops():
 
     finally:
         _end_question_recording_session(generation)
+
+
+def test_global_double_escape_idle_no_side_effects():
+    global \
+        CURRENT_CANCEL_EVENT, \
+        IS_SPEAKING, \
+        QUESTION_RECORDING_ACTIVE, \
+        _dictation_state, \
+        _last_esc_tap_at, \
+        _suppress_esc_until
+    orig_window = ESC_DOUBLE_TAP_WINDOW
+    orig_last_tap = _last_esc_tap_at
+    orig_suppress = _suppress_esc_until
+    orig_is_speaking = IS_SPEAKING
+    orig_cancel_event = CURRENT_CANCEL_EVENT
+    orig_question_active = QUESTION_RECORDING_ACTIVE
+    orig_dictation_state = _dictation_state
+    orig_preempt_was_set = _TTS_PREEMPT_KWS.is_set()
+    orig_voice_chat = _voice_chat_subsystem
+    orig_stop_tts = stop_tts_immediately
+    orig_hud_hide = hud.hide_visual_only
+    orig_thread_cls = threading.Thread
+
+    stop_reasons: list[str] = []
+    stop_called = threading.Event()
+    hud_hide_calls: list[int] = []
+    started_thread_names: list[str] = []
+
+    def _fake_stop_tts(reason: str = "unknown") -> None:
+        stop_reasons.append(reason)
+        stop_called.set()
+
+    def _fake_hud_hide() -> None:
+        hud_hide_calls.append(1)
+
+    class _RecordingThread(orig_thread_cls):
+        def start(self) -> None:
+            started_thread_names.append(self.name)
+            super().start()
+
+    merge_buf = tts_merge_buffer
+    cancel_mgr = cancel_manager
+    with merge_buf._lock:
+        saved_merge_items = list(merge_buf._buffer)
+        merge_buf._buffer.clear()
+    with cancel_mgr._lock:
+        saved_ffmpeg_procs = list(cancel_mgr._active_ffmpeg_processes)
+        cancel_mgr._active_ffmpeg_processes.clear()
+
+    _ve_patch_global("ESC_DOUBLE_TAP_WINDOW", 0.45)
+    _ve_patch_global("stop_tts_immediately", _fake_stop_tts)
+    _ve_patch_global("_voice_chat_subsystem", None)
+    hud.hide_visual_only = _fake_hud_hide
+    threading.Thread = _RecordingThread
+
+    try:
+        with QUESTION_RECORDING_LOCK:
+            QUESTION_RECORDING_ACTIVE = False
+        with _dictation_state_lock:
+            _dictation_state = "idle"
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = False
+            CURRENT_CANCEL_EVENT = None
+        _TTS_PREEMPT_KWS.clear()
+        _last_esc_tap_at = 0.0
+        _suppress_esc_until = 0.0
+
+        assert not _has_active_global_esc_target()
+
+        # Idle double-tap Esc: both presses pass through with zero side effects.
+        assert _handle_escape_keydown_global() is False
+        assert _last_esc_tap_at == 0.0
+        assert _suppress_esc_until == 0.0
+
+        time.sleep(0.01)
+
+        assert _handle_escape_keydown_global() is False
+        assert _last_esc_tap_at == 0.0
+        assert _suppress_esc_until == 0.0
+        assert "EscDoubleTapCancel" not in started_thread_names
+        assert stop_reasons == []
+        assert hud_hide_calls == []
+
+        # Idle single Esc followed by switching to active state within window
+        # must NOT combine with the idle tap into a false double-tap.
+        assert _handle_escape_keydown_global() is False
+        assert _last_esc_tap_at == 0.0
+
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = True
+
+        time.sleep(0.01)
+
+        assert _handle_escape_keydown_global() is False
+        assert _last_esc_tap_at > 0.0
+        assert _suppress_esc_until == 0.0
+        assert "EscDoubleTapCancel" not in started_thread_names
+        assert stop_reasons == []
+
+        # Second Esc while active within window now triggers cancellation.
+        time.sleep(0.01)
+        assert _handle_escape_keydown_global() is True
+        assert _suppress_esc_until > 0.0
+        assert stop_called.wait(timeout=1.0)
+        assert stop_reasons == ["double_esc"]
+        assert "EscDoubleTapCancel" in started_thread_names
+    finally:
+        threading.Thread = orig_thread_cls
+        hud.hide_visual_only = orig_hud_hide
+        _ve_patch_global("stop_tts_immediately", orig_stop_tts)
+        _ve_patch_global("_voice_chat_subsystem", orig_voice_chat)
+        _ve_patch_global("ESC_DOUBLE_TAP_WINDOW", orig_window)
+        with QUESTION_RECORDING_LOCK:
+            QUESTION_RECORDING_ACTIVE = orig_question_active
+        with _dictation_state_lock:
+            _dictation_state = orig_dictation_state
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = orig_is_speaking
+            CURRENT_CANCEL_EVENT = orig_cancel_event
+        if orig_preempt_was_set:
+            _TTS_PREEMPT_KWS.set()
+        else:
+            _TTS_PREEMPT_KWS.clear()
+        with merge_buf._lock:
+            merge_buf._buffer[:] = saved_merge_items
+        with cancel_mgr._lock:
+            cancel_mgr._active_ffmpeg_processes[:] = saved_ffmpeg_procs
+        _last_esc_tap_at = orig_last_tap
+        _suppress_esc_until = orig_suppress
+
+
+def test_global_double_escape_idle_and_active_states():
+    global \
+        CURRENT_CANCEL_EVENT, \
+        IS_SPEAKING, \
+        QUESTION_RECORDING_ACTIVE, \
+        _dictation_cancel, \
+        _dictation_shortcut_block_until, \
+        _dictation_state, \
+        _dictation_stop, \
+        _dictation_submit_after_insert, \
+        _last_esc_tap_at, \
+        _suppress_esc_until
+    orig_window = ESC_DOUBLE_TAP_WINDOW
+    orig_last_tap = _last_esc_tap_at
+    orig_suppress = _suppress_esc_until
+    orig_is_speaking = IS_SPEAKING
+    orig_cancel_event = CURRENT_CANCEL_EVENT
+    orig_question_active = QUESTION_RECORDING_ACTIVE
+    orig_question_cancel_was_set = QUESTION_RECORDING_CANCEL_ALL.is_set()
+    orig_dictation_state = _dictation_state
+    orig_dictation_cancel = _dictation_cancel
+    orig_dictation_stop = _dictation_stop
+    orig_dictation_submit = _dictation_submit_after_insert
+    orig_dictation_block = _dictation_shortcut_block_until
+    orig_preempt_was_set = _TTS_PREEMPT_KWS.is_set()
+    orig_voice_chat = _voice_chat_subsystem
+    orig_stop_tts = stop_tts_immediately
+
+    stop_reasons: list[str] = []
+    stop_called = threading.Event()
+
+    def _fake_stop_tts(reason: str = "unknown") -> None:
+        stop_reasons.append(reason)
+        stop_called.set()
+
+    class _FakeVoiceChatSubsystem:
+        def __init__(self) -> None:
+            self._wake_dictation_active = threading.Event()
+            self._wake_speaking_active = threading.Event()
+
+    class _DummyPopen(subprocess.Popen[bytes]):
+        def __init__(self) -> None:
+            pass
+
+    merge_buf = tts_merge_buffer
+    cancel_mgr = cancel_manager
+    with merge_buf._lock:
+        saved_merge_items = list(merge_buf._buffer)
+        merge_buf._buffer.clear()
+    with cancel_mgr._lock:
+        saved_ffmpeg_procs = list(cancel_mgr._active_ffmpeg_processes)
+        cancel_mgr._active_ffmpeg_processes.clear()
+
+    def _reset_esc_window() -> None:
+        global _last_esc_tap_at, _suppress_esc_until
+        stop_reasons.clear()
+        stop_called.clear()
+        _last_esc_tap_at = 0.0
+        _suppress_esc_until = 0.0
+
+    def _assert_double_esc_triggers() -> None:
+        _reset_esc_window()
+        assert _has_active_global_esc_target() is True
+        assert _handle_escape_keydown_global() is False
+        time.sleep(0.01)
+        assert _handle_escape_keydown_global() is True
+        assert _suppress_esc_until > 0.0
+        assert stop_called.wait(timeout=1.0)
+        assert stop_reasons == ["double_esc"]
+
+    def _drain_queue(q: queue.Queue[object]) -> None:
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+
+    _ve_patch_global("ESC_DOUBLE_TAP_WINDOW", 0.45)
+    _ve_patch_global("stop_tts_immediately", _fake_stop_tts)
+    _ve_patch_global("_voice_chat_subsystem", None)
+
+    try:
+        with QUESTION_RECORDING_LOCK:
+            QUESTION_RECORDING_ACTIVE = False
+        QUESTION_RECORDING_CANCEL_ALL.clear()
+        with _dictation_state_lock:
+            _dictation_state = "idle"
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = False
+            CURRENT_CANCEL_EVENT = None
+        _TTS_PREEMPT_KWS.clear()
+
+        assert _has_active_global_esc_target() is False
+
+        # 1. IS_SPEAKING
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = True
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            with CURRENT_CANCEL_LOCK:
+                IS_SPEAKING = False
+
+        # 2. CURRENT_CANCEL_EVENT
+        with CURRENT_CANCEL_LOCK:
+            CURRENT_CANCEL_EVENT = threading.Event()
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            with CURRENT_CANCEL_LOCK:
+                CURRENT_CANCEL_EVENT = None
+
+        # 3. _TTS_PREEMPT_KWS
+        _TTS_PREEMPT_KWS.set()
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            _TTS_PREEMPT_KWS.clear()
+
+        # 4. TTS_TEXT_QUEUE non-empty
+        TTS_TEXT_QUEUE.put_nowait(("selftest_text",))
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            _drain_queue(TTS_TEXT_QUEUE)
+
+        # 5. GLOBAL_AUDIO_QUEUE non-empty
+        GLOBAL_AUDIO_QUEUE.put_nowait(("selftest_audio",))
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            _drain_queue(GLOBAL_AUDIO_QUEUE)
+
+        # 6. tts_merge_buffer non-empty
+        with merge_buf._lock:
+            merge_buf._buffer.append(
+                TTSMergeRequest(text="selftest", voice="selftest_voice", speed=1.0)
+            )
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            with merge_buf._lock:
+                merge_buf._buffer.clear()
+
+        # 7. cancel_manager._active_ffmpeg_processes non-empty
+        with cancel_mgr._lock:
+            cancel_mgr._active_ffmpeg_processes.append(_DummyPopen())
+        try:
+            _assert_double_esc_triggers()
+        finally:
+            with cancel_mgr._lock:
+                cancel_mgr._active_ffmpeg_processes.clear()
+
+        # 8. voice_chat (_wake_dictation_active / _wake_speaking_active)
+        fake_vc = _FakeVoiceChatSubsystem()
+        _ve_patch_global("_voice_chat_subsystem", fake_vc)
+        try:
+            assert _has_active_global_esc_target() is False
+
+            fake_vc._wake_dictation_active.set()
+            _assert_double_esc_triggers()
+            fake_vc._wake_dictation_active.clear()
+
+            fake_vc._wake_speaking_active.set()
+            _assert_double_esc_triggers()
+            fake_vc._wake_speaking_active.clear()
+
+            assert _has_active_global_esc_target() is False
+        finally:
+            _ve_patch_global("_voice_chat_subsystem", None)
+
+        # 9. QUESTION_RECORDING_ACTIVE
+        QUESTION_RECORDING_CANCEL_ALL.clear()
+        with QUESTION_RECORDING_LOCK:
+            QUESTION_RECORDING_ACTIVE = True
+        try:
+            _assert_double_esc_triggers()
+            assert QUESTION_RECORDING_CANCEL_ALL.is_set()
+        finally:
+            with QUESTION_RECORDING_LOCK:
+                QUESTION_RECORDING_ACTIVE = False
+            QUESTION_RECORDING_CANCEL_ALL.clear()
+
+        # 10. Dictation active: single Esc cancels immediately and is swallowed.
+        _reset_esc_window()
+        with _dictation_state_lock:
+            _dictation_state = "recording"
+            _dictation_cancel = False
+        try:
+            assert _has_active_global_esc_target() is True
+            assert _handle_escape_keydown_global() is True
+            assert _suppress_esc_until > 0.0
+
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with _dictation_state_lock:
+                    if _dictation_cancel:
+                        break
+                time.sleep(0.01)
+            with _dictation_state_lock:
+                assert _dictation_cancel is True
+        finally:
+            with _dictation_state_lock:
+                _dictation_state = "idle"
+                _dictation_cancel = False
+                _dictation_stop = False
+                _dictation_submit_after_insert = False
+    finally:
+        _ve_patch_global("stop_tts_immediately", orig_stop_tts)
+        _ve_patch_global("_voice_chat_subsystem", orig_voice_chat)
+        _ve_patch_global("ESC_DOUBLE_TAP_WINDOW", orig_window)
+        with QUESTION_RECORDING_LOCK:
+            QUESTION_RECORDING_ACTIVE = orig_question_active
+        if orig_question_cancel_was_set:
+            QUESTION_RECORDING_CANCEL_ALL.set()
+        else:
+            QUESTION_RECORDING_CANCEL_ALL.clear()
+        with _dictation_state_lock:
+            _dictation_state = orig_dictation_state
+            _dictation_cancel = orig_dictation_cancel
+            _dictation_stop = orig_dictation_stop
+            _dictation_submit_after_insert = orig_dictation_submit
+            _dictation_shortcut_block_until = orig_dictation_block
+        with CURRENT_CANCEL_LOCK:
+            IS_SPEAKING = orig_is_speaking
+            CURRENT_CANCEL_EVENT = orig_cancel_event
+        if orig_preempt_was_set:
+            _TTS_PREEMPT_KWS.set()
+        else:
+            _TTS_PREEMPT_KWS.clear()
+        with merge_buf._lock:
+            merge_buf._buffer[:] = saved_merge_items
+        with cancel_mgr._lock:
+            cancel_mgr._active_ffmpeg_processes[:] = saved_ffmpeg_procs
+        _last_esc_tap_at = orig_last_tap
+        _suppress_esc_until = orig_suppress
 
 
 # === DOMAIN: ve.audio ===
@@ -160139,6 +162454,3998 @@ def test_robin_pq_rollover_clears_buffer_and_handles_corrupt_gzip() -> None:
             _ms_restore_globals(snap)
 
 
+_RUG_EPOCH = 1700000000
+
+_RUG_CRED_ID = "cred_selftest_usage_01"
+
+_RUG_CRED_ID_B = "cred_selftest_usage_02"
+
+
+def _rug_pb_float32_field(field_number: int, value: float) -> bytes:
+    return _pb_tag(field_number, 5) + struct.pack("<f", value)
+
+
+def _rug_build_usage_bucket_pb(
+    bucket_id: int,
+    *,
+    ratio: float | None = None,
+    reset_epoch: int = 0,
+    remaining: int | None = None,
+    total: int | None = None,
+    omit_detail: bool = False,
+) -> bytes:
+    entry = _pb_varint_field(1, bucket_id)
+    if not omit_detail:
+        detail = b""
+        if reset_epoch > 0:
+            ts = _pb_varint_field(1, reset_epoch)
+            detail += _pb_bytes_field(1, ts)
+        if ratio is not None:
+            detail += _rug_pb_float32_field(2, ratio)
+        if remaining is not None:
+            detail += _pb_varint_field(5, remaining)
+        if total is not None:
+            detail += _pb_varint_field(6, total)
+        entry += _pb_bytes_field(2, detail)
+    return _pb_bytes_field(3, entry)
+
+
+def _rug_make_usage_client(
+    *,
+    cred_id: str = _RUG_CRED_ID,
+    access_token: str = "tok_selftest_usage_01",
+) -> tuple[
+    GeminiHTTPClient,
+    GeminiModelSpec,
+]:
+    cred = GeminiOAuthCredential(
+        credential_id=cred_id,
+        access_token=access_token,
+        refresh_token="ref_selftest_usage_01" if access_token else "",
+        auth_method="gemini_app",
+    )
+    client = GeminiHTTPClient(
+        credentials=[cred],
+        backend=GEMINI_BACKEND_ROBIN,
+    )
+    spec = GeminiModelSpec(
+        public_id="gemini-3-pro",
+        upstream_id="gemini-3-pro",
+        model_slug="gemini-3-pro",
+    )
+    return client, spec
+
+
+def test_robin_parse_usage_info_response_order_independent() -> None:
+    """BUG_REPRO: GetUsageInfo parses out-of-order buckets, Proto3 zero omissions, and rejects NaN/Inf."""
+    b1 = _rug_build_usage_bucket_pb(
+        1, ratio=0.45, reset_epoch=_RUG_EPOCH + 3600, remaining=55, total=100
+    )
+    b2 = _rug_build_usage_bucket_pb(
+        2, ratio=0.92, reset_epoch=_RUG_EPOCH + 86400, remaining=8, total=100
+    )
+    b3 = _rug_build_usage_bucket_pb(3, omit_detail=True)
+
+    raw_123 = _robin_pack_grpc_frames([b1 + b2 + b3], compress=True)
+    raw_213 = _robin_pack_grpc_frames([b2 + b1 + b3], compress=True)
+    snap_123 = _robin_parse_usage_info_response(
+        raw_123, fetched_mono=10.0, fetched_epoch=float(_RUG_EPOCH)
+    )
+    snap_213 = _robin_parse_usage_info_response(
+        raw_213, fetched_mono=10.0, fetched_epoch=float(_RUG_EPOCH)
+    )
+    assert snap_123 is not None and snap_213 is not None
+    assert snap_123.current_usage is not None and snap_213.current_usage is not None
+    assert snap_123.weekly_limit is not None and snap_213.weekly_limit is not None
+    assert abs(snap_123.current_usage.ratio - 0.45) < 1e-5
+    assert abs(snap_213.current_usage.ratio - 0.45) < 1e-5
+    assert abs(snap_123.weekly_limit.ratio - 0.92) < 1e-5
+    assert snap_123.weekly_limit.is_safe_zone is True
+    assert snap_123.current_usage.is_safe_zone is False
+
+    # Proto3 zero-value omission: missing f2.f2 -> ratio=0.0; total>0 & missing f2.f5 -> remaining=0
+    b_zero_ratio = _rug_build_usage_bucket_pb(
+        1, ratio=None, reset_epoch=_RUG_EPOCH + 3600, remaining=100, total=100
+    )
+    b_zero_rem = _rug_build_usage_bucket_pb(
+        2, ratio=1.0, reset_epoch=_RUG_EPOCH + 7200, remaining=None, total=100
+    )
+    snap_zero = _robin_parse_usage_info_response(b_zero_ratio + b_zero_rem)
+    assert snap_zero is not None
+    assert snap_zero.current_usage is not None and snap_zero.current_usage.ratio == 0.0
+    assert snap_zero.weekly_limit is not None
+    assert snap_zero.weekly_limit.remaining == 0
+    assert snap_zero.weekly_limit.is_exhausted is True
+
+    # Non-finite float32 rejected
+    b_nan = _rug_build_usage_bucket_pb(1, ratio=float("nan"), reset_epoch=_RUG_EPOCH)
+    b_inf = _rug_build_usage_bucket_pb(2, ratio=float("inf"), reset_epoch=_RUG_EPOCH)
+    assert _robin_parse_usage_info_response(b_nan + b_inf) is None
+
+
+def test_robin_usage_guard_throttle_single_flight_and_retries() -> None:
+    """BUG_REPRO & PRESERVATION: adaptive turn throttling, single-flight, bounded retries, and no-token skip."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        # Adaptive required_gap_turns boundaries: 0.00->2, 0.22->2, 0.46->1, 0.70->1
+        global _ROBIN_USAGE_RETRY_BASE_DELAY_S
+        for ratio_val, expected_gap in (
+            (0.00, 2),
+            (0.22, 2),
+            (0.46, 1),
+            (0.70, 1),
+        ):
+            snap = _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=1, ratio=ratio_val, label="current_usage"
+                )
+            )
+            guard._apply_snapshot(
+                _RUG_CRED_ID,
+                snap,
+                query_anchor_mono=1.0,
+                query_anchor_turn_seq=0,
+                done_mono=1.1,
+            )
+            assert guard.required_gap_turns(_RUG_CRED_ID) == expected_gap, (
+                f"ratio={ratio_val} expected gap={expected_gap}"
+            )
+
+        # Single-flight + in-flight concurrent turns preserved
+        guard.reset()
+        gate = asyncio.Event()
+        fetch_calls = 0
+
+        async def _slow_fetch() -> _RobinUsageSnapshot | None:
+            nonlocal fetch_calls
+            fetch_calls += 1
+            await gate.wait()
+            return _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=1, ratio=0.10, label="current_usage"
+                )
+            )
+
+        guard.record_turn_opened(_RUG_CRED_ID)
+        t1 = guard.maybe_trigger_query(_RUG_CRED_ID, _slow_fetch)
+        assert t1 is not None
+        # Concurrent turn opened while query is in flight
+        guard.record_turn_opened(_RUG_CRED_ID)
+        t2 = guard.maybe_trigger_query(_RUG_CRED_ID, _slow_fetch)
+        assert t2 is None
+        gate.set()
+        await t1
+        assert fetch_calls == 1
+        st = guard._get_state(_RUG_CRED_ID)
+        assert st.opened_turn_seq == 2
+        assert st.last_query_anchor_turn_seq == 1
+
+        # Bounded retries (1 + 2 = 3 attempts) do not block/abort and release inflight_task
+        guard.reset()
+        fail_attempts = 0
+        orig_delay = _ROBIN_USAGE_RETRY_BASE_DELAY_S
+        _ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.001
+        try:
+
+            async def _always_fail() -> _RobinUsageSnapshot | None:
+                nonlocal fail_attempts
+                fail_attempts += 1
+                return None
+
+            guard.record_turn_opened(_RUG_CRED_ID)
+            tf = guard.maybe_trigger_query(_RUG_CRED_ID, _always_fail)
+            assert tf is not None
+            await tf
+            assert fail_attempts == 3
+            st_fail = guard._get_state(_RUG_CRED_ID)
+            assert st_fail.inflight_task is None
+            assert st_fail.last_query_anchor_turn_seq == 0
+        finally:
+            _ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
+
+        # Missing access_token skips HTTP / task creation
+        no_tok_client, _ = _rug_make_usage_client(access_token="")
+        guard.record_turn_opened(_RUG_CRED_ID)
+        assert (
+            no_tok_client._maybe_trigger_usage_query(_RUG_CRED_ID, force=True) is None
+        )
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+def test_robin_usage_guard_safe_zone_blocks_new_turn() -> None:
+    """BUG_REPRO: >=90% safe zone blocks new turns, force-refreshes when reset_at<=0, and clears after reset."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        # Future reset -> blocked, no force refresh
+        snap_future = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=0.92,
+                reset_at_epoch=float(_RUG_EPOCH + 3600),
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_future,
+            query_anchor_mono=5.0,
+            query_anchor_turn_seq=1,
+            done_mono=5.1,
+        )
+        allowed, reason, needs_refresh = guard.check_new_turn_allowed(
+            _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH)
+        )
+        assert allowed is False
+        assert "quota" in reason.lower()
+        assert needs_refresh is False
+
+        # Missing reset_at_epoch (<=0) -> blocked AND needs_refresh=True, force=True recovers
+        snap_no_reset = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1, ratio=0.95, reset_at_epoch=0.0, label="current_usage"
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_no_reset,
+            query_anchor_mono=6.0,
+            query_anchor_turn_seq=1,
+            done_mono=6.1,
+        )
+        allowed2, reason2, needs_refresh2 = guard.check_new_turn_allowed(
+            _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH)
+        )
+        assert allowed2 is False
+        assert "quota" in reason2.lower()
+        assert needs_refresh2 is True
+
+        async def _recover_fetch() -> _RobinUsageSnapshot | None:
+            return _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=1, ratio=0.20, reset_at_epoch=float(_RUG_EPOCH + 7200)
+                )
+            )
+
+        t_rec = guard.maybe_trigger_query(_RUG_CRED_ID, _recover_fetch, force=True)
+        assert t_rec is not None
+        await t_rec
+        allowed3, _, _ = guard.check_new_turn_allowed(
+            _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH)
+        )
+        assert allowed3 is True
+
+        # Past reset_at_epoch -> clears safe zone AND clears last_exhausted_cutoff_mono
+        snap_past = _RobinUsageSnapshot(
+            weekly_limit=_RobinUsageWindow(
+                bucket_id=2,
+                ratio=1.0,
+                reset_at_epoch=float(_RUG_EPOCH - 10),
+                label="weekly_limit",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_past,
+            query_anchor_mono=10.0,
+            query_anchor_turn_seq=2,
+            done_mono=10.1,
+        )
+        assert guard._get_state(_RUG_CRED_ID).last_exhausted_cutoff_mono is not None
+        allowed4, _, needs_refresh4 = guard.check_new_turn_allowed(
+            _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH)
+        )
+        assert allowed4 is True
+        assert needs_refresh4 is True
+        assert guard._get_state(_RUG_CRED_ID).last_exhausted_cutoff_mono is None
+
+        # chat_stream returns 429 JSONResponse without calling _open_stream
+        snap_live_future = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=0.92,
+                reset_at_epoch=float(time.time() + 3600),
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_live_future,
+            query_anchor_mono=20.0,
+            query_anchor_turn_seq=3,
+            done_mono=20.1,
+        )
+        client, spec = _rug_make_usage_client()
+        open_called = 0
+
+        async def _forbid_open(
+            s: GeminiModelSpec,
+            p: dict[str, object],
+        ) -> tuple[object, object]:
+            nonlocal open_called
+            _ = (s, p)
+            open_called += 1
+            return None, None
+
+        client.__dict__["_open_stream"] = _forbid_open
+        gen, err_resp = await client.chat_stream(
+            spec,
+            {
+                "_ve_session_id": "sess_safe_zone_01",
+                "_ve_query_text": "hello",
+                "_ve_robin_connected_folders": ["/w/workspace"],
+            },
+            [{"role": "user", "content": "hello"}],
+        )
+        assert gen is None and err_resp is not None
+        assert err_resp.status_code == 429
+        raw_body = bytes(getattr(err_resp, "body", b"")).decode("utf-8")
+        assert "robin_usage_limit_safe_zone" in raw_body
+        assert "quota" in raw_body.lower()
+        assert open_called == 0
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+def test_robin_usage_guard_100pct_aborts_post_cutoff_run() -> None:
+    """BUG_REPRO: 100% exhaustion computes conservative T_cutoff and only aborts runs with opened_mono > T_cutoff."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+    saved_active = dict(_ROBIN_ACTIVE_RUNS)
+    _ROBIN_ACTIVE_RUNS.clear()
+
+    async def _scenario() -> None:
+        ev_pre = asyncio.Event()
+        ev_settle = asyncio.Event()
+        ev_post = asyncio.Event()
+        run_pre = _RobinRunState(
+            run_id="run_usage_pre",
+            session_key="sk_pre",
+            client_session_id="sid_pre",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=100.0,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_pre,
+        )
+        run_settle = _RobinRunState(
+            run_id="run_usage_settle",
+            session_key="sk_settle",
+            client_session_id="sid_settle",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=102.5,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_settle,
+        )
+        run_post = _RobinRunState(
+            run_id="run_usage_post",
+            session_key="sk_post",
+            client_session_id="sid_post",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=104.0,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_post,
+        )
+        _robin_register_active_run(run_pre)
+        _robin_register_active_run(run_settle)
+        _robin_register_active_run(run_post)
+
+        # Record a terminal run end at t_end=101.0 (inside [100.0 - 2.0, 105.0]) -> T_cutoff = 103.0
+        guard.record_run_ended(_RUG_CRED_ID, ended_mono=101.0)
+        # Verify record_ended=False does NOT record end time
+        run_tmp = _RobinRunState(
+            run_id="run_usage_tmp",
+            session_key="sk_tmp",
+            client_session_id="sid_tmp",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=100.0,
+            usage_account_key=_RUG_CRED_ID,
+        )
+        _robin_register_active_run(run_tmp)
+        before_ends = list(guard._get_state(_RUG_CRED_ID).ended_run_monos)
+        _robin_unregister_active_run(run_tmp.run_id, record_ended=False)
+        assert guard._get_state(_RUG_CRED_ID).ended_run_monos == before_ends
+
+        snap_100 = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=1.0,
+                reset_at_epoch=float(_RUG_EPOCH + 3600),
+                remaining=0,
+                total=100,
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_100,
+            query_anchor_mono=100.0,
+            query_anchor_turn_seq=1,
+            done_mono=105.0,
+        )
+        assert guard._get_state(_RUG_CRED_ID).last_exhausted_cutoff_mono == 103.0
+        assert ev_pre.is_set() is False
+        assert ev_settle.is_set() is False
+        assert ev_post.is_set() is True
+        assert "quota" in run_post.usage_abort_reason.lower()
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+        _ROBIN_ACTIVE_RUNS.clear()
+        _ROBIN_ACTIVE_RUNS.update(saved_active)
+
+
+def test_robin_usage_guard_fallback_non_streaming_and_shutdown() -> None:
+    """BUG_REPRO & PRESERVATION: fallback bidirectional re-check, chat_completion 429, and shutdown cleanup."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        client, spec = _rug_make_usage_client()
+
+        # 1. Credential fallback from A (aborted) to healthy B clears abort event
+        ev_a = asyncio.Event()
+        ev_a.set()
+        run_fb = _RobinRunState(
+            run_id="run_fb_healthy",
+            session_key="sk_fb",
+            client_session_id="sid_fb",
+            principal_id=_RUG_CRED_ID_B,
+            opened_mono=50.0,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_a,
+            usage_abort_reason="stale abort from A",
+        )
+        client._reconcile_post_open_usage_guard(
+            run_fb,
+            initial_account_key=_RUG_CRED_ID,
+            final_account_key=_RUG_CRED_ID_B,
+            opened_mono=50.0,
+            is_controlled_turn=True,
+        )
+        assert ev_a.is_set() is False
+        assert run_fb.usage_abort_reason == ""
+        assert run_fb.usage_account_key == _RUG_CRED_ID_B
+
+        # 2. Credential fallback from healthy A to safe-zone B sets abort event (zero session leak)
+        snap_b_safe = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=0.95,
+                reset_at_epoch=float(time.time() + 3600),
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID_B,
+            snap_b_safe,
+            query_anchor_mono=10.0,
+            query_anchor_turn_seq=1,
+            done_mono=10.1,
+        )
+        ev_b = asyncio.Event()
+        run_fb_b = _RobinRunState(
+            run_id="run_fb_safe_b",
+            session_key="sk_fb_b",
+            client_session_id="sid_fb_b",
+            principal_id=_RUG_CRED_ID_B,
+            opened_mono=60.0,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_b,
+        )
+        client._reconcile_post_open_usage_guard(
+            run_fb_b,
+            initial_account_key=_RUG_CRED_ID,
+            final_account_key=_RUG_CRED_ID_B,
+            opened_mono=60.0,
+            is_controlled_turn=True,
+        )
+        assert ev_b.is_set() is True
+        assert "quota" in run_fb_b.usage_abort_reason.lower()
+
+        # 3. chat_completion maps robin_usage_limit_exhausted SSE error to HTTP 429
+        async def _fake_chat_stream(
+            s: GeminiModelSpec,
+            p: dict[str, object],
+            msgs: list[object],
+            *,
+            request: object = None,
+        ) -> tuple[object, object]:
+            _ = (s, p, msgs, request)
+
+            async def _gen() -> object:
+                err_ev = {
+                    "error": {
+                        "message": "Usage limit reached",
+                        "type": "gemini_upstream_error",
+                        "code": "robin_usage_limit_exhausted",
+                    }
+                }
+                yield f"data: {json.dumps(err_ev)}\n\n".encode("utf-8")
+                yield b"data: [DONE]\n\n"
+
+            return _gen(), None
+
+        client.__dict__["chat_stream"] = _fake_chat_stream
+        resp_429 = await client.chat_completion(spec, {}, [])
+        assert resp_429.status_code == 429
+
+        # 4. Shutdown cleanly cancels in-flight usage query with CancelledError propagated
+        cancelled_seen = False
+        started_ev = asyncio.Event()
+
+        async def _blocking_fetch() -> _RobinUsageSnapshot | None:
+            nonlocal cancelled_seen
+            started_ev.set()
+            try:
+                await asyncio.sleep(30.0)
+            except asyncio.CancelledError:
+                cancelled_seen = True
+                raise
+            return None
+
+        guard.reset()
+        guard.record_turn_opened(_RUG_CRED_ID)
+        t_bg = guard.maybe_trigger_query(_RUG_CRED_ID, _blocking_fetch)
+        assert t_bg is not None
+        await started_ev.wait()
+        await _robin_shutdown_close_all_async()
+        assert t_bg.done() is True
+        assert cancelled_seen is True
+
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        try:
+            asyncio.run(_scenario())
+        finally:
+            guard.reset()
+    res_warns = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    assert not res_warns, f"unexpected ResourceWarning(s): {res_warns!r}"
+
+
+def _rug_build_pq_frame(
+    *,
+    answer: str,
+    completed: int = 2,
+    conversation_id: str = "c_riug_01",
+    request_id: str = "r_riug_01",
+    response_id: str = "rc_riug_01",
+) -> bytes:
+    _pb_b = _pb_bytes_field
+    _pb_v = _pb_varint_field
+    cand = _pb_b(1, response_id) + _pb_b(2, _pb_b(1, answer)) + _pb_v(19, completed)
+    ids = _pb_b(1, conversation_id) + _pb_b(2, request_id)
+    inner = _pb_b(1, cand) + _pb_b(2, ids)
+    return _pb_b(1003, _pb_b(1, inner))
+
+
+def test_robin_usage_guard_poll_coalesce_and_cleanup_abort() -> None:
+    """BUG_REPRO: _poll_robin_mux_event, _handle_mux_pq_event coalesce, and _cleanup_robin_attempt abort path."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+    orig_abort_fn = _ve_get_global("_robin_send_abort_generation")
+    orig_dbg_fn = _ve_get_global("_gemini_debug_log_event")
+    orig_resolve_rc = _ve_get_global("_robin_resolve_response_id_via_list_turns")
+    abort_calls: list[tuple[str, str]] = []
+    dbg_events: list[tuple[str, dict[str, object]]] = []
+
+    async def _fake_send_abort(
+        session: object,
+        access_token: str,
+        conv_id: str,
+        req_id: str,
+        *,
+        device_id: str = "",
+        server_token: str = "",
+        run: object = None,
+        timeout_s: float | None = None,
+    ) -> bool:
+        _ = (session, access_token, device_id, server_token, run, timeout_s)
+        abort_calls.append((conv_id, req_id))
+        return True
+
+    async def _fake_resolve_rc(*_a: object, **_kw: object) -> str:
+        return ""
+
+    def _fake_dbg(
+        session_id: str, event_name: str, payload: dict[str, object] | None = None
+    ) -> None:
+        _ = session_id
+        dbg_events.append((event_name, dict(payload or {})))
+
+    async def _scenario() -> None:
+        client, spec = _rug_make_usage_client()
+        abort_ev = asyncio.Event()
+        run = _RobinRunState(
+            run_id="run_riug_poll_01",
+            session_key="sk_riug_poll_01",
+            client_session_id="sid_riug_poll_01",
+            principal_id=_RUG_CRED_ID,
+            conversation_id="c_riug_poll_01",
+            request_id="r_riug_poll_01",
+            opened_mono=time.monotonic(),
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=abort_ev,
+        )
+        decoder = _RobinStreamDecoder(
+            "chatcmpl-riug-poll", 1700000000, spec.public_id, run=run
+        )
+        mux_q: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+
+        class _FakeSess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeResp:
+            keep_open = True
+            released = False
+
+            def release(self) -> None:
+                self.released = True
+
+        cancel_reasons: list[str] = []
+        actor = _RobinRunActor(
+            session_id="sid_riug_poll_01",
+            session_key="sk_riug_poll_01",
+            boot_key="bk_riug_poll_01",
+            full_key="fk_riug_poll_01",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=decoder,
+            run=run,
+            conversation_id="c_riug_poll_01",
+            request_id="r_riug_poll_01",
+            response_id="",
+            op_id="",
+            mux_queue=mux_q,
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_selftest_usage_01",
+            server_token="",
+            device_id="dev_riug_01",
+        )
+
+        def _spy_relay_cancel(reason: str) -> None:
+            cancel_reasons.append(reason)
+
+        actor.__dict__["_relay_cancel_pending"] = _spy_relay_cancel
+        loop_state = GeminiHTTPClient._StreamLoopState(
+            spec=spec,
+            base_payload={"_ve_session_id": "sid_riug_poll_01"},
+            messages=[{"role": "user", "content": "hi"}],
+            request=None,
+            session_key="sk_riug_poll_01",
+            boot_key="bk_riug_poll_01",
+            full_key="fk_riug_poll_01",
+            active_principal=_RUG_CRED_ID,
+            prompt_context="",
+            tail_human_user_texts=[],
+            tail_human_attachments=[],
+            dsh_sandbox_mode="workspace-write",
+            dsh_approval_policy="ask",
+            robin_tools=None,
+            has_robin_tools=False,
+            is_auxiliary_req=False,
+            is_compaction_req=False,
+            mid_turn_compacted=False,
+            completion_id="chatcmpl-riug-poll",
+            created_ts=1700000000,
+            run_sys_and_tools_tok=0,
+            poll_wait_timeout=5.0,
+            idle_reminder_interval=30.0,
+            pre_identity_timeout=30.0,
+            attempt_started_monotonic=time.monotonic(),
+            last_sse_yield_monotonic=time.monotonic(),
+            last_visible_progress_monotonic=time.monotonic(),
+        )
+        attempt = _RobinAttemptContext(
+            attempt_index=0,
+            actor=actor,
+            decoder=decoder,
+            run=run,
+            session_id="sid_riug_poll_01",
+            session_key="sk_riug_poll_01",
+            boot_key="bk_riug_poll_01",
+            full_key="fk_riug_poll_01",
+        )
+
+        # 1. _poll_robin_mux_event live abort while waiting on mux_q.get()
+        async def _trigger_abort() -> None:
+            await asyncio.sleep(0.02)
+            run.usage_abort_reason = "Robin usage quota exhausted (100%); aborting."
+            abort_ev.set()
+
+        trig_t = asyncio.create_task(_trigger_abort())
+        polled_chunks: list[bytes] = []
+        async for raw_c in client._poll_robin_mux_event(loop_state, attempt):
+            polled_chunks.append(raw_c)
+        await trig_t
+        assert loop_state.event_loop_break is True
+        assert attempt.upstream_failed is False
+        assert polled_chunks.count(b"data: [DONE]\n\n") == 1
+        joined_poll = b"".join(polled_chunks).decode("utf-8")
+        assert "robin_usage_limit_exhausted" in joined_poll
+        assert "quota" in joined_poll.lower()
+
+        # 1b. _poll_robin_mux_event maps fallback safe-zone reason to robin_usage_limit_safe_zone
+        loop_state.event_loop_break = False
+        run.usage_abort_reason = "Robin usage quota reached safe zone (95.0%)."
+        safe_poll_chunks: list[bytes] = []
+        async for raw_c in client._poll_robin_mux_event(loop_state, attempt):
+            safe_poll_chunks.append(raw_c)
+        assert loop_state.event_loop_break is True
+        assert safe_poll_chunks.count(b"data: [DONE]\n\n") == 1
+        safe_err_obj = json.loads(
+            safe_poll_chunks[0].decode("utf-8").removeprefix("data: ").strip()
+        )
+        assert safe_err_obj["error"]["code"] == "robin_usage_limit_safe_zone"
+        run.usage_abort_reason = "Robin usage quota exhausted (100%); aborting."
+
+        # 2. _cleanup_robin_attempt emits usage_limit_exhausted and sends AbortGeneration
+        _robin_register_active_run(run)
+        await client._cleanup_robin_attempt(loop_state, attempt)
+        assert cancel_reasons and "quota" in cancel_reasons[0].lower()
+        assert abort_calls == [("c_riug_poll_01", "r_riug_poll_01")]
+        cleanup_evts = [p for n, p in dbg_events if n == "robin_abort_cleanup"]
+        assert (
+            cleanup_evts and cleanup_evts[-1].get("trigger") == "usage_limit_exhausted"
+        )
+
+        # 3. _handle_mux_pq_event coalesce breaks on usage_abort_event without clobbering decoder.is_completed
+        ev_coal = asyncio.Event()
+        ev_coal.set()
+        run_c = _RobinRunState(
+            run_id="run_riug_coal_01",
+            session_key="sk_riug_coal_01",
+            client_session_id="sid_riug_coal_01",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=time.monotonic(),
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=ev_coal,
+        )
+        dec_c = _RobinStreamDecoder(
+            "chatcmpl-riug-coal", 1700000000, spec.public_id, run=run_c
+        )
+        act_c = _RobinRunActor(
+            session_id="sid_riug_coal_01",
+            session_key="sk_riug_coal_01",
+            boot_key="bk_riug_coal_01",
+            full_key="fk_riug_coal_01",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=dec_c,
+            run=run_c,
+            conversation_id="",
+            request_id="",
+            response_id="",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_selftest_usage_01",
+        )
+        att_c = _RobinAttemptContext(
+            attempt_index=0,
+            actor=act_c,
+            decoder=dec_c,
+            run=run_c,
+            session_id="sid_riug_coal_01",
+            session_key="sk_riug_coal_01",
+            boot_key="bk_riug_coal_01",
+            full_key="fk_riug_coal_01",
+        )
+        frame_done = _robin_pack_grpc_frames(
+            [
+                _rug_build_pq_frame(answer="Final answer.", completed=2),
+                _pb_bytes_field(1006, _pb_varint_field(1, 1)),
+            ]
+        )
+        async for _c in client._handle_mux_pq_event(loop_state, att_c, frame_done):
+            pass
+        assert dec_c.is_completed is True
+
+    _ve_patch_global("_robin_send_abort_generation", _fake_send_abort)
+    _ve_patch_global("_gemini_debug_log_event", _fake_dbg)
+    _ve_patch_global("_robin_resolve_response_id_via_list_turns", _fake_resolve_rc)
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_send_abort_generation", orig_abort_fn)
+        _ve_patch_global("_gemini_debug_log_event", orig_dbg_fn)
+        _ve_patch_global("_robin_resolve_response_id_via_list_turns", orig_resolve_rc)
+        guard.reset()
+
+
+def test_robin_usage_guard_retry_preserves_anchor_and_record_ended() -> None:
+    """BUG_REPRO: retry 1-2 fail -> retry 3 100% keeps original query_anchor_mono; unregister(record_ended=True) writes ended_run_monos."""
+    global _ROBIN_USAGE_RETRY_BASE_DELAY_S
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+    orig_delay = _ROBIN_USAGE_RETRY_BASE_DELAY_S
+    _ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.01
+
+    async def _scenario() -> None:
+        attempts = 0
+        attempt3_start_mono = 0.0
+
+        async def _flaky_then_100() -> _RobinUsageSnapshot | None:
+            nonlocal attempts, attempt3_start_mono
+            attempts += 1
+            if attempts < 3:
+                return None
+            attempt3_start_mono = time.monotonic()
+            return _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=1,
+                    ratio=1.0,
+                    reset_at_epoch=float(time.time() + 3600),
+                    remaining=0,
+                    total=100,
+                    label="current_usage",
+                )
+            )
+
+        guard.record_turn_opened(_RUG_CRED_ID)
+        t_before = time.monotonic()
+        task = guard.maybe_trigger_query(_RUG_CRED_ID, _flaky_then_100)
+        t_after_spawn = time.monotonic()
+        assert task is not None
+        await task
+        assert attempts == 3
+        cutoff = guard._get_state(_RUG_CRED_ID).last_exhausted_cutoff_mono
+        assert cutoff is not None
+        assert t_before <= cutoff <= t_after_spawn
+        assert cutoff < attempt3_start_mono
+
+        # Direct verification: _robin_unregister_active_run(..., record_ended=True) writes ended_run_monos via usage_account_key
+        run_end = _RobinRunState(
+            run_id="run_riug_rec_end",
+            session_key="sk_rec_end",
+            client_session_id="sid_rec_end",
+            principal_id="other_principal",
+            usage_account_key=_RUG_CRED_ID_B,
+        )
+        _robin_register_active_run(run_end)
+        assert guard._get_state(_RUG_CRED_ID_B).ended_run_monos == []
+        _robin_unregister_active_run(run_end.run_id, record_ended=True)
+        assert len(guard._get_state(_RUG_CRED_ID_B).ended_run_monos) == 1
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
+        guard.reset()
+
+
+def test_robin_usage_guard_nonblocking_slow_fetch_and_aux_exempt() -> None:
+    """PRESERVATION: slow _fetch_usage_info never blocks chat_stream first chunk; AUX requests are exempt from safe-zone and 100% abort."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        client, spec = _rug_make_usage_client()
+        release_fetch = asyncio.Event()
+        fetch_started = asyncio.Event()
+
+        async def _slow_fetch(
+            account_key: str,
+        ) -> _RobinUsageSnapshot | None:
+            _ = account_key
+            fetch_started.set()
+            await release_fetch.wait()
+            return _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=1, ratio=0.10, label="current_usage"
+                )
+            )
+
+        class _FakeSess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeResp:
+            keep_open = True
+            released = False
+
+            def release(self) -> None:
+                self.released = True
+
+        def _make_opened_stream(
+            answer: str,
+        ) -> _GeminiOpenedStream:
+            packed = _robin_pack_grpc_frames(
+                [
+                    _rug_build_pq_frame(answer=answer, completed=2),
+                    _pb_bytes_field(1006, _pb_varint_field(1, 1)),
+                ]
+            )
+
+            async def _iter_chunks() -> object:
+                yield packed
+
+            return _GeminiOpenedStream(
+                session=cast(aiohttp.ClientSession, _FakeSess()),
+                response=_FakeResp(),
+                backend=GEMINI_BACKEND_ROBIN,
+                prefetched_chunks=[],
+                iterator=_iter_chunks(),
+                credential_id=_RUG_CRED_ID,
+                access_token="tok_selftest_usage_01",
+            )
+
+        async def _fake_open(
+            s: GeminiModelSpec,
+            p: dict[str, object],
+        ) -> tuple[object, object]:
+            _ = (s, p)
+            return _make_opened_stream("Fast first chunk!"), None
+
+        client.__dict__["_fetch_usage_info"] = _slow_fetch
+        client.__dict__["_open_stream"] = _fake_open
+
+        t0 = time.monotonic()
+        gen, err_resp = await client.chat_stream(
+            spec,
+            {
+                "_ve_session_id": "sess_riug_nonblock_01",
+                "_ve_query_text": "hello",
+                "_ve_robin_connected_folders": ["/w/workspace"],
+            },
+            [{"role": "user", "content": "hello"}],
+        )
+        assert err_resp is None and gen is not None
+        chunks: list[bytes] = []
+        async for raw_c in gen:
+            chunks.append(raw_c)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.0
+        assert b"Fast first chunk!" in b"".join(chunks)
+        assert fetch_started.is_set() is True
+        release_fetch.set()
+        await guard.aclose()
+
+        # AUX_COMPACTION (is_auxiliary_req=True) bypasses >=90% safe zone AND has opened_mono=0.0, usage_abort_event=None
+        snap_100 = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=1.0,
+                reset_at_epoch=float(time.time() + 3600),
+                remaining=0,
+                total=100,
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_100,
+            query_anchor_mono=time.monotonic() - 10.0,
+            query_anchor_turn_seq=1,
+            done_mono=time.monotonic() - 9.9,
+        )
+        aux_opened_runs: list[_RobinRunState] = []
+
+        async def _fake_open_aux(
+            s: GeminiModelSpec,
+            p: dict[str, object],
+        ) -> tuple[object, object]:
+            _ = (s, p)
+            opened_aux = _make_opened_stream("Compaction summary ok")
+            return opened_aux, None
+
+        client.__dict__["_open_stream"] = _fake_open_aux
+        orig_reg = _ve_get_global("_robin_register_active_run")
+
+        def _spy_reg(run_obj: _RobinRunState) -> None:
+            aux_opened_runs.append(run_obj)
+            orig_reg(run_obj)
+
+        _ve_patch_global("_robin_register_active_run", _spy_reg)
+        try:
+            comp_msgs: list[dict[str, object]] = [
+                {
+                    "role": "system",
+                    "content": "You are now acting as a compaction engine. Summarize the conversation into <compacted-summary>.",
+                },
+                {"role": "user", "content": "Please compact the conversation history."},
+            ]
+            gen_aux, err_aux = await client.chat_stream(
+                spec,
+                {
+                    "_ve_session_id": "sess_riug_aux_01",
+                    "_ve_query_text": "Please compact",
+                    "_ve_robin_connected_folders": ["/w/workspace"],
+                },
+                comp_msgs,
+            )
+            assert err_aux is None and gen_aux is not None
+            aux_chunks: list[bytes] = []
+            async for raw_c in gen_aux:
+                aux_chunks.append(raw_c)
+            assert b"Compaction summary ok" in b"".join(aux_chunks)
+            assert aux_opened_runs
+            assert aux_opened_runs[-1].opened_mono == 0.0
+            assert aux_opened_runs[-1].usage_abort_event is None
+        finally:
+            _ve_patch_global("_robin_register_active_run", orig_reg)
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+def test_robin_usage_guard_parked_actor_and_chained_followup_safe_zone() -> None:
+    """BUG_REPRO: parked actor pre-check skips submit_tool_results with 429; chained followup safe-zone emits single [DONE]."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        client, spec = _rug_make_usage_client()
+
+        class _FakeSess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeResp:
+            keep_open = True
+            released = False
+
+            def release(self) -> None:
+                self.released = True
+
+        # 1. Parked actor with usage_abort_event.set() returns 429 before submit_tool_results
+        abort_ev = asyncio.Event()
+        abort_ev.set()
+        run_parked = _RobinRunState(
+            run_id="run_riug_parked_01",
+            session_key="sess_riug_parked_01",
+            client_session_id="sess_riug_parked_01",
+            principal_id=_RUG_CRED_ID,
+            opened_mono=10.0,
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=abort_ev,
+            usage_abort_reason="Robin usage quota exhausted (100%); aborting parked turn.",
+        )
+        dec_parked = _RobinStreamDecoder(
+            "chatcmpl-riug-parked", 1700000000, spec.public_id, run=run_parked
+        )
+        dec_parked.pending_tool_calls.append(
+            {"id": "call_parked_01", "name": "read", "arguments": "{}"}
+        )
+        actor_parked = _RobinRunActor(
+            session_id="sess_riug_parked_01",
+            session_key="sess_riug_parked_01",
+            boot_key="sess_riug_parked_01",
+            full_key="",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=dec_parked,
+            run=run_parked,
+            conversation_id="c_parked_01",
+            request_id="r_parked_01",
+            response_id="",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_selftest_usage_01",
+        )
+        actor_parked.pending_tool_calls.append(
+            {"id": "call_parked_01", "name": "read", "arguments": "{}"}
+        )
+        submit_calls = 0
+
+        async def _forbid_submit(*_a: object, **_kw: object) -> str:
+            nonlocal submit_calls
+            submit_calls += 1
+            return "ok"
+
+        actor_parked.__dict__["submit_tool_results"] = _forbid_submit
+        _robin_park_stream("sess_riug_parked_01", actor_parked)
+        release_calls: list[bool] = []
+        orig_release = _ve_get_global("_robin_release_parked_stream_sync")
+
+        def _spy_release(
+            item: object,
+            *,
+            abort_remote: bool = False,
+            restore_parent_continuation: bool = False,
+            interrupted_turn_anchors: object = None,
+        ) -> None:
+            release_calls.append(bool(abort_remote))
+            orig_release(
+                item,
+                abort_remote=abort_remote,
+                restore_parent_continuation=restore_parent_continuation,
+                interrupted_turn_anchors=interrupted_turn_anchors,
+            )
+
+        _ve_patch_global("_robin_release_parked_stream_sync", _spy_release)
+        try:
+            cont_msgs: list[dict[str, object]] = [
+                {"role": "user", "content": "Read file"},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": "call_parked_01",
+                            "type": "function",
+                            "function": {"name": "read", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_parked_01",
+                    "name": "read",
+                    "content": "file content",
+                },
+            ]
+            gen_p, err_p = await client.chat_stream(
+                spec,
+                {
+                    "_ve_session_id": "sess_riug_parked_01",
+                    "_ve_session_key": "sess_riug_parked_01",
+                    "_ve_boot_key": "sess_riug_parked_01",
+                    "_ve_robin_connected_folders": ["/w/workspace"],
+                },
+                cont_msgs,
+            )
+            assert gen_p is None and err_p is not None
+            assert err_p.status_code == 429
+            body_p = bytes(getattr(err_p, "body", b"")).decode("utf-8")
+            assert "robin_usage_limit_exhausted" in body_p
+            assert "quota" in body_p.lower()
+            assert submit_calls == 0
+            assert release_calls == [True]
+        finally:
+            _ve_patch_global("_robin_release_parked_stream_sync", orig_release)
+
+        # 2. Chained followup safe-zone yields error + single [DONE] and sets outcome_break=True
+        snap_safe = _RobinUsageSnapshot(
+            current_usage=_RobinUsageWindow(
+                bucket_id=1,
+                ratio=0.95,
+                reset_at_epoch=float(time.time() + 3600),
+                label="current_usage",
+            )
+        )
+        guard._apply_snapshot(
+            _RUG_CRED_ID,
+            snap_safe,
+            query_anchor_mono=1.0,
+            query_anchor_turn_seq=1,
+            done_mono=1.1,
+        )
+        run_ch = _RobinRunState(
+            run_id="run_riug_chain_01",
+            session_key="sk_chain_01",
+            client_session_id="sid_chain_01",
+            principal_id=_RUG_CRED_ID,
+            conversation_id="c_chain_01",
+            request_id="r_chain_01",
+            response_id="rc_chain_01",
+            pending_chained_followup_texts=["Next question"],
+        )
+        dec_ch = _RobinStreamDecoder(
+            "chatcmpl-riug-chain", 1700000000, spec.public_id, run=run_ch
+        )
+        dec_ch.conversation_id = "c_chain_01"
+        dec_ch.request_id = "r_chain_01"
+        dec_ch.response_id = "rc_chain_01"
+        dec_ch.is_completed = True
+        act_ch = _RobinRunActor(
+            session_id="sid_chain_01",
+            session_key="sk_chain_01",
+            boot_key="bk_chain_01",
+            full_key="fk_chain_01",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=dec_ch,
+            run=run_ch,
+            conversation_id="c_chain_01",
+            request_id="r_chain_01",
+            response_id="rc_chain_01",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_selftest_usage_01",
+        )
+        loop_st = GeminiHTTPClient._StreamLoopState(
+            spec=spec,
+            base_payload={"_ve_session_id": "sid_chain_01"},
+            messages=[{"role": "user", "content": "first"}],
+            request=None,
+            session_key="sk_chain_01",
+            boot_key="bk_chain_01",
+            full_key="fk_chain_01",
+            active_principal=_RUG_CRED_ID,
+            prompt_context="",
+            tail_human_user_texts=[],
+            tail_human_attachments=[],
+            dsh_sandbox_mode="workspace-write",
+            dsh_approval_policy="ask",
+            robin_tools=None,
+            has_robin_tools=False,
+            is_auxiliary_req=False,
+            is_compaction_req=False,
+            mid_turn_compacted=False,
+            completion_id="chatcmpl-riug-chain",
+            created_ts=1700000000,
+            run_sys_and_tools_tok=0,
+            poll_wait_timeout=1.0,
+            idle_reminder_interval=30.0,
+            pre_identity_timeout=30.0,
+            attempt_started_monotonic=time.monotonic(),
+            last_sse_yield_monotonic=time.monotonic(),
+            last_visible_progress_monotonic=time.monotonic(),
+        )
+        att_ch = _RobinAttemptContext(
+            attempt_index=0,
+            actor=act_ch,
+            decoder=dec_ch,
+            run=run_ch,
+            session_id="sid_chain_01",
+            session_key="sk_chain_01",
+            boot_key="bk_chain_01",
+            full_key="fk_chain_01",
+            flush_cached_actor_only=True,
+        )
+        chain_chunks: list[bytes] = []
+        async for raw_c in client._try_start_chained_followup(loop_st, att_ch):
+            chain_chunks.append(raw_c)
+        assert loop_st.outcome_break is True
+        assert chain_chunks.count(b"data: [DONE]\n\n") == 1
+        joined_ch = b"".join(chain_chunks).decode("utf-8")
+        assert "robin_usage_limit_safe_zone" in joined_ch
+        assert "quota" in joined_ch.lower()
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+def test_robin_fetch_usage_info_wire_contract() -> None:
+    """BUG_REPRO: GeminiHTTPClient._fetch_usage_info verifies URL, headers, 25B body, grpc-status, and release()."""
+    orig_post = _ve_get_global("_robin_post_http2_grpc")
+
+    async def _scenario() -> None:
+        cred = GeminiOAuthCredential(
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_wire_usage_01",
+            refresh_token="ref_wire_usage_01",
+            auth_method="gemini_app",
+        )
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            prev_cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(_RUG_CRED_ID)
+            _GEMINI_RUNTIME_TOKEN_CACHE[_RUG_CRED_ID] = (
+                "tok_wire_usage_01",
+                time.time() + 3600.0,
+                "proj_wire_01",
+                "standard-tier",
+            )
+        try:
+            client = GeminiHTTPClient(
+                credentials=[cred],
+                backend=GEMINI_BACKEND_ROBIN,
+            )
+            valid_body = _robin_pack_grpc_frames(
+                [
+                    _rug_build_usage_bucket_pb(
+                        1,
+                        ratio=0.35,
+                        reset_epoch=_RUG_EPOCH + 3600,
+                        remaining=65,
+                        total=100,
+                    )
+                ],
+                compress=True,
+            )
+
+            class _WireFakeResp:
+                def __init__(
+                    self,
+                    status: int,
+                    body: bytes,
+                    headers: dict[str, str],
+                    trailers: dict[str, str],
+                ) -> None:
+                    self.status = status
+                    self._body = body
+                    self.headers = headers
+                    self.trailers = trailers
+                    self.released = False
+
+                async def read(self) -> bytes:
+                    return self._body
+
+                def release(self) -> None:
+                    self.released = True
+
+            captured_reqs: list[tuple[str, dict[str, str], bytes]] = []
+            responses_queue: list[_WireFakeResp] = [
+                _WireFakeResp(200, valid_body, {"grpc-status": "0"}, {}),
+                _WireFakeResp(200, valid_body, {"grpc-status": "0"}, {}),
+                _WireFakeResp(503, valid_body, {}, {}),
+                _WireFakeResp(200, valid_body, {"grpc-status": "7"}, {}),
+                _WireFakeResp(200, valid_body, {}, {"grpc-status": "14"}),
+            ]
+            used_resps: list[_WireFakeResp] = []
+
+            async def _fake_post(
+                url: str,
+                headers: dict[str, str],
+                payload: bytes,
+                *,
+                end_stream: bool = True,
+                timeout_s: float | None = None,
+            ) -> _WireFakeResp:
+                _ = (end_stream, timeout_s)
+                captured_reqs.append((url, dict(headers), bytes(payload)))
+                r = responses_queue.pop(0)
+                used_resps.append(r)
+                return r
+
+            _ve_patch_global("_robin_post_http2_grpc", _fake_post)
+
+            # Case 1: valid 200 + grpc-status 0; user_tier in cache slot 3 must NEVER leak into X-Server-Token
+            snap_ok = await client._fetch_usage_info(_RUG_CRED_ID)
+            assert snap_ok is not None and snap_ok.current_usage is not None
+            assert abs(snap_ok.current_usage.ratio - 0.35) < 1e-5
+            url_sent, hdrs_sent, body_sent = captured_reqs[0]
+            assert url_sent == GEMINI_ROBIN_GET_USAGE_INFO_URL
+            assert hdrs_sent.get("Authorization") == "Bearer tok_wire_usage_01"
+            assert hdrs_sent.get("Content-Type") == "application/grpc"
+            assert hdrs_sent.get("TE") == "trailers"
+            assert hdrs_sent.get("grpc-encoding") == "gzip"
+            assert "X-Server-Token" not in hdrs_sent
+            assert "x-goog-ext-202964622-bin" in hdrs_sent
+            assert len(body_sent) == 25
+            assert body_sent == _robin_pack_grpc_frames([b""], compress=True)
+
+            # Case 1b: explicit server_token attaches X-Server-Token
+            snap_srv = await client._fetch_usage_info(
+                _RUG_CRED_ID, server_token="srv_tok_explicit_01"
+            )
+            assert snap_srv is not None and snap_srv.current_usage is not None
+            assert captured_reqs[1][1].get("X-Server-Token") == "srv_tok_explicit_01"
+
+            # Case 1c: non-Robin OAuth credentials are filtered out without sending HTTP/2 requests
+            non_robin_cred = GeminiOAuthCredential(
+                credential_id="cred_selftest_gcp_01",
+                access_token="tok_gcp_usage_01",
+                refresh_token="ref_gcp_usage_01",
+                auth_method="oauth_personal",
+            )
+            non_robin_client = GeminiHTTPClient(
+                credentials=[non_robin_cred],
+                backend=GEMINI_BACKEND_AUTO,
+            )
+            assert non_robin_client._resolve_usage_auth_tokens(
+                "cred_selftest_gcp_01"
+            ) == ("", "")
+            assert (
+                await non_robin_client._fetch_usage_info("cred_selftest_gcp_01") is None
+            )
+            assert len(captured_reqs) == 2
+
+            # Case 2: non-200 -> None
+            assert await client._fetch_usage_info(_RUG_CRED_ID) is None
+            # Case 3: non-0 grpc-status in headers -> None
+            assert await client._fetch_usage_info(_RUG_CRED_ID) is None
+            # Case 4: non-0 grpc-status in trailers -> None
+            assert await client._fetch_usage_info(_RUG_CRED_ID) is None
+            # All responses released
+            assert len(used_resps) == 5 and all(r.released for r in used_resps)
+        finally:
+            with _GEMINI_RUNTIME_TOKEN_LOCK:
+                if prev_cached is None:
+                    _GEMINI_RUNTIME_TOKEN_CACHE.pop(_RUG_CRED_ID, None)
+                else:
+                    _GEMINI_RUNTIME_TOKEN_CACHE[_RUG_CRED_ID] = prev_cached
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_post_http2_grpc", orig_post)
+
+
+def test_robin_usage_guard_reset_concurrent_runner_no_ghost_state() -> None:
+    """BUG_REPRO: reset() while _runner is in-flight prevents stale snapshots or retry failures from writing ghost state."""
+    guard = _RobinUsageGuard()
+
+    async def _scenario() -> None:
+        async def _racy_100pct_fetch() -> _RobinUsageSnapshot | None:
+            # Simulate reset() occurring concurrently just before fetch_fn returns snap
+            guard.reset()
+            return _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=2,
+                    ratio=1.0,
+                    reset_at_epoch=int(time.time()) + 3600,
+                    remaining=0,
+                    total=100,
+                ),
+                fetched_mono=time.monotonic(),
+                fetched_epoch=time.time(),
+            )
+
+        task = guard.maybe_trigger_query(_RUG_CRED_ID, _racy_100pct_fetch, force=True)
+        assert task is not None
+        await asyncio.gather(task, return_exceptions=True)
+        # Stale runner must NOT write back a ghost account entry or exhausted state
+        assert guard._accounts == {}
+        allowed, _reason, _needs_refresh = guard.check_new_turn_allowed(
+            _RUG_CRED_ID, now_epoch=time.time()
+        )
+        assert allowed is True
+
+        # Also verify reset() right before returning None stops runner before sleep/retry
+        attempt_count = 0
+
+        async def _racy_failing_fetch() -> _RobinUsageSnapshot | None:
+            nonlocal attempt_count
+            attempt_count += 1
+            guard.reset()
+            return None
+
+        task2 = guard.maybe_trigger_query(_RUG_CRED_ID, _racy_failing_fetch, force=True)
+        assert task2 is not None
+        await asyncio.gather(task2, return_exceptions=True)
+        assert attempt_count == 1
+        assert guard._accounts == {}
+
+    asyncio.run(_scenario())
+
+
+def test_robin_usage_guard_coalesce_live_abort_single_done() -> None:
+    """BUG_REPRO: usage_abort_event firing mid-coalesce wakes immediately, resets completion flags, and emits exactly 1 error SSE + 1 [DONE]."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    async def _scenario() -> None:
+        client, spec = _rug_make_usage_client()
+        abort_ev = asyncio.Event()
+        run = _RobinRunState(
+            run_id="run_rug_coal_01",
+            session_key="sk_rug_coal_01",
+            client_session_id="sid_rug_coal_01",
+            principal_id=_RUG_CRED_ID,
+            conversation_id="c_rug_coal_01",
+            request_id="r_rug_coal_01",
+            opened_mono=time.monotonic(),
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=abort_ev,
+        )
+        run.relay_mode = True
+        decoder = _RobinStreamDecoder(
+            "chatcmpl-rug-coal", _RUG_EPOCH, spec.public_id, run=run
+        )
+        decoder.is_completed = True
+        decoder.eod = True
+        mux_q: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+
+        class _FakeSess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeResp(_RobinMuxResponse):
+            def __init__(self) -> None:
+                self.keep_open = True
+                self.released = False
+
+            def release(self) -> None:
+                self.released = True
+
+        actor = _RobinRunActor(
+            session_id="sid_rug_coal_01",
+            session_key="sk_rug_coal_01",
+            boot_key="bk_rug_coal_01",
+            full_key="fk_rug_coal_01",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=decoder,
+            run=run,
+            conversation_id="c_rug_coal_01",
+            request_id="r_rug_coal_01",
+            response_id="rc_rug_coal_01",
+            op_id="",
+            mux_queue=mux_q,
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_selftest_usage_01",
+            server_token="",
+            device_id="dev_rug_coal_01",
+        )
+        loop_state = GeminiHTTPClient._StreamLoopState(
+            spec=spec,
+            base_payload={"_ve_session_id": "sid_rug_coal_01"},
+            messages=[{"role": "user", "content": "hi"}],
+            request=None,
+            session_key="sk_rug_coal_01",
+            boot_key="bk_rug_coal_01",
+            full_key="fk_rug_coal_01",
+            active_principal=_RUG_CRED_ID,
+            prompt_context="",
+            tail_human_user_texts=[],
+            tail_human_attachments=[],
+            dsh_sandbox_mode="workspace-write",
+            dsh_approval_policy="ask",
+            robin_tools=None,
+            has_robin_tools=False,
+            is_auxiliary_req=False,
+            is_compaction_req=False,
+            mid_turn_compacted=False,
+            completion_id="chatcmpl-rug-coal",
+            created_ts=_RUG_EPOCH,
+            run_sys_and_tools_tok=0,
+            poll_wait_timeout=5.0,
+            idle_reminder_interval=30.0,
+            pre_identity_timeout=30.0,
+            attempt_started_monotonic=time.monotonic(),
+        )
+        attempt = _RobinAttemptContext(
+            attempt_index=0,
+            actor=actor,
+            decoder=decoder,
+            run=run,
+            session_id="sid_rug_coal_01",
+            session_key="sk_rug_coal_01",
+            boot_key="bk_rug_coal_01",
+            full_key="fk_rug_coal_01",
+            flush_cached_actor_only=False,
+            prompt_context="",
+            provisional_stored=False,
+            normal_completion_or_handoff=True,
+        )
+
+        async def _noop_ert(_conv_id: str) -> None:
+            return None
+
+        actor.__dict__["ensure_ert_and_presence"] = _noop_ert
+
+        # Fire usage_abort_event shortly after _handle_mux_pq_event enters coalesce wait
+        async def _trigger_abort() -> None:
+            await asyncio.sleep(0.01)
+            run.usage_abort_reason = (
+                "Robin usage quota exhausted (100%); aborting newly opened turn."
+            )
+            abort_ev.set()
+
+        trigger_task = asyncio.create_task(_trigger_abort())
+        try:
+            t_start = time.monotonic()
+            coal_chunks: list[bytes] = []
+            async for chunk in client._handle_mux_ert_chunks(loop_state, attempt, []):
+                coal_chunks.append(chunk)
+            elapsed_coal = time.monotonic() - t_start
+            await trigger_task
+            assert abort_ev.is_set()
+            assert elapsed_coal < 0.15
+            # Must NOT mark normal_completion_or_handoff or upstream_failed or event_loop_break
+            assert attempt.normal_completion_or_handoff is False
+            assert attempt.upstream_failed is False
+            assert loop_state.event_loop_break is False
+            assert not any(b"[DONE]" in c for c in coal_chunks)
+
+            # Outer _poll_robin_mux_event is the single exit emitting 1 error SSE + 1 [DONE]
+            poll_chunks: list[bytes] = []
+            async for chunk in client._poll_robin_mux_event(loop_state, attempt):
+                poll_chunks.append(chunk)
+            assert loop_state.event_loop_break is True
+            done_count = sum(1 for c in poll_chunks if c == b"data: [DONE]\n\n")
+            assert done_count == 1
+            err_chunks = [c for c in poll_chunks if b"robin_usage_limit_exhausted" in c]
+            assert len(err_chunks) == 1
+        finally:
+            if not trigger_task.done():
+                trigger_task.cancel()
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+def test_robin_usage_guard_action_card_fallback_reconciliation() -> None:
+    """BUG_REPRO: Action Card retry reconciles fallback account with UsageGuard, cleans up blocked streams, and isolates new runs."""
+    guard = _ROBIN_USAGE_GUARD
+    guard.reset()
+
+    class _FakeCardSess:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class _FakeCardResp:
+        def __init__(self) -> None:
+            self.keep_open = True
+            self.released = False
+
+        def release(self) -> None:
+            self.released = True
+
+    async def _scenario() -> None:
+        # Case A: Fallback account B is in safe zone (95%) -> retry aborts cleanly, releases resources, rolls back, emits single [DONE]
+        now_e = time.time()
+        guard._apply_snapshot(
+            _RUG_CRED_ID_B,
+            _RobinUsageSnapshot(
+                current_usage=_RobinUsageWindow(
+                    bucket_id=2,
+                    ratio=0.95,
+                    reset_at_epoch=int(now_e) + 1800,
+                    remaining=5,
+                    total=100,
+                ),
+                fetched_mono=time.monotonic(),
+                fetched_epoch=now_e,
+            ),
+            query_anchor_mono=time.monotonic(),
+            query_anchor_turn_seq=0,
+            done_mono=time.monotonic(),
+        )
+        client, spec = _rug_make_usage_client(cred_id=_RUG_CRED_ID)
+        old_abort_ev = asyncio.Event()
+        old_run = _RobinRunState(
+            run_id="run_card_old_a",
+            session_key="sk_card_a",
+            client_session_id="sid_card_a",
+            principal_id=_RUG_CRED_ID,
+            conversation_id="c_card_a",
+            request_id="r_card_a",
+            response_id="rc_card_a",
+            opened_mono=time.monotonic(),
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=old_abort_ev,
+        )
+        old_dec = _RobinStreamDecoder(
+            "chatcmpl-card-a", _RUG_EPOCH, spec.public_id, run=old_run
+        )
+        old_dec.conversation_id = "c_card_a"
+        old_dec.request_id = "r_card_a"
+        old_dec.response_id = "rc_card_a"
+        old_dec.action_card_clean_text = "Confirm action"
+        old_actor = _RobinRunActor(
+            session_id="sid_card_a",
+            session_key="sk_card_a",
+            boot_key="bk_card_a",
+            full_key="fk_card_a",
+            http_session=cast(aiohttp.ClientSession, _FakeCardSess()),
+            response=_FakeCardResp(),
+            iterator=None,
+            decoder=old_dec,
+            run=old_run,
+            conversation_id="c_card_a",
+            request_id="r_card_a",
+            response_id="rc_card_a",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_card_a",
+        )
+        loop_state = GeminiHTTPClient._StreamLoopState(
+            spec=spec,
+            base_payload={"_ve_session_id": "sid_card_a", "_ve_query_text": "do it"},
+            messages=[{"role": "user", "content": "do it"}],
+            request=None,
+            session_key="sk_card_a",
+            boot_key="bk_card_a",
+            full_key="fk_card_a",
+            active_principal=_RUG_CRED_ID,
+            prompt_context="",
+            tail_human_user_texts=[],
+            tail_human_attachments=[],
+            dsh_sandbox_mode="workspace-write",
+            dsh_approval_policy="ask",
+            robin_tools=None,
+            has_robin_tools=False,
+            is_auxiliary_req=False,
+            is_compaction_req=False,
+            mid_turn_compacted=False,
+            completion_id="chatcmpl-card-a",
+            created_ts=_RUG_EPOCH,
+            run_sys_and_tools_tok=0,
+            poll_wait_timeout=5.0,
+            idle_reminder_interval=30.0,
+            pre_identity_timeout=30.0,
+            attempt_started_monotonic=time.monotonic(),
+        )
+        attempt = _RobinAttemptContext(
+            attempt_index=0,
+            actor=old_actor,
+            decoder=old_dec,
+            run=old_run,
+            session_id="sid_card_a",
+            session_key="sk_card_a",
+            boot_key="bk_card_a",
+            full_key="fk_card_a",
+            flush_cached_actor_only=False,
+            prompt_context="",
+            provisional_stored=False,
+            normal_completion_or_handoff=True,
+        )
+
+        new_sess_a = _FakeCardSess()
+        new_resp_a = _FakeCardResp()
+        new_pump_a: asyncio.Task[None] = asyncio.create_task(asyncio.sleep(10.0))
+
+        async def _fake_open_fallback_blocked(
+            _spec: object, _payload: object
+        ) -> tuple[_GeminiOpenedStream, None]:
+            return (
+                _GeminiOpenedStream(
+                    backend=GEMINI_BACKEND_ROBIN,
+                    prefetched_chunks=[],
+                    session=cast(aiohttp.ClientSession, new_sess_a),
+                    response=new_resp_a,
+                    iterator=None,
+                    ert_response=None,
+                    ert_iterator=None,
+                    mux_queue=asyncio.Queue(),
+                    pq_pump_task=new_pump_a,
+                    ert_pump_task=None,
+                    presence_task=None,
+                    credential_id=_RUG_CRED_ID_B,
+                    access_token="tok_card_b",
+                    server_token="",
+                    device_id="dev_card_b",
+                    bard_mode_id="",
+                    mode_category=8,
+                ),
+                None,
+            )
+
+        client.__dict__["_open_stream"] = _fake_open_fallback_blocked
+        emitted_a: list[bytes] = []
+        async for chunk in client._try_action_card_retry_or_exhausted(
+            loop_state, attempt
+        ):
+            emitted_a.append(chunk)
+        await asyncio.gather(new_pump_a, return_exceptions=True)
+        assert loop_state.outcome_break is True
+        assert attempt.normal_completion_or_handoff is False
+        assert new_pump_a.cancelled()
+        assert new_resp_a.released is True
+        assert new_sess_a.closed is True
+        assert sum(1 for c in emitted_a if c == b"data: [DONE]\n\n") == 1
+        assert any(b"robin_usage_limit_safe_zone" in c for c in emitted_a)
+
+        # Case B: Fallback account B is healthy -> next_run_card gets account B + independent usage_abort_event
+        guard.reset()
+        old_run_b = _RobinRunState(
+            run_id="run_card_old_b",
+            session_key="sk_card_b",
+            client_session_id="sid_card_b",
+            principal_id=_RUG_CRED_ID,
+            conversation_id="c_card_b",
+            request_id="r_card_b",
+            response_id="rc_card_b",
+            opened_mono=time.monotonic(),
+            usage_account_key=_RUG_CRED_ID,
+            usage_abort_event=asyncio.Event(),
+        )
+        old_dec_b = _RobinStreamDecoder(
+            "chatcmpl-card-b", _RUG_EPOCH, spec.public_id, run=old_run_b
+        )
+        old_dec_b.conversation_id = "c_card_b"
+        old_dec_b.request_id = "r_card_b"
+        old_dec_b.response_id = "rc_card_b"
+        old_dec_b.action_card_clean_text = "Confirm action"
+        old_actor_b = _RobinRunActor(
+            session_id="sid_card_b",
+            session_key="sk_card_b",
+            boot_key="bk_card_b",
+            full_key="fk_card_b",
+            http_session=cast(aiohttp.ClientSession, _FakeCardSess()),
+            response=_FakeCardResp(),
+            iterator=None,
+            decoder=old_dec_b,
+            run=old_run_b,
+            conversation_id="c_card_b",
+            request_id="r_card_b",
+            response_id="rc_card_b",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RUG_CRED_ID,
+            access_token="tok_card_a",
+        )
+        loop_state_b = GeminiHTTPClient._StreamLoopState(
+            spec=spec,
+            base_payload={"_ve_session_id": "sid_card_b", "_ve_query_text": "do it"},
+            messages=[{"role": "user", "content": "do it"}],
+            request=None,
+            session_key="sk_card_b",
+            boot_key="bk_card_b",
+            full_key="fk_card_b",
+            active_principal=_RUG_CRED_ID,
+            prompt_context="",
+            tail_human_user_texts=[],
+            tail_human_attachments=[],
+            dsh_sandbox_mode="workspace-write",
+            dsh_approval_policy="ask",
+            robin_tools=None,
+            has_robin_tools=False,
+            is_auxiliary_req=False,
+            is_compaction_req=False,
+            mid_turn_compacted=False,
+            completion_id="chatcmpl-card-b",
+            created_ts=_RUG_EPOCH,
+            run_sys_and_tools_tok=0,
+            poll_wait_timeout=5.0,
+            idle_reminder_interval=30.0,
+            pre_identity_timeout=30.0,
+            attempt_started_monotonic=time.monotonic(),
+        )
+        attempt_b = _RobinAttemptContext(
+            attempt_index=0,
+            actor=old_actor_b,
+            decoder=old_dec_b,
+            run=old_run_b,
+            session_id="sid_card_b",
+            session_key="sk_card_b",
+            boot_key="bk_card_b",
+            full_key="fk_card_b",
+            flush_cached_actor_only=False,
+            prompt_context="",
+            provisional_stored=False,
+            normal_completion_or_handoff=True,
+        )
+
+        async def _fake_open_fallback_ok(
+            _spec: object, _payload: object
+        ) -> tuple[_GeminiOpenedStream, None]:
+            return (
+                _GeminiOpenedStream(
+                    backend=GEMINI_BACKEND_ROBIN,
+                    prefetched_chunks=[],
+                    session=cast(aiohttp.ClientSession, _FakeCardSess()),
+                    response=_FakeCardResp(),
+                    iterator=None,
+                    ert_response=None,
+                    ert_iterator=None,
+                    mux_queue=asyncio.Queue(),
+                    pq_pump_task=None,
+                    ert_pump_task=None,
+                    presence_task=None,
+                    credential_id=_RUG_CRED_ID_B,
+                    access_token="tok_card_b",
+                    server_token="",
+                    device_id="dev_card_b",
+                    bard_mode_id="",
+                    mode_category=8,
+                ),
+                None,
+            )
+
+        client.__dict__["_open_stream"] = _fake_open_fallback_ok
+        emitted_b: list[bytes] = []
+        async for chunk in client._try_action_card_retry_or_exhausted(
+            loop_state_b, attempt_b
+        ):
+            emitted_b.append(chunk)
+        assert emitted_b == []
+        assert loop_state_b.next_attempt is not None
+        new_run_b = loop_state_b.next_attempt.run
+        assert new_run_b is not old_run_b
+        assert new_run_b.usage_account_key == _RUG_CRED_ID_B
+        assert new_run_b.usage_abort_event is not None
+        assert new_run_b.usage_abort_event is not old_run_b.usage_abort_event
+        assert guard._get_state(_RUG_CRED_ID_B).opened_turn_seq == 1
+        _robin_unregister_active_run(new_run_b.run_id, record_ended=False)
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+_RRI_ERT_PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+_RRI_ERT_PNG_DATA_URL = f"data:image/png;base64,{_RRI_ERT_PNG_1X1_B64}"
+
+_RRI_ERT_EPOCH = 1700000000
+
+_RRI_ERT_CRED_ID = "cred_selftest_ert_img_01"
+
+
+def test_robin_view_file_raster_image_routing_and_preservation() -> None:
+    """BUG_REPRO + PRESERVATION: view_file routes raster images to read_image ahead of read, excluding .svg and ranged calls."""
+    full_tools = {"read", "read_image", "read_file", "read_file_range", "bash"}
+    ws_root = "/w/workspace"
+
+    # Raster images under full toolset route to read_image
+    for raw_path, expected_path in (
+        ("/w/workspace/sample_image.png", "/w/workspace/sample_image.png"),
+        ("/w/workspace/photo.JPG", "/w/workspace/photo.JPG"),
+        ("/w/workspace/pic.webp", "/w/workspace/pic.webp"),
+        ("assets/chart.gif", "/w/workspace/assets/chart.gif"),
+        (
+            "/w/workspace/my folder/snap shot.png",
+            "/w/workspace/my folder/snap shot.png",
+        ),
+    ):
+        tool_name, adapted = _robin_adapt_caller_tool(
+            "view_file",
+            {"AbsolutePath": raw_path},
+            full_tools,
+            workspace_root=ws_root,
+        )
+        assert tool_name == "read_image", (raw_path, tool_name, adapted)
+        assert adapted == {"file_path": expected_path}, (raw_path, adapted)
+
+    # Preservation: non-image text file, XML .svg, and ranged image calls stay on text read
+    for args_case in (
+        {"AbsolutePath": "/w/workspace/sample_doc.py"},
+        {"AbsolutePath": "/w/workspace/diagram.svg"},
+        {
+            "AbsolutePath": "/w/workspace/sample_image.png",
+            "StartLine": 1,
+            "EndLine": 10,
+        },
+        {"AbsolutePath": "/w/workspace/sample_image.png", "offset": 1, "limit": 20},
+    ):
+        tool_name, adapted = _robin_adapt_caller_tool(
+            "view_file",
+            args_case,
+            full_tools,
+            workspace_root=ws_root,
+        )
+        assert tool_name == "read", (args_case, tool_name, adapted)
+
+    # Preservation: under minimal toolset (read_image + bash, no read), dead _IMAGE_PATH_EXT_RE branch is gone
+    minimal_tools = {"read_image", "bash"}
+    svg_tool, _ = _robin_adapt_caller_tool(
+        "view_file",
+        {"AbsolutePath": "/w/workspace/diagram.svg"},
+        minimal_tools,
+        workspace_root=ws_root,
+    )
+    assert svg_tool == "bash", svg_tool
+    ranged_tool, _ = _robin_adapt_caller_tool(
+        "view_file",
+        {
+            "AbsolutePath": "/w/workspace/sample_image.png",
+            "StartLine": 1,
+            "EndLine": 5,
+        },
+        minimal_tools,
+        workspace_root=ws_root,
+    )
+    assert ranged_tool == "bash", ranged_tool
+
+
+def test_robin_ert_function_response_f4_wire_encoding() -> None:
+    """BUG_REPRO: ERT FunctionResponse encodes f4 repeated UserQueryAttachment without f1.f5 and strips internal keys from f3."""
+    base_item: dict[str, object] = {
+        "id": "call_f4_wire_01",
+        "wire_call_id": "wire_f4_01",
+        "wire_call_id_present": True,
+        "name": "read_image",
+        "_orig_call_name": "client:view_file",
+        "output": "Loaded image sample_image.png (1x1).",
+    }
+    plain_frames = _robin_build_execute_remote_tools_result_frames([base_item])
+    plain_direct = _robin_build_execute_remote_tools_result_frame(
+        name="view_file",
+        call_id="wire_f4_01",
+        response_dict=_robin_project_tool_result_dict(base_item),
+        call_id_present=True,
+        attachments=None,
+    )
+    assert plain_frames == [plain_direct]
+
+    rich_item: dict[str, object] = dict(base_item)
+    rich_item["_ve_mcp_images"] = [
+        {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}
+    ]
+    rich_item["_robin_ert_attachments"] = [
+        {
+            "blob_id": "/contrib_service/ttl_1d/selftest_blob_0001",
+            "mime_type": "image/png",
+            "file_name": "sample_image.png",
+        }
+    ]
+    rich_item["_robin_image_upload_note"] = "Skipped 1 oversized image."
+    rich_item["_robin_harness_notice"] = "[Step Budget Notice] test notice"
+
+    rich_frames = _robin_build_execute_remote_tools_result_frames([rich_item])
+
+    def _parse_pb(raw: bytes) -> dict[int, list[tuple[int, object]]]:
+        out: dict[int, list[tuple[int, object]]] = {}
+        for fnum, wtype, val in _pb_iter_fields(raw):
+            out.setdefault(fnum, []).append((wtype, val))
+        return out
+
+    assert len(rich_frames) == 1
+    top_fields = _parse_pb(rich_frames[0])
+    f2_list = top_fields.get(2, [])
+    assert len(f2_list) == 1 and isinstance(f2_list[0][1], bytes)
+    inner_f2 = _parse_pb(f2_list[0][1])
+    fn_resp_raw = inner_f2[1][0][1]
+    assert isinstance(fn_resp_raw, bytes)
+    fn_resp = _parse_pb(fn_resp_raw)
+
+    assert fn_resp[1][0][1] == b"view_file"
+    assert fn_resp[2][0][1] == b"wire_f4_01"
+
+    # f3 Struct must contain projected note & harness_notice, never raw internal keys
+    f3_raw = fn_resp[3][0][1]
+    assert isinstance(f3_raw, bytes)
+    assert b"_ve_mcp_images" not in f3_raw
+    assert b"_robin_ert_attachments" not in f3_raw
+    assert b"_robin_image_upload_note" not in f3_raw
+    assert b"image_upload_note" in f3_raw
+    assert b"Skipped 1 oversized image." in f3_raw
+    assert b"harness_notice" in f3_raw
+    assert _RRI_ERT_PNG_1X1_B64.encode("ascii") not in f3_raw
+
+    # f4 repeated UserQueryAttachment wire shape: f1.f1=blob_id, f1.f2=1, f1.f3=mime_type, f1.f4=1, NO f1.f5, f2=file_name
+    f4_list = fn_resp.get(4, [])
+    assert len(f4_list) == 1 and isinstance(f4_list[0][1], bytes)
+    att_msg = _parse_pb(f4_list[0][1])
+    assert att_msg[2][0][1] == b"sample_image.png"
+    file_att_raw = att_msg[1][0][1]
+    assert isinstance(file_att_raw, bytes)
+    file_att = _parse_pb(file_att_raw)
+    assert file_att[1][0][1] == b"/contrib_service/ttl_1d/selftest_blob_0001"
+    assert file_att[2][0][1] == 1
+    assert file_att[3][0][1] == b"image/png"
+    assert file_att[4][0][1] == 1
+    assert 5 not in file_att
+
+
+def _rri_ert_parse_pb(raw: bytes) -> dict[int, list[tuple[int, object]]]:
+    out: dict[int, list[tuple[int, object]]] = {}
+    for fnum, wtype, val in _pb_iter_fields(raw):
+        out.setdefault(fnum, []).append((wtype, val))
+    return out
+
+
+def _rri_ert_decode_fn_resp(frame: bytes) -> dict[int, list[tuple[int, object]]]:
+    top = _rri_ert_parse_pb(frame)
+    f2_raw = top[2][0][1]
+    assert isinstance(f2_raw, bytes)
+    inner = _rri_ert_parse_pb(f2_raw)
+    fn_raw = inner[1][0][1]
+    assert isinstance(fn_raw, bytes)
+    return _rri_ert_parse_pb(fn_raw)
+
+
+def _rri_ert_make_actor(
+    *,
+    session_id: str,
+    http_session: object,
+    access_token: str = "tok_ert_initial",
+    tool_calls: list[dict[str, object]],
+    invocations: list[_RobinToolInvocation],
+    step_count: int = 0,
+    token_refresher: object = None,
+    credential: object = None,
+) -> _RobinRunActor:
+    class _DummyResp:
+        def __init__(self) -> None:
+            self.keep_open = True
+
+    run = _RobinRunState(
+        run_id=f"run_{session_id}",
+        session_key=f"sk_{session_id}",
+        client_session_id=session_id,
+        principal_id=_RRI_ERT_CRED_ID,
+    )
+    run.robin_step_count = step_count
+    ledger = _RobinToolLedger(run_id=run.run_id)
+    for inv in invocations:
+        ledger.by_public_id[inv.public_tool_call_id] = inv
+    run.tool_ledger = ledger
+    dec = _RobinStreamDecoder(run.run_id, _RRI_ERT_EPOCH, "gemini-3-pro", run=run)
+    dec.pending_tool_calls = list(tool_calls)
+    return _RobinRunActor(
+        session_id=session_id,
+        session_key=f"sk_{session_id}",
+        boot_key=f"bk_{session_id}",
+        full_key=f"fk_{session_id}",
+        http_session=cast(aiohttp.ClientSession, http_session),
+        response=_DummyResp(),
+        iterator=None,
+        decoder=dec,
+        run=run,
+        access_token=access_token,
+        device_id="dev_selftest_ert",
+        credential=credential,
+        token_refresher=token_refresher,
+    )
+
+
+def test_robin_ert_image_upload_end_to_end_and_harness_notice() -> None:
+    """BUG_REPRO: end-to-end ERT image upload preserves harness_notice, records telemetry, and settles Relay before slow ERT uploads."""
+
+    class _FakeHttpSession:
+        def __init__(self, *, closed: bool = False) -> None:
+            self.closed = closed
+
+    orig_upload = _ve_get_global("_robin_upload_and_process_single_file")
+    orig_process_file = _ve_get_global("_robin_call_process_file")
+    orig_debug_log = _ve_get_global("_gemini_debug_log_event")
+
+    async def _scenario() -> None:
+        fr_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _capture_fr(sid: str, event_type: str, data: dict[str, object]) -> None:
+            fr_events.append((sid, event_type, dict(data)))
+
+        _ve_patch_global("_gemini_debug_log_event", _capture_fr)
+
+        process_file_calls = 0
+
+        async def _forbid_process_file(*_args: object, **_kwargs: object) -> str:
+            nonlocal process_file_calls
+            process_file_calls += 1
+            raise AssertionError("ERT image upload must never call ProcessFile")
+
+        _ve_patch_global("_robin_call_process_file", _forbid_process_file)
+
+        sent_frames_s1: list[bytes] = []
+        upload_calls_s1: list[tuple[str, bool, str]] = []
+
+        async def _fake_upload_s1(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (session, device_id, bard_mode_id, server_token, session_id)
+            upload_calls_s1.append((access_token, run_process_file, spec.file_name))
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=spec.file_type,
+                blob_id=f"/contrib_service/ttl_1d/selftest_blob_{len(upload_calls_s1):04d}",
+                cache_key="",
+            )
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_upload_s1)
+
+        inv_vf = _RobinToolInvocation(
+            invocation_id="inv_vf_1",
+            run_id="run_s1",
+            wire_call_id="wire_vf_1",
+            wire_call_id_present=True,
+            public_tool_call_id="call_vf_1",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/sample_image.png"},
+            adapted_args={"file_path": "/w/workspace/sample_image.png"},
+            source="ert",
+        )
+        inv_mcp = _RobinToolInvocation(
+            invocation_id="inv_mcp_1",
+            run_id="run_s1",
+            wire_call_id="wire_mcp_1",
+            wire_call_id_present=True,
+            public_tool_call_id="call_mcp_1",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read_image",
+            orig_args={
+                "ServerName": "veh",
+                "ToolName": "read_image",
+                "Arguments": {"file_path": "/w/workspace/chart.png"},
+            },
+            adapted_args={"file_path": "/w/workspace/chart.png"},
+            mcp_server="veh",
+            mcp_tool="read_image",
+            source="ert",
+        )
+        actor_s1 = _rri_ert_make_actor(
+            session_id="ert_img_s1",
+            http_session=_FakeHttpSession(),
+            tool_calls=[
+                {
+                    "id": "call_vf_1",
+                    "type": "function",
+                    "function": {"name": "read_image", "arguments": "{}"},
+                },
+                {
+                    "id": "call_mcp_1",
+                    "type": "function",
+                    "function": {"name": "read_image", "arguments": "{}"},
+                },
+            ],
+            invocations=[inv_vf, inv_mcp],
+            step_count=104,
+        )
+
+        async def _fake_finalize_ert_s1(
+            rec: _RobinToolOutputReconcile,
+        ) -> str:
+            sent_frames_s1.extend(rec.frames)
+            return "ok"
+
+        actor_s1.__dict__["_finalize_ert_tool_submit"] = _fake_finalize_ert_s1
+
+        msgs_s1: list[dict[str, object]] = [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_vf_1",
+                        "type": "function",
+                        "function": {"name": "read_image", "arguments": "{}"},
+                    },
+                    {
+                        "id": "call_mcp_1",
+                        "type": "function",
+                        "function": {"name": "read_image", "arguments": "{}"},
+                    },
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_vf_1",
+                "name": "read_image",
+                "content": "Image loaded: sample_image.png",
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_mcp_1",
+                "name": "read_image",
+                "content": "Image loaded: chart.png",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": _RRI_ERT_PNG_DATA_URL}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": _RRI_ERT_PNG_DATA_URL}}
+                ],
+            },
+        ]
+        st_s1 = await actor_s1.submit_tool_results(msgs_s1)
+        assert st_s1 == "ok"
+        assert process_file_calls == 0
+        assert len(upload_calls_s1) == 2
+        assert all(run_pf is False for _, run_pf, _ in upload_calls_s1)
+        assert len(sent_frames_s1) == 2
+        fn_vf = _rri_ert_decode_fn_resp(sent_frames_s1[0])
+        fn_mcp = _rri_ert_decode_fn_resp(sent_frames_s1[1])
+        assert len(fn_vf.get(4, [])) == 1
+        assert len(fn_mcp.get(4, [])) == 1
+        f3_blobs = [
+            fn_vf[3][0][1] if isinstance(fn_vf[3][0][1], bytes) else b"",
+            fn_mcp[3][0][1] if isinstance(fn_mcp[3][0][1], bytes) else b"",
+        ]
+        assert any(
+            b"harness_notice" in b and b"Step Budget Warning" in b for b in f3_blobs
+        )
+        assert inv_vf.last_response_frame == sent_frames_s1[0]
+        assert inv_mcp.last_response_frame == sent_frames_s1[1]
+
+        ert_fr = [ev for ev in fr_events if ev[1] == "ert_image_upload"]
+        assert len(ert_fr) == 1
+        assert ert_fr[0][2]["image_count"] == 2
+        assert ert_fr[0][2]["ert_attached_count"] == 2
+        assert ert_fr[0][2]["upload_failed_count"] == 0
+        assert _RRI_ERT_PNG_1X1_B64 not in json.dumps(ert_fr[0][2])
+
+        # Mixed Relay + ERT batch settles Relay before slow ERT upload starts
+        order_log: list[str] = []
+
+        async def _slow_ert_upload(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+                run_process_file,
+            )
+            order_log.append("ert_upload_start")
+            await asyncio.sleep(0.02)
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id="/contrib_service/ttl_1d/selftest_mixed_ok",
+                cache_key="",
+            )
+
+        inv_relay = _RobinToolInvocation(
+            invocation_id="inv_rel_mix",
+            run_id="run_mix",
+            wire_call_id="wire_rel_mix",
+            wire_call_id_present=True,
+            public_tool_call_id="job_mix_relay_01",
+            orig_call_name="read",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            relay_ctx={"relay_job_id": "job_mix_relay_01"},
+        )
+        inv_ert_mix = _RobinToolInvocation(
+            invocation_id="inv_ert_mix",
+            run_id="run_mix",
+            wire_call_id="wire_ert_mix",
+            wire_call_id_present=True,
+            public_tool_call_id="call_mix_ert_01",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/sample_image.png"},
+            adapted_args={"file_path": "/w/workspace/sample_image.png"},
+            source="ert",
+        )
+        actor_mix = _rri_ert_make_actor(
+            session_id="ert_img_mix",
+            http_session=_FakeHttpSession(),
+            tool_calls=[
+                {
+                    "id": "job_mix_relay_01",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{}"},
+                },
+                {
+                    "id": "call_mix_ert_01",
+                    "type": "function",
+                    "function": {"name": "read_image", "arguments": "{}"},
+                },
+            ],
+            invocations=[inv_relay, inv_ert_mix],
+        )
+
+        async def _fake_finalize_mix(
+            rec: _RobinToolOutputReconcile,
+        ) -> str:
+            _ = rec
+            order_log.append("ert_finalize")
+            return "ok"
+
+        actor_mix.__dict__["_finalize_ert_tool_submit"] = _fake_finalize_mix
+        fut_mix = _relay_open_waiter("job_mix_relay_01")
+        try:
+            assert fut_mix is not None
+            relay_settled_before_ert: list[bool] = []
+
+            async def _slow_ert_upload_check(
+                session: object,
+                access_token: str,
+                spec: _RobinAttachmentSpec,
+                *,
+                device_id: str,
+                bard_mode_id: str | None = None,
+                server_token: str = "",
+                session_id: str = "default",
+                run_process_file: bool = True,
+            ) -> _RobinAttachmentSpec:
+                relay_settled_before_ert.append(fut_mix.done())
+                return await _slow_ert_upload(
+                    session,
+                    access_token,
+                    spec,
+                    device_id=device_id,
+                    bard_mode_id=bard_mode_id,
+                    server_token=server_token,
+                    session_id=session_id,
+                    run_process_file=run_process_file,
+                )
+
+            _ve_patch_global(
+                "_robin_upload_and_process_single_file", _slow_ert_upload_check
+            )
+            msgs_mix: list[dict[str, object]] = [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "job_mix_relay_01",
+                            "type": "function",
+                            "function": {"name": "read", "arguments": "{}"},
+                        },
+                        {
+                            "id": "call_mix_ert_01",
+                            "type": "function",
+                            "function": {"name": "read_image", "arguments": "{}"},
+                        },
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "job_mix_relay_01",
+                    "name": "read",
+                    "content": "hello text",
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_mix_ert_01",
+                    "name": "read_image",
+                    "content": "Loaded sample_image.png",
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": _RRI_ERT_PNG_DATA_URL},
+                        }
+                    ],
+                },
+            ]
+            st_mix = await actor_mix.submit_tool_results(msgs_mix)
+            assert st_mix == "ok"
+            assert relay_settled_before_ert == [True]
+            assert order_log.index("ert_upload_start") < order_log.index("ert_finalize")
+        finally:
+            _relay_drop_waiter("job_mix_relay_01")
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        _ve_patch_global("_robin_call_process_file", orig_process_file)
+        _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+
+
+def test_robin_ert_image_upload_401_single_flight_and_cancel() -> None:
+    """BUG_REPRO: concurrent 401 triggers single-flight refresh, empty refresh avoids stale retry, and CancelledError propagates."""
+
+    class _FakeHttpSession:
+        def __init__(self, *, closed: bool = False) -> None:
+            self.closed = closed
+
+    orig_upload = _ve_get_global("_robin_upload_and_process_single_file")
+
+    async def _scenario() -> None:
+        refresh_calls = 0
+        upload_attempts: list[tuple[str, str]] = []
+        first_401_seen = asyncio.Event()
+
+        async def _fake_refresher(*_args: object, **_kwargs: object) -> str:
+            nonlocal refresh_calls
+            refresh_calls += 1
+            await asyncio.sleep(0.01)
+            return "tok_ert_refreshed_02"
+
+        async def _fake_upload_401(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (session, device_id, bard_mode_id, server_token, session_id)
+            assert run_process_file is False
+            upload_attempts.append((access_token, spec.file_name))
+            if access_token == "tok_ert_stale":
+                if not first_401_seen.is_set():
+                    first_401_seen.set()
+                    raise RuntimeError(
+                        "Resumable upload start failed with HTTP status=401"
+                    )
+                await asyncio.sleep(0.02)
+                raise RuntimeError(
+                    "Resumable upload finalize failed with HTTP status=401"
+                )
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id=f"/contrib_service/ttl_1d/selftest_401_{len(upload_attempts):02d}",
+                cache_key="",
+            )
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_upload_401)
+        inv_401 = _RobinToolInvocation(
+            invocation_id="inv_401",
+            run_id="run_s2",
+            wire_call_id="wire_401",
+            wire_call_id_present=True,
+            public_tool_call_id="call_401",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/sample_image.png"},
+            adapted_args={"file_path": "/w/workspace/sample_image.png"},
+            source="ert",
+        )
+        actor_s2 = _rri_ert_make_actor(
+            session_id="ert_img_s2",
+            http_session=_FakeHttpSession(),
+            access_token="tok_ert_stale",
+            tool_calls=[
+                {
+                    "id": "call_401",
+                    "type": "function",
+                    "function": {"name": "read_image", "arguments": "{}"},
+                }
+            ],
+            invocations=[inv_401],
+            credential=object(),
+            token_refresher=_fake_refresher,
+        )
+        rec_s2 = _RobinToolOutputReconcile()
+        out_401: dict[str, object] = {
+            "id": "call_401",
+            "wire_call_id": "wire_401",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Loaded 2 images",
+        }
+        init_f2 = _robin_build_execute_remote_tools_result_frames([out_401])[0]
+        rec_s2.frames = [init_f2]
+        rec_s2.frame_records = [("call_401", inv_401, "DISPATCHED", "", init_f2)]
+        rec_s2.ert_image_frame_items = [
+            (
+                0,
+                out_401,
+                [
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                ],
+            )
+        ]
+        await actor_s2._upload_and_patch_ert_image_frames(rec_s2)
+        assert refresh_calls == 1
+        fn_s2 = _rri_ert_decode_fn_resp(rec_s2.frames[0])
+        assert len(fn_s2.get(4, [])) == 2
+        assert inv_401.last_response_frame == rec_s2.frames[0]
+
+        # Empty refresh never retries with stale token
+        stale_retry_attempts = 0
+
+        async def _empty_refresher(*_args: object, **_kwargs: object) -> str:
+            return ""
+
+        async def _always_401_upload(
+            *_args: object, **_kwargs: object
+        ) -> _RobinAttachmentSpec:
+            nonlocal stale_retry_attempts
+            stale_retry_attempts += 1
+            raise RuntimeError("Resumable upload start failed with HTTP status=401")
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _always_401_upload)
+        actor_s3 = _rri_ert_make_actor(
+            session_id="ert_img_s3",
+            http_session=_FakeHttpSession(),
+            access_token="tok_ert_expired",
+            tool_calls=[],
+            invocations=[inv_401],
+            credential=object(),
+            token_refresher=_empty_refresher,
+        )
+        rec_s3 = _RobinToolOutputReconcile()
+        rec_s3.frames = [init_f2]
+        rec_s3.frame_records = [("call_401", inv_401, "DISPATCHED", "", init_f2)]
+        rec_s3.ert_image_frame_items = [
+            (
+                0,
+                out_401,
+                [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}],
+            )
+        ]
+        await actor_s3._upload_and_patch_ert_image_frames(rec_s3)
+        assert stale_retry_attempts == 1
+        fn_s3 = _rri_ert_decode_fn_resp(rec_s3.frames[0])
+        assert 4 not in fn_s3
+        assert (
+            isinstance(fn_s3[3][0][1], bytes) and b"image_upload_note" in fn_s3[3][0][1]
+        )
+
+        # CancelledError propagates untouched
+        async def _cancel_upload(
+            *_args: object, **_kwargs: object
+        ) -> _RobinAttachmentSpec:
+            raise asyncio.CancelledError()
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _cancel_upload)
+        rec_cancel = _RobinToolOutputReconcile()
+        rec_cancel.frames = [init_f2]
+        rec_cancel.frame_records = [("call_401", inv_401, "DISPATCHED", "", init_f2)]
+        rec_cancel.ert_image_frame_items = [
+            (
+                0,
+                out_401,
+                [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}],
+            )
+        ]
+        cancelled_raised = False
+        try:
+            await actor_s3._upload_and_patch_ert_image_frames(rec_cancel)
+        except asyncio.CancelledError:
+            cancelled_raised = True
+        assert cancelled_raised is True
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+
+
+def test_robin_ert_image_upload_limits_and_degradation() -> None:
+    """BUG_REPRO: partial failure degradation, closed session safety, max_files truncation, and exact Base64 padding boundary at max_file_bytes=128."""
+
+    class _FakeHttpSession:
+        def __init__(self, *, closed: bool = False) -> None:
+            self.closed = closed
+
+    orig_upload = _ve_get_global("_robin_upload_and_process_single_file")
+    orig_upload_limits = _ve_get_global("_robin_account_upload_limits")
+    orig_debug_log = _ve_get_global("_gemini_debug_log_event")
+
+    async def _scenario() -> None:
+        fr_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _capture_fr(sid: str, event_type: str, data: dict[str, object]) -> None:
+            fr_events.append((sid, event_type, dict(data)))
+
+        _ve_patch_global("_gemini_debug_log_event", _capture_fr)
+
+        inv_lim = _RobinToolInvocation(
+            invocation_id="inv_lim",
+            run_id="run_lim",
+            wire_call_id="wire_lim",
+            wire_call_id_present=True,
+            public_tool_call_id="call_lim",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/sample_image.png"},
+            adapted_args={"file_path": "/w/workspace/sample_image.png"},
+            source="ert",
+        )
+        out_lim: dict[str, object] = {
+            "id": "call_lim",
+            "wire_call_id": "wire_lim",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Loaded images",
+        }
+        init_frame = _robin_build_execute_remote_tools_result_frames([out_lim])[0]
+        actor_ok = _rri_ert_make_actor(
+            session_id="ert_img_lim",
+            http_session=_FakeHttpSession(),
+            access_token="tok_lim_ok",
+            tool_calls=[],
+            invocations=[inv_lim],
+        )
+
+        # 1. Partial failure: 1 valid + 1 malformed base64 + 1 timeout
+        async def _timeout_second_upload(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+                run_process_file,
+            )
+            if spec.mime_type == "image/webp":
+                raise asyncio.TimeoutError()
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id="/contrib_service/ttl_1d/selftest_partial_ok",
+                cache_key="",
+            )
+
+        _ve_patch_global(
+            "_robin_upload_and_process_single_file", _timeout_second_upload
+        )
+        rec_partial = _RobinToolOutputReconcile()
+        rec_partial.frames = [init_frame]
+        rec_partial.frame_records = [
+            ("call_lim", inv_lim, "DISPATCHED", "", init_frame)
+        ]
+        rec_partial.ert_image_frame_items = [
+            (
+                0,
+                out_lim,
+                [
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                    {"mime_type": "image/png", "data_b64": "%%%CORRUPT%%%"},
+                    {"mime_type": "image/webp", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                ],
+            )
+        ]
+        await actor_ok._upload_and_patch_ert_image_frames(rec_partial)
+        fn_partial = _rri_ert_decode_fn_resp(rec_partial.frames[0])
+        assert len(fn_partial.get(4, [])) == 1
+        assert (
+            isinstance(fn_partial[3][0][1], bytes)
+            and b"image_upload_note" in fn_partial[3][0][1]
+        )
+
+        # 2. max_files truncation + exact O(1) Base64 padding boundary at max_file_bytes=128
+        uploaded_sizes: list[int] = []
+
+        def _tight_limits(_access_token: str) -> dict[str, int]:
+            return {"max_attachments": 3, "max_file_bytes": 128}
+
+        async def _count_limit_upload(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+                run_process_file,
+            )
+            uploaded_sizes.append(len(spec.raw_bytes))
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id=f"/contrib_service/ttl_1d/selftest_limit_ok_{len(uploaded_sizes):02d}",
+                cache_key="",
+            )
+
+        b64_127 = base64.b64encode(b"a" * 127).decode("ascii")
+        b64_128 = base64.b64encode(b"b" * 128).decode("ascii")
+        b64_129 = base64.b64encode(b"c" * 129).decode("ascii")
+        assert len(b64_127) == 172 and b64_127.endswith("==")
+        assert (
+            len(b64_128) == 172 and b64_128.endswith("=") and not b64_128.endswith("==")
+        )
+        assert len(b64_129) == 172 and not b64_129.endswith("=")
+
+        _ve_patch_global("_robin_account_upload_limits", _tight_limits)
+        _ve_patch_global("_robin_upload_and_process_single_file", _count_limit_upload)
+        fr_before = len(fr_events)
+        rec_lim = _RobinToolOutputReconcile()
+        rec_lim.frames = [init_frame]
+        rec_lim.frame_records = [("call_lim", inv_lim, "DISPATCHED", "", init_frame)]
+        rec_lim.ert_image_frame_items = [
+            (
+                0,
+                out_lim,
+                [
+                    {"mime_type": "image/png", "data_b64": b64_127},
+                    {"mime_type": "image/png", "data_b64": b64_128},
+                    {"mime_type": "image/png", "data_b64": b64_129},
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                ],
+            )
+        ]
+        await actor_ok._upload_and_patch_ert_image_frames(rec_lim)
+        # 127B ("==") and 128B ("=") pass; 129B (no "=") is O(1) rejected; 4th image is truncated by max_attachments=3
+        assert sorted(uploaded_sizes) == [127, 128]
+        fn_lim = _rri_ert_decode_fn_resp(rec_lim.frames[0])
+        assert len(fn_lim.get(4, [])) == 2
+        f3_lim = fn_lim[3][0][1]
+        assert isinstance(f3_lim, bytes)
+        assert b"image_upload_note" in f3_lim
+        assert b"exceeding account attachment limit (3)" in f3_lim
+        assert b"exceeding 128 bytes" in f3_lim
+        fr_lim = [ev for ev in fr_events[fr_before:] if ev[1] == "ert_image_upload"]
+        assert len(fr_lim) == 1
+        assert fr_lim[0][2]["image_count"] == 4
+        assert fr_lim[0][2]["ert_attached_count"] == 2
+        assert fr_lim[0][2]["upload_failed_count"] == 2
+
+        # 3. Closed http_session degrades safely while preserving harness_notice & 5-tuple/last_response_frame
+        actor_closed = _rri_ert_make_actor(
+            session_id="ert_img_closed",
+            http_session=_FakeHttpSession(closed=True),
+            access_token="tok_ok",
+            tool_calls=[],
+            invocations=[inv_lim],
+        )
+        rec_closed = _RobinToolOutputReconcile()
+        rec_closed.frames = [init_frame]
+        rec_closed.frame_records = [("call_lim", inv_lim, "DISPATCHED", "", init_frame)]
+        rec_closed.ert_harness_notice_by_frame_idx[0] = "[Step Budget Notice] keep me"
+        rec_closed.ert_image_frame_items = [
+            (
+                0,
+                out_lim,
+                [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}],
+            )
+        ]
+        await actor_closed._upload_and_patch_ert_image_frames(rec_closed)
+        fn_closed = _rri_ert_decode_fn_resp(rec_closed.frames[0])
+        assert isinstance(fn_closed[3][0][1], bytes)
+        assert b"keep me" in fn_closed[3][0][1]
+        assert b"image_upload_note" in fn_closed[3][0][1]
+        assert len(rec_closed.frame_records[0]) == 5
+        assert rec_closed.frame_records[0][4] == rec_closed.frames[0]
+        assert inv_lim.last_response_frame == rec_closed.frames[0]
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        _ve_patch_global("_robin_account_upload_limits", orig_upload_limits)
+        _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+
+
+_RRI_PIPE_PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+_RRI_PIPE_PNG_DATA_URL = f"data:image/png;base64,{_RRI_PIPE_PNG_1X1_B64}"
+
+_RRI_PIPE_EPOCH = 1700000000
+
+_RRI_PIPE_CRED_ID = "cred_selftest_pipe_img_01"
+
+
+def test_robin_read_image_extract_delta_attaches_images() -> None:
+    """BUG_REPRO: read_image synthetic user messages attach to _ve_mcp_images cleanly without notice pollution."""
+    asst_msg: dict[str, object] = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "call_img_1",
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "arguments": json.dumps({"file_path": "/w/workspace/sample_a.png"}),
+                },
+            },
+            {
+                "id": "call_img_2",
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "arguments": json.dumps({"file_path": "/w/workspace/sample_b.png"}),
+                },
+            },
+        ],
+    }
+    tool_msg_1: dict[str, object] = {
+        "role": "tool",
+        "tool_call_id": "call_img_1",
+        "name": "read_image",
+        "content": "<image_read>sample_a.png 1x1</image_read>",
+    }
+    tool_msg_2: dict[str, object] = {
+        "role": "tool",
+        "tool_call_id": "call_img_2",
+        "name": "read_image",
+        "content": "<image_read>sample_b.png 1x1</image_read>",
+    }
+    synth_user_1: dict[str, object] = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Attached image(s) from tool result:"},
+            {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+        ],
+    }
+    synth_user_2: dict[str, object] = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Attached image(s) from tool result:"},
+            {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+            {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+        ],
+    }
+    job_notice_user: dict[str, object] = {
+        "role": "user",
+        "content": "[Background job job_001 finished with exit code 0]",
+    }
+    messages: list[dict[str, object]] = [
+        {"role": "user", "content": "Inspect both images"},
+        asst_msg,
+        tool_msg_1,
+        synth_user_1,
+        tool_msg_2,
+        synth_user_2,
+        job_notice_user,
+    ]
+    pending_calls: list[dict[str, object]] = [
+        {"id": "call_img_1", "name": "read_image"},
+        {"id": "call_img_2", "name": "read_image"},
+    ]
+    extracted = _robin_extract_delta_tool_outputs(
+        messages, pending_tool_calls=pending_calls
+    )
+    assert len(extracted) == 2
+    imgs_1 = extracted[0].get("_ve_mcp_images")
+    imgs_2 = extracted[1].get("_ve_mcp_images")
+    assert isinstance(imgs_1, list) and len(imgs_1) == 1
+    assert isinstance(imgs_2, list) and len(imgs_2) == 2
+    assert imgs_1[0]["mime_type"] == "image/png"
+    assert imgs_1[0]["data_b64"] == _RRI_PIPE_PNG_1X1_B64
+    for item in extracted:
+        notice_str = str(item.get("_spliced_user_notice") or "")
+        assert "Attached image(s) from tool result:" not in notice_str
+
+    tv = _gemini_parse_transcript(messages)
+    assert all(
+        "Attached image(s) from tool result:" not in t
+        for t in tv.tail_spliced_user_texts
+    )
+    assert any("Background job job_001" in t for t in tv.tail_spliced_user_texts)
+    assert tv.tail_human_attachments == []
+
+    # Mixed view_file(text.py) + view_file(pic.png) in same batch: image binds ONLY to pic.png
+    mixed_asst: dict[str, object] = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "call_vf_text",
+                "type": "function",
+                "function": {
+                    "name": "client:view_file",
+                    "arguments": json.dumps({"AbsolutePath": "/w/workspace/main.py"}),
+                },
+            },
+            {
+                "id": "call_vf_img",
+                "type": "function",
+                "function": {
+                    "name": "client:view_file",
+                    "arguments": json.dumps({"AbsolutePath": "/w/workspace/pic.png"}),
+                },
+            },
+        ],
+    }
+    mixed_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Read text and image"},
+        mixed_asst,
+        {
+            "role": "tool",
+            "tool_call_id": "call_vf_text",
+            "name": "client:view_file",
+            "content": "print('hello')",
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_vf_img",
+            "name": "client:view_file",
+            "content": "Image loaded: pic.png",
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Attached image(s) from tool result:"},
+                {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+            ],
+        },
+    ]
+    mixed_ext = _robin_extract_delta_tool_outputs(mixed_msgs, pending_tool_calls=None)
+    assert len(mixed_ext) == 2
+    assert mixed_ext[0].get("_ve_mcp_images") is None
+    assert isinstance(mixed_ext[1].get("_ve_mcp_images"), list)
+    assert len(mixed_ext[1]["_ve_mcp_images"]) == 1
+
+    # Failed read_image (is_error=True and JSON {"error": ...}) + successful read_image(ok.png)
+    fail_asst: dict[str, object] = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "call_fail_1",
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "arguments": json.dumps({"file_path": "/w/workspace/missing1.png"}),
+                },
+            },
+            {
+                "id": "call_fail_2",
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "arguments": json.dumps({"file_path": "/w/workspace/missing2.png"}),
+                },
+            },
+            {
+                "id": "call_ok_3",
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "arguments": json.dumps({"file_path": "/w/workspace/ok.png"}),
+                },
+            },
+        ],
+    }
+    fail_tool_msgs: list[dict[str, object]] = [
+        {
+            "role": "tool",
+            "tool_call_id": "call_fail_1",
+            "name": "read_image",
+            "is_error": True,
+            "content": "failed to read image",
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_fail_2",
+            "name": "read_image",
+            "content": json.dumps({"error": "file not accessible"}),
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_ok_3",
+            "name": "read_image",
+            "content": "Image loaded: ok.png",
+        },
+    ]
+    assert _dsh_count_tool_injected_media_quota(fail_asst, fail_tool_msgs) == 1
+    fail_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Read three images"},
+        fail_asst,
+        *fail_tool_msgs,
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Attached image(s) from tool result:"},
+                {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+            ],
+        },
+    ]
+    fail_ext = _robin_extract_delta_tool_outputs(fail_msgs, pending_tool_calls=None)
+    assert len(fail_ext) == 3
+    assert fail_ext[0].get("_ve_mcp_images") is None
+    assert fail_ext[1].get("_ve_mcp_images") is None
+    assert isinstance(fail_ext[2].get("_ve_mcp_images"), list)
+    assert len(fail_ext[2]["_ve_mcp_images"]) == 1
+
+    # client:execute_mcp(ToolName="read_image") end-to-end across models, store, and actor
+    mcp_asst: dict[str, object] = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "call_mcp_other",
+                "type": "function",
+                "function": {
+                    "name": "client:execute_mcp",
+                    "arguments": json.dumps(
+                        {"ServerName": "veh", "ToolName": "read", "Arguments": {}}
+                    ),
+                },
+            },
+            {
+                "id": "call_mcp_read_img",
+                "type": "function",
+                "function": {
+                    "name": "client:execute_mcp",
+                    "arguments": json.dumps(
+                        {
+                            "ServerName": "veh",
+                            "ToolName": "read_image",
+                            "Arguments": {"file_path": "/w/workspace/pic.png"},
+                        }
+                    ),
+                },
+            },
+        ],
+    }
+    mcp_tool_msgs: list[dict[str, object]] = [
+        {
+            "role": "tool",
+            "tool_call_id": "call_mcp_other",
+            "name": "client:execute_mcp",
+            "content": "plain text",
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_mcp_read_img",
+            "name": "client:execute_mcp",
+            "content": "Image loaded: pic.png",
+        },
+    ]
+    mcp_synth_user: dict[str, object] = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Attached image(s) from tool result:"},
+            {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+        ],
+    }
+    assert _dsh_count_tool_injected_media_quota(mcp_asst, mcp_tool_msgs) == 1
+    assert _dsh_is_tool_injected_media_user_msg(mcp_synth_user, mcp_asst) is True
+    mcp_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Inspect via execute_mcp"},
+        mcp_asst,
+        *mcp_tool_msgs,
+        mcp_synth_user,
+    ]
+    mcp_ext = _robin_extract_delta_tool_outputs(
+        mcp_msgs,
+        pending_tool_calls=[
+            {
+                "id": "call_mcp_other",
+                "name": "client:execute_mcp",
+                "_mcp_tool": "read",
+            },
+            {
+                "id": "call_mcp_read_img",
+                "name": "client:execute_mcp",
+                "_mcp_tool": "read_image",
+            },
+        ],
+    )
+    assert len(mcp_ext) == 2
+    assert mcp_ext[0].get("_ve_mcp_images") is None
+    assert isinstance(mcp_ext[1].get("_ve_mcp_images"), list)
+    assert len(mcp_ext[1]["_ve_mcp_images"]) == 1
+
+
+def test_robin_read_image_mcp_content_blocks() -> None:
+    """BUG_REPRO & PRESERVATION: MCP relay emits ImageContent without polluting projected_dict or ERT frames."""
+    item_with_img: dict[str, object] = {
+        "tool_call_id": "call_img_mcp",
+        "name": "read_image",
+        "_orig_call_name": "execute_mcp",
+        "_mcp_server": "veh",
+        "_mcp_tool": "read_image",
+        "output": "<image_read>sample.png 1x1</image_read>",
+        "_ve_mcp_images": [
+            {"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}
+        ],
+    }
+    projected = _robin_project_tool_result_dict(item_with_img)
+    assert "_ve_mcp_images" not in projected
+    assert _RRI_PIPE_PNG_1X1_B64 not in json.dumps(projected, ensure_ascii=False)
+
+    ert_frame = _robin_build_execute_remote_tools_result_frame(
+        name="read_image",
+        call_id="call_img_mcp",
+        response_dict={
+            "output": "ok",
+            "_ve_mcp_images": [
+                {"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}
+            ],
+        },
+    )
+    assert _RRI_PIPE_PNG_1X1_B64.encode("ascii") not in ert_frame
+
+    plain_mcp = _relay_mcp_tool_result(projected)
+    assert plain_mcp["isError"] is False
+    assert len(plain_mcp["content"]) == 1
+    assert plain_mcp["content"][0]["type"] == "text"
+
+    img_mcp = _relay_mcp_tool_result(
+        projected,
+        images=[{"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}],
+    )
+    assert len(img_mcp["content"]) == 2
+    assert img_mcp["content"][0]["type"] == "text"
+    assert img_mcp["content"][1] == {
+        "type": "image",
+        "data": _RRI_PIPE_PNG_1X1_B64,
+        "mimeType": "image/png",
+    }
+
+    async def _check_settle() -> None:
+        fut = _relay_open_waiter("job_selftest_img_1")
+        try:
+            assert fut is not None
+            ok = _relay_settle(
+                "job_selftest_img_1",
+                projected,
+                is_error=False,
+                images=[{"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}],
+            )
+            assert ok is True
+            settled = await fut
+            assert "_ve_mcp_images" not in settled["result"]
+            assert settled["images"] == [
+                {"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}
+            ]
+        finally:
+            _relay_drop_waiter("job_selftest_img_1")
+
+    asyncio.run(_check_settle())
+
+
+def test_robin_read_image_preservation_malformed_and_human_image() -> None:
+    """PRESERVATION: malformed data URLs are skipped and human images after errored read_image are preserved."""
+    bad_msg: dict[str, object] = {
+        "role": "user",
+        "content": [
+            {
+                "type": "image_url",
+                "image_url": {"url": "https://example.invalid/a.png"},
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:text/plain;base64,SGVsbG8="},
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,%%%NOT_B64%%%"},
+            },
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,"}},
+            {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+        ],
+    }
+    extracted_imgs = _dsh_extract_message_data_url_images(bad_msg)
+    assert extracted_imgs == [
+        {"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}
+    ]
+
+    errored_messages: list[dict[str, object]] = [
+        {"role": "user", "content": "Read image"},
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "call_err_1",
+                    "type": "function",
+                    "function": {
+                        "name": "read_image",
+                        "arguments": json.dumps(
+                            {"file_path": "/w/workspace/missing.png"}
+                        ),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_err_1",
+            "name": "read_image",
+            "content": "Error: file not found",
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+            ],
+        },
+    ]
+    tv = _gemini_parse_transcript(errored_messages)
+    assert len(tv.tail_human_attachments) == 1
+    assert "[attachment]" in tv.tail_spliced_user_texts
+
+
+def test_robin_read_image_relay_end_to_end_pipeline() -> None:
+    """BUG_REPRO: _reconcile_regular_tool_output -> _RobinRelayDelivery.images -> _relay_finalize_tool_submit -> _relay_mcp_tools_call."""
+    recorded_payload_lens: list[int] = []
+    orig_emit = _ve_get_global("_emit_tool_call_event")
+
+    def _spy_emit(
+        session_id: str,
+        *,
+        phase: str,
+        **kwargs: object,
+    ) -> None:
+        _ = session_id
+        if phase == "relay_http_done":
+            pl = kwargs.get("payload_len")
+            if isinstance(pl, int):
+                recorded_payload_lens.append(pl)
+
+    async def _scenario() -> None:
+        run = _RobinRunState(
+            run_id="run_riug_relay_e2e",
+            session_key="sk_riug_relay_e2e",
+            client_session_id="sid_riug_relay_e2e",
+            principal_id=_RRI_PIPE_CRED_ID,
+            execution_state="RUNNING",
+            dsh_tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "read_image",
+                        "description": "Read image",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"file_path": {"type": "string"}},
+                            "required": ["file_path"],
+                        },
+                    },
+                }
+            ],
+        )
+        dec = _RobinStreamDecoder(
+            "chatcmpl-riug-relay",
+            1700000000,
+            "gemini-3-pro",
+            run=run,
+            dsh_tools=run.dsh_tools,
+        )
+
+        class _FakeSess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeResp:
+            keep_open = True
+
+            def release(self) -> None:
+                pass
+
+        actor = _RobinRunActor(
+            session_id="sid_riug_relay_e2e",
+            session_key="sk_riug_relay_e2e",
+            boot_key="bk_riug_relay_e2e",
+            full_key="fk_riug_relay_e2e",
+            http_session=cast(aiohttp.ClientSession, _FakeSess()),
+            response=_FakeResp(),
+            iterator=None,
+            decoder=dec,
+            run=run,
+            conversation_id="c_riug_relay_e2e",
+            request_id="r_riug_relay_e2e",
+            response_id="",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RRI_PIPE_CRED_ID,
+            access_token="tok_selftest_usage_01",
+            has_robin_tools=True,
+        )
+        _robin_register_active_run(run)
+        with _RELAY_REGISTRY_LOCK:
+            saved_relay_runs = dict(_RELAY_ACTIVE_RUNS)
+            saved_relay_actors = dict(_RELAY_ACTIVE_ACTORS)
+            _RELAY_ACTIVE_RUNS.clear()
+            _RELAY_ACTIVE_ACTORS.clear()
+        _relay_bind_active_run(run, actor)
+        try:
+            call_task = asyncio.create_task(
+                _relay_mcp_tools_call(
+                    "read_image",
+                    {"file_path": "/w/workspace/sample.png"},
+                    rpc_id=42,
+                    http_id="http_riug_1",
+                    connection_id="conn_riug_1",
+                    abort_evt=None,
+                )
+            )
+            # Wait until actor receives the dispatched tool call
+            for _ in range(50):
+                if actor.pending_tool_calls or call_task.done():
+                    break
+                await asyncio.sleep(0.01)
+            assert actor.pending_tool_calls, (
+                f"expected pending_tool_calls, task_done={call_task.done()} "
+                f"res={call_task.result() if call_task.done() else None!r}"
+            )
+            tc_id = str(actor.pending_tool_calls[0]["id"])
+            inv = run.tool_ledger.by_public_id[tc_id]
+
+            # Build real delta output with synthetic image message and reconcile through actor
+            msgs: list[dict[str, object]] = [
+                {"role": "user", "content": "Inspect image"},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": tc_id,
+                            "type": "function",
+                            "function": {
+                                "name": "read_image",
+                                "arguments": json.dumps(
+                                    {"file_path": "/w/workspace/sample.png"}
+                                ),
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_id,
+                    "name": "read_image",
+                    "content": "<image_read>sample.png 1x1</image_read>",
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Attached image(s) from tool result:"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": _RRI_PIPE_PNG_DATA_URL},
+                        },
+                    ],
+                },
+            ]
+            extracted = _robin_extract_delta_tool_outputs(
+                msgs, pending_tool_calls=actor.pending_tool_calls
+            )
+            assert len(extracted) == 1
+            rec_state = _RobinRunActor._ReconcileDshState(
+                pending=list(actor.pending_tool_calls),
+                ledger=run.tool_ledger,
+                rec=_RobinToolOutputReconcile(),
+            )
+            actor._reconcile_regular_tool_output(
+                rec_state,
+                tc_id,
+                "",
+                str(extracted[0].get("output") or ""),
+                extracted[0],
+                inv,
+                is_relay=True,
+            )
+            assert len(rec_state.rec.relay_deliveries) == 1
+            assert rec_state.rec.relay_deliveries[0].images == [
+                {"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}
+            ]
+            actor._relay_finalize_tool_submit(rec_state.rec)
+            status_code, _hdrs, raw_json = await call_task
+            assert status_code == 200
+            parsed_rpc = json.loads(raw_json.decode("utf-8"))
+            content_blocks = parsed_rpc["result"]["content"]
+            assert len(content_blocks) == 2
+            assert content_blocks[0]["type"] == "text"
+            assert _RRI_PIPE_PNG_1X1_B64 not in content_blocks[0]["text"]
+            assert content_blocks[1] == {
+                "type": "image",
+                "data": _RRI_PIPE_PNG_1X1_B64,
+                "mimeType": "image/png",
+            }
+            assert recorded_payload_lens
+            assert recorded_payload_lens[-1] < len(content_blocks[0]["text"]) + 10
+        finally:
+            _robin_unregister_active_run(run.run_id, record_ended=False)
+            _relay_clear_active_run(run)
+            with _RELAY_REGISTRY_LOCK:
+                _RELAY_ACTIVE_RUNS.clear()
+                _RELAY_ACTIVE_RUNS.update(saved_relay_runs)
+                _RELAY_ACTIVE_ACTORS.clear()
+                _RELAY_ACTIVE_ACTORS.update(saved_relay_actors)
+
+    _ve_patch_global("_emit_tool_call_event", _spy_emit)
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_emit_tool_call_event", orig_emit)
+
+
+def test_robin_dual_path_upload_cache_orthogonality() -> None:
+    """BUG_REPRO + PRESERVATION: Path 1 (human ProcessFile) and Path 2 (ERT upload-only) never pollute _ROBIN_UPLOADED_FILE_CACHE."""
+    orig_process_file = _ve_get_global("_robin_call_process_file")
+    tok_orth = "tok_selftest_dual_path_orth_01"
+    acct_key = _robin_account_key(tok_orth)
+    raw_png = base64.b64decode(_RRI_PIPE_PNG_1X1_B64)
+    digest_png = hashlib.sha256(raw_png).hexdigest()
+    raw_png_2 = raw_png + b"\x00"
+    digest_png_2 = hashlib.sha256(raw_png_2).hexdigest()
+    raw_png_3 = raw_png + b"\x01"
+    digest_png_3 = hashlib.sha256(raw_png_3).hexdigest()
+
+    class _FakeRespCtx:
+        def __init__(
+            self,
+            status: int,
+            body: bytes,
+            headers: dict[str, str],
+            *,
+            on_aenter: asyncio.Event | None = None,
+            wait_gate: asyncio.Event | None = None,
+        ) -> None:
+            self.status = status
+            self._body = body
+            self.headers = headers
+            self._on_aenter = on_aenter
+            self._wait_gate = wait_gate
+
+        async def __aenter__(self) -> _FakeRespCtx:
+            if self._on_aenter is not None:
+                self._on_aenter.set()
+            if self._wait_gate is not None:
+                await self._wait_gate.wait()
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+        async def read(self) -> bytes:
+            return self._body
+
+    class _FakeUploadSession:
+        def __init__(self) -> None:
+            self.post_count = 0
+            self.put_count = 0
+            self.closed = False
+            self.next_put_entered: asyncio.Event | None = None
+            self.next_put_gate: asyncio.Event | None = None
+
+        def post(
+            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+        ) -> _FakeRespCtx:
+            _ = (url, data, headers)
+            self.post_count += 1
+            return _FakeRespCtx(
+                200,
+                b"",
+                {"x-goog-upload-url": "https://upload.example.invalid/?upload_id=u1"},
+            )
+
+        def put(
+            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+        ) -> _FakeRespCtx:
+            _ = (url, data, headers)
+            self.put_count += 1
+            on_aenter = self.next_put_entered
+            wait_gate = self.next_put_gate
+            self.next_put_entered = None
+            self.next_put_gate = None
+            return _FakeRespCtx(
+                200,
+                f"/contrib_service/ttl_1d/selftest_orth_{self.put_count:04d}".encode(
+                    "utf-8"
+                ),
+                {},
+                on_aenter=on_aenter,
+                wait_gate=wait_gate,
+            )
+
+    async def _scenario() -> None:
+        pf_calls: list[str] = []
+
+        async def _fake_pf(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+        ) -> str:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+            )
+            pf_calls.append(spec.blob_id)
+            return f"ck_selftest_{len(pf_calls):04d}"
+
+        _ve_patch_global("_robin_call_process_file", _fake_pf)
+        fake_sess = _FakeUploadSession()
+        spec_a = _RobinAttachmentSpec(
+            file_name="sample_image.png",
+            mime_type="image/png",
+            raw_bytes=raw_png,
+            file_type=1,
+        )
+
+        # Case A: Path 2 first (run_process_file=False) -> writes (blob_id, "", ts); then Path 1 reuses blob_id and MUST call ProcessFile
+        res_p2 = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, fake_sess),
+            tok_orth,
+            spec_a,
+            device_id="dev_orth",
+            run_process_file=False,
+        )
+        assert res_p2.blob_id == "/contrib_service/ttl_1d/selftest_orth_0001"
+        assert res_p2.cache_key == ""
+        assert fake_sess.post_count == 1 and fake_sess.put_count == 1
+        assert len(pf_calls) == 0
+
+        res_p1 = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, fake_sess),
+            tok_orth,
+            spec_a,
+            device_id="dev_orth",
+            run_process_file=True,
+        )
+        assert res_p1.blob_id == res_p2.blob_id
+        assert res_p1.cache_key == "ck_selftest_0001"
+        assert fake_sess.post_count == 1 and fake_sess.put_count == 1
+        assert pf_calls == [res_p2.blob_id]
+
+        # Case B: Reverse order (Path 1 already cached with non-empty cache_key) -> Path 2 hits cache (0 network) & preserves cache_key
+        res_p2_again = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, fake_sess),
+            tok_orth,
+            spec_a,
+            device_id="dev_orth",
+            run_process_file=False,
+        )
+        assert res_p2_again.blob_id == res_p2.blob_id
+        assert fake_sess.post_count == 1 and fake_sess.put_count == 1
+        assert len(pf_calls) == 1
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            cached_after = _ROBIN_UPLOADED_FILE_CACHE.get((acct_key, digest_png))
+        assert cached_after is not None and cached_after[1] == "ck_selftest_0001"
+
+        # Case C1: Real concurrent interleaving — Path 2 misses empty cache, pauses inside PUT while Path 1 populates non-expired non-empty cache_key, then Path 2 finishes PUT and enters write-back guard without overwriting Path 1 entry
+        spec_b_p2 = _RobinAttachmentSpec(
+            file_name="sample_image_2.png",
+            mime_type="image/png",
+            raw_bytes=raw_png_2,
+            file_type=1,
+        )
+        spec_b_p1 = _RobinAttachmentSpec(
+            file_name="sample_image_2.png",
+            mime_type="image/png",
+            raw_bytes=raw_png_2,
+            file_type=1,
+        )
+        put_entered_c1 = asyncio.Event()
+        allow_put_finish_c1 = asyncio.Event()
+        fake_sess.next_put_entered = put_entered_c1
+        fake_sess.next_put_gate = allow_put_finish_c1
+        put_before_c1 = fake_sess.put_count
+        task_p2_race = asyncio.create_task(
+            _robin_upload_and_process_single_file(
+                cast(aiohttp.ClientSession, fake_sess),
+                tok_orth,
+                spec_b_p2,
+                device_id="dev_orth",
+                run_process_file=False,
+            )
+        )
+        await put_entered_c1.wait()
+        assert fake_sess.put_count == put_before_c1 + 1
+        res_b_p1 = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, fake_sess),
+            tok_orth,
+            spec_b_p1,
+            device_id="dev_orth",
+            run_process_file=True,
+        )
+        assert res_b_p1.cache_key == "ck_selftest_0002"
+        assert fake_sess.put_count == put_before_c1 + 2
+        allow_put_finish_c1.set()
+        res_b_p2 = await task_p2_race
+        assert res_b_p2.blob_id == "/contrib_service/ttl_1d/selftest_orth_0002"
+        assert res_b_p2.blob_id != res_b_p1.blob_id
+        assert res_b_p2.cache_key == ""
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            cached_b = _ROBIN_UPLOADED_FILE_CACHE.get((acct_key, digest_png_2))
+        assert (
+            cached_b is not None
+            and cached_b[0] == res_b_p1.blob_id
+            and cached_b[1] == "ck_selftest_0002"
+        )
+
+        # Case C2: Positive control on write-back TTL check — expired non-empty cache_key entry MUST be overwritten by Path 2 write-back
+        limits_c2 = _robin_account_upload_limits(tok_orth)
+        cache_ttl_c2 = float(
+            limits_c2.get("cache_ttl_seconds") or GEMINI_ROBIN_UPLOAD_CACHE_TTL_SECONDS
+        )
+        spec_c_p2 = _RobinAttachmentSpec(
+            file_name="sample_image_3.png",
+            mime_type="image/png",
+            raw_bytes=raw_png_3,
+            file_type=1,
+        )
+        put_entered_c2 = asyncio.Event()
+        allow_put_finish_c2 = asyncio.Event()
+        fake_sess.next_put_entered = put_entered_c2
+        fake_sess.next_put_gate = allow_put_finish_c2
+        put_before_c2 = fake_sess.put_count
+        task_p2_expired = asyncio.create_task(
+            _robin_upload_and_process_single_file(
+                cast(aiohttp.ClientSession, fake_sess),
+                tok_orth,
+                spec_c_p2,
+                device_id="dev_orth",
+                run_process_file=False,
+            )
+        )
+        await put_entered_c2.wait()
+        expired_ts = time.monotonic() - cache_ttl_c2 - 10.0
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            _ROBIN_UPLOADED_FILE_CACHE[(acct_key, digest_png_3)] = (
+                "/contrib_service/ttl_1d/selftest_expired_0001",
+                "ck_selftest_expired_0001",
+                expired_ts,
+            )
+        allow_put_finish_c2.set()
+        res_c_p2 = await task_p2_expired
+        assert fake_sess.put_count == put_before_c2 + 1
+        assert res_c_p2.blob_id == "/contrib_service/ttl_1d/selftest_orth_0004"
+        assert res_c_p2.cache_key == ""
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            cached_c = _ROBIN_UPLOADED_FILE_CACHE.get((acct_key, digest_png_3))
+        assert (
+            cached_c is not None
+            and cached_c[0] == res_c_p2.blob_id
+            and cached_c[1] == ""
+            and cached_c[2] > expired_ts
+        )
+
+        # Case D: Mixed 3-turn session transcript orthogonality (Human image -> tool read_image -> Human image)
+        mixed_msgs: list[dict[str, object]] = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Look at my upload"},
+                    {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_mix_t2",
+                        "type": "function",
+                        "function": {"name": "read_image", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_mix_t2",
+                "name": "read_image",
+                "content": "Loaded sample_image.png",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "And compare with this human image"},
+                    {"type": "image_url", "image_url": {"url": _RRI_PIPE_PNG_DATA_URL}},
+                ],
+            },
+        ]
+        parsed_mix = _gemini_parse_transcript(mixed_msgs)
+        # Only the final human image enters tail_human_attachments; tool-injected image is excluded
+        assert len(parsed_mix.tail_human_attachments) == 1
+        assert "compare with this human image" in " ".join(
+            parsed_mix.tail_human_user_texts
+        )
+
+    try:
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png), None)
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png_2), None)
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png_3), None)
+        asyncio.run(_scenario())
+    finally:
+        with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png), None)
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png_2), None)
+            _ROBIN_UPLOADED_FILE_CACHE.pop((acct_key, digest_png_3), None)
+        _ve_patch_global("_robin_call_process_file", orig_process_file)
+
+
+def test_robin_relay_read_image_clean_result_and_telemetry() -> None:
+    """BUG_REPRO + PRESERVATION: relay instructions/catalog/result stay clean without client:view_file or visual_delivery_note, while preserving ImageContent and sanitized telemetry."""
+    # 1. VE_RELAY_MCP_INSTRUCTIONS has no client:view_file guidance and stays lexically clean
+    instr = VE_RELAY_MCP_INSTRUCTIONS
+    assert "client:view_file" not in instr
+    assert re.search(r"\bveh\b", instr, re.IGNORECASE) is None
+    assert re.search(r"\b(?:do\s+not|avoid)\b", instr, re.IGNORECASE) is None
+
+    # 2. _relay_mcp_tool_catalog keeps original read_image description untouched
+    ledger = _RobinToolLedger(run_id="run_rel_tel_01")
+    ledger.dsh_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read_image",
+                "description": "Read a local raster image.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        }
+    ]
+    ledger.normalized_mcp_tools = [
+        {"name": "read_image", "description": "Read a local raster image."}
+    ]
+    catalog = _relay_mcp_tool_catalog(ledger)
+    read_img_entries = [t for t in catalog if t["name"] == "read_image"]
+    assert len(read_img_entries) == 1
+    assert str(read_img_entries[0]["description"]) == "Read a local raster image."
+    assert "client:view_file" not in str(read_img_entries[0]["description"])
+
+    # 3. _relay_mcp_tool_result returns clean JSON without visual_delivery_note and appends ImageContent
+    caller_dict: dict[str, object] = {"output": "Loaded sample_image.png"}
+    res_with_img = _relay_mcp_tool_result(
+        caller_dict,
+        is_error=False,
+        images=[{"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}],
+    )
+    assert "visual_delivery_note" not in caller_dict
+    assert len(res_with_img["content"]) == 2
+    assert res_with_img["content"][1]["type"] == "image"
+    assert res_with_img["content"][1]["data"] == _RRI_PIPE_PNG_1X1_B64
+    parsed_text = json.loads(res_with_img["content"][0]["text"])
+    assert parsed_text == {"output": "Loaded sample_image.png"}
+    assert "visual_delivery_note" not in parsed_text
+
+    # 4. _emit_relay_done records integer image_count & image_b64_bytes with zero base64 leakage
+    orig_emit = _ve_get_global("_emit_tool_call_event")
+    emitted_events: list[dict[str, object]] = []
+
+    def _capture_emit(*args: object, **kwargs: object) -> None:
+        _ = args
+        emitted_events.append(dict(kwargs))
+
+    async def _run_relay_done_check() -> None:
+        run = _RobinRunState(
+            run_id="run_rel_tel_01",
+            session_key="sk_rel_tel",
+            client_session_id="sid_rel_tel_01",
+            principal_id=_RRI_PIPE_CRED_ID,
+            execution_state="RUNNING",
+            dsh_tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "read_image",
+                        "description": "Read image",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"file_path": {"type": "string"}},
+                        },
+                    },
+                }
+            ],
+        )
+        dec = _RobinStreamDecoder(
+            run.run_id,
+            _RRI_PIPE_EPOCH,
+            "gemini-3-pro",
+            run=run,
+            dsh_tools=run.dsh_tools,
+        )
+
+        class _FakeRelaySess:
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        actor = _RobinRunActor(
+            session_id="sid_rel_tel_01",
+            session_key="sk_rel_tel",
+            boot_key="bk_rel_tel",
+            full_key="fk_rel_tel",
+            http_session=cast(aiohttp.ClientSession, _FakeRelaySess()),
+            response=object(),
+            iterator=None,
+            decoder=dec,
+            run=run,
+            conversation_id="c_rel_tel_01",
+            request_id="r_rel_tel_01",
+            response_id="",
+            op_id="",
+            mux_queue=asyncio.Queue(),
+            credential_id=_RRI_PIPE_CRED_ID,
+            access_token="tok_rel_tel_01",
+            has_robin_tools=True,
+        )
+        _robin_register_active_run(run)
+        with _RELAY_REGISTRY_LOCK:
+            saved_relay_runs = dict(_RELAY_ACTIVE_RUNS)
+            saved_relay_actors = dict(_RELAY_ACTIVE_ACTORS)
+            _RELAY_ACTIVE_RUNS.clear()
+            _RELAY_ACTIVE_ACTORS.clear()
+        _relay_bind_active_run(run, actor)
+        call_task: asyncio.Task[tuple[int, dict[str, str], bytes]] | None = None
+        try:
+            call_task = asyncio.create_task(
+                _relay_mcp_tools_call(
+                    "read_image",
+                    {"file_path": "/w/workspace/sample_image.png"},
+                    rpc_id=99,
+                    http_id="http_rel_tel_1",
+                    connection_id="conn_rel_tel_1",
+                    abort_evt=None,
+                )
+            )
+            for _ in range(50):
+                if actor.pending_tool_calls or call_task.done():
+                    break
+                await asyncio.sleep(0.01)
+            assert actor.pending_tool_calls
+            tc_id = str(actor.pending_tool_calls[0]["id"])
+            inv = run.tool_ledger.by_public_id[tc_id]
+            job_id = str((inv.relay_ctx or {}).get("relay_job_id") or "")
+            assert job_id
+            _relay_settle(
+                job_id,
+                {"output": "Loaded sample_image.png"},
+                is_error=False,
+                images=[{"mime_type": "image/png", "data_b64": _RRI_PIPE_PNG_1X1_B64}],
+            )
+            status_code, _hdrs, body_bytes = await call_task
+            assert status_code == 200
+            rpc_resp = json.loads(body_bytes.decode("utf-8"))
+            assert rpc_resp["result"]["isError"] is False
+            done_events = [
+                ev for ev in emitted_events if ev.get("phase") == "relay_http_done"
+            ]
+            assert len(done_events) == 1
+            extra = done_events[0].get("extra")
+            assert isinstance(extra, dict)
+            assert extra.get("image_count") == 1
+            assert extra.get("image_b64_bytes") == len(_RRI_PIPE_PNG_1X1_B64)
+            assert _RRI_PIPE_PNG_1X1_B64 not in json.dumps(done_events[0], default=str)
+        finally:
+            if call_task is not None and not call_task.done():
+                call_task.cancel()
+            _robin_unregister_active_run(run.run_id, record_ended=False)
+            _relay_clear_active_run(run)
+            with _RELAY_REGISTRY_LOCK:
+                _RELAY_ACTIVE_RUNS.clear()
+                _RELAY_ACTIVE_RUNS.update(saved_relay_runs)
+                _RELAY_ACTIVE_ACTORS.clear()
+                _RELAY_ACTIVE_ACTORS.update(saved_relay_actors)
+
+    _ve_patch_global("_emit_tool_call_event", _capture_emit)
+    try:
+        asyncio.run(_run_relay_done_check())
+    finally:
+        _ve_patch_global("_emit_tool_call_event", orig_emit)
+
+
 def run_self_tests() -> None:
     """Run all built-in offline self-tests in an isolated temporary state directory."""
     global _GEMINI_DSH_STORE
@@ -160159,6 +166466,8 @@ def run_self_tests() -> None:
         test_question_recording_single_escape_skips,
         test_question_recording_double_escape_cancels_all,
         test_question_recording_enter_stops,
+        test_global_double_escape_idle_no_side_effects,
+        test_global_double_escape_idle_and_active_states,
         test_old_operation_cleanup_cannot_clear_new_cancel,
         test_current_operation_finish_rotates_token,
         test_callback_fault_is_accepted_once,
@@ -160426,6 +166735,30 @@ def run_self_tests() -> None:
         test_robin_abort_same_session_next_turn_clean,
         test_robin_abort_preservation_normal_and_concurrent,
         test_robin_pq_rollover_clears_buffer_and_handles_corrupt_gzip,
+        test_robin_parse_usage_info_response_order_independent,
+        test_robin_usage_guard_throttle_single_flight_and_retries,
+        test_robin_usage_guard_safe_zone_blocks_new_turn,
+        test_robin_usage_guard_100pct_aborts_post_cutoff_run,
+        test_robin_usage_guard_fallback_non_streaming_and_shutdown,
+        test_robin_usage_guard_poll_coalesce_and_cleanup_abort,
+        test_robin_usage_guard_retry_preserves_anchor_and_record_ended,
+        test_robin_usage_guard_nonblocking_slow_fetch_and_aux_exempt,
+        test_robin_usage_guard_parked_actor_and_chained_followup_safe_zone,
+        test_robin_fetch_usage_info_wire_contract,
+        test_robin_usage_guard_reset_concurrent_runner_no_ghost_state,
+        test_robin_usage_guard_coalesce_live_abort_single_done,
+        test_robin_usage_guard_action_card_fallback_reconciliation,
+        test_robin_view_file_raster_image_routing_and_preservation,
+        test_robin_ert_function_response_f4_wire_encoding,
+        test_robin_ert_image_upload_end_to_end_and_harness_notice,
+        test_robin_ert_image_upload_401_single_flight_and_cancel,
+        test_robin_ert_image_upload_limits_and_degradation,
+        test_robin_read_image_extract_delta_attaches_images,
+        test_robin_read_image_mcp_content_blocks,
+        test_robin_read_image_preservation_malformed_and_human_image,
+        test_robin_read_image_relay_end_to_end_pipeline,
+        test_robin_dual_path_upload_cache_orthogonality,
+        test_robin_relay_read_image_clean_result_and_telemetry,
     ]
     passed = 0
     # Self-tests must never touch the developer's live session store: point the store at

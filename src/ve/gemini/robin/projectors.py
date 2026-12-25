@@ -1490,6 +1490,10 @@ class _RobinRunState:
     step_wait_agent_timed_out: bool = False
     step_had_other_tool: bool = False
     step_had_upstream_delivery: bool = False
+    opened_mono: float = 0.0
+    usage_account_key: str = ""
+    usage_abort_event: asyncio.Event | None = None
+    usage_abort_reason: str = ""
 
     # Orthogonal state dimensions
     submission_state: str = "PREPARED"  # PREPARED / SENT / IDENTIFIED / UNKNOWN

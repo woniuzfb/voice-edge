@@ -10,15 +10,19 @@ from ve.gemini.common.models import _dsh_is_tool_error
 from ve.gemini.common.models import _RobinAttachmentSpec
 from ve.gemini.common.models import GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
 
+from collections.abc import Mapping
 from typing import (
     Any,
     Sequence,
 )
 import asyncio
+import base64
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
 import os
+import struct
 import time
 import uuid
 
@@ -477,6 +481,7 @@ def _robin_build_execute_remote_tools_result_frame(
     response_dict: dict[str, Any],
     *,
     call_id_present: bool = True,
+    attachments: Sequence[Mapping[str, str]] | None = None,
 ) -> bytes:
     """Build ExecuteRemoteToolsRequest FunctionResponse frame."""
     clean_name = str(name or "").strip()
@@ -487,9 +492,38 @@ def _robin_build_execute_remote_tools_result_frame(
     fn_resp = _m_ve_gemini_common_protobuf._pb_bytes_field(1, clean_name)
     if call_id_present or call_id:
         fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(2, str(call_id or ""))
-    fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(
-        3, _m_ve_gemini_common_protobuf._pb_encode_struct(response_dict)
+    _internal_keys = (
+        "_ve_mcp_images",
+        "_robin_ert_attachments",
+        "_robin_image_upload_note",
     )
+    safe_response_dict = (
+        {k: v for k, v in response_dict.items() if k not in _internal_keys}
+        if isinstance(response_dict, dict)
+        and any(k in response_dict for k in _internal_keys)
+        else response_dict
+    )
+    fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(
+        3, _m_ve_gemini_common_protobuf._pb_encode_struct(safe_response_dict)
+    )
+    if attachments:
+        for att in attachments:
+            if not isinstance(att, Mapping):
+                continue
+            blob_id = str(att.get("blob_id") or "").strip()
+            mime_type = str(att.get("mime_type") or "").strip()
+            file_name = str(att.get("file_name") or "").strip() or "image.png"
+            if not blob_id or not mime_type:
+                continue
+            att_pb = _robin_build_file_attachment_pb(
+                blob_id=blob_id,
+                mime_type=mime_type,
+                file_name=file_name,
+                file_type=1,
+                cache_key="",
+                storage_type=1,
+            )
+            fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(4, att_pb)
     return _m_ve_gemini_common_protobuf._pb_bytes_field(
         2, _m_ve_gemini_common_protobuf._pb_bytes_field(1, fn_resp)
     )
@@ -724,6 +758,9 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     harness_notice = str(item.get("_robin_harness_notice") or "").strip()
     if harness_notice:
         struct_dict["harness_notice"] = harness_notice
+    img_note = str(item.get("_robin_image_upload_note") or "").strip()
+    if img_note:
+        struct_dict["image_upload_note"] = img_note
     return struct_dict
 
 
@@ -911,12 +948,33 @@ def _robin_build_execute_remote_tools_result_frames(
             else ""
         )
         wire_id_present = bool(item.get("wire_call_id_present", True))
+        raw_ert_atts = item.get("_robin_ert_attachments")
+        ert_atts: list[dict[str, str]] | None = None
+        if isinstance(raw_ert_atts, list):
+            valid_atts: list[dict[str, str]] = []
+            for raw_att in raw_ert_atts:
+                if not isinstance(raw_att, dict):
+                    continue
+                b_id = str(raw_att.get("blob_id") or "").strip()
+                m_type = str(raw_att.get("mime_type") or "").strip()
+                f_name = str(raw_att.get("file_name") or "").strip()
+                if b_id and m_type:
+                    valid_atts.append(
+                        {
+                            "blob_id": b_id,
+                            "mime_type": m_type,
+                            "file_name": f_name or "image.png",
+                        }
+                    )
+            if valid_atts:
+                ert_atts = valid_atts
         frames.append(
             _robin_build_execute_remote_tools_result_frame(
                 name=orig_name,
                 call_id=wire_call_id,
                 response_dict=_robin_project_tool_result_dict(item),
                 call_id_present=wire_id_present,
+                attachments=ert_atts,
             )
         )
     return frames
@@ -1610,10 +1668,6 @@ def _gemini_parse_transcript(
             )
             if not effective_last_role and (u_clean or has_u_media):
                 effective_last_role = r
-            if u_clean:
-                tail_spliced_user_texts.append(u_clean)
-            elif has_u_media:
-                tail_spliced_user_texts.append("[attachment]")
         elif r == "assistant":
             if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
                 rev_m
@@ -1634,7 +1688,6 @@ def _gemini_parse_transcript(
     if not effective_last_role:
         effective_last_role = last_role
     tail_tool_outputs.reverse()
-    tail_spliced_user_texts.reverse()
     tail_user_msgs.reverse()
     tail_user_msg_indices.reverse()
 
@@ -1673,6 +1726,7 @@ def _gemini_parse_transcript(
             raw_u_m
         )
         u_clean_m = u_clean_m.strip()
+        has_u_media_m = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(um)
         if any(
             _m_ve_gemini_common_store._dsh_is_turn_boundary_context_block(
                 c, allow_turn1_step1=(has_prior_turn or bool(last_asst_tc_ids))
@@ -1680,10 +1734,7 @@ def _gemini_parse_transcript(
             for c in u_ctx_m
         ):
             seen_turn_boundary = True
-        if (
-            not u_clean_m
-            and not _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(um)
-        ):
+        if not u_clean_m and not has_u_media_m:
             if (
                 not seen_turn_boundary
                 and not tail_human_user_texts
@@ -1691,13 +1742,16 @@ def _gemini_parse_transcript(
             ):
                 tail_notice_user_count += 1
             continue
-        if _m_ve_gemini_common_store._dsh_is_job_notice_text(
-            u_clean_m
-        ) and not _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(um):
+        if (
+            _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean_m)
+            and not has_u_media_m
+        ):
+            tail_spliced_user_texts.append(u_clean_m)
             tail_notice_user_count += 1
             continue
         if (
             injected_media_rem > 0
+            and not seen_turn_boundary
             and _m_ve_gemini_common_store._dsh_is_tool_injected_media_user_msg(
                 um, last_asst_msg_for_hop
             )
@@ -1705,6 +1759,10 @@ def _gemini_parse_transcript(
             injected_media_rem -= 1
             tail_notice_user_count += 1
             continue
+        if u_clean_m:
+            tail_spliced_user_texts.append(u_clean_m)
+        elif has_u_media_m:
+            tail_spliced_user_texts.append("[attachment]")
         u_after_notice = _m_ve_gemini_common_store._dsh_strip_job_notice_prefix(
             u_clean_m
         )
@@ -3500,3 +3558,175 @@ def _robin_load_lineage_sessions(
                     by_sk[base_key] = leg_state
 
     return sorted(by_sk.values(), key=lambda s: s.updated_at, reverse=True)
+
+
+def _dsh_extract_message_data_url_images(
+    msg: dict[str, object],
+) -> list[dict[str, str]]:
+    """Extract validated `data:image/<subtype>;base64,<b64>` images from a chat message."""
+    if not isinstance(msg, dict):
+        return []
+    raw_content = msg.get("content")
+    if not isinstance(raw_content, list):
+        return []
+    out: list[dict[str, str]] = []
+    for block in raw_content:
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "").strip().lower()
+        raw_url = ""
+        if btype == "image_url":
+            img_obj = block.get("image_url")
+            if isinstance(img_obj, dict):
+                raw_url = str(img_obj.get("url") or "").strip()
+            elif isinstance(img_obj, str):
+                raw_url = img_obj.strip()
+        elif btype == "input_image":
+            img_obj = block.get("image_url")
+            if isinstance(img_obj, dict):
+                raw_url = str(img_obj.get("url") or "").strip()
+            elif isinstance(img_obj, str):
+                raw_url = img_obj.strip()
+            elif isinstance(block.get("url"), str):
+                raw_url = str(block.get("url") or "").strip()
+        else:
+            continue
+        if not raw_url or not raw_url.lower().startswith("data:"):
+            continue
+        comma_idx = raw_url.find(",")
+        if comma_idx <= 5:
+            continue
+        header_part = raw_url[5:comma_idx]
+        b64_raw = raw_url[comma_idx + 1 :]
+        header_tokens = [
+            tok.strip().lower() for tok in header_part.split(";") if tok.strip()
+        ]
+        if not header_tokens or "base64" not in header_tokens[1:]:
+            continue
+        mime_type = header_tokens[0]
+        if (
+            not mime_type.startswith("image/")
+            or len(mime_type) <= 6
+            or any(ch.isspace() for ch in mime_type)
+        ):
+            continue
+        b64_clean = "".join(b64_raw.split())
+        if not b64_clean:
+            continue
+        try:
+            decoded = base64.b64decode(b64_clean, validate=True)
+        except Exception:
+            continue
+        if not decoded:
+            continue
+        out.append({"mime_type": mime_type, "data_b64": b64_clean})
+    return out
+
+
+def _robin_parse_usage_info_response(
+    raw_bytes: bytes,
+    *,
+    fetched_mono: float = 0.0,
+    fetched_epoch: float = 0.0,
+) -> _m_ve_gemini_common_models._RobinUsageSnapshot | None:
+    """Parse `RobinService/GetUsageInfo` gRPC or raw protobuf payload into a usage snapshot.
+
+    Matches buckets by `f3.f1` enum (`1` = 5h current usage, `2` = weekly limit,
+    `3` = ignored) and handles Proto3 zero-value omission (`f2.f2` absent -> `0.0`,
+    `total > 0` with `f2.f5` absent -> `remaining = 0`).
+    """
+    if not raw_bytes:
+        return None
+    frames = _m_ve_gemini_common_protobuf._robin_unpack_grpc_frames(
+        bytearray(raw_bytes)
+    ) or [raw_bytes]
+    current_usage: _m_ve_gemini_common_models._RobinUsageWindow | None = None
+    weekly_limit: _m_ve_gemini_common_models._RobinUsageWindow | None = None
+    for frame in frames:
+        if not frame:
+            continue
+        for fno, wtype, val in _m_ve_gemini_common_protobuf._pb_iter_fields(frame):
+            if fno != 3 or wtype != 2 or not isinstance(val, (bytes, bytearray)):
+                continue
+            bucket_id = 0
+            detail_bytes: bytes | None = None
+            for efno, ewtype, eval_ in _m_ve_gemini_common_protobuf._pb_iter_fields(
+                bytes(val)
+            ):
+                if efno == 1 and ewtype == 0 and isinstance(eval_, int):
+                    bucket_id = eval_
+                elif (
+                    efno == 2 and ewtype == 2 and isinstance(eval_, (bytes, bytearray))
+                ):
+                    detail_bytes = bytes(eval_)
+            if bucket_id not in (1, 2) or detail_bytes is None:
+                continue
+            ratio = 0.0
+            ratio_malformed = False
+            reset_at_epoch = 0.0
+            remaining: int | None = None
+            total: int | None = None
+            for dfno, dwtype, dval in _m_ve_gemini_common_protobuf._pb_iter_fields(
+                detail_bytes
+            ):
+                if dfno == 1 and dwtype == 2 and isinstance(dval, (bytes, bytearray)):
+                    ts_sec = 0
+                    ts_nanos = 0
+                    for (
+                        tfno,
+                        twtype,
+                        tval,
+                    ) in _m_ve_gemini_common_protobuf._pb_iter_fields(bytes(dval)):
+                        if tfno == 1 and twtype == 0 and isinstance(tval, int):
+                            ts_sec = tval
+                        elif tfno == 2 and twtype == 0 and isinstance(tval, int):
+                            ts_nanos = tval
+                    if ts_sec > 0:
+                        frac = (
+                            float(ts_nanos) / 1e9
+                            if 0 <= ts_nanos < 1_000_000_000
+                            else 0.0
+                        )
+                        reset_at_epoch = float(ts_sec) + frac
+                elif dfno == 2:
+                    if (
+                        dwtype != 5
+                        or not isinstance(dval, (bytes, bytearray))
+                        or len(dval) != 4
+                    ):
+                        ratio_malformed = True
+                        break
+                    parsed_ratio = float(struct.unpack("<f", bytes(dval))[0])
+                    if not math.isfinite(parsed_ratio) or parsed_ratio < 0.0:
+                        ratio_malformed = True
+                        break
+                    ratio = parsed_ratio
+                elif dfno == 5 and dwtype == 0 and isinstance(dval, int):
+                    remaining = dval
+                elif dfno == 6 and dwtype == 0 and isinstance(dval, int):
+                    total = dval
+            if ratio_malformed:
+                continue
+            if total is not None and total > 0 and remaining is None:
+                remaining = 0
+            label = "current_usage" if bucket_id == 1 else "weekly_limit"
+            win = _m_ve_gemini_common_models._RobinUsageWindow(
+                bucket_id=bucket_id,
+                ratio=ratio,
+                reset_at_epoch=reset_at_epoch,
+                remaining=remaining,
+                total=total,
+                label=label,
+            )
+            if bucket_id == 1:
+                current_usage = win
+            else:
+                weekly_limit = win
+    if current_usage is None and weekly_limit is None:
+        return None
+    return _m_ve_gemini_common_models._RobinUsageSnapshot(
+        current_usage=current_usage,
+        weekly_limit=weekly_limit,
+        fetched_mono=float(fetched_mono),
+        fetched_epoch=float(fetched_epoch),
+    )

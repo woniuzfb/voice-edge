@@ -61,7 +61,11 @@ def _relay_drop_waiter(key: str) -> None:
 
 
 def _relay_settle(
-    key: str, result_dict: dict[str, Any], *, is_error: bool = False
+    key: str,
+    result_dict: dict[str, Any],
+    *,
+    is_error: bool = False,
+    images: Sequence[dict[str, str]] | None = None,
 ) -> bool:
     """Answer one Relay HTTP request. Returns False when it was already answered.
 
@@ -74,7 +78,23 @@ def _relay_settle(
     fut = _RELAY_HTTP_WAITERS.pop(norm, None)
     if fut is None or fut.done():
         return False
-    payload = {"result": dict(result_dict or {}), "is_error": bool(is_error)}
+    payload: dict[str, object] = {
+        "result": dict(result_dict or {}),
+        "is_error": bool(is_error),
+    }
+    if images:
+        clean_images: list[dict[str, str]] = [
+            {
+                "mime_type": str(img["mime_type"]),
+                "data_b64": str(img["data_b64"]),
+            }
+            for img in images
+            if isinstance(img, dict)
+            and isinstance(img.get("mime_type"), str)
+            and isinstance(img.get("data_b64"), str)
+        ]
+        if clean_images:
+            payload["images"] = clean_images
 
     def _deliver() -> None:
         if not fut.done():
@@ -2526,15 +2546,36 @@ def _relay_validate_tool_args(schema: dict[str, Any], args: Any) -> str:
 
 
 def _relay_mcp_tool_result(
-    result_dict: dict[str, Any], *, is_error: bool = False
+    result_dict: dict[str, Any],
+    *,
+    is_error: bool = False,
+    images: Sequence[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
+    image_blocks: list[dict[str, str]] = []
+    if images:
+        for img in images:
+            if not isinstance(img, dict):
+                continue
+            mime_type = str(img.get("mime_type") or "").strip().lower()
+            data_b64 = str(img.get("data_b64") or "").strip()
+            if mime_type.startswith("image/") and data_b64:
+                image_blocks.append(
+                    {
+                        "type": "image",
+                        "data": data_b64,
+                        "mimeType": mime_type,
+                    }
+                )
+    content: list[dict[str, str]] = [
+        {
+            "type": "text",
+            "text": json.dumps(result_dict, ensure_ascii=False),
+        }
+    ]
+    if image_blocks:
+        content.extend(image_blocks)
     return {
-        "content": [
-            {
-                "type": "text",
-                "text": json.dumps(result_dict, ensure_ascii=False),
-            }
-        ],
+        "content": content,
         "isError": bool(is_error),
     }
 
@@ -2931,7 +2972,12 @@ async def _relay_mcp_tools_call(
     )
 
     def _emit_relay_done(
-        *, outcome: str, wait_owner: str, error_class: str = "", res_obj: Any = None
+        *,
+        outcome: str,
+        wait_owner: str,
+        error_class: str = "",
+        res_obj: Any = None,
+        images: Sequence[dict[str, str]] | None = None,
     ) -> None:
         res_len = 0
         if res_obj is not None:
@@ -2939,6 +2985,25 @@ async def _relay_mcp_tools_call(
                 res_len = len(json.dumps(res_obj, ensure_ascii=False, default=str))
             except Exception:
                 res_len = 0
+        img_count = 0
+        img_b64_bytes = 0
+        if images:
+            for img in images:
+                if not isinstance(img, dict):
+                    continue
+                m_type = str(img.get("mime_type") or "").strip().lower()
+                d_b64 = str(img.get("data_b64") or "").strip()
+                if m_type.startswith("image/") and d_b64:
+                    img_count += 1
+                    img_b64_bytes += len(d_b64)
+        extra_meta: dict[str, object] | None = (
+            {
+                "image_count": img_count,
+                "image_b64_bytes": img_b64_bytes,
+            }
+            if img_count > 0
+            else None
+        )
         _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
             relay_sid,
             phase="relay_http_done",
@@ -2954,6 +3019,7 @@ async def _relay_mcp_tools_call(
             outcome=outcome,
             error_class=error_class,
             payload_len=res_len,
+            extra=extra_meta,
         )
 
     ledger_r = getattr(actor.run, "tool_ledger", None)
@@ -2978,11 +3044,14 @@ async def _relay_mcp_tools_call(
                 outcome="error" if payload.get("is_error") else "ok",
                 wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
                 res_obj=res_dict,
+                images=payload.get("images"),
             )
             return _relay_jsonrpc_result(
                 rpc_id,
                 _relay_mcp_tool_result(
-                    res_dict, is_error=bool(payload.get("is_error"))
+                    res_dict,
+                    is_error=bool(payload.get("is_error")),
+                    images=payload.get("images"),
                 ),
             )
         if state == "abort":
@@ -3023,12 +3092,14 @@ async def _relay_mcp_tools_call(
                     outcome="error" if payload.get("is_error") else "ok",
                     wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
                     res_obj=res_dict,
+                    images=payload.get("images"),
                 )
                 return _relay_jsonrpc_result(
                     rpc_id,
                     _relay_mcp_tool_result(
                         res_dict,
                         is_error=bool(payload.get("is_error")),
+                        images=payload.get("images"),
                     ),
                 )
             if handoff is not None:
@@ -3103,10 +3174,15 @@ async def _relay_mcp_tools_call(
         outcome="error" if payload.get("is_error") else "ok",
         wait_owner="ROBIN_AFTER_TOOL_RESULT_OR_TRANSPORT",
         res_obj=res_dict,
+        images=payload.get("images"),
     )
     return _relay_jsonrpc_result(
         rpc_id,
-        _relay_mcp_tool_result(res_dict, is_error=bool(payload.get("is_error"))),
+        _relay_mcp_tool_result(
+            res_dict,
+            is_error=bool(payload.get("is_error")),
+            images=payload.get("images"),
+        ),
     )
 
 

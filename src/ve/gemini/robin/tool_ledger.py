@@ -20,6 +20,11 @@ import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
 
+_RASTER_IMAGE_PATH_EXT_RE = re.compile(
+    r"\.(?:png|jpe?g|webp|gif|heic|heif|bmp|tiff?)\s*$",
+    re.IGNORECASE,
+)
+
 
 # =============================================================================
 # Layer 4: ToolLedger, MCP Bridge & Native Tool Adapters
@@ -898,6 +903,12 @@ def _robin_adapt_caller_tool(
                 end_line = start + limit - 1
             except (TypeError, ValueError):
                 pass
+        if (
+            not has_range
+            and "read_image" in local_tool_names
+            and _RASTER_IMAGE_PATH_EXT_RE.search(file_path)
+        ):
+            return "read_image", {"file_path": file_path}
         if "read" in local_tool_names:
             return "read", {
                 "file_path": file_path,
@@ -920,11 +931,6 @@ def _robin_adapt_caller_tool(
                 "startLine": start,
                 "endLine": end_line,
             }
-        if (
-            "read_image" in local_tool_names
-            and _m_ve_gemini_common_models._IMAGE_PATH_EXT_RE.search(file_path)
-        ):
-            return "read_image", {"file_path": file_path}
         if "bash" in local_tool_names and file_path:
             sed_cmd = f"sed -n {start},{end_line}p {shlex.quote(file_path)}"
             return "bash", _build_shell_call_args(
@@ -2541,6 +2547,7 @@ class _RobinRelayDelivery:
     result_dict: dict[str, Any]
     is_error: bool = False
     carrier: bool = False
+    images: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -2576,6 +2583,10 @@ class _RobinToolOutputReconcile:
         default_factory=dict
     )
     frame_notice_meta_by_idx: dict[int, tuple[int, str]] = field(default_factory=dict)
+    ert_image_frame_items: list[tuple[int, dict[str, object], list[dict[str, str]]]] = (
+        field(default_factory=list)
+    )
+    ert_harness_notice_by_frame_idx: dict[int, str] = field(default_factory=dict)
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:

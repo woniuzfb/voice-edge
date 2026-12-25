@@ -918,6 +918,53 @@ def _start_appkit_media_monitor():
 
 
 # ==================== Global Dictation (Ctrl+Opt Double-Tap) ====================
+def _has_active_global_esc_target() -> bool:
+    """Return True if any active speech/TTS/recording session can be cancelled by global Esc.
+
+    Each lock is acquired and released independently (never nested) to prevent
+    lock-order inversions.
+    """
+    with _m_ve_core_config.QUESTION_RECORDING_LOCK:
+        if _m_ve_core_config.QUESTION_RECORDING_ACTIVE:
+            return True
+
+    with _m_ve_core_config._dictation_state_lock:
+        if _m_ve_core_config._dictation_state in ("recording", "processing"):
+            return True
+
+    vc = _m_ve_voice_chat_subsystem._voice_chat_subsystem
+    if vc is not None and (
+        vc._wake_dictation_active.is_set() or vc._wake_speaking_active.is_set()
+    ):
+        return True
+
+    with _m_ve_core_config.CURRENT_CANCEL_LOCK:
+        if (
+            _m_ve_core_config.IS_SPEAKING
+            or _m_ve_core_config.CURRENT_CANCEL_EVENT is not None
+        ):
+            return True
+
+    if (
+        _m_ve_core_config._TTS_PREEMPT_KWS.is_set()
+        or not _m_ve_core_config.TTS_TEXT_QUEUE.empty()
+        or not _m_ve_core_config.GLOBAL_AUDIO_QUEUE.empty()
+    ):
+        return True
+
+    merge_buf = _m_ve_audio_edge_tts_engine.tts_merge_buffer
+    with merge_buf._lock:
+        if bool(merge_buf._buffer):
+            return True
+
+    cancel_mgr = _m_ve_audio_edge_tts_engine.cancel_manager
+    with cancel_mgr._lock:
+        if bool(cancel_mgr._active_ffmpeg_processes):
+            return True
+
+    return False
+
+
 def _cancel_question_or_stop_speaking_from_esc():
     with QUESTION_RECORDING_LOCK:
         question_active = _m_ve_core_config.QUESTION_RECORDING_ACTIVE
@@ -938,8 +985,9 @@ def _handle_escape_keydown_global():
 
     Behavior:
     - During dictation: single ESC cancels dictation and is swallowed.
-    - Otherwise: double-tap ESC cancels active question / stops speaking.
-      First ESC passes through; second ESC is swallowed.
+    - When another cancellable session (question recording, TTS, voice chat) is active:
+      double-tap ESC cancels it. First ESC passes through; second ESC is swallowed.
+    - When idle (no active target): ESC passes through with no side effects.
     """
     pass
 
@@ -955,7 +1003,13 @@ def _handle_escape_keydown_global():
         _m_ve_core_config._suppress_esc_until = now + 0.35
         return True
 
-    # Not dictating: double-tap ESC.
+    # Idle: no cancellable target is active, so ignore Esc completely without
+    # arming double-tap detection or triggering cancellation side effects.
+    if not _has_active_global_esc_target():
+        _m_ve_core_config._last_esc_tap_at = 0.0
+        return False
+
+    # Not dictating, with an active cancellable target: double-tap ESC.
     if now - _m_ve_core_config._last_esc_tap_at <= ESC_DOUBLE_TAP_WINDOW:
         _m_ve_core_config._last_esc_tap_at = 0.0
         _m_ve_core_config._suppress_esc_until = now + 0.35

@@ -613,9 +613,10 @@ async def _robin_upload_and_process_single_file(
     bard_mode_id: str | None = None,
     server_token: str = "",
     session_id: str = "default",
+    run_process_file: bool = True,
 ) -> _m_ve_gemini_common_models._RobinAttachmentSpec:
-    """Upload a single file to `bard-storage` and preprocess via `ProcessFile`."""
-    if spec.blob_id and spec.cache_key:
+    """Upload a single file to `bard-storage` and optionally preprocess via `ProcessFile`."""
+    if spec.blob_id and (not run_process_file or spec.cache_key):
         return spec
     account_key = _robin_account_key(access_token) if access_token else "default"
     limits = _robin_account_upload_limits(access_token)
@@ -631,20 +632,30 @@ async def _robin_upload_and_process_single_file(
         hashlib.sha256(spec.raw_bytes).hexdigest() if spec.raw_bytes else ""
     )
     now = time.monotonic()
+    reused_cached_blob = ""
     if digest and not spec.blob_id:
         with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
             cached_entry = _ROBIN_UPLOADED_FILE_CACHE.get((account_key, digest))
         if cached_entry is not None:
             c_blob, c_cache_key, c_ts = cached_entry
-            if c_blob and c_cache_key and (now - c_ts) < cache_ttl:
-                return replace(
-                    spec,
-                    sha256=digest,
-                    blob_id=c_blob,
-                    cache_key=c_cache_key,
-                )
+            if c_blob and (now - c_ts) < cache_ttl:
+                if not run_process_file:
+                    return replace(
+                        spec,
+                        sha256=digest,
+                        blob_id=c_blob,
+                        cache_key=c_cache_key,
+                    )
+                if c_cache_key:
+                    return replace(
+                        spec,
+                        sha256=digest,
+                        blob_id=c_blob,
+                        cache_key=c_cache_key,
+                    )
+                reused_cached_blob = c_blob
 
-    blob_id = spec.blob_id
+    blob_id = spec.blob_id or reused_cached_blob
     if not blob_id:
         raw_bytes = spec.raw_bytes
         if not raw_bytes:
@@ -761,6 +772,23 @@ async def _robin_upload_and_process_single_file(
         )
 
     spec_with_blob = replace(spec, sha256=digest, blob_id=blob_id)
+    if not run_process_file:
+        if digest and blob_id:
+            with _ROBIN_UPLOADED_FILE_CACHE_LOCK:
+                write_now = time.monotonic()
+                existing = _ROBIN_UPLOADED_FILE_CACHE.get((account_key, digest))
+                if not (
+                    existing is not None
+                    and existing[1]
+                    and (write_now - existing[2]) < cache_ttl
+                ):
+                    _ROBIN_UPLOADED_FILE_CACHE[(account_key, digest)] = (
+                        blob_id,
+                        "",
+                        write_now,
+                    )
+        return spec_with_blob
+
     cache_key = spec_with_blob.cache_key
     if not cache_key:
         cache_key = await _robin_call_process_file(

@@ -14,6 +14,7 @@ from ve.gemini.common.models import _ROBIN_SESSION_STATE_CACHE
 from ve.gemini.common.models import _ROBIN_ACTIVE_RUNS
 import ve.gemini.common.models as _m_ve_gemini_common_models
 
+from collections.abc import Awaitable, Callable
 from typing import (
     Any,
     Generic,
@@ -40,6 +41,304 @@ from ve.core.http_utils import _close_aiohttp_session_shielded
 _RobinSession = _RobinSessionState
 
 _ROBIN_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _robin_usage_account_key(credential_id: str | None) -> str:
+    """Normalize a Robin credential identifier into a stable usage-guard account key."""
+    cleaned = str(credential_id or "").strip()
+    return cleaned if cleaned else "default"
+
+
+@dataclass
+class _RobinUsageAccountState:
+    """Per-account usage limits state for event/turn-driven admission and abort guarding."""
+
+    opened_turn_seq: int = 0
+    last_query_anchor_turn_seq: int = 0
+    snapshot: _m_ve_gemini_common_models._RobinUsageSnapshot | None = None
+    inflight_task: asyncio.Task[None] | None = None
+    last_exhausted_cutoff_mono: float | None = None
+    ended_run_monos: list[float] = field(default_factory=list)
+
+
+class _RobinUsageGuard:
+    """Asynchronous, non-blocking, turn-driven usage limits guard for Robin accounts."""
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, _RobinUsageAccountState] = {}
+
+    def _get_state(self, account_key: str) -> _RobinUsageAccountState:
+        norm = _robin_usage_account_key(account_key)
+        st = self._accounts.get(norm)
+        if st is None:
+            st = _RobinUsageAccountState()
+            self._accounts[norm] = st
+        return st
+
+    def reset(self) -> None:
+        """Synchronously cancel any in-flight usage tasks and clear all account states."""
+        cur_task: asyncio.Task[object] | None = None
+        try:
+            cur_task = asyncio.current_task()
+        except RuntimeError:
+            cur_task = None
+        for st in list(self._accounts.values()):
+            t = st.inflight_task
+            if t is not None and not t.done() and t is not cur_task:
+                t.cancel()
+            st.inflight_task = None
+        self._accounts.clear()
+
+    async def aclose(self) -> None:
+        """Cancel and await all in-flight usage tasks, then clear all account states."""
+        cur_task = asyncio.current_task()
+        tasks: list[asyncio.Task[None]] = []
+        for st in list(self._accounts.values()):
+            t = st.inflight_task
+            if t is not None and not t.done() and t is not cur_task:
+                t.cancel()
+                tasks.append(t)
+            st.inflight_task = None
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._accounts.clear()
+
+    def record_run_ended(
+        self, account_key: str, *, ended_mono: float | None = None
+    ) -> None:
+        """Record a terminal remote run settlement timestamp for conservative cutoff math."""
+        st = self._get_state(account_key)
+        t_end = time.monotonic() if ended_mono is None else float(ended_mono)
+        st.ended_run_monos.append(t_end)
+        max_len = _m_ve_gemini_common_models._ROBIN_USAGE_RUN_END_HISTORY_MAX
+        if len(st.ended_run_monos) > max_len:
+            del st.ended_run_monos[: len(st.ended_run_monos) - max_len]
+
+    def record_turn_opened(self, account_key: str) -> int:
+        """Increment and return the monotonic opened-turn sequence for an account."""
+        st = self._get_state(account_key)
+        st.opened_turn_seq += 1
+        return st.opened_turn_seq
+
+    def required_gap_turns(self, account_key: str) -> int:
+        """Return how many new turns may open before the next async usage query."""
+        st = self._get_state(account_key)
+        if st.snapshot is None:
+            return 1
+        u = st.snapshot.max_ratio
+        high_freq = _m_ve_gemini_common_models._ROBIN_USAGE_HIGH_FREQ_RATIO
+        eps = _m_ve_gemini_common_models._ROBIN_USAGE_RATIO_EPS
+        if u >= high_freq - eps:
+            return 1
+        step = _m_ve_gemini_common_models._ROBIN_USAGE_MAX_TURN_DELTA_RATIO
+        return max(1, int((high_freq - u + eps) // step))
+
+    def check_new_turn_allowed(
+        self, account_key: str, *, now_epoch: float | None = None
+    ) -> tuple[bool, str, bool]:
+        """O(1) synchronous safe-zone admission check.
+
+        Returns `(allowed, reason, needs_refresh)`.
+        """
+        st = self._get_state(account_key)
+        snap = st.snapshot
+        if snap is None or not snap.is_safe_zone:
+            return True, "", False
+        blocked_wins = [w for w in snap.windows if w.is_safe_zone]
+        if not blocked_wins:
+            return True, "", False
+        now_ts = time.time() if now_epoch is None else float(now_epoch)
+        if all(
+            w.reset_at_epoch > 0.0 and now_ts >= w.reset_at_epoch for w in blocked_wins
+        ):
+            st.snapshot = None
+            st.last_exhausted_cutoff_mono = None
+            return True, "", True
+        for w in blocked_wins:
+            if w.reset_at_epoch > 0.0 and now_ts < w.reset_at_epoch:
+                pct = min(100.0, max(0.0, w.ratio * 100.0))
+                label = w.label or f"bucket_{w.bucket_id}"
+                return (
+                    False,
+                    f"Robin usage quota reached safe zone ({label}: {pct:.1f}%); "
+                    f"refusing new turn until reset.",
+                    False,
+                )
+        w0 = blocked_wins[0]
+        pct0 = min(100.0, max(0.0, w0.ratio * 100.0))
+        label0 = w0.label or f"bucket_{w0.bucket_id}"
+        return (
+            False,
+            f"Robin usage quota reached safe zone ({label0}: {pct0:.1f}%); "
+            f"awaiting usage refresh.",
+            True,
+        )
+
+    def should_abort_run(
+        self, account_key: str, opened_mono: float
+    ) -> tuple[bool, str]:
+        """Return `(True, reason)` iff `opened_mono` strictly exceeds the active 100% cutoff."""
+        st = self._get_state(account_key)
+        cutoff = st.last_exhausted_cutoff_mono
+        if cutoff is not None and opened_mono > cutoff:
+            return (
+                True,
+                "Robin usage quota exhausted (100%); aborting newly opened turn.",
+            )
+        return False, ""
+
+    def _apply_snapshot(
+        self,
+        account_key: str,
+        snap: _m_ve_gemini_common_models._RobinUsageSnapshot,
+        *,
+        query_anchor_mono: float,
+        query_anchor_turn_seq: int,
+        done_mono: float,
+    ) -> None:
+        norm = _robin_usage_account_key(account_key)
+        st = self._get_state(norm)
+        st.snapshot = snap
+        if query_anchor_turn_seq > st.last_query_anchor_turn_seq:
+            st.last_query_anchor_turn_seq = query_anchor_turn_seq
+        if not snap.is_exhausted:
+            st.last_exhausted_cutoff_mono = None
+            return
+        grace = _m_ve_gemini_common_models._ROBIN_USAGE_SETTLE_GRACE_S
+        t_cutoff = query_anchor_mono
+        win_lo = query_anchor_mono - grace
+        for t_end in st.ended_run_monos:
+            if win_lo <= t_end <= done_mono:
+                cand = t_end + grace
+                if cand > t_cutoff:
+                    t_cutoff = cand
+        st.last_exhausted_cutoff_mono = t_cutoff
+        abort_reason = "Robin usage quota exhausted (100%); aborting newly opened turn."
+        for run_obj in list(_ROBIN_ACTIVE_RUNS.values()):
+            run_acct = _robin_usage_account_key(
+                getattr(run_obj, "usage_account_key", "")
+                or getattr(run_obj, "principal_id", "")
+            )
+            if run_acct != norm:
+                continue
+            run_opened = float(getattr(run_obj, "opened_mono", 0.0) or 0.0)
+            if run_opened > t_cutoff:
+                run_obj.usage_abort_reason = abort_reason
+                ev = getattr(run_obj, "usage_abort_event", None)
+                if ev is not None:
+                    ev.set()
+
+    def maybe_trigger_query(
+        self,
+        account_key: str,
+        fetch_fn: Callable[
+            [], Awaitable[_m_ve_gemini_common_models._RobinUsageSnapshot | None]
+        ],
+        *,
+        force: bool = False,
+    ) -> asyncio.Task[None] | None:
+        """Schedule a single-flight background usage query when due or forced."""
+        norm = _robin_usage_account_key(account_key)
+        st = self._get_state(norm)
+        if st.inflight_task is not None and not st.inflight_task.done():
+            return None
+        pending_turns = st.opened_turn_seq - st.last_query_anchor_turn_seq
+        if not force and pending_turns < self.required_gap_turns(norm):
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        query_anchor_mono = time.monotonic()
+        query_anchor_turn_seq = st.opened_turn_seq
+
+        async def _runner() -> None:
+            max_retries = _m_ve_gemini_common_models._ROBIN_USAGE_QUERY_MAX_RETRIES
+            base_delay = _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S
+            try:
+                snap: _m_ve_gemini_common_models._RobinUsageSnapshot | None = None
+                for attempt in range(max_retries + 1):
+                    if (
+                        self._accounts.get(norm) is not st
+                        or st.inflight_task is not asyncio.current_task()
+                    ):
+                        return
+                    try:
+                        snap = await fetch_fn()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        _llm_log.debug(
+                            "Robin GetUsageInfo attempt %d/%d failed (account=%s): %s",
+                            attempt + 1,
+                            max_retries + 1,
+                            norm,
+                            exc,
+                        )
+                        snap = None
+                    if snap is not None:
+                        if (
+                            self._accounts.get(norm) is not st
+                            or st.inflight_task is not asyncio.current_task()
+                        ):
+                            return
+                        self._apply_snapshot(
+                            norm,
+                            snap,
+                            query_anchor_mono=query_anchor_mono,
+                            query_anchor_turn_seq=query_anchor_turn_seq,
+                            done_mono=time.monotonic(),
+                        )
+                        return
+                    if attempt < max_retries:
+                        if (
+                            self._accounts.get(norm) is not st
+                            or st.inflight_task is not asyncio.current_task()
+                        ):
+                            return
+                        await asyncio.sleep(base_delay * (2**attempt))
+                if (
+                    self._accounts.get(norm) is not st
+                    or st.inflight_task is not asyncio.current_task()
+                ):
+                    return
+                _llm_log.warning(
+                    "Robin GetUsageInfo failed after %d attempts (account=%s); "
+                    "preserving existing state",
+                    max_retries + 1,
+                    norm,
+                )
+            finally:
+                if st.inflight_task is asyncio.current_task():
+                    st.inflight_task = None
+
+        task: asyncio.Task[None] = loop.create_task(_runner())
+        st.inflight_task = task
+        _ROBIN_BG_TASKS.add(task)
+        task.add_done_callback(_ROBIN_BG_TASKS.discard)
+        return task
+
+
+_ROBIN_USAGE_GUARD = _RobinUsageGuard()
+
+
+def _robin_register_active_run(run: RobinRunStateProtocol) -> None:
+    """Register an active Robin run in `_ROBIN_ACTIVE_RUNS`."""
+    _ROBIN_ACTIVE_RUNS[run.run_id] = run
+
+
+def _robin_unregister_active_run(
+    run_id: str, *, record_ended: bool
+) -> RobinRunStateProtocol | None:
+    """Unregister a Robin run, optionally recording terminal end time for usage guard."""
+    removed = _ROBIN_ACTIVE_RUNS.pop(run_id, None)
+    if record_ended and removed is not None:
+        acct = _robin_usage_account_key(
+            getattr(removed, "usage_account_key", "")
+            or getattr(removed, "principal_id", "")
+        )
+        _ROBIN_USAGE_GUARD.record_run_ended(acct)
+    return removed
 
 
 def _robin_extract_completed_turns_before_compaction(
@@ -1274,7 +1573,7 @@ def _robin_release_parked_stream_sync(
     # A released actor can no longer answer public MCP requests for its Relay calls.
     item._relay_cancel_pending("cancelled because the run was released")
     _m_ve_gemini_robin_relay_client._relay_clear_active_run(item.run)
-    _ROBIN_ACTIVE_RUNS.pop(item.run.run_id, None)
+    _robin_unregister_active_run(item.run.run_id, record_ended=True)
     item.pending_tool_calls.clear()
     item.decoder.pending_tool_calls.clear()
     item.run.pending_chained_followup_texts.clear()
@@ -1468,7 +1767,7 @@ async def _robin_shutdown_close_all_async() -> None:
         except Exception:
             pass
         _m_ve_gemini_robin_relay_client._relay_clear_active_run(actor.run)
-        _ROBIN_ACTIVE_RUNS.pop(actor.run.run_id, None)
+        _robin_unregister_active_run(actor.run.run_id, record_ended=True)
         for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
             t = getattr(actor, task_attr, None)
             if t is not None and not t.done() and t is not cur_task:
@@ -1482,6 +1781,7 @@ async def _robin_shutdown_close_all_async() -> None:
                 except Exception:
                     pass
         await _close_aiohttp_session_shielded(actor.http_session)
+    await _ROBIN_USAGE_GUARD.aclose()
     await _robin_flush_deferred_aborts()
 
     # Stage 1: bounded graceful wait for in-flight cleanup, release, and abort tasks

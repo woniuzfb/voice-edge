@@ -149,6 +149,87 @@ GEMINI_ROBIN_PROCESS_FILE_URL = (
     "assistant.mobile.robin.RobinService/ProcessFile"
 )
 
+GEMINI_ROBIN_GET_USAGE_INFO_URL = (
+    "https://robinfrontend-pa.googleapis.com/"
+    "assistant.mobile.robin.RobinService/GetUsageInfo"
+)
+
+_ROBIN_USAGE_RATIO_EPS: float = 1e-6
+_ROBIN_USAGE_QUERY_TIMEOUT_S: float = 10.0
+_ROBIN_USAGE_QUERY_MAX_RETRIES: int = 2
+_ROBIN_USAGE_RETRY_BASE_DELAY_S: float = 0.5
+_ROBIN_USAGE_SAFE_ZONE_RATIO: float = 0.90
+_ROBIN_USAGE_HIGH_FREQ_RATIO: float = 0.70
+_ROBIN_USAGE_MAX_TURN_DELTA_RATIO: float = 0.24
+_ROBIN_USAGE_SETTLE_GRACE_S: float = 2.0
+_ROBIN_USAGE_RUN_END_HISTORY_MAX: int = 64
+
+
+@dataclass
+class _RobinUsageWindow:
+    """One usage quota window parsed from `RobinService/GetUsageInfo`."""
+
+    bucket_id: int
+    ratio: float
+    reset_at_epoch: float = 0.0
+    remaining: int | None = None
+    total: int | None = None
+    label: str = ""
+
+    @property
+    def is_exhausted(self) -> bool:
+        return bool(
+            self.ratio >= 1.0 - _ROBIN_USAGE_RATIO_EPS
+            or (
+                self.remaining is not None
+                and self.total is not None
+                and self.total > 0
+                and self.remaining <= 0
+            )
+        )
+
+    @property
+    def is_safe_zone(self) -> bool:
+        return bool(
+            self.is_exhausted
+            or self.ratio >= _ROBIN_USAGE_SAFE_ZONE_RATIO - _ROBIN_USAGE_RATIO_EPS
+        )
+
+
+@dataclass
+class _RobinUsageSnapshot:
+    """Account usage snapshot parsed from `RobinService/GetUsageInfo`."""
+
+    current_usage: _RobinUsageWindow | None = None
+    weekly_limit: _RobinUsageWindow | None = None
+    fetched_mono: float = 0.0
+    fetched_epoch: float = 0.0
+
+    @property
+    def windows(self) -> tuple[_RobinUsageWindow, ...]:
+        out: list[_RobinUsageWindow] = []
+        if self.current_usage is not None:
+            out.append(self.current_usage)
+        if self.weekly_limit is not None:
+            out.append(self.weekly_limit)
+        return tuple(out)
+
+    @property
+    def max_ratio(self) -> float:
+        wins = self.windows
+        if not wins:
+            return 0.0
+        return max(w.ratio for w in wins)
+
+    @property
+    def is_exhausted(self) -> bool:
+        return any(w.is_exhausted for w in self.windows)
+
+    @property
+    def is_safe_zone(self) -> bool:
+        return any(w.is_safe_zone for w in self.windows)
+
+
 GEMINI_ROBIN_UPLOAD_URL = "https://push.clients6.google.com/upload/"
 
 GEMINI_ROBIN_UPLOAD_TENANT_ID = "bard-storage"
@@ -1378,6 +1459,57 @@ _IMAGE_PATH_EXT_RE = re.compile(
 )
 
 
+def _dsh_resolve_effective_tool_name(fn_name: str, args_raw: object) -> str:
+    """Return the normalized bare tool name, unwrapping `execute_mcp` wrappers."""
+    raw = str(fn_name or "").strip()
+    if ":" in raw:
+        raw = raw.rsplit(":", 1)[-1]
+    if "." in raw:
+        raw = raw.rsplit(".", 1)[-1]
+    bare = raw.strip().lower()
+    if bare != "execute_mcp":
+        return bare
+    parsed_args: dict[str, object] | None = None
+    if isinstance(args_raw, dict):
+        parsed_args = args_raw
+    elif isinstance(args_raw, str) and args_raw.strip().startswith("{"):
+        try:
+            loaded = json.loads(args_raw)
+            if isinstance(loaded, dict):
+                parsed_args = loaded
+        except Exception:
+            parsed_args = None
+    if parsed_args is not None:
+        inner = str(
+            parsed_args.get("ToolName") or parsed_args.get("tool_name") or ""
+        ).strip()
+        if inner:
+            if ":" in inner:
+                inner = inner.rsplit(":", 1)[-1]
+            if "." in inner:
+                inner = inner.rsplit(".", 1)[-1]
+            return inner.strip().lower()
+    return bare
+
+
+def _dsh_is_failed_tool_output(out_text: str, *, is_error: bool = False) -> bool:
+    """Return True when a tool result represents an error/failed execution."""
+    if is_error:
+        return True
+    stripped = str(out_text or "").strip()
+    lower = stripped.lower()
+    if lower.startswith("error:") or "file not found" in lower:
+        return True
+    if stripped.startswith("{"):
+        try:
+            loaded = json.loads(stripped)
+        except Exception:
+            loaded = None
+        if isinstance(loaded, dict) and bool(loaded.get("error")):
+            return True
+    return False
+
+
 def _dsh_count_tool_injected_media_quota(
     asst_msg: dict[str, Any] | None,
     tool_msgs: Sequence[Any] | None = None,
@@ -1386,6 +1518,7 @@ def _dsh_count_tool_injected_media_quota(
     if not isinstance(asst_msg, dict):
         return 0
     tool_out_by_id: dict[str, str] = {}
+    is_error_by_id: dict[str, bool] = {}
     if isinstance(tool_msgs, Sequence):
         for tm in tool_msgs:
             if not isinstance(tm, dict):
@@ -1393,6 +1526,7 @@ def _dsh_count_tool_injected_media_quota(
             tid = str(tm.get("tool_call_id") or tm.get("id") or "").strip()
             if tid:
                 tool_out_by_id[tid] = _dsh_stringify_tool_output(tm.get("content"))
+                is_error_by_id[tid] = bool(tm.get("is_error"))
     quota = 0
     for tc in asst_msg.get("tool_calls") or []:
         if not isinstance(tc, dict):
@@ -1403,16 +1537,15 @@ def _dsh_count_tool_injected_media_quota(
             (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
             or tc.get("name")
             or ""
-        ).lower()
-        is_ptc = "run_code" in fn_name or "office_render" in fn_name
-        if not is_ptc and "read_image" not in fn_name and "view_file" not in fn_name:
+        )
+        raw_args = (
+            fn_obj.get("arguments") if isinstance(fn_obj, dict) else tc.get("arguments")
+        )
+        eff_name = _dsh_resolve_effective_tool_name(fn_name, raw_args)
+        is_ptc = "run_code" in eff_name or "office_render" in eff_name
+        if not is_ptc and "read_image" not in eff_name and "view_file" not in eff_name:
             continue
-        if not is_ptc and "view_file" in fn_name and "read_image" not in fn_name:
-            raw_args = (
-                fn_obj.get("arguments")
-                if isinstance(fn_obj, dict)
-                else tc.get("arguments")
-            )
+        if not is_ptc and "view_file" in eff_name and "read_image" not in eff_name:
             args_str = (
                 json.dumps(raw_args, ensure_ascii=False)
                 if isinstance(raw_args, dict)
@@ -1426,17 +1559,21 @@ def _dsh_count_tool_injected_media_quota(
                 except Exception:
                     p_args = {}
                 if isinstance(p_args, dict):
+                    nested_args = p_args.get("Arguments") or p_args.get("arguments")
+                    path_src = nested_args if isinstance(nested_args, dict) else p_args
                     path_val = str(
-                        p_args.get("AbsolutePath")
-                        or p_args.get("file_path")
-                        or p_args.get("path")
+                        path_src.get("AbsolutePath")
+                        or path_src.get("file_path")
+                        or path_src.get("path")
                         or ""
                     ).strip()
                     if path_val and not _IMAGE_PATH_EXT_RE.search(path_val):
                         continue
-        if tc_id and tc_id in tool_out_by_id:
-            t_out_s = tool_out_by_id[tc_id].strip().lower()
-            if t_out_s.startswith("error:") or "file not found" in t_out_s:
+        if tc_id and (tc_id in tool_out_by_id or is_error_by_id.get(tc_id, False)):
+            if _dsh_is_failed_tool_output(
+                tool_out_by_id.get(tc_id, ""),
+                is_error=is_error_by_id.get(tc_id, False),
+            ):
                 continue
         quota += 8 if is_ptc else 1
     return quota

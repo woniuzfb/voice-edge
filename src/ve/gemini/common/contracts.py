@@ -8,6 +8,7 @@ implementations without introducing strongly connected components (0-SCC).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, TypeVar
 
@@ -155,6 +156,10 @@ class RobinRunStateProtocol(Protocol):
     pending_chained_prompt_context: str
     last_high_watermark_warn_step: int
     last_wait_agent_warn_step: int
+    opened_mono: float
+    usage_account_key: str
+    usage_abort_event: asyncio.Event | None
+    usage_abort_reason: str
 
     @property
     def dsh_tools(self) -> Sequence[object]: ...

@@ -5,7 +5,6 @@ import ve.gemini.robin.client_stream as _m_ve_gemini_robin_client_stream
 import ve.core.http_utils as _m_ve_core_http_utils
 from ve.gemini.common.store import _robin_record_tool_hop_user_count
 from ve.gemini.common.models import _VE_CHAINED_TURN_SEP
-from ve.gemini.common.models import _ROBIN_ACTIVE_RUNS
 from ve.gemini.common.models import _RobinSessionState
 from ve.gemini.robin.projectors import _RobinRunState
 from ve.gemini.common.models import _robin_strip_action_card_markers
@@ -16,6 +15,7 @@ from ve.gemini.robin.actor import GeminiTurnPlan
 from ve.gemini.robin.actor import _robin_extract_chained_ask_user_question_followup
 from ve.gemini.robin.pq_recovery import _RobinPqFaultError
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import (
     Any,
@@ -159,6 +159,7 @@ from ve.gemini.robin.payload import (
     _gemini_parse_transcript,
     _robin_build_process_query_frames,
     _robin_find_session_by_boot_key,
+    _robin_parse_usage_info_response,
     _robin_resolve_or_create_session,
     _robin_store_continuation,
 )
@@ -1894,6 +1895,180 @@ class GeminiHTTPClient:
         self._last_title_source = "fallback_query"
         return query_norm if query_norm else "新会话"
 
+    def _resolve_usage_auth_tokens(self, account_key: str) -> tuple[str, str]:
+        """Resolve cached OAuth `(access_token, server_token)` for `account_key` without network I/O."""
+        norm_key = _m_ve_gemini_robin_state._robin_usage_account_key(account_key)
+        cand_cred: GeminiOAuthCredential | None = None
+        for cred in self.credentials:
+            if getattr(cred, "is_api_key", False):
+                continue
+            c_key = _m_ve_gemini_robin_state._robin_usage_account_key(
+                getattr(cred, "credential_id", "")
+            )
+            if c_key == norm_key:
+                cand_cred = cred
+                break
+        if cand_cred is None and norm_key == "default":
+            for cred in self.credentials:
+                if getattr(cred, "is_api_key", False):
+                    continue
+                if self.backend == GEMINI_BACKEND_ROBIN or (
+                    self.backend == GEMINI_BACKEND_AUTO
+                    and cred.auth_method == "gemini_app"
+                ):
+                    cand_cred = cred
+                    break
+        if cand_cred is None:
+            return "", ""
+        is_robin_target = self.backend == GEMINI_BACKEND_ROBIN or (
+            self.backend == GEMINI_BACKEND_AUTO
+            and cand_cred.auth_method == "gemini_app"
+        )
+        if not is_robin_target:
+            return "", ""
+        access_tok = str(getattr(cand_cred, "access_token", "") or "").strip()
+        server_tok = str(
+            getattr(cand_cred, "server_token", "")
+            or getattr(cand_cred, "_ve_robin_server_token", "")
+            or ""
+        ).strip()
+        with _GEMINI_RUNTIME_TOKEN_LOCK:
+            cached = _GEMINI_RUNTIME_TOKEN_CACHE.get(cand_cred.credential_id)
+        if cached is not None:
+            c_access = str(cached[0] or "").strip()
+            if c_access:
+                access_tok = c_access
+        return access_tok, server_tok
+
+    async def _fetch_usage_info(
+        self, account_key: str, *, server_token: str = ""
+    ) -> _m_ve_gemini_common_models._RobinUsageSnapshot | None:
+        """Send unary `RobinService/GetUsageInfo` gRPC request and parse usage snapshot."""
+        access_token, resolved_server_token = self._resolve_usage_auth_tokens(
+            account_key
+        )
+        if not access_token:
+            return None
+        effective_server_token = str(
+            server_token or resolved_server_token or ""
+        ).strip()
+        headers = _robin_apply_standard_grpc_headers(
+            {
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/grpc",
+                "TE": "trailers",
+                "grpc-accept-encoding": "identity,deflate,gzip",
+                "User-Agent": _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_USER_AGENT,
+                "x-ios-bundle-identifier": "com.google.GeminiMacOS",
+                "Accept-Language": "en",
+            },
+            compressed=True,
+        )
+        if effective_server_token:
+            headers["X-Server-Token"] = effective_server_token
+        payload = _robin_pack_grpc_frames([b""], compress=True)
+        timeout_s = _m_ve_gemini_common_models._ROBIN_USAGE_QUERY_TIMEOUT_S
+        url = _m_ve_gemini_common_models.GEMINI_ROBIN_GET_USAGE_INFO_URL
+        resp = await asyncio.wait_for(
+            _robin_post_http2_grpc(
+                url,
+                headers,
+                payload,
+                end_stream=True,
+                timeout_s=timeout_s,
+            ),
+            timeout=timeout_s + 0.5,
+        )
+        raw = b""
+        http_status = 0
+        grpc_status = ""
+        try:
+            raw = await asyncio.wait_for(resp.read(), timeout=timeout_s)
+            http_status = int(getattr(resp, "status", 0) or 0)
+            for container_attr in ("headers", "trailers"):
+                container = getattr(resp, container_attr, None)
+                if isinstance(container, Mapping):
+                    for raw_k, raw_v in container.items():
+                        if str(
+                            raw_k or ""
+                        ).strip().lower() == "grpc-status" and raw_v not in (None, ""):
+                            grpc_status = str(raw_v).strip()
+        finally:
+            if hasattr(resp, "release"):
+                try:
+                    resp.release()
+                except Exception:
+                    pass
+        if http_status != 200 or grpc_status not in ("", "0"):
+            return None
+        return _robin_parse_usage_info_response(
+            raw,
+            fetched_mono=time.monotonic(),
+            fetched_epoch=time.time(),
+        )
+
+    def _maybe_trigger_usage_query(
+        self, account_key: str, *, force: bool = False
+    ) -> asyncio.Task[None] | None:
+        """Schedule background `GetUsageInfo` query only when a valid OAuth token is available."""
+        # In production `_open_stream` lives on the class, never on `self.__dict__`.
+        # When an offline harness replaces `_open_stream` on an instance without also
+        # overriding `_fetch_usage_info`, skip the background HTTP/2 usage probe so it
+        # does not issue live network requests or leave pending tasks behind.
+        if "_open_stream" in self.__dict__ and "_fetch_usage_info" not in self.__dict__:
+            return None
+        access_tok, _ = self._resolve_usage_auth_tokens(account_key)
+        if not access_tok:
+            return None
+
+        async def _do_fetch() -> _m_ve_gemini_common_models._RobinUsageSnapshot | None:
+            return await self._fetch_usage_info(account_key)
+
+        return _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.maybe_trigger_query(
+            account_key, _do_fetch, force=force
+        )
+
+    def _reconcile_post_open_usage_guard(
+        self,
+        run: _RobinRunState,
+        *,
+        initial_account_key: str,
+        final_account_key: str,
+        opened_mono: float,
+        is_controlled_turn: bool,
+    ) -> None:
+        """Re-verify usage cutoff and credential fallback bidirectionally after `_open_stream`."""
+        if not is_controlled_turn:
+            return
+        guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
+        run.usage_account_key = final_account_key
+        if run.usage_abort_event is None:
+            run.usage_abort_event = asyncio.Event()
+        should_abort, abort_reason = guard.should_abort_run(
+            final_account_key, opened_mono
+        )
+        if should_abort:
+            run.usage_abort_reason = abort_reason
+            run.usage_abort_event.set()
+            return
+        if final_account_key != initial_account_key:
+            allowed_b, block_reason_b, needs_refresh_b = guard.check_new_turn_allowed(
+                final_account_key, now_epoch=time.time()
+            )
+            if not allowed_b:
+                if needs_refresh_b:
+                    self._maybe_trigger_usage_query(final_account_key, force=True)
+                run.usage_abort_reason = (
+                    block_reason_b
+                    or "Robin usage quota reached safe zone; aborting fallback turn."
+                )
+                run.usage_abort_event.set()
+                return
+            run.usage_abort_event.clear()
+            run.usage_abort_reason = ""
+            guard.record_turn_opened(final_account_key)
+            self._maybe_trigger_usage_query(final_account_key, force=needs_refresh_b)
+
     async def chat_stream(
         self,
         spec: GeminiModelSpec,
@@ -2229,7 +2404,35 @@ class GeminiHTTPClient:
                         },
                     ]
 
+        turn_opened_mono = 0.0
+        usage_acct_key = _m_ve_gemini_robin_state._robin_usage_account_key(
+            active_principal
+        )
+        is_controlled_new_turn = False
         if actor is not None:
+            if (
+                not flush_cached_actor_only
+                and actor.run.usage_abort_event is not None
+                and actor.run.usage_abort_event.is_set()
+            ):
+                abort_msg = (
+                    str(getattr(actor.run, "usage_abort_reason", "") or "").strip()
+                    or "Robin usage quota exhausted (100%); aborting parked turn."
+                )
+                _robin_release_parked_stream_sync(actor, abort_remote=True)
+                return (
+                    None,
+                    JSONResponse(
+                        {
+                            "error": {
+                                "message": abort_msg,
+                                "type": "gemini_upstream_error",
+                                "code": "robin_usage_limit_exhausted",
+                            }
+                        },
+                        status_code=429,
+                    ),
+                )
             if (
                 has_robin_tools
                 and actor.run.dsh_tools
@@ -2527,6 +2730,45 @@ class GeminiHTTPClient:
                     ),
                 )
             await _robin_flush_deferred_aborts()
+            turn_opened_mono = time.monotonic()
+            usage_acct_key = _m_ve_gemini_robin_state._robin_usage_account_key(
+                active_principal
+            )
+            is_controlled_new_turn = (
+                req_kind == TurnRequestKind.NEW_CONVERSATION_TURN
+                and not is_auxiliary_req
+            )
+            if is_controlled_new_turn:
+                (
+                    usage_allowed,
+                    usage_block_reason,
+                    usage_needs_refresh,
+                ) = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.check_new_turn_allowed(
+                    usage_acct_key, now_epoch=time.time()
+                )
+                if not usage_allowed:
+                    if usage_needs_refresh:
+                        self._maybe_trigger_usage_query(usage_acct_key, force=True)
+                    return (
+                        None,
+                        JSONResponse(
+                            {
+                                "error": {
+                                    "message": usage_block_reason
+                                    or "Robin usage quota reached safe zone; refusing new turn.",
+                                    "type": "gemini_upstream_error",
+                                    "code": "robin_usage_limit_safe_zone",
+                                }
+                            },
+                            status_code=429,
+                        ),
+                    )
+                _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.record_turn_opened(
+                    usage_acct_key
+                )
+                self._maybe_trigger_usage_query(
+                    usage_acct_key, force=usage_needs_refresh
+                )
             init_prov_epoch = 0
             resolved_sess: _RobinSessionState | None = None
             if not is_auxiliary_req:
@@ -2658,39 +2900,64 @@ class GeminiHTTPClient:
                         veh_mcp_tools_hash=str(
                             base_payload.get("_ve_relay_veh_tools_hash") or ""
                         ),
+                        opened_mono=(
+                            turn_opened_mono if is_controlled_new_turn else 0.0
+                        ),
+                        usage_account_key=usage_acct_key,
+                        usage_abort_event=(
+                            asyncio.Event() if is_controlled_new_turn else None
+                        ),
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
-                    _ROBIN_ACTIVE_RUNS[pre_run.run_id] = pre_run
+                    _m_ve_gemini_robin_state._robin_register_active_run(pre_run)
                     if pre_run.dsh_tools:
                         _relay_bind_active_run(pre_run, None)
 
                 opened_cand, err_resp = await self._open_stream(spec, base_payload)
                 if err_resp is not None or opened_cand is None:
                     if pre_run is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(pre_run.run_id, None)
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            pre_run.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(pre_run)
                     return None, err_resp
                 opened_local = opened_cand
                 opened = opened_cand
                 if pre_run is not None:
                     if opened.backend == GEMINI_BACKEND_ROBIN and opened.run is None:
+                        final_usage_acct = (
+                            _m_ve_gemini_robin_state._robin_usage_account_key(
+                                opened.credential_id or active_principal
+                            )
+                        )
                         pre_run.principal_id = opened.credential_id or active_principal
                         pre_run.submission_state = "SENT"
                         pre_run.execution_state = "RUNNING"
                         opened.run = pre_run
+                        self._reconcile_post_open_usage_guard(
+                            pre_run,
+                            initial_account_key=usage_acct_key,
+                            final_account_key=final_usage_acct,
+                            opened_mono=turn_opened_mono,
+                            is_controlled_turn=is_controlled_new_turn,
+                        )
                         _m_ve_gemini_common_store.get_dsh_store().save_run(pre_run)
                     else:
-                        _ROBIN_ACTIVE_RUNS.pop(pre_run.run_id, None)
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            pre_run.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(pre_run)
             except BaseException:
                 active_run = (
                     opened_local.run if opened_local is not None else None
                 ) or pre_run
                 if active_run is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(active_run.run_id, None)
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        active_run.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(active_run)
                 if opened_local is not None:
                     try:
@@ -2719,6 +2986,11 @@ class GeminiHTTPClient:
             if opened.run is not None:
                 run = opened.run
             else:
+                final_usage_acct_notools = (
+                    _m_ve_gemini_robin_state._robin_usage_account_key(
+                        opened.credential_id or active_principal
+                    )
+                )
                 run = _RobinRunState(
                     run_id=f"run_{uuid.uuid4().hex[:12]}",
                     session_key=session_key,
@@ -2756,13 +3028,25 @@ class GeminiHTTPClient:
                     veh_mcp_tools_hash=str(
                         base_payload.get("_ve_relay_veh_tools_hash") or ""
                     ),
+                    opened_mono=(turn_opened_mono if is_controlled_new_turn else 0.0),
+                    usage_account_key=final_usage_acct_notools,
+                    usage_abort_event=(
+                        asyncio.Event() if is_controlled_new_turn else None
+                    ),
                     submission_state="SENT",
                     execution_state="RUNNING",
                     attachment_state="STREAMING",
                     identity_ready_event=asyncio.Event(),
                 )
                 opened.run = run
-                _ROBIN_ACTIVE_RUNS[run.run_id] = run
+                _m_ve_gemini_robin_state._robin_register_active_run(run)
+                self._reconcile_post_open_usage_guard(
+                    run,
+                    initial_account_key=usage_acct_key,
+                    final_account_key=final_usage_acct_notools,
+                    opened_mono=turn_opened_mono,
+                    is_controlled_turn=is_controlled_new_turn,
+                )
                 _m_ve_gemini_common_store.get_dsh_store().save_run(run)
 
             est_msgs_for_tok = (
@@ -3011,7 +3295,9 @@ class GeminiHTTPClient:
             else:
                 active_run_handoff = opened.run
                 if active_run_handoff is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(active_run_handoff.run_id, None)
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        active_run_handoff.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(active_run_handoff)
                 try:
                     if hasattr(opened.response, "release"):
@@ -3627,9 +3913,37 @@ class GeminiHTTPClient:
         decoder = attempt.decoder
         flush_cached_actor_only = attempt.flush_cached_actor_only
         mux_q = actor.mux_queue
+        usage_abort_ev = getattr(attempt.run, "usage_abort_event", None)
         kind: str = ""
         item: object = None
         while True:
+            if usage_abort_ev is not None and usage_abort_ev.is_set():
+                abort_msg = (
+                    str(getattr(attempt.run, "usage_abort_reason", "") or "").strip()
+                    or "Robin usage quota exhausted (100%); aborting newly opened turn."
+                )
+                abort_code = (
+                    "robin_usage_limit_safe_zone"
+                    if (
+                        "safe zone" in abort_msg.lower()
+                        and "100%" not in abort_msg
+                        and "exhausted" not in abort_msg.lower()
+                    )
+                    else "robin_usage_limit_exhausted"
+                )
+                err_payload: dict[str, dict[str, str]] = {
+                    "error": {
+                        "message": abort_msg,
+                        "type": "gemini_upstream_error",
+                        "code": abort_code,
+                    }
+                }
+                yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode(
+                    "utf-8"
+                )
+                yield b"data: [DONE]\n\n"
+                state.event_loop_break = True
+                return
             if state.request is not None and hasattr(state.request, "is_disconnected"):
                 try:
                     if await state.request.is_disconnected():
@@ -3664,10 +3978,64 @@ class GeminiHTTPClient:
                     break
                 cur_get_timeout = min(cur_get_timeout, rem_pre_id)
             try:
-                kind, item = await asyncio.wait_for(
-                    mux_q.get(), timeout=cur_get_timeout
+                if usage_abort_ev is None:
+                    kind, item = await asyncio.wait_for(
+                        mux_q.get(), timeout=cur_get_timeout
+                    )
+                    break
+                get_task: asyncio.Task[tuple[str, object]] = asyncio.create_task(
+                    mux_q.get()
                 )
-                break
+                abort_task: asyncio.Task[bool] = asyncio.create_task(
+                    usage_abort_ev.wait()
+                )
+                done_tasks: set[
+                    asyncio.Task[tuple[str, object]] | asyncio.Task[bool]
+                ] = set()
+                try:
+                    done_tasks, _ = await asyncio.wait(
+                        {get_task, abort_task},
+                        timeout=cur_get_timeout,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for pending_t in (get_task, abort_task):
+                        if not pending_t.done():
+                            pending_t.cancel()
+                    await asyncio.gather(get_task, abort_task, return_exceptions=True)
+                if abort_task in done_tasks or usage_abort_ev.is_set():
+                    abort_msg = (
+                        str(
+                            getattr(attempt.run, "usage_abort_reason", "") or ""
+                        ).strip()
+                        or "Robin usage quota exhausted (100%); aborting newly opened turn."
+                    )
+                    abort_code = (
+                        "robin_usage_limit_safe_zone"
+                        if (
+                            "safe zone" in abort_msg.lower()
+                            and "100%" not in abort_msg
+                            and "exhausted" not in abort_msg.lower()
+                        )
+                        else "robin_usage_limit_exhausted"
+                    )
+                    err_payload = {
+                        "error": {
+                            "message": abort_msg,
+                            "type": "gemini_upstream_error",
+                            "code": abort_code,
+                        }
+                    }
+                    yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode(
+                        "utf-8"
+                    )
+                    yield b"data: [DONE]\n\n"
+                    state.event_loop_break = True
+                    return
+                if get_task in done_tasks:
+                    kind, item = get_task.result()
+                    break
+                raise asyncio.TimeoutError()
             except asyncio.TimeoutError:
                 now_mono = time.monotonic()
                 if (
@@ -3971,6 +4339,7 @@ class GeminiHTTPClient:
             )
             coalesce_sec = max(0.0, float(coalesce_ms) / 1000.0)
             coalesce_deadline = time.monotonic() + coalesce_sec
+            usage_abort_ev_coal = getattr(attempt.run, "usage_abort_event", None)
             while True:
                 now_coal = time.monotonic()
                 rem_wait = coalesce_deadline - now_coal
@@ -3988,21 +4357,54 @@ class GeminiHTTPClient:
                     rem_wait = min(rem_wait, rem_pre_id_coal)
                 if rem_wait <= 0:
                     break
-                try:
-                    nxt_kind, nxt_item = await asyncio.wait_for(
-                        mux_q.get(), timeout=rem_wait
-                    )
-                except asyncio.TimeoutError:
-                    now_coal_to = time.monotonic()
-                    if (
-                        not state.is_auxiliary_req
-                        and not flush_cached_actor_only
-                        and not self._attempt_has_remote_id(attempt)
-                        and (now_coal_to - state.attempt_started_monotonic)
-                        >= state.pre_identity_timeout
-                    ):
-                        self._fail_pre_identity_timeout(state, attempt, now_coal_to)
-                    break
+                if usage_abort_ev_coal is not None:
+                    if usage_abort_ev_coal.is_set():
+                        break
+                    get_task = asyncio.create_task(mux_q.get())
+                    abort_task = asyncio.create_task(usage_abort_ev_coal.wait())
+                    try:
+                        done_tasks, _ = await asyncio.wait(
+                            {get_task, abort_task},
+                            timeout=rem_wait,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    finally:
+                        for t_pending in (get_task, abort_task):
+                            if not t_pending.done():
+                                t_pending.cancel()
+                        await asyncio.gather(
+                            get_task, abort_task, return_exceptions=True
+                        )
+                    if abort_task in done_tasks or usage_abort_ev_coal.is_set():
+                        break
+                    if not done_tasks:
+                        now_coal_to = time.monotonic()
+                        if (
+                            not state.is_auxiliary_req
+                            and not flush_cached_actor_only
+                            and not self._attempt_has_remote_id(attempt)
+                            and (now_coal_to - state.attempt_started_monotonic)
+                            >= state.pre_identity_timeout
+                        ):
+                            self._fail_pre_identity_timeout(state, attempt, now_coal_to)
+                        break
+                    nxt_kind, nxt_item = get_task.result()
+                else:
+                    try:
+                        nxt_kind, nxt_item = await asyncio.wait_for(
+                            mux_q.get(), timeout=rem_wait
+                        )
+                    except asyncio.TimeoutError:
+                        now_coal_to = time.monotonic()
+                        if (
+                            not state.is_auxiliary_req
+                            and not flush_cached_actor_only
+                            and not self._attempt_has_remote_id(attempt)
+                            and (now_coal_to - state.attempt_started_monotonic)
+                            >= state.pre_identity_timeout
+                        ):
+                            self._fail_pre_identity_timeout(state, attempt, now_coal_to)
+                        break
                 if nxt_kind == "ert_chunks":
                     nxt_ert_list = self._prepare_ert_chunk_list(
                         state, attempt, nxt_item
@@ -4175,6 +4577,10 @@ class GeminiHTTPClient:
                 else:
                     mux_q.put_nowait((nxt_kind, nxt_item))
                     break
+            if usage_abort_ev_coal is not None and usage_abort_ev_coal.is_set():
+                attempt.normal_completion_or_handoff = False
+                attempt.upstream_failed = False
+                return
             if attempt.upstream_failed or attempt.normal_completion_or_handoff:
                 state.event_loop_break = True
                 return
@@ -4679,6 +5085,12 @@ class GeminiHTTPClient:
                 next_payload.pop("_ve_relay_inject_veh_mention", None)
                 next_payload.pop("_ve_relay_veh_tools_hash", None)
 
+                initial_card_acct = _m_ve_gemini_robin_state._robin_usage_account_key(
+                    run.usage_account_key or state.active_principal
+                )
+                card_opened_mono = (
+                    time.monotonic() if not state.is_auxiliary_req else 0.0
+                )
                 next_pre_run_card: _RobinRunState | None = None
                 if state.has_robin_tools:
                     next_pre_run_card = _RobinRunState(
@@ -4705,13 +5117,21 @@ class GeminiHTTPClient:
                         synced_turn_count=run.synced_turn_count,
                         base_context_tokens=run.base_context_tokens,
                         initial_messages=list(run.initial_messages),
+                        opened_mono=card_opened_mono,
+                        usage_account_key=initial_card_acct,
+                        usage_abort_event=(
+                            asyncio.Event() if not state.is_auxiliary_req else None
+                        ),
+                        usage_abort_reason="",
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
                     attempt.pending_next_pre_run = next_pre_run_card
-                    _ROBIN_ACTIVE_RUNS[next_pre_run_card.run_id] = next_pre_run_card
+                    _m_ve_gemini_robin_state._robin_register_active_run(
+                        next_pre_run_card
+                    )
                     if next_pre_run_card.dsh_tools:
                         _relay_bind_active_run(next_pre_run_card, None)
 
@@ -4728,7 +5148,9 @@ class GeminiHTTPClient:
                         state.boot_key,
                         state.full_key,
                     )
-                    _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        run.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(run)
                     for task_attr in (
                         "pq_pump_task",
@@ -4787,11 +5209,91 @@ class GeminiHTTPClient:
                             synced_turn_count=run.synced_turn_count,
                             base_context_tokens=run.base_context_tokens,
                             initial_messages=list(run.initial_messages),
+                            opened_mono=card_opened_mono,
+                            usage_account_key=initial_card_acct,
+                            usage_abort_event=(
+                                asyncio.Event() if not state.is_auxiliary_req else None
+                            ),
+                            usage_abort_reason="",
                             submission_state="SENT",
                             execution_state="RUNNING",
                             attachment_state="STREAMING",
                             identity_ready_event=asyncio.Event(),
                         )
+                    final_card_acct = _m_ve_gemini_robin_state._robin_usage_account_key(
+                        next_opened_card.credential_id or state.active_principal
+                    )
+                    self._reconcile_post_open_usage_guard(
+                        next_run_card,
+                        initial_account_key=initial_card_acct,
+                        final_account_key=final_card_acct,
+                        opened_mono=card_opened_mono
+                        if not state.is_auxiliary_req
+                        else 0.0,
+                        is_controlled_turn=not state.is_auxiliary_req,
+                    )
+                    if (
+                        next_run_card.usage_abort_event is not None
+                        and next_run_card.usage_abort_event.is_set()
+                    ):
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            next_run_card.run_id, record_ended=False
+                        )
+                        _relay_clear_active_run(next_run_card)
+                        for task_attr_new in (
+                            "pq_pump_task",
+                            "ert_pump_task",
+                            "presence_task",
+                        ):
+                            t_new = getattr(next_opened_card, task_attr_new, None)
+                            if t_new is not None and not t_new.done():
+                                t_new.cancel()
+                        if next_opened_card.ert_response is not None:
+                            try:
+                                next_opened_card.ert_response.keep_open = False
+                                next_opened_card.ert_response.release()
+                            except Exception:
+                                pass
+                        try:
+                            next_opened_card.response.keep_open = False
+                            next_opened_card.response.release()
+                        except Exception:
+                            pass
+                        await _close_aiohttp_session_shielded(next_opened_card.session)
+                        attempt.normal_completion_or_handoff = False
+                        _robin_rollback_attempt_continuation(
+                            attempt,
+                            session_id=session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            credential_id=actor.credential_id,
+                            messages=state.messages,
+                            mid_turn_compacted=state.mid_turn_compacted,
+                        )
+                        card_abort_msg = (
+                            str(next_run_card.usage_abort_reason or "").strip()
+                            or "Robin usage quota reached safe zone; aborting fallback turn."
+                        )
+                        card_abort_code = (
+                            "robin_usage_limit_exhausted"
+                            if "100%" in card_abort_msg
+                            or "exhausted" in card_abort_msg.lower()
+                            else "robin_usage_limit_safe_zone"
+                        )
+                        card_err_payload: dict[str, dict[str, str]] = {
+                            "error": {
+                                "message": card_abort_msg,
+                                "type": "gemini_upstream_error",
+                                "code": card_abort_code,
+                            }
+                        }
+                        yield f"data: {json.dumps(card_err_payload, ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
+                        yield b"data: [DONE]\n\n"
+                        state.outcome_break = True
+                        return
                     next_run_card.pending_chained_followup_texts = saved_chained_texts
                     next_run_card.pending_chained_followup_attachments = (
                         saved_chained_attachments
@@ -4802,7 +5304,7 @@ class GeminiHTTPClient:
                     next_run_card.pending_chained_prompt_context = (
                         saved_chained_prompt_ctx
                     )
-                    _ROBIN_ACTIVE_RUNS[next_run_card.run_id] = next_run_card
+                    _m_ve_gemini_robin_state._robin_register_active_run(next_run_card)
                     _m_ve_gemini_common_store.get_dsh_store().save_run(next_run_card)
                     next_decoder_card = _RobinStreamDecoder(
                         state.completion_id,
@@ -4877,7 +5379,9 @@ class GeminiHTTPClient:
                 else:
                     attempt.pending_next_pre_run = None
                     if next_pre_run_card is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(next_pre_run_card.run_id, None)
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            next_pre_run_card.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(next_pre_run_card)
             if retried_ok:
                 state.continue_loop = True
@@ -5267,7 +5771,9 @@ class GeminiHTTPClient:
                     state.boot_key,
                     state.full_key,
                 )
-                _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                    run.run_id, record_ended=True
+                )
                 _relay_clear_active_run(run)
                 for task_attr in (
                     "pq_pump_task",
@@ -5290,6 +5796,54 @@ class GeminiHTTPClient:
                     pass
                 await _close_aiohttp_session_shielded(actor.http_session)
                 attempt.actor_closed = True
+
+                next_turn_opened_mono = time.monotonic()
+                next_usage_acct = _m_ve_gemini_robin_state._robin_usage_account_key(
+                    actor.credential_id or state.active_principal
+                )
+                if not state.is_auxiliary_req:
+                    (
+                        next_usage_allowed,
+                        next_usage_reason,
+                        next_usage_needs_refresh,
+                    ) = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.check_new_turn_allowed(
+                        next_usage_acct, now_epoch=time.time()
+                    )
+                    if not next_usage_allowed:
+                        if next_usage_needs_refresh:
+                            self._maybe_trigger_usage_query(next_usage_acct, force=True)
+                        _robin_rollback_attempt_continuation(
+                            attempt,
+                            session_id=session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            credential_id=actor.credential_id,
+                            messages=state.messages,
+                            mid_turn_compacted=state.mid_turn_compacted,
+                        )
+                        err_obj_safe_zone: dict[str, str] = {
+                            "message": next_usage_reason
+                            or "Robin usage quota reached safe zone; refusing chained follow-up turn.",
+                            "type": "gemini_upstream_error",
+                            "code": "robin_usage_limit_safe_zone",
+                        }
+                        for final_chunk in decoder.finalize():
+                            yield f"data: {json.dumps(final_chunk, ensure_ascii=False)}\n\n".encode(
+                                "utf-8"
+                            )
+                        yield f"data: {json.dumps({'error': err_obj_safe_zone}, ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
+                        yield b"data: [DONE]\n\n"
+                        state.outcome_break = True
+                        return
+                    _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.record_turn_opened(
+                        next_usage_acct
+                    )
+                    self._maybe_trigger_usage_query(
+                        next_usage_acct, force=next_usage_needs_refresh
+                    )
 
                 next_payload = dict(state.base_payload)
                 next_payload["_ve_robin_conv_id"] = flushed_conv_id
@@ -5339,13 +5893,20 @@ class GeminiHTTPClient:
                         synced_turn_count=run.synced_turn_count + 2,
                         base_context_tokens=flushed_ctx_tokens,
                         initial_messages=list(state.messages),
+                        opened_mono=(
+                            next_turn_opened_mono if not state.is_auxiliary_req else 0.0
+                        ),
+                        usage_account_key=next_usage_acct,
+                        usage_abort_event=(
+                            asyncio.Event() if not state.is_auxiliary_req else None
+                        ),
                         submission_state="PREPARED",
                         execution_state="SUBMITTING",
                         attachment_state="STREAMING",
                         identity_ready_event=asyncio.Event(),
                     )
                     attempt.pending_next_pre_run = next_pre_run
-                    _ROBIN_ACTIVE_RUNS[next_pre_run.run_id] = next_pre_run
+                    _m_ve_gemini_robin_state._robin_register_active_run(next_pre_run)
                     if next_pre_run.dsh_tools:
                         _relay_bind_active_run(next_pre_run, None)
 
@@ -5355,7 +5916,9 @@ class GeminiHTTPClient:
                 if next_err is not None or next_opened is None:
                     attempt.pending_next_pre_run = None
                     if next_pre_run is not None:
-                        _ROBIN_ACTIVE_RUNS.pop(next_pre_run.run_id, None)
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            next_pre_run.run_id, record_ended=False
+                        )
                         _relay_clear_active_run(next_pre_run)
                     _robin_rollback_attempt_continuation(
                         attempt,
@@ -5428,6 +5991,9 @@ class GeminiHTTPClient:
                     return
                 else:
                     attempt.pending_next_pre_run = None
+                    final_next_acct = _m_ve_gemini_robin_state._robin_usage_account_key(
+                        next_opened.credential_id or state.active_principal
+                    )
                     if next_pre_run is not None:
                         next_run = next_pre_run
                         next_run.principal_id = (
@@ -5463,12 +6029,28 @@ class GeminiHTTPClient:
                             synced_turn_count=run.synced_turn_count + 2,
                             base_context_tokens=flushed_ctx_tokens,
                             initial_messages=list(state.messages),
+                            opened_mono=(
+                                next_turn_opened_mono
+                                if not state.is_auxiliary_req
+                                else 0.0
+                            ),
+                            usage_account_key=final_next_acct,
+                            usage_abort_event=(
+                                asyncio.Event() if not state.is_auxiliary_req else None
+                            ),
                             submission_state="SENT",
                             execution_state="RUNNING",
                             attachment_state="STREAMING",
                             identity_ready_event=asyncio.Event(),
                         )
-                    _ROBIN_ACTIVE_RUNS[next_run.run_id] = next_run
+                    _m_ve_gemini_robin_state._robin_register_active_run(next_run)
+                    self._reconcile_post_open_usage_guard(
+                        next_run,
+                        initial_account_key=next_usage_acct,
+                        final_account_key=final_next_acct,
+                        opened_mono=next_turn_opened_mono,
+                        is_controlled_turn=not state.is_auxiliary_req,
+                    )
                     _m_ve_gemini_common_store.get_dsh_store().save_run(next_run)
                     next_decoder = _RobinStreamDecoder(
                         state.completion_id,
@@ -5916,6 +6498,9 @@ class GeminiHTTPClient:
             abort_attempted = False
             abort_ok: bool | None = None
             rollback_done = False
+            usage_aborted = bool(
+                run.usage_abort_event is not None and run.usage_abort_event.is_set()
+            )
             trigger_reason = (
                 "unhandled_exception"
                 if attempt.unhandled_exc_summary
@@ -5934,7 +6519,11 @@ class GeminiHTTPClient:
                                     attempt.normal_completion_or_handoff
                                     or decoder.is_completed
                                 )
-                                else "stream_closed_early"
+                                else (
+                                    "usage_limit_exhausted"
+                                    if usage_aborted
+                                    else "stream_closed_early"
+                                )
                             )
                         )
                     )
@@ -5942,7 +6531,9 @@ class GeminiHTTPClient:
             )
             try:
                 if attempt.pending_next_pre_run is not None:
-                    _ROBIN_ACTIVE_RUNS.pop(attempt.pending_next_pre_run.run_id, None)
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        attempt.pending_next_pre_run.run_id, record_ended=False
+                    )
                     _relay_clear_active_run(attempt.pending_next_pre_run)
                     attempt.pending_next_pre_run = None
                 # Per-attempt Exact User Cancellation Rule:
@@ -5972,9 +6563,12 @@ class GeminiHTTPClient:
                     run.pending_chained_followup_attachments.clear()
                     run.pending_chained_pre_user_messages.clear()
                     run.pending_chained_prompt_context = ""
-                    actor._relay_cancel_pending(
-                        "cancelled because the client disconnected"
+                    relay_cancel_reason = (
+                        (run.usage_abort_reason or "usage_limit_exhausted")
+                        if usage_aborted
+                        else "cancelled because the client disconnected"
                     )
+                    actor._relay_cancel_pending(relay_cancel_reason)
                     _robin_evict_specific_parked_actor(
                         actor,
                         session_id,
@@ -6082,7 +6676,9 @@ class GeminiHTTPClient:
                     and attempt.handed_off_to_parked
                 ):
                     attempt.actor_closed = True
-                    _ROBIN_ACTIVE_RUNS.pop(run.run_id, None)
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        run.run_id, record_ended=True
+                    )
                     _relay_clear_active_run(run)
                     actor._ert_closing = True
                     cur_t = asyncio.current_task()
@@ -6307,7 +6903,19 @@ class GeminiHTTPClient:
                     if isinstance(chunk.get("error"), dict):
                         err_obj = chunk["error"]
                         err_str = str(err_obj.get("message") or "").lower()
-                        status_c = 429 if "quota" in err_str else 502
+                        err_code = str(err_obj.get("code") or "").strip().lower()
+                        status_c = (
+                            429
+                            if (
+                                "quota" in err_str
+                                or err_code
+                                in (
+                                    "robin_usage_limit_safe_zone",
+                                    "robin_usage_limit_exhausted",
+                                )
+                            )
+                            else 502
+                        )
                         return JSONResponse({"error": err_obj}, status_code=status_c)
                     if chunk.get("id"):
                         completion_id = str(chunk["id"])

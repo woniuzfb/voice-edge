@@ -4305,10 +4305,16 @@ def _dsh_is_tool_injected_media_user_msg(
             (fn_obj.get("name") if isinstance(fn_obj, dict) else None)
             or tc.get("name")
             or ""
-        ).lower()
-        if "read_image" in fn_name or "view_file" in fn_name:
+        )
+        raw_args = (
+            fn_obj.get("arguments") if isinstance(fn_obj, dict) else tc.get("arguments")
+        )
+        eff_name = _m_ve_gemini_common_models._dsh_resolve_effective_tool_name(
+            fn_name, raw_args
+        )
+        if "read_image" in eff_name or "view_file" in eff_name:
             has_img_tool = True
-        if "run_code" in fn_name or "office_render" in fn_name:
+        if "run_code" in eff_name or "office_render" in eff_name:
             has_ptc_tool = True
     if not has_img_tool and not has_ptc_tool:
         return False
