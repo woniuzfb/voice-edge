@@ -16,6 +16,7 @@ import h2.connection
 import h2.events
 import inspect
 import json
+import os
 import threading
 import time
 import urllib.parse
@@ -533,6 +534,18 @@ class _RobinMuxResponse(_RobinHTTP2Response):
             return await self.content.read_all()
         return await super().read()
 
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING on the underlying mux to verify connection liveness."""
+        if self._done or self._state.closed or self._state.ended:
+            return False
+        mux_ping = getattr(self._mux, "ping", None)
+        if callable(mux_ping):
+            res = mux_ping(timeout_s=timeout_s)
+            if isinstance(res, Awaitable):
+                return bool(await res)
+            return bool(res)
+        return False
+
     def _sync_drop_fallback(self) -> None:
         try:
             drop_fn = getattr(self._mux, "_drop_state_and_maybe_close_sync", None)
@@ -709,6 +722,7 @@ class _RobinHTTP2Mux:
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
         self._window_event = self._WindowEventProxy(self)
+        self._pending_pings: dict[bytes, asyncio.Future[bool]] = {}
         self._release_tasks: set[asyncio.Task[None]] = set()
         self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -802,12 +816,39 @@ class _RobinHTTP2Mux:
         self._LIVE_RELEASE_TASKS.add(task)
         task.add_done_callback(self._LIVE_RELEASE_TASKS.discard)
 
+    def _fail_pending_pings(self) -> None:
+        """Resolve all in-flight PING futures to False across threads safely."""
+        pending = list(self._pending_pings.values())
+        self._pending_pings.clear()
+        if not pending:
+            return
+
+        def _resolve_false(f: asyncio.Future[bool]) -> None:
+            if not f.done():
+                f.set_result(False)
+
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        for fut in pending:
+            if fut.done():
+                continue
+            if cur_loop is self._loop:
+                _resolve_false(fut)
+            elif not self._loop.is_closed():
+                try:
+                    self._loop.call_soon_threadsafe(_resolve_false, fut)
+                except RuntimeError:
+                    pass
+
     def close_nowait(self) -> None:
         """Mark the mux closed, close the underlying transport, and cancel `_reader_task` cleanly."""
         self.closed = True
         self._mux_state = self.STATE_CLOSED
         self._LIVE_MUXES.discard(self)
         self._window_event.set()
+        self._fail_pending_pings()
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         closed_loop_fallback = self._loop.is_closed()
@@ -898,6 +939,7 @@ class _RobinHTTP2Mux:
                 if state.window_event is not None:
                     state.window_event.set()
             self._window_event.set()
+            self._fail_pending_pings()
             self.streams.clear()
             if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
                 _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
@@ -954,9 +996,61 @@ class _RobinHTTP2Mux:
                 self._window_event.set()
             elif state is not None and state.window_event is not None:
                 state.window_event.set()
+        elif isinstance(event, h2.events.PingAckReceived):
+            opaque = bytes(getattr(event, "ping_data", b"") or b"")
+            fut = self._pending_pings.pop(opaque, None)
+            if fut is not None and not fut.done():
+                fut.set_result(True)
         elif isinstance(event, h2.events.ConnectionTerminated):
             self.closed = True
             self._window_event.set()
+            self._fail_pending_pings()
+
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING frame and await the matching PING ACK within one deadline."""
+        if self.closed or self.conn is None:
+            return False
+        eff_timeout = (
+            self.DEFAULT_WRITE_TIMEOUT_SECONDS
+            if timeout_s is None
+            else max(0.05, float(timeout_s))
+        )
+        deadline = time.monotonic() + eff_timeout
+        loop = asyncio.get_running_loop()
+        opaque = os.urandom(8)
+        while opaque in self._pending_pings:
+            opaque = os.urandom(8)
+        fut: asyncio.Future[bool] = loop.create_future()
+        try:
+            rem_acq = deadline - time.monotonic()
+            await asyncio.wait_for(self._lock.acquire(), timeout=max(0.02, rem_acq))
+            try:
+                if self.closed or self.conn is None:
+                    return False
+                self._pending_pings[opaque] = fut
+                self.conn.ping(opaque)
+                await self._flush_locked(
+                    timeout_s=max(0.02, deadline - time.monotonic())
+                )
+            finally:
+                self._lock.release()
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
+            rem_wait = max(0.02, deadline - time.monotonic())
+            return bool(await asyncio.wait_for(fut, timeout=rem_wait))
+        except asyncio.TimeoutError:
+            if not self.closed:
+                if self.draining:
+                    self.close_nowait()
+                else:
+                    self.enter_draining()
+            return False
+        except (OSError, H2Error, RuntimeError):
+            if not self.closed:
+                self.close_nowait()
+            return False
+        finally:
+            self._pending_pings.pop(opaque, None)
 
     async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()

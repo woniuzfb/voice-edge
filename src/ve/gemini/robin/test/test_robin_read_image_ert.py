@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from collections.abc import Iterable
 from typing import cast
 
 import aiohttp
@@ -12,6 +13,7 @@ import aiohttp
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
+import ve.gemini.robin.auth as _m_ve_gemini_robin_auth
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
 import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
 import ve.gemini.robin.relay_client as _m_ve_gemini_robin_relay_client
@@ -1012,3 +1014,452 @@ def test_robin_ert_image_upload_limits_and_degradation() -> None:
         _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
         _ve_patch_global("_robin_account_upload_limits", orig_upload_limits)
         _ve_patch_global("_gemini_debug_log_event", orig_debug_log)
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> None:
+    """BUG_REPRO: ERT view_file aligns f3.content == f4[0].f2 full path, preserves note/fallback/isolation, and strips Content-Type on upload wire."""
+    # 1. Direct payload.py contract: view_file with attachment aligns f3["content"] == f4[0].f2
+    item_ok: dict[str, object] = {
+        "id": "call_vf_align_1",
+        "wire_call_id": "wire_vf_align_1",
+        "wire_call_id_present": True,
+        "name": "read_image",
+        "_orig_call_name": "client:view_file",
+        "output": "Image loaded: sample_image.png",
+        "_robin_ert_attachments": [
+            {
+                "blob_id": "/contrib_service/ttl_1d/selftest_align_01",
+                "mime_type": "image/png",
+                "file_name": "/w/workspace/sample_image.png",
+            }
+        ],
+        "_spliced_user_notice": "keep user notice",
+        "_robin_image_upload_note": "keep upload note",
+    }
+    proj_ok = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(item_ok)
+    assert proj_ok["status"] == "success"
+    assert proj_ok["content"] == "/w/workspace/sample_image.png"
+    assert proj_ok["note"] == "Image loaded: sample_image.png"
+    assert "keep user notice" in str(proj_ok["harness_user_notice"])
+    assert proj_ok["image_upload_note"] == "keep upload note"
+
+    # Encoded wire frame: f1 == b"view_file", f4[0].f2 == b"/w/workspace/sample_image.png"
+    frame_ok = (
+        _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+            [item_ok]
+        )[0]
+    )
+    fn_ok = _rri_ert_decode_fn_resp(frame_ok)
+    assert fn_ok[1][0][1] == b"view_file"
+    att0_pb = _rri_ert_parse_pb(cast(bytes, fn_ok[4][0][1]))
+    assert att0_pb[2][0][1] == b"/w/workspace/sample_image.png"
+
+    # Whitespace-only output must NOT create an empty note key
+    item_ws = dict(item_ok)
+    item_ws["output"] = "   \n\t  "
+    proj_ws = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(item_ws)
+    assert proj_ws["content"] == "/w/workspace/sample_image.png"
+    assert "note" not in proj_ws
+
+    # Empty file_name falls back to "image.png" identically in f3 and f4
+    item_empty_fn: dict[str, object] = {
+        "id": "call_vf_empty_fn",
+        "wire_call_id": "wire_vf_empty_fn",
+        "wire_call_id_present": True,
+        "name": "read_image",
+        "_orig_call_name": "client:view_file",
+        "output": "ok",
+        "_robin_ert_attachments": [
+            {
+                "blob_id": "/contrib_service/ttl_1d/selftest_empty_fn",
+                "mime_type": "image/png",
+                "file_name": "",
+            }
+        ],
+    }
+    proj_empty_fn = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+        item_empty_fn
+    )
+    assert proj_empty_fn["content"] == "image.png"
+    frame_empty_fn = (
+        _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+            [item_empty_fn]
+        )[0]
+    )
+    fn_empty_fn = _rri_ert_decode_fn_resp(frame_empty_fn)
+    att_empty_pb = _rri_ert_parse_pb(cast(bytes, fn_empty_fn[4][0][1]))
+    assert att_empty_pb[2][0][1] == b"image.png"
+
+    # Non-image view_file and execute_mcp(read_image) keep original projection
+    item_text_vf: dict[str, object] = {
+        "id": "call_vf_txt",
+        "name": "view_file",
+        "_orig_call_name": "client:view_file",
+        "output": "line 1\nline 2",
+    }
+    proj_txt = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(item_text_vf)
+    assert proj_txt["status"] == "success"
+    assert proj_txt["content"] == "line 1\nline 2"
+    assert "note" not in proj_txt
+
+    item_mcp_img: dict[str, object] = {
+        "id": "call_mcp_img",
+        "name": "read_image",
+        "_orig_call_name": "client:execute_mcp",
+        "_mcp_server": "veh",
+        "_mcp_tool": "read_image",
+        "output": "Image loaded via MCP",
+        "_robin_ert_attachments": item_ok["_robin_ert_attachments"],
+    }
+    proj_mcp = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(item_mcp_img)
+    assert proj_mcp["tool"] == "read_image"
+    assert proj_mcp["output"] == "Image loaded via MCP"
+    assert "content" not in proj_mcp
+
+    # 2. End-to-end actor path priority, multi-image fallback, partial batch isolation, DSH XML <path>, and telemetry
+    class _FakeHttpSession:
+        closed = False
+
+    orig_upload = _ve_get_global("_robin_upload_and_process_single_file")
+    orig_dbg = _ve_get_global("_gemini_debug_log_event")
+
+    async def _run_actor_checks() -> None:
+        fr_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _cap_dbg(sid: str, ev: str, data: dict[str, object]) -> None:
+            fr_events.append((sid, ev, dict(data)))
+
+        _ve_patch_global("_gemini_debug_log_event", _cap_dbg)
+        uploaded_names: list[str] = []
+
+        async def _fake_up(
+            session: object,
+            access_token: str,
+            spec: _m_ve_gemini_common_models._RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _m_ve_gemini_common_models._RobinAttachmentSpec:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+                run_process_file,
+            )
+            if spec.file_name == "/w/workspace/fail_me.png":
+                raise RuntimeError("simulated upload error")
+            uploaded_names.append(spec.file_name)
+            return _m_ve_gemini_common_models._RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id=f"/contrib_service/ttl_1d/selftest_path_{len(uploaded_names):02d}",
+                cache_key="",
+            )
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_up)
+
+        # (a) Relative orig_args + absolute adapted_args -> prefers absolute path;
+        #     partial failure on frame 1 leaves frame 1 text intact
+        inv_rel = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_rel",
+            run_id="run_path",
+            wire_call_id="wire_rel",
+            wire_call_id_present=True,
+            public_tool_call_id="call_rel",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "./pic.png"},
+            adapted_args={"file_path": "/w/workspace/pic.png"},
+            source="ert",
+        )
+        inv_fail = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_fail",
+            run_id="run_path",
+            wire_call_id="wire_fail",
+            wire_call_id_present=True,
+            public_tool_call_id="call_fail",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/fail_me.png"},
+            adapted_args={"file_path": "/w/workspace/fail_me.png"},
+            source="ert",
+        )
+        actor_p = _rri_ert_make_actor(
+            session_id="ert_path_align",
+            http_session=_FakeHttpSession(),
+            tool_calls=[],
+            invocations=[inv_rel, inv_fail],
+        )
+        out_0: dict[str, object] = {
+            "id": "call_rel",
+            "wire_call_id": "wire_rel",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "<path>/w/workspace/pic.png</path>\n<type>image</type>\nNormalized copy at /tmp/norm_copy.webp",
+        }
+        out_1: dict[str, object] = {
+            "id": "call_fail",
+            "wire_call_id": "wire_fail",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Fallback text for failed image",
+        }
+        f0 = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+            [out_0]
+        )[0]
+        f1 = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+            [out_1]
+        )[0]
+        rec_p = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile()
+        rec_p.frames = [f0, f1]
+        rec_p.frame_records = [
+            ("call_rel", inv_rel, "DISPATCHED", "", f0),
+            ("call_fail", inv_fail, "DISPATCHED", "", f1),
+        ]
+        rec_p.ert_image_frame_items = [
+            (0, out_0, [{"mime_type": "image/webp", "data_b64": _RRI_ERT_PNG_1X1_B64}]),
+            (1, out_1, [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}]),
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_p)
+        assert uploaded_names == ["/w/workspace/pic.png"]
+        fn_0 = _rri_ert_decode_fn_resp(rec_p.frames[0])
+        fn_1 = _rri_ert_decode_fn_resp(rec_p.frames[1])
+        att_0 = _rri_ert_parse_pb(cast(bytes, fn_0[4][0][1]))
+        assert att_0[2][0][1] == b"/w/workspace/pic.png"
+        assert b"/w/workspace/pic.png" in cast(bytes, fn_0[3][0][1])
+        assert 4 not in fn_1
+        assert b"Fallback text for failed image" in cast(bytes, fn_1[3][0][1])
+        ert_fr = [ev for ev in fr_events if ev[1] == "ert_image_upload"][-1][2]
+        assert ert_fr["f4_mime_types"] == ["image/webp"]
+        assert ert_fr["f4_file_exts"] == [".png"]
+        assert ert_fr["f4_file_name_is_abs"] is True
+        assert ert_fr["f3_content_matches_f4"] is True
+        assert "content" in cast(list[str], ert_fr["f3_keys"])
+        assert "/w/workspace/pic.png" not in json.dumps(ert_fr)
+
+        # (b) Multi-image single frame without path -> image_1.png, image_2.png fallback & DSH XML <path> without Normalized copy
+        uploaded_names.clear()
+        inv_no_path = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_np",
+            run_id="run_np",
+            wire_call_id="wire_np",
+            wire_call_id_present=True,
+            public_tool_call_id="call_np",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={},
+            adapted_args={},
+            source="ert",
+        )
+        out_np: dict[str, object] = {
+            "id": "call_np",
+            "wire_call_id": "wire_np",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Normalized copy at /tmp/should_not_grab.webp",
+        }
+        f_np = (
+            _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+                [out_np]
+            )[0]
+        )
+        rec_np = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile()
+        rec_np.frames = [f_np]
+        rec_np.frame_records = [("call_np", inv_no_path, "DISPATCHED", "", f_np)]
+        rec_np.ert_image_frame_items = [
+            (
+                0,
+                out_np,
+                [
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                ],
+            )
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_np)
+        assert uploaded_names == ["image_1.png", "image_2.png"]
+
+        # (b2) Positive control: orig_args={} & adapted_args={} with DSH XML <path> -> extracts <path> and ignores Normalized copy
+        uploaded_names.clear()
+        out_xml: dict[str, object] = {
+            "id": "call_np",
+            "wire_call_id": "wire_np",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "<path>/w/workspace/from_xml.png</path>\nNormalized copy at /tmp/norm.webp",
+        }
+        f_xml = (
+            _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+                [out_xml]
+            )[0]
+        )
+        rec_xml = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile()
+        rec_xml.frames = [f_xml]
+        rec_xml.frame_records = [("call_np", inv_no_path, "DISPATCHED", "", f_xml)]
+        rec_xml.ert_image_frame_items = [
+            (
+                0,
+                out_xml,
+                [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}],
+            )
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_xml)
+        assert uploaded_names == ["/w/workspace/from_xml.png"]
+
+        # (c) Real aiohttp.ClientRequest + _robin_upload_and_process_single_file wire header verification
+        import aiohttp.client_reqrep
+        import yarl
+
+        req_start = aiohttp.client_reqrep.ClientRequest(
+            "POST",
+            yarl.URL("https://upload.example.invalid/upload/"),
+            data=b"",
+            headers={"X-Goog-Upload-Command": "start"},
+            skip_auto_headers={"Content-Type"},
+        )
+        assert "Content-Type" not in req_start.headers
+        req_put = aiohttp.client_reqrep.ClientRequest(
+            "PUT",
+            yarl.URL("https://upload.example.invalid/upload/?upload_id=u1"),
+            data=b"abc",
+            headers={"X-Goog-Upload-Command": "upload, finalize"},
+            skip_auto_headers={"Content-Type"},
+        )
+        assert "Content-Type" not in req_put.headers
+
+        recorded_calls: list[tuple[str, dict[str, str], set[str]]] = []
+
+        class _WireResp:
+            def __init__(self, body: bytes, hdrs: dict[str, str]) -> None:
+                self.status = 200
+                self.headers = hdrs
+                self._body = body
+
+            async def __aenter__(self) -> _WireResp:
+                return self
+
+            async def __aexit__(self, *_a: object) -> None:
+                return None
+
+            async def read(self) -> bytes:
+                return self._body
+
+        class _WireSession:
+            def post(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                recorded_calls.append(
+                    ("POST", dict(headers or {}), set(skip_auto_headers or ()))
+                )
+                return _WireResp(
+                    b"", {"x-goog-upload-url": "https://upload.example.invalid/?u=1"}
+                )
+
+            def put(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                recorded_calls.append(
+                    ("PUT", dict(headers or {}), set(skip_auto_headers or ()))
+                )
+                return _WireResp(b"/contrib_service/ttl_1d/selftest_wire_01", {})
+
+        spec_wire = _m_ve_gemini_common_models._RobinAttachmentSpec(
+            file_name="/w/workspace/wire_test.png",
+            mime_type="image/png",
+            raw_bytes=base64.b64decode(_RRI_ERT_PNG_1X1_B64),
+            file_type=1,
+        )
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        up_res = await _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, _WireSession()),
+            "tok_wire_unique_01",
+            spec_wire,
+            device_id="dev_wire_01",
+            run_process_file=False,
+        )
+        assert up_res.blob_id == "/contrib_service/ttl_1d/selftest_wire_01"
+        assert len(recorded_calls) == 2
+        assert recorded_calls[0][0] == "POST"
+        assert "Content-Type" in recorded_calls[0][2]
+        assert recorded_calls[1][0] == "PUT"
+        assert "Content-Type" not in recorded_calls[1][1]
+        assert "X-Goog-Upload-Content-Length" not in recorded_calls[1][1]
+        assert "Content-Type" in recorded_calls[1][2]
+        # file_uploaded debug log uses basename only (desensitized)
+        fu_evts = [ev[2] for ev in fr_events if ev[1] == "file_uploaded"]
+        assert fu_evts and fu_evts[-1]["file_name"] == "wire_test.png"
+
+        # (d) X-Http-Method-Override: PUT fallback branch (custom post, non-custom put)
+        override_calls: list[tuple[dict[str, str], set[str]]] = []
+
+        class _WirePostOnlySession:
+            def post(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                hdrs = dict(headers or {})
+                override_calls.append((hdrs, set(skip_auto_headers or ())))
+                if hdrs.get("X-Http-Method-Override") == "PUT":
+                    return _WireResp(
+                        b"/contrib_service/ttl_1d/selftest_override_01", {}
+                    )
+                return _WireResp(
+                    b"", {"x-goog-upload-url": "https://upload.example.invalid/?u=2"}
+                )
+
+        spec_override = _m_ve_gemini_common_models._RobinAttachmentSpec(
+            file_name="/w/workspace/override_test.png",
+            mime_type="image/png",
+            raw_bytes=base64.b64decode(_RRI_ERT_PNG_1X1_B64) + b"\x02",
+            file_type=1,
+        )
+        up_ov = await _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, _WirePostOnlySession()),
+            "tok_wire_unique_02",
+            spec_override,
+            device_id="dev_wire_02",
+            run_process_file=False,
+        )
+        assert up_ov.blob_id == "/contrib_service/ttl_1d/selftest_override_01"
+        assert len(override_calls) == 2
+        assert "Content-Type" in override_calls[0][1]
+        assert override_calls[1][0].get("X-Http-Method-Override") == "PUT"
+        assert "Content-Type" not in override_calls[1][0]
+        assert "X-Goog-Upload-Content-Length" not in override_calls[1][0]
+        assert "Content-Type" in override_calls[1][1]
+
+    try:
+        asyncio.run(_run_actor_checks())
+    finally:
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        _ve_patch_global("_gemini_debug_log_event", orig_dbg)

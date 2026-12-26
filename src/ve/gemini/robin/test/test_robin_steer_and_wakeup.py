@@ -189,6 +189,10 @@ def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
                 _ = reset
                 self.released = True
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         class _GateIter:
             def __init__(self) -> None:
                 self.gate = asyncio.Event()
@@ -346,6 +350,10 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
             async def arelease(self, *, reset: bool = True) -> None:
                 _ = reset
                 return None
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
 
         class _GateIter:
             def __init__(self) -> None:

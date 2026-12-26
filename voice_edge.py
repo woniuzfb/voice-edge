@@ -52,6 +52,7 @@ import signal
 import socket
 import sqlite3
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -165,256 +166,258 @@ if sys.version_info < (3, 11):
 #   布尔类日志开关(VE_*_LOG_DEBUG)已在下方【提前】解析为模块级常量。
 #
 #  【核心/音频 (VE_ 通用 / AUDIO / APPLE_SPEECH / VE_PA / VE_SOUNDDEVICE)】
-#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4020
-#    VE_VLM_KV_BITS                         3.5                                          L1556
-#    VE_VLM_KV_GROUP_SIZE                   None                                         L1562
-#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1568
-#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1570
-#    VE_TTS_PREBUFFER_MS                    "0"                                          L3456
-#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3461
-#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3465
-#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3470
-#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3479
-#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3490
-#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3559
-#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4140
-#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45216
-#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45877
-#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45892
-#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21109
-#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21105
-#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21068
-#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21086
-#    AUTH_SYNC_ENABLED                      "1"                                          L21053
-#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21055
+#    VE_SOUNDDEVICE_IMPORT_TIMEOUT          "25"                                         L4023
+#    VE_VLM_KV_BITS                         3.5                                          L1559
+#    VE_VLM_KV_GROUP_SIZE                   None                                         L1565
+#    VE_VLM_QUANTIZED_KV_START              "0"                                          L1571
+#    VE_VLM_KV_QUANT_SCHEME                 "turboquant"                                 L1573
+#    VE_TTS_PREBUFFER_MS                    "0"                                          L3459
+#    VE_TTS_OUTPUT_PRIME_MS                 "280"                                        L3464
+#    VE_TTS_OUTPUT_PRIME_AMPLITUDE          "0.012"                                      L3468
+#    VE_TTS_OUTPUT_PRIME_TIMEOUT            "3.0"                                        L3473
+#    VE_TTS_DUMP_FIRST_PCM                  ""                                           L3482
+#    AUDIO_SHUTDOWN_CALL_TIMEOUT            "3.0"                                        L3493
+#    APPLE_SPEECH_SILENCE_STOP_SECONDS      "2.5"                                        L3562
+#    VE_PA_CLOSE_TIMEOUT                    "2.0"                                        L4143
+#    SPEECH_HELPER_ON_DEVICE                "0"                                          L45219
+#    VE_TTS_PREWARM_BEFORE_ANSWER           "1"                                          L45880
+#    VE_TTS_KWS_PREEMPT_PREWARM             "1"                                          L45895
+#    CHROME_AUTH_SYNC_EXTENSION_ID          "lbhjpomjdikihplfkgdmdkgjdjnklmak"           L21112
+#    CHROME_AUTH_SYNC_BOOTSTRAP_ENABLED     "1"                                          L21108
+#    FIREFOX_AUTH_SYNC_BOOTSTRAP_ENABLED    "1"                                          L21071
+#    FIREFOX_AUTH_SYNC_EXTENSION_ID         "voice-edge-auth-sync@local"                 L21089
+#    AUTH_SYNC_ENABLED                      "1"                                          L21056
+#    AUTH_SYNC_NATIVE_HOST_NAME             "com.voice_edge.auth_bridge"                 L21058
 #
 #  【日志开关 (VE_*_LOG_DEBUG)】
-#    VE_APP_LOG_DEBUG                           "0"                                      L1399
-#    VE_AUTH_LOG_DEBUG                          "0"                                      L1401
-#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1403
-#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1405
-#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1407
-#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1412
-#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1417
-#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1419
-#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1421
-#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1423
-#    VE_HTTP_LOG_DEBUG                          "0"                                      L1425
-#    VE_HUD_LOG_DEBUG                           "0"                                      L1427
-#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1429
-#    VE_KWS_LOG_DEBUG                           "0"                                      L1431
-#    VE_LLM_LOG_DEBUG                           "0"                                      L1433
-#    VE_M365_LOG_DEBUG                          "0"                                      L1435
-#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1437
-#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1442
-#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1447
-#    VE_QWEN_LOG_DEBUG                          "0"                                      L1449
-#    VE_RERANK_LOG_DEBUG                        "0"                                      L1451
-#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1453
-#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1455
-#    VE_TTS_LOG_DEBUG                           "0"                                      L1457
-#    VE_VLM_LOG_DEBUG                           "0"                                      L1459
-#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1461
+#    VE_APP_LOG_DEBUG                           "0"                                      L1402
+#    VE_AUTH_LOG_DEBUG                          "0"                                      L1404
+#    VE_AUDIO_LOG_DEBUG                         "0"                                      L1406
+#    VE_DEEPSEEK_LOG_DEBUG                      "0"                                      L1408
+#    VE_DEEPSEEK_LOG_STREAM_CHUNKS              inherits VE_DEEPSEEK_LOG_DEBUG           L1410
+#    VE_DEEPSEEK_LOG_PAGE_CONSOLE               inherits VE_DEEPSEEK_LOG_DEBUG           L1415
+#    VE_DICTATION_LOG_DEBUG                     "0"                                      L1420
+#    VE_DOUBAO_LOG_DEBUG                        "0"                                      L1422
+#    VE_EMBEDDING_LOG_DEBUG                     "0"                                      L1424
+#    VE_GEMINI_LOG_DEBUG                        "0"                                      L1426
+#    VE_HTTP_LOG_DEBUG                          "0"                                      L1428
+#    VE_HUD_LOG_DEBUG                           "0"                                      L1430
+#    VE_KEYBOARD_LOG_DEBUG                      "0"                                      L1432
+#    VE_KWS_LOG_DEBUG                           "0"                                      L1434
+#    VE_LLM_LOG_DEBUG                           "0"                                      L1436
+#    VE_M365_LOG_DEBUG                          "0"                                      L1438
+#    VE_M365_LOG_RELAY_TRACE                    inherits VE_M365_LOG_DEBUG               L1440
+#    VE_M365_LOG_ATTACHMENT                     inherits VE_M365_LOG_DEBUG               L1445
+#    VE_MEMORY_LOG_DEBUG                        "0"                                      L1450
+#    VE_QWEN_LOG_DEBUG                          "0"                                      L1452
+#    VE_RERANK_LOG_DEBUG                        "0"                                      L1454
+#    VE_SHUTDOWN_LOG_DEBUG                      "0"                                      L1456
+#    VE_TRANSCRIPTION_LOG_DEBUG                 "0"                                      L1458
+#    VE_TTS_LOG_DEBUG                           "0"                                      L1460
+#    VE_VLM_LOG_DEBUG                           "0"                                      L1462
+#    VE_XIAOAI_LOG_DEBUG                        "0"                                      L1464
 #
 #  【语音对话 (VE_VOICE_CHAT)】
-#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45096
-#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45122
-#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45149
-#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45208
-#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45759
-#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45762
-#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45770
-#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45782
-#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45784
-#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45794
-#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45800
-#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45806
-#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45822
-#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45827
-#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45834
-#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45841
-#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45850
-#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45860
-#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45917
-#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47690
-#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47691
-#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47692
+#    VE_VOICE_CHAT_ENABLED                  "0"                                          L45099
+#    VE_VOICE_CHAT_ALIAS_DEEPSEEK           "DeepSeek"                                   L45125
+#    VE_VOICE_CHAT_ALIAS_DOUBAO             "豆包"                                        L45152
+#    VE_VOICE_CHAT_KWS_ENGINE               "apple"                                      L45211
+#    VE_VOICE_CHAT_KWS_THRESHOLD            "0.20"                                       L45762
+#    VE_VOICE_CHAT_KWS_SCORE                "2.0"                                        L45765
+#    VE_VOICE_CHAT_CAPTURE_LOCALES          "zh-CN,en-US"                                L45773
+#    VE_VOICE_CHAT_TTS_VOICE                "zh"                                         L45785
+#    VE_VOICE_CHAT_TTS_SPEED                "1.0"                                        L45787
+#    VE_VOICE_CHAT_DICTATION_TIMEOUT        "15.0"                                       L45797
+#    VE_VOICE_CHAT_COMMAND_SILENCE_SECONDS  "2.0"                                        L45803
+#    VE_VOICE_CHAT_SHOW_HUD                 "0"                                          L45809
+#    VE_VOICE_CHAT_FASTFAIL_MIN_INTERVAL    "2.0"                                        L45825
+#    VE_VOICE_CHAT_ANSWER_TIMEOUT           "90.0"                                       L45830
+#    VE_VOICE_CHAT_STREAM_READ_TIMEOUT      "30.0"                                       L45837
+#    VE_VOICE_CHAT_HISTORY_CHAR_BUDGET      "6000"                                       L45844
+#    VE_VOICE_CHAT_RECOVERY_NUDGE_INTERVAL  "3.0"                                        L45853
+#    VE_VOICE_CHAT_ROUTE_SETTLE_TIMEOUT     "8.0"                                        L45863
+#    VE_VOICE_CHAT_USER_LABEL               "用户"                                        L45920
+#    VE_VOICE_CHAT_FIRST_CHARS              "18"                                         L47693
+#    VE_VOICE_CHAT_TARGET_CHARS             "42"                                         L47694
+#    VE_VOICE_CHAT_MAX_CHARS                "96"                                         L47695
 #
 #  【Qwen】
-#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16446
-#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16449
-#    QWEN_BROWSER_HEADLESS                  "1"                                          L16451
-#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16458
-#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16461
-#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16465
-#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16474
-#    QWEN_COOKIE_HEADER                     ""                                           L16479
-#    QWEN_TOKENS                            ""                                           L16488
-#    QWEN_TOKEN                             ""                                           L16489
+#    QWEN_BROWSER_BASE_URL                  "https://chat.qwen.ai"                       L16449
+#    QWEN_BROWSER_MODEL                     "qwen3.7-plus"                               L16452
+#    QWEN_BROWSER_HEADLESS                  "1"                                          L16454
+#    QWEN_BROWSER_POOL_SIZE                 "1"                                          L16461
+#    QWEN_BROWSER_FIRST_EVENT_TIMEOUT       "45"                                         L16464
+#    QWEN_BROWSER_IDLE_TIMEOUT              "180"                                        L16468
+#    QWEN_STALE_REDIRECT_PROBE_SECONDS      "5"                                          L16477
+#    QWEN_COOKIE_HEADER                     ""                                           L16482
+#    QWEN_TOKENS                            ""                                           L16491
+#    QWEN_TOKEN                             ""                                           L16492
 #
 #  【DeepSeek】
-#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3016
-#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18214
-#    DEEPSEEK_AUTHORIZATION                 ""                                           L18216
-#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18219
-#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18222
-#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18225
-#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18229
-#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18233
-#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18237
-#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18360
-#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18364
+#    DEEPSEEK_TOOLCALL_SENTINEL             "\u27e6TOOLCALL\u27e7"                       L3019
+#    DEEPSEEK_COOKIE_HEADER                 ""                                           L18217
+#    DEEPSEEK_AUTHORIZATION                 ""                                           L18219
+#    DEEPSEEK_CLIENT_VERSION                "2.2.0"                                      L18222
+#    DEEPSEEK_CLIENT_LOCALE                 "zh_CN"                                      L18225
+#    DEEPSEEK_CLIENT_TIMEZONE_OFFSET        "28800"                                      L18228
+#    DEEPSEEK_BROWSER_FIRST_EVENT_TIMEOUT   "60"                                         L18232
+#    DEEPSEEK_BROWSER_IDLE_TIMEOUT          "180"                                        L18236
+#    DEEPSEEK_BROWSER_LOGIN_TIMEOUT         "300"                                        L18240
+#    DEEPSEEK_UPLOAD_MAX_BYTES              str(50 * 1024 * 1024                         L18363
+#    DEEPSEEK_FILE_PARSE_TIMEOUT            "30"                                         L18367
 #
 #  【豆包 Doubao / Firefox 鉴权同步】
-#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20937
-#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20939
-#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20946
-#    DOUBAO_FP                              "doubao_voice_edge"                          L20948
-#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20964
-#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20967
-#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20971
-#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20974
-#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20977
-#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20982
-#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21013
-#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21017
-#    DOUBAO_WEB_AID                         "497858"                                     L21020
-#    DOUBAO_WEB_REGION                      "CN"                                         L21022
-#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21024
-#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21026
-#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21029
-#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21083
-#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21074
-#    DOUBAO_COOKIE_HEADER                   ""                                           L21390
-#    DOUBAO_SESSION_IDS                     ""                                           L21432
-#    DOUBAO_SESSION_ID                      ""                                           L21436
-#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21947
-#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21956
-#    DOUBAO_SESSION_ID_SS                   ""                                           L22138
-#    DOUBAO_SID_TT                          ""                                           L22141
+#    DOUBAO_BROWSER_ENGINE                  "camoufox"                                   L20940
+#    DOUBAO_BROWSER_HEADLESS                "1"                                          L20942
+#    DOUBAO_BOT_ID                          "7338286299411103781"                        L20949
+#    DOUBAO_FP                              "doubao_voice_edge"                          L20951
+#    DOUBAO_REQUEST_TIMEOUT                 "1800"                                       L20967
+#    DOUBAO_STREAM_FIRST_EVENT_TIMEOUT      "45"                                         L20970
+#    DOUBAO_STREAM_IDLE_TIMEOUT             "120"                                        L20974
+#    DOUBAO_STREAM_MAX_RETRIES              "3"                                          L20977
+#    DOUBAO_STREAM_RETRY_BASE_DELAY         "0.75"                                       L20980
+#    DOUBAO_STREAM_RETRY_MAX_DELAY          "6.0"                                        L20985
+#    DOUBAO_FETCH_HOOK_WAIT_SECONDS         "12"                                         L21016
+#    DOUBAO_BROWSER_IDENTITY_WAIT_SECONDS   "20"                                         L21020
+#    DOUBAO_WEB_AID                         "497858"                                     L21023
+#    DOUBAO_WEB_REGION                      "CN"                                         L21025
+#    DOUBAO_WEB_LANGUAGE                    "zh"                                         L21027
+#    DOUBAO_WEB_TIMEZONE                    "Asia/Shanghai"                              L21029
+#    DOUBAO_VERIFICATION_COOLDOWN           "3600"                                       L21032
+#    FIREFOX_AUTH_SYNC_MAX_MESSAGE_BYTES    "2097152"                                    L21086
+#    FIREFOX_AUTH_SYNC_SOCKET               "~/.voice-edge/auth-sync.sock"               L21077
+#    DOUBAO_COOKIE_HEADER                   ""                                           L21393
+#    DOUBAO_SESSION_IDS                     ""                                           L21435
+#    DOUBAO_SESSION_ID                      ""                                           L21439
+#    DOUBAO_CAMOUFOX_HUMANIZE               "1"                                          L21950
+#    DOUBAO_CAMOUFOX_OS                     "macos"                                      L21959
+#    DOUBAO_SESSION_ID_SS                   ""                                           L22141
+#    DOUBAO_SID_TT                          ""                                           L22144
 #
 #  【M365 / SharePoint】
-#    M365_ENTRY_URL                         ""                                           L26722
-#    SHAREPOINT_HOME_URL                    ""                                           L26724
-#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26726
-#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26728
-#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26755
-#    M365_BRIDGE_PORT                       "5003"                                       L26757
-#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26759
-#    M365_IDLE_BASE_SECONDS                 "180"                                        L26761
-#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26764
-#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26768
-#    M365_IDLE_MAX_SECONDS                  "900"                                        L26772
-#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26781
-#    M365_GETCHATS_TIMEOUT                  "20"                                         L26784
-#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26804
-#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26812
-#    M365_CONV_MAP_MAX                      "1024"                                       L26982
-#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27642
-#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27659
+#    M365_ENTRY_URL                         ""                                           L26725
+#    SHAREPOINT_HOME_URL                    ""                                           L26727
+#    SHAREPOINT_UPLOAD_FOLDER               ""                                           L26729
+#    SHAREPOINT_DOWNLOAD_FOLDER             ""                                           L26731
+#    M365_BRIDGE_HOST                       "127.0.0.1"                                  L26758
+#    M365_BRIDGE_PORT                       "5003"                                       L26760
+#    M365_FIRST_EVENT_TIMEOUT               "60"                                         L26762
+#    M365_IDLE_BASE_SECONDS                 "180"                                        L26764
+#    M365_IDLE_SECONDS_PER_FILE             "15"                                         L26767
+#    M365_IDLE_SECONDS_PER_MIB              "12"                                         L26771
+#    M365_IDLE_MAX_SECONDS                  "900"                                        L26775
+#    M365_CODE_EXECUTION_MAX_SECONDS        "1800"                                       L26784
+#    M365_GETCHATS_TIMEOUT                  "20"                                         L26787
+#    M365_TERMINAL_DRAIN_SECONDS            "6.0"                                        L26807
+#    M365_BRIDGE_MAX_MSG_SIZE               str(32 * 1024 * 1024                         L26815
+#    M365_CONV_MAP_MAX                      "1024"                                       L26985
+#    M365_UPLOAD_MAX_BYTES                  str(50 * 1024 * 1024                         L27645
+#    M365_TOOL_RESULT_INLINE_MAX_BYTES      str(6 * 1024                                 L27662
 #
 #  【小爱 XiaoAI / 小米 MI】
-#    XIAOAI_ENABLED                         "0"                                          L40211
-#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40425
-#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40492
-#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40514
-#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40521
-#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40618
-#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40621
-#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40626
-#    XIAOAI_LOCAL_DEVICES                   ""                                           L41820
-#    MI_USER                                ""                                           L41546
-#    MI_PASS                                ""                                           L41572
-#    XIAOAI_HARDWARE                        "LX06"                                       L41574
-#    MI_DID                                 ""                                           L41576
-#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41579
-#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41583
-#    XIAOAI_WAKEUP_ARGS                     ""                                           L41586
-#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41589
-#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41595
-#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41606
-#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41611
-#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41592
-#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41602
-#    XIAOAI_MODEL                           "LLM:doubao"                                 L41622
-#    XIAOAI_VOICE                           "zh"                                         L41624
-#    XIAOAI_TTS_SPEED                       "1.0"                                        L41626
-#    XIAOAI_MAX_TOKENS                      "500"                                        L41629
-#    XIAOAI_TEMPERATURE                     "0.3"                                        L41632
-#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41635
-#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41639
-#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41643
-#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41648
-#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41653
-#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41658
-#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41663
-#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41668
-#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41676
-#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41681
-#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41686
-#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41691
-#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41696
-#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41701
-#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41706
-#    XIAOAI_AUDIO_PORT                      "8050"                                       L41709
-#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41713
-#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41717
-#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41721
-#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41726
-#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41731
-#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41735
-#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41738
-#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41741
-#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41744
-#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41747
-#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41750
-#    XIAOAI_HISTORY_TURNS                   "6"                                          L41753
-#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41756
-#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41763
-#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41769
-#    XIAOAI_MP3_BITRATE                     "64k"                                        L41773
+#    XIAOAI_ENABLED                         "0"                                          L40214
+#    XIAOAI_AUDIO_PUBLIC_HOST               ""                                           L40428
+#    XIAOAI_OTP_FILE                        "~/.mi.otp"                                  L40495
+#    XIAOAI_OTP_TIMEOUT                     "300"                                        L40517
+#    XIAOAI_OTP_POLL_INTERVAL               "0.5"                                        L40524
+#    XIAOAI_PLAY_MAX_RETRIES                "3"                                          L40621
+#    XIAOAI_PLAY_RETRY_BASE_DELAY           "0.6"                                        L40624
+#    XIAOAI_PLAY_RETRY_MAX_DELAY            "3.0"                                        L40629
+#    XIAOAI_LOCAL_DEVICES                   ""                                           L41823
+#    MI_USER                                ""                                           L41549
+#    MI_PASS                                ""                                           L41575
+#    XIAOAI_HARDWARE                        "LX06"                                       L41577
+#    MI_DID                                 ""                                           L41579
+#    XIAOAI_WAKEUP_MODE                     "directive"                                  L41582
+#    XIAOAI_WAKEUP_COMMAND                  ""                                           L41586
+#    XIAOAI_WAKEUP_ARGS                     ""                                           L41589
+#    XIAOAI_KEYWORDS                        "帮我,请"                                     L41592
+#    XIAOAI_NATIVE_KEYWORDS                 "天气,时间,几点,现在,星期几,前天,昨天,今天,明天,后天" L41598
+#    XIAOAI_STOP_PHRASES                    "停止回答,停止,停下,停一下"                   L41609
+#    XIAOAI_NEW_CONVERSATION                "新建对话,新对话,新会话,清空上下文,换个话题,重新开始" L41614
+#    XIAOAI_TRIGGER_WITHOUT_KEYWORD         "1"                                          L41595
+#    XIAOAI_NATIVE_PLAY_START_TIMEOUT       "3.0"                                        L41605
+#    XIAOAI_MODEL                           "LLM:doubao"                                 L41625
+#    XIAOAI_VOICE                           "zh"                                         L41627
+#    XIAOAI_TTS_SPEED                       "1.0"                                        L41629
+#    XIAOAI_MAX_TOKENS                      "500"                                        L41632
+#    XIAOAI_TEMPERATURE                     "0.3"                                        L41635
+#    XIAOAI_POLL_INTERVAL                   "1.0"                                        L41638
+#    XIAOAI_POLL_LOG_EVERY                  "60"                                         L41642
+#    XIAOAI_POLL_MIN_INTERVAL               "0.10"                                       L41646
+#    XIAOAI_POLL_ERROR_BACKOFF_MAX          "30"                                         L41651
+#    XIAOAI_POLL_AUTH_RECOVERY_COOLDOWN     "60"                                         L41656
+#    XIAOAI_POLL_AUTH_RECOVERY_MAX_ATTEMPTS "2"                                          L41661
+#    XIAOAI_QUERY_DEBOUNCE_SECONDS          "4.0"                                        L41666
+#    XIAOAI_WAKEUP_SUPPRESS_SECONDS         "0"                                          L41671
+#    XIAOAI_PLAYBACK_DRAIN_MARGIN           "0.25"                                       L41679
+#    XIAOAI_PLAYBACK_DRAIN_MAX              "180"                                        L41684
+#    XIAOAI_PLAYBACK_STATUS_POLL_INTERVAL   "0.15"                                       L41689
+#    XIAOAI_PLAYBACK_STATUS_MAX_WAIT        "4.0"                                        L41694
+#    XIAOAI_PLAYBACK_IDLE_CONFIRMATIONS     "1"                                          L41699
+#    XIAOAI_PLAYBACK_TAIL_GUARD             "1"                                          L41704
+#    XIAOAI_AUDIO_BIND_HOST                 "0.0.0.0"                                    L41709
+#    XIAOAI_AUDIO_PORT                      "8050"                                       L41712
+#    XIAOAI_AUDIO_MAX_BUFFER_BYTES          "524288"                                     L41716
+#    XIAOAI_AUDIO_PREBUFFER_BYTES           "12288"                                      L41720
+#    XIAOAI_PREBUFFER_TIMEOUT               "20"                                         L41724
+#    XIAOAI_PREBUFFER_AUDIO_RETRIES         "1"                                          L41729
+#    XIAOAI_PREBUFFER_RETRY_DELAY           "0.5"                                        L41734
+#    XIAOAI_AUDIO_CONNECT_TIMEOUT           "10"                                         L41738
+#    XIAOAI_PLAYBACK_TIMEOUT                "300"                                        L41741
+#    XIAOAI_SPEECH_QUEUE_SIZE               "6"                                          L41744
+#    XIAOAI_FIRST_SPEECH_CHARS              "18"                                         L41747
+#    XIAOAI_SPEECH_TARGET_CHARS             "42"                                         L41750
+#    XIAOAI_SPEECH_MAX_CHARS                "96"                                         L41753
+#    XIAOAI_HISTORY_TURNS                   "6"                                          L41756
+#    XIAOAI_TAVILY_TOOL_ENABLED             "1"                                          L41759
+#    XIAOAI_TAVILY_TOOL_MAX_RESULTS         "3"                                          L41766
+#    XIAOAI_TAVILY_TOOL_TIMEOUT             "30"                                         L41772
+#    XIAOAI_MP3_BITRATE                     "64k"                                        L41776
 #
 #  【中继提供商 (OpenRouter / OpenCode / Gemini)】
-#    VE_OPENROUTER_API_KEYS                 ""                                           L50615
-#    VE_OPENCODE_API_KEYS                   ""                                           L51563
-#    VE_OPENCODE_FREE                       "1"                                          L51601
-#    VE_OPENCODE_GO                         "0"                                          L51606
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L83100
-#    VE_GEMINI_API_KEYS                     ""                                           L83104
-#    VE_GEMINI_BACKEND                      "auto"                                       L83123
-#    VE_GEMINI_PROJECT_ID                   ""                                           L83130
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59514
-#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2661
-#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2662
-#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2663
-#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2664
-#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2665
-#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2666
-#    VE_GEMINI_APP_BINARY                   ""                                           L2686
-#    VE_GEMINI_AGY_BINARY                   ""                                           L2701
-#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2719
-#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2883
-#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2887
-#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55701
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L57149
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L57154
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L57160
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L57166
+#    VE_OPENROUTER_API_KEYS                 ""                                           L50618
+#    VE_OPENCODE_API_KEYS                   ""                                           L51566
+#    VE_OPENCODE_FREE                       "1"                                          L51604
+#    VE_OPENCODE_GO                         "0"                                          L51609
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L84671
+#    VE_GEMINI_API_KEYS                     ""                                           L84675
+#    VE_GEMINI_BACKEND                      "auto"                                       L84694
+#    VE_GEMINI_PROJECT_ID                   ""                                           L84701
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L59554
+#    VE_GEMINI_APP_CLIENT_ID                ""                                           L2664
+#    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2665
+#    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2666
+#    VE_GEMINI_AGY_HUB_CLIENT_SECRET        ""                                           L2667
+#    VE_GEMINI_AGY_CLI_CLIENT_ID            ""                                           L2668
+#    VE_GEMINI_AGY_CLI_CLIENT_SECRET        ""                                           L2669
+#    VE_GEMINI_APP_BINARY                   ""                                           L2689
+#    VE_GEMINI_AGY_BINARY                   ""                                           L2704
+#    VE_GEMINI_CLIENT_CACHE_PATH            "~/.voice-edge/gemini_oauth_clients.json"    L2722
+#    GEMINI_PQ_RECOVERY_BUDGET_SECONDS      "45.0"                                       L2886
+#    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS  "30.0"                                       L2890
+#    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L55726
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L57205
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L57210
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L57216
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L57222
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L84376
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L84380
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L84384
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L84406
-#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L84770
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L84372
-#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L84773
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L84362
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L84350
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L84358
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L84354
-# 合计 230 个唯一环境变量。
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L85947
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L85951
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L85955
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L85977
+#    VE_RELAY_PEER_ENABLED                  "0"                                          L66063
+#    VE_RELAY_PEER_SOCKET_PATH              ""                                           L66069
+#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L86363
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L85943
+#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L86366
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L85933
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L85921
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L85929
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L85925
+# 合计 232 个唯一环境变量。
 # ============================================================================
 
 
@@ -54661,7 +54664,26 @@ GEMINI_ROBIN_CLIENT_CAPABILITIES: tuple[int, ...] = (
     967,
     972,
     974,
-    999,
+    426,
+    656,
+    665,
+    983,
+    872,
+    936,
+    979,
+    1041,
+    868,
+    940,
+    795,
+    963,
+    1042,
+    841,
+    781,
+    850,
+    933,
+    1037,
+    902,
+    1039,
 )
 
 # Ordered packed varint sequence for HTTP/2 metadata header `x-goog-ext-202964622-bin`
@@ -54820,9 +54842,12 @@ _ROBIN_DEFAULT_EXT_EXPERIMENTS_IDS: tuple[int, ...] = (
 GEMINI_ROBIN_REGISTER_CAPABILITIES: tuple[int, ...] = (
     379,
     467,
+    491,
     451,
     506,
+    558,
     524,
+    609,
     453,
 )
 
@@ -56925,6 +56950,28 @@ def _dsh_is_tool_error(text: str) -> bool:
     return False
 
 
+def _robin_normalize_ert_attachments(raw_atts: object) -> list[dict[str, str]]:
+    """Normalize valid ERT attachment dicts so f3 Struct and f4 wire entries stay identical."""
+    if not isinstance(raw_atts, list):
+        return []
+    valid_atts: list[dict[str, str]] = []
+    for raw_att in raw_atts:
+        if not isinstance(raw_att, dict):
+            continue
+        b_id = str(raw_att.get("blob_id") or "").strip()
+        m_type = str(raw_att.get("mime_type") or "").strip()
+        f_name = str(raw_att.get("file_name") or "").strip()
+        if b_id and m_type:
+            valid_atts.append(
+                {
+                    "blob_id": b_id,
+                    "mime_type": m_type,
+                    "file_name": f_name or "image.png",
+                }
+            )
+    return valid_atts
+
+
 def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     """Project one reconciled tool output into the per-tool result dictionary.
 
@@ -56980,8 +57027,17 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
                 struct_dict["error"] = out_str
                 struct_dict["content"] = ""
             else:
+                valid_atts = _robin_normalize_ert_attachments(
+                    item.get("_robin_ert_attachments")
+                )
                 struct_dict["status"] = "success"
-                struct_dict["content"] = out_str
+                if valid_atts:
+                    struct_dict["content"] = valid_atts[0]["file_name"]
+                    stripped_out = out_str.strip()
+                    if stripped_out and stripped_out != struct_dict["content"]:
+                        struct_dict["note"] = out_str
+                else:
+                    struct_dict["content"] = out_str
         elif orig_name == "list_dir":
             dir_path = str(
                 orig_args.get("DirectoryPath") or orig_args.get("path") or "."
@@ -57288,26 +57344,10 @@ def _robin_build_execute_remote_tools_result_frames(
             else ""
         )
         wire_id_present = bool(item.get("wire_call_id_present", True))
-        raw_ert_atts = item.get("_robin_ert_attachments")
-        ert_atts: list[dict[str, str]] | None = None
-        if isinstance(raw_ert_atts, list):
-            valid_atts: list[dict[str, str]] = []
-            for raw_att in raw_ert_atts:
-                if not isinstance(raw_att, dict):
-                    continue
-                b_id = str(raw_att.get("blob_id") or "").strip()
-                m_type = str(raw_att.get("mime_type") or "").strip()
-                f_name = str(raw_att.get("file_name") or "").strip()
-                if b_id and m_type:
-                    valid_atts.append(
-                        {
-                            "blob_id": b_id,
-                            "mime_type": m_type,
-                            "file_name": f_name or "image.png",
-                        }
-                    )
-            if valid_atts:
-                ert_atts = valid_atts
+        valid_atts = _robin_normalize_ert_attachments(
+            item.get("_robin_ert_attachments")
+        )
+        ert_atts: list[dict[str, str]] | None = valid_atts or None
         frames.append(
             _robin_build_execute_remote_tools_result_frame(
                 name=orig_name,
@@ -65997,6 +66037,1234 @@ class _RobinToolOutputReconcile:
         ]
 
 
+_RELAY_PEER_PROTOCOL_VERSION = 1
+
+_RELAY_PEER_DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024
+
+_RELAY_PEER_MAX_SUN_PATH_BYTES = 103
+
+_RELAY_PEER_ACK_TIMEOUT_SECONDS = 10.0
+
+_RelayPeerToolHandler = Callable[
+    [str, dict[str, object], asyncio.Event],
+    Awaitable[tuple[dict[str, object], bool, list[dict[str, str]] | None]],
+]
+
+_RelayPeerDispatchCb = Callable[
+    [str, str, str, dict[str, object], str, str, float],
+    Awaitable[None],
+]
+
+_RelayPeerCancelCb = Callable[[str, str], Awaitable[None]]
+
+
+def _relay_peer_enabled() -> bool:
+    """Explicit opt-in gate for the local UDS Relay Peer Broker (default disabled)."""
+    raw = str(os.getenv("VE_RELAY_PEER_ENABLED", "0") or "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _relay_peer_socket_path() -> str:
+    """Resolve the local UDS path shared by the main broker and peer clients."""
+    raw = str(os.getenv("VE_RELAY_PEER_SOCKET_PATH", "") or "").strip()
+    if raw:
+        return os.path.expanduser(raw)
+    return f"/tmp/ve_rp_{os.getuid()}/broker.sock"
+
+
+def _relay_peer_validate_socket_path(raw_path: str) -> str:
+    """Validate that a UDS path is absolute and fits macOS sun_path (<= 103 bytes)."""
+    path = os.path.expanduser(str(raw_path or "").strip())
+    if not path:
+        raise ValueError("relay peer socket path must not be empty")
+    if not os.path.isabs(path):
+        raise ValueError(f"relay peer socket path must be absolute: {path!r}")
+    encoded = os.fsencode(path)
+    if len(encoded) > _RELAY_PEER_MAX_SUN_PATH_BYTES:
+        raise ValueError(
+            f"relay peer socket path exceeds {_RELAY_PEER_MAX_SUN_PATH_BYTES} bytes "
+            f"({len(encoded)} bytes): {path!r}"
+        )
+    return path
+
+
+def _relay_peer_prepare_parent_dir(socket_path: str) -> None:
+    """Ensure the socket parent directory is private (0700) without touching process umask."""
+    parent = os.path.dirname(socket_path)
+    if not parent:
+        raise ValueError(f"invalid relay peer socket parent for {socket_path!r}")
+    my_uid = os.getuid()
+    try:
+        st = os.lstat(parent)
+    except FileNotFoundError:
+        os.mkdir(parent, 0o700)
+        os.chmod(parent, 0o700)
+        st = os.lstat(parent)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise PermissionError(
+                f"created relay peer socket parent is not a real directory: {parent!r}"
+            ) from None
+        if st.st_uid != my_uid or stat.S_IMODE(st.st_mode) != 0o700:
+            raise PermissionError(
+                f"created relay peer socket parent failed 0700/uid check: {parent!r}"
+            ) from None
+        return
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise PermissionError(
+            f"relay peer socket parent must be a real directory (non-symlink): {parent!r}"
+        )
+    if st.st_uid != my_uid:
+        raise PermissionError(
+            f"relay peer socket parent is not owned by uid {my_uid}: {parent!r}"
+        )
+    if (stat.S_IMODE(st.st_mode) & 0o077) != 0:
+        raise PermissionError(
+            f"relay peer socket parent must not be group/other accessible: {parent!r}"
+        )
+
+
+def _relay_peer_check_and_clean_target(socket_path: str) -> None:
+    """Verify an existing target path via lstat and unlink only same-user stale sockets."""
+    try:
+        st = os.lstat(socket_path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        raise PermissionError(
+            f"refusing symlink target for relay peer socket: {socket_path!r}"
+        )
+    if not stat.S_ISSOCK(st.st_mode):
+        raise PermissionError(
+            f"refusing non-socket target for relay peer socket: {socket_path!r}"
+        )
+    my_uid = os.getuid()
+    if st.st_uid != my_uid:
+        raise PermissionError(
+            f"refusing relay peer socket owned by another uid: {socket_path!r}"
+        )
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.setblocking(False)
+        try:
+            probe.connect(socket_path)
+        except BlockingIOError as exc:
+            raise OSError(
+                errno.EADDRINUSE, "relay peer broker already listening", socket_path
+            ) from exc
+        except OSError as exc:
+            if exc.errno == errno.ECONNREFUSED:
+                os.unlink(socket_path)
+                return
+            if exc.errno in (errno.EINPROGRESS, errno.EALREADY, errno.EAGAIN):
+                raise OSError(
+                    errno.EADDRINUSE, "relay peer broker already listening", socket_path
+                ) from exc
+            raise
+        raise OSError(
+            errno.EADDRINUSE, "relay peer broker already listening", socket_path
+        )
+    finally:
+        probe.close()
+
+
+def _relay_peer_verify_client_socket(socket_path: str) -> str:
+    """Verify the target UDS before a peer client connects."""
+    path = _relay_peer_validate_socket_path(socket_path)
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode):
+        raise PermissionError(
+            f"refusing symlink target for relay peer socket: {path!r}"
+        )
+    if not stat.S_ISSOCK(st.st_mode):
+        raise PermissionError(
+            f"refusing non-socket target for relay peer socket: {path!r}"
+        )
+    my_uid = os.getuid()
+    if st.st_uid != my_uid:
+        raise PermissionError(
+            f"refusing relay peer socket owned by another uid: {path!r}"
+        )
+    return path
+
+
+def _relay_peer_validate_tools(
+    raw_tools: object,
+) -> tuple[list[dict[str, object]], str]:
+    """Validate and normalize standard MCP tool declarations registered by a peer."""
+    if not isinstance(raw_tools, list):
+        return [], "tools must be a list"
+    clean: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for item in raw_tools:
+        if not isinstance(item, Mapping):
+            return [], "each tool entry must be an object"
+        name = str(item.get("name") or "").strip()
+        if not name:
+            return [], "tool name must not be empty"
+        if name == "list_mcp":
+            return [], "tool name 'list_mcp' is reserved"
+        if name in seen:
+            return [], f"duplicate tool name: {name}"
+        seen.add(name)
+        raw_schema = item.get("inputSchema")
+        if raw_schema is None:
+            schema: dict[str, object] = {"type": "object", "properties": {}}
+        elif isinstance(raw_schema, Mapping):
+            schema = {str(k): v for k, v in raw_schema.items()}
+        else:
+            return [], f"tool {name!r} inputSchema must be an object"
+        props = schema.get("properties")
+        if isinstance(props, Mapping):
+            if "_ve_tl_id" in props or "_ve_wire_call_id" in props:
+                return [], f"tool {name!r} must not pre-declare internal routing params"
+        req = schema.get("required")
+        if isinstance(req, (list, tuple)):
+            for key in req:
+                if key in ("_ve_tl_id", "_ve_wire_call_id"):
+                    return (
+                        [],
+                        f"tool {name!r} must not require internal routing params",
+                    )
+        entry: dict[str, object] = {
+            "name": name,
+            "description": str(item.get("description") or ""),
+            "inputSchema": schema,
+        }
+        annotations = item.get("annotations")
+        if isinstance(annotations, Mapping) and annotations:
+            entry["annotations"] = {str(k): v for k, v in annotations.items()}
+        clean.append(entry)
+    return clean, ""
+
+
+def _relay_peer_sanitize_images(
+    raw_images: object,
+) -> list[dict[str, str]] | None:
+    """Keep only well-formed {mime_type, data_b64} image entries."""
+    if not isinstance(raw_images, Sequence) or isinstance(raw_images, (str, bytes)):
+        return None
+    out: list[dict[str, str]] = []
+    for item in raw_images:
+        if not isinstance(item, Mapping):
+            continue
+        mime = item.get("mime_type")
+        data = item.get("data_b64")
+        if isinstance(mime, str) and isinstance(data, str) and mime.strip() and data:
+            out.append({"mime_type": mime.strip(), "data_b64": data})
+    return out or None
+
+
+async def _relay_peer_write_frame(
+    writer: asyncio.StreamWriter,
+    write_lock: asyncio.Lock,
+    frame: dict[str, object],
+    max_line_bytes: int,
+    write_timeout_s: float = 5.0,
+) -> None:
+    """Serialize and write one NDJSON frame under the per-connection lock with bounded timeout."""
+    raw = (
+        json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        + b"\n"
+    )
+    if len(raw) > max_line_bytes:
+        raise ValueError(
+            f"relay peer frame exceeds max_line_bytes ({len(raw)} > {max_line_bytes})"
+        )
+    timeout = max(0.01, float(write_timeout_s))
+    deadline = time.monotonic() + timeout
+    try:
+        await asyncio.wait_for(write_lock.acquire(), timeout=timeout)
+    except TimeoutError as exc:
+        try:
+            writer.close()
+        except Exception:
+            pass
+        try:
+            transport = getattr(writer, "transport", None)
+            if transport is not None and hasattr(transport, "abort"):
+                transport.abort()
+        except Exception:
+            pass
+        raise ConnectionError("relay peer write lock timed out") from exc
+    try:
+        if writer.is_closing():
+            raise ConnectionError("relay peer stream is closing")
+        writer.write(raw)
+        remaining = max(0.01, deadline - time.monotonic())
+        try:
+            await asyncio.wait_for(writer.drain(), timeout=remaining)
+        except TimeoutError as exc:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            try:
+                transport = getattr(writer, "transport", None)
+                if transport is not None and hasattr(transport, "abort"):
+                    transport.abort()
+            except Exception:
+                pass
+            raise ConnectionError("relay peer write drain timed out") from exc
+    finally:
+        write_lock.release()
+
+
+@dataclass
+class _RelayPeerConnection:
+    conn_id: str
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    peer_id: str = ""
+    peer_name: str = ""
+    handshake_done: bool = False
+    closed: bool = False
+    inflight_calls: dict[str, str] = field(default_factory=dict)
+
+
+class _RelayPeerBroker:
+    """Local Unix domain socket NDJSON broker for concurrent Relay peer processes."""
+
+    def __init__(
+        self,
+        *,
+        socket_path: str = "",
+        max_line_bytes: int = _RELAY_PEER_DEFAULT_MAX_LINE_BYTES,
+        is_relay_ready: Callable[[], bool],
+        on_register_run: Callable[
+            [
+                str,
+                str,
+                str,
+                list[dict[str, object]],
+                str,
+                _RelayPeerDispatchCb,
+                _RelayPeerCancelCb,
+            ],
+            tuple[bool, str],
+        ],
+        on_update_tools: Callable[
+            [str, str, list[dict[str, object]]], tuple[bool, str]
+        ],
+        on_unregister_run: Callable[[str, str], tuple[bool, str]],
+        on_pq_announce: Callable[[str, str, str, str], tuple[bool, str]],
+        on_pq_retire: Callable[[str, str, str], tuple[bool, str]],
+        on_peer_disconnect: Callable[[str, set[str]], None],
+        on_settle_call: Callable[
+            [str, dict[str, object], bool, list[dict[str, str]] | None], bool
+        ],
+    ) -> None:
+        self._configured_path = str(socket_path or "").strip()
+        self._max_line_bytes = max(65536, int(max_line_bytes))
+        self._write_timeout_s: float = 5.0
+        self._is_relay_ready = is_relay_ready
+        self._on_register_run = on_register_run
+        self._on_update_tools = on_update_tools
+        self._on_unregister_run = on_unregister_run
+        self._on_pq_announce = on_pq_announce
+        self._on_pq_retire = on_pq_retire
+        self._on_peer_disconnect = on_peer_disconnect
+        self._on_settle_call = on_settle_call
+        self._server: asyncio.AbstractServer | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._bound_path: str = ""
+        self._bound_inode: tuple[int, int] | None = None
+        self._conns: dict[str, _RelayPeerConnection] = {}
+        self._client_tasks: set[asyncio.Task[object]] = set()
+
+    @staticmethod
+    def _unlink_socket_safely(
+        path: str, expected_inode: tuple[int, int] | None
+    ) -> None:
+        if not path or expected_inode is None:
+            return
+        try:
+            cur_st = os.lstat(path)
+        except OSError:
+            return
+        if (
+            not stat.S_ISLNK(cur_st.st_mode)
+            and stat.S_ISSOCK(cur_st.st_mode)
+            and (cur_st.st_dev, cur_st.st_ino) == expected_inode
+        ):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    @property
+    def socket_path(self) -> str:
+        return self._bound_path or self._configured_path
+
+    @property
+    def is_serving(self) -> bool:
+        return self._server is not None and self._server.is_serving()
+
+    async def start(self) -> None:
+        if self._server is not None:
+            return
+        raw_path = self._configured_path or _relay_peer_socket_path()
+        path = _relay_peer_validate_socket_path(raw_path)
+        _relay_peer_prepare_parent_dir(path)
+        _relay_peer_check_and_clean_target(path)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        bound = False
+        bound_inode: tuple[int, int] | None = None
+        try:
+            sock.bind(path)
+            bound = True
+            st0 = os.lstat(path)
+            if (
+                stat.S_ISLNK(st0.st_mode)
+                or not stat.S_ISSOCK(st0.st_mode)
+                or st0.st_uid != os.getuid()
+            ):
+                raise PermissionError(
+                    f"bound relay peer path is not a user-owned socket: {path!r}"
+                )
+            bound_inode = (st0.st_dev, st0.st_ino)
+            os.chmod(path, 0o600)
+            st = os.lstat(path)
+            if (
+                stat.S_ISLNK(st.st_mode)
+                or not stat.S_ISSOCK(st.st_mode)
+                or st.st_uid != os.getuid()
+                or (st.st_dev, st.st_ino) != bound_inode
+            ):
+                raise PermissionError(
+                    f"bound relay peer path is not a socket: {path!r}"
+                )
+            if stat.S_IMODE(st.st_mode) != 0o600:
+                raise PermissionError(
+                    f"relay peer socket mode is not 0600: {oct(stat.S_IMODE(st.st_mode))}"
+                )
+            sock.listen(64)
+            sock.setblocking(False)
+            server = await asyncio.start_unix_server(
+                self._handle_client,
+                sock=sock,
+                limit=self._max_line_bytes,
+            )
+        except BaseException:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            if bound:
+                self._unlink_socket_safely(path, bound_inode)
+            raise
+        self._loop = asyncio.get_running_loop()
+        self._server = server
+        self._bound_path = path
+        self._bound_inode = bound_inode
+        _llm_log.info("VEH relay peer broker listening on %s", path)
+
+    async def close(self) -> None:
+        server = self._server
+        self._server = None
+        bound_path = self._bound_path
+        bound_inode = self._bound_inode
+        self._bound_path = ""
+        self._bound_inode = None
+        try:
+            if server is not None:
+                server.close()
+            conns = list(self._conns.values())
+            for conn in conns:
+                conn.closed = True
+                try:
+                    conn.writer.close()
+                except Exception:
+                    pass
+            tasks = [t for t in list(self._client_tasks) if not t.done()]
+            for t in tasks:
+                t.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            for conn in conns:
+                try:
+                    await asyncio.wait_for(conn.writer.wait_closed(), timeout=0.5)
+                except Exception:
+                    try:
+                        transport = getattr(conn.writer, "transport", None)
+                        if transport is not None and hasattr(transport, "abort"):
+                            transport.abort()
+                    except Exception:
+                        pass
+            if server is not None:
+                try:
+                    await asyncio.wait_for(server.wait_closed(), timeout=0.5)
+                except Exception:
+                    pass
+        finally:
+            self._loop = None
+            self._unlink_socket_safely(bound_path, bound_inode)
+
+    async def _send_on_conn(
+        self, conn: _RelayPeerConnection, frame: dict[str, object]
+    ) -> None:
+        if conn.closed:
+            raise ConnectionError("relay peer connection closed")
+        try:
+            await _relay_peer_write_frame(
+                conn.writer,
+                conn.write_lock,
+                frame,
+                self._max_line_bytes,
+                write_timeout_s=self._write_timeout_s,
+            )
+        except (ConnectionError, OSError):
+            conn.closed = True
+            try:
+                conn.writer.close()
+            except Exception:
+                pass
+            raise
+
+    def _make_dispatch_cb(self, conn: _RelayPeerConnection) -> _RelayPeerDispatchCb:
+        async def _dispatch_local(
+            call_token: str,
+            run_id: str,
+            tool_name: str,
+            arguments: dict[str, object],
+            wire_call_id: str,
+            routed_by: str,
+            timeout_s: float,
+        ) -> None:
+            if conn.closed:
+                raise ConnectionError("relay peer connection closed")
+            conn.inflight_calls[call_token] = run_id
+            frame: dict[str, object] = {
+                "type": "tools_call",
+                "call_token": call_token,
+                "run_id": run_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+                "wire_call_id": wire_call_id,
+                "routed_by": routed_by,
+                "timeout_s": float(timeout_s),
+            }
+            try:
+                await self._send_on_conn(conn, frame)
+            except BaseException:
+                conn.inflight_calls.pop(call_token, None)
+                raise
+
+        async def _dispatch(
+            call_token: str,
+            run_id: str,
+            tool_name: str,
+            arguments: dict[str, object],
+            wire_call_id: str,
+            routed_by: str,
+            timeout_s: float,
+        ) -> None:
+            broker_loop = self._loop
+            try:
+                current = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            if broker_loop is None or broker_loop.is_closed():
+                raise ConnectionError("relay peer broker loop is closed")
+            coro = _dispatch_local(
+                call_token,
+                run_id,
+                tool_name,
+                arguments,
+                wire_call_id,
+                routed_by,
+                timeout_s,
+            )
+            if current is broker_loop:
+                await coro
+                return
+            try:
+                fut = asyncio.run_coroutine_threadsafe(coro, broker_loop)
+            except RuntimeError as exc:
+                coro.close()
+                raise ConnectionError("relay peer broker loop is closed") from exc
+            await asyncio.wrap_future(fut)
+
+        return _dispatch
+
+    def _make_cancel_cb(self, conn: _RelayPeerConnection) -> _RelayPeerCancelCb:
+        async def _cancel_local(call_token: str, reason: str) -> None:
+            conn.inflight_calls.pop(call_token, None)
+            if conn.closed:
+                return
+            try:
+                await self._send_on_conn(
+                    conn,
+                    {
+                        "type": "cancel",
+                        "call_token": call_token,
+                        "reason": str(reason or "cancelled"),
+                    },
+                )
+            except (OSError, ConnectionError, ValueError):
+                pass
+
+        async def _cancel(call_token: str, reason: str) -> None:
+            broker_loop = self._loop
+            if broker_loop is None or broker_loop.is_closed():
+                return
+            try:
+                current = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            coro = _cancel_local(call_token, reason)
+            if current is broker_loop:
+                await coro
+                return
+            try:
+                fut = asyncio.run_coroutine_threadsafe(coro, broker_loop)
+            except RuntimeError:
+                coro.close()
+                return
+            try:
+                await asyncio.wrap_future(fut)
+            except (RuntimeError, OSError, ConnectionError):
+                pass
+
+        return _cancel
+
+    async def _send_ack(
+        self, conn: _RelayPeerConnection, req_id: str, ok: bool, error: str = ""
+    ) -> None:
+        await self._send_on_conn(
+            conn,
+            {
+                "type": "ack",
+                "req_id": req_id,
+                "ok": bool(ok),
+                "error": str(error or ""),
+            },
+        )
+
+    async def _handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._client_tasks.add(task)
+        conn = _RelayPeerConnection(
+            conn_id=f"conn_{uuid.uuid4().hex[:10]}",
+            reader=reader,
+            writer=writer,
+        )
+        try:
+            while not conn.closed:
+                try:
+                    raw_line = await reader.readline()
+                except (ValueError, asyncio.LimitOverrunError) as exc:
+                    _llm_log.warning(
+                        "VEH relay peer frame exceeded limit (%s): %s",
+                        conn.peer_id or conn.conn_id,
+                        exc,
+                    )
+                    break
+                except (ConnectionError, OSError):
+                    break
+                if not raw_line:
+                    break
+                if len(raw_line) > self._max_line_bytes:
+                    _llm_log.warning(
+                        "VEH relay peer frame exceeded max_line_bytes (%s)",
+                        conn.peer_id or conn.conn_id,
+                    )
+                    break
+                try:
+                    frame = json.loads(raw_line.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    _llm_log.warning(
+                        "VEH relay peer sent invalid JSON (%s)",
+                        conn.peer_id or conn.conn_id,
+                    )
+                    break
+                if not isinstance(frame, dict):
+                    break
+                msg_type = str(frame.get("type") or "")
+                if not conn.handshake_done:
+                    if msg_type != "hello":
+                        break
+                    proto = frame.get("protocol")
+                    if proto != _RELAY_PEER_PROTOCOL_VERSION or isinstance(proto, bool):
+                        break
+                    conn.peer_id = f"peer_{uuid.uuid4().hex[:10]}"
+                    conn.peer_name = str(frame.get("peer_name") or "peer").strip()
+                    conn.handshake_done = True
+                    self._conns[conn.peer_id] = conn
+                    await self._send_on_conn(
+                        conn,
+                        {
+                            "type": "hello_ack",
+                            "protocol": _RELAY_PEER_PROTOCOL_VERSION,
+                            "peer_id": conn.peer_id,
+                            "relay_ready": bool(self._is_relay_ready()),
+                        },
+                    )
+                    continue
+                if msg_type == "hello":
+                    break
+                if msg_type == "ping":
+                    raw_ts = frame.get("ts")
+                    ts_val = (
+                        float(raw_ts)
+                        if isinstance(raw_ts, (int, float))
+                        and not isinstance(raw_ts, bool)
+                        else time.time()
+                    )
+                    await self._send_on_conn(conn, {"type": "pong", "ts": ts_val})
+                elif msg_type == "register_run":
+                    req_id = frame.get("req_id")
+                    if not isinstance(req_id, str) or not req_id.strip():
+                        break
+                    run_id = str(frame.get("run_id") or "").strip()
+                    session_id = str(frame.get("session_id") or "").strip()
+                    if not run_id:
+                        await self._send_ack(conn, req_id, False, "run_id is required")
+                        continue
+                    tools, tool_err = _relay_peer_validate_tools(frame.get("tools"))
+                    if tool_err:
+                        await self._send_ack(conn, req_id, False, tool_err)
+                        continue
+                    ok, err = self._on_register_run(
+                        conn.peer_id,
+                        conn.conn_id,
+                        run_id,
+                        tools,
+                        session_id,
+                        self._make_dispatch_cb(conn),
+                        self._make_cancel_cb(conn),
+                    )
+                    await self._send_ack(conn, req_id, ok, err)
+                elif msg_type == "update_tools":
+                    req_id = frame.get("req_id")
+                    if not isinstance(req_id, str) or not req_id.strip():
+                        break
+                    run_id = str(frame.get("run_id") or "").strip()
+                    if not run_id:
+                        await self._send_ack(conn, req_id, False, "run_id is required")
+                        continue
+                    tools, tool_err = _relay_peer_validate_tools(frame.get("tools"))
+                    if tool_err:
+                        await self._send_ack(conn, req_id, False, tool_err)
+                        continue
+                    ok, err = self._on_update_tools(conn.peer_id, run_id, tools)
+                    await self._send_ack(conn, req_id, ok, err)
+                elif msg_type == "unregister_run":
+                    req_id = frame.get("req_id")
+                    if not isinstance(req_id, str) or not req_id.strip():
+                        break
+                    run_id = str(frame.get("run_id") or "").strip()
+                    if not run_id:
+                        await self._send_ack(conn, req_id, False, "run_id is required")
+                        continue
+                    ok, err = self._on_unregister_run(conn.peer_id, run_id)
+                    if ok:
+                        stale_tokens = [
+                            tok
+                            for tok, owner_rid in list(conn.inflight_calls.items())
+                            if owner_rid == run_id
+                        ]
+                        for tok in stale_tokens:
+                            conn.inflight_calls.pop(tok, None)
+                            self._on_settle_call(
+                                tok,
+                                {
+                                    "status": "error",
+                                    "error": "relay peer run unregistered",
+                                },
+                                True,
+                                None,
+                            )
+                    await self._send_ack(conn, req_id, ok, err)
+                elif msg_type == "pq_announce":
+                    run_id = str(frame.get("run_id") or "").strip()
+                    tool_name = str(frame.get("tool_name") or "").strip()
+                    call_id = str(frame.get("call_id") or "").strip()
+                    ok, err = self._on_pq_announce(
+                        conn.peer_id, run_id, tool_name, call_id
+                    )
+                    req_id = frame.get("req_id")
+                    if isinstance(req_id, str) and req_id.strip():
+                        await self._send_ack(conn, req_id, ok, err)
+                elif msg_type == "pq_retire":
+                    run_id = str(frame.get("run_id") or "").strip()
+                    call_id = str(frame.get("call_id") or "").strip()
+                    ok, err = self._on_pq_retire(conn.peer_id, run_id, call_id)
+                    req_id = frame.get("req_id")
+                    if isinstance(req_id, str) and req_id.strip():
+                        await self._send_ack(conn, req_id, ok, err)
+                elif msg_type == "tools_result":
+                    call_token = str(frame.get("call_token") or "").strip()
+                    if not call_token:
+                        continue
+                    owner_rid = conn.inflight_calls.pop(call_token, None)
+                    if owner_rid is None:
+                        continue
+                    raw_res = frame.get("result")
+                    res_dict: dict[str, object] = (
+                        {str(k): v for k, v in raw_res.items()}
+                        if isinstance(raw_res, Mapping)
+                        else {}
+                    )
+                    is_err = bool(frame.get("is_error"))
+                    clean_images = _relay_peer_sanitize_images(frame.get("images"))
+                    self._on_settle_call(call_token, res_dict, is_err, clean_images)
+                else:
+                    _llm_log.debug(
+                        "ignoring unknown relay peer frame type %r", msg_type
+                    )
+        except asyncio.CancelledError:
+            pass
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            conn.closed = True
+            if conn.peer_id:
+                self._conns.pop(conn.peer_id, None)
+            inflight_tokens = set(conn.inflight_calls.keys())
+            conn.inflight_calls.clear()
+            if conn.peer_id:
+                self._on_peer_disconnect(conn.peer_id, inflight_tokens)
+            try:
+                writer.close()
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+            except Exception:
+                try:
+                    transport = getattr(writer, "transport", None)
+                    if transport is not None and hasattr(transport, "abort"):
+                        transport.abort()
+                except Exception:
+                    pass
+            if task is not None:
+                self._client_tasks.discard(task)
+
+
+class RelayPeerClient:
+    """Lightweight local UDS client for registering peer runs with the Relay Peer Broker."""
+
+    def __init__(
+        self,
+        socket_path: str = "",
+        peer_name: str = "peer",
+        *,
+        max_line_bytes: int = _RELAY_PEER_DEFAULT_MAX_LINE_BYTES,
+    ) -> None:
+        self._configured_path = str(socket_path or "").strip()
+        self._resolved_path = ""
+        self._peer_name = str(peer_name or "peer").strip() or "peer"
+        self._max_line_bytes = max(65536, int(max_line_bytes))
+        self._peer_id = ""
+        self._relay_ready = False
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._write_lock = asyncio.Lock()
+        self._read_task: asyncio.Task[None] | None = None
+        self._handlers: dict[str, _RelayPeerToolHandler] = {}
+        self._pending_acks: dict[str, asyncio.Future[tuple[bool, str]]] = {}
+        self._call_tasks: dict[str, asyncio.Task[None]] = {}
+        self._call_cancels: dict[str, asyncio.Event] = {}
+        self._closed = False
+
+    @property
+    def peer_id(self) -> str:
+        return self._peer_id
+
+    @property
+    def relay_ready(self) -> bool:
+        return self._relay_ready
+
+    @property
+    def socket_path(self) -> str:
+        return self._resolved_path or self._configured_path or _relay_peer_socket_path()
+
+    async def __aenter__(self) -> RelayPeerClient:
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.close()
+
+    async def connect(self) -> None:
+        if self._writer is not None and not self._closed:
+            return
+        raw_path = self._configured_path or _relay_peer_socket_path()
+        path = _relay_peer_verify_client_socket(raw_path)
+        reader, writer = await asyncio.open_unix_connection(
+            path, limit=self._max_line_bytes
+        )
+        self._reader = reader
+        self._writer = writer
+        self._resolved_path = path
+        self._closed = False
+        try:
+            await _relay_peer_write_frame(
+                writer,
+                self._write_lock,
+                {
+                    "type": "hello",
+                    "protocol": _RELAY_PEER_PROTOCOL_VERSION,
+                    "peer_name": self._peer_name,
+                },
+                self._max_line_bytes,
+            )
+            raw_line = await asyncio.wait_for(
+                reader.readline(), timeout=_RELAY_PEER_ACK_TIMEOUT_SECONDS
+            )
+            if not raw_line:
+                raise ConnectionError("relay peer broker closed before hello_ack")
+            ack = json.loads(raw_line.decode("utf-8"))
+            if (
+                not isinstance(ack, dict)
+                or ack.get("type") != "hello_ack"
+                or ack.get("protocol") != _RELAY_PEER_PROTOCOL_VERSION
+            ):
+                raise ConnectionError("invalid hello_ack from relay peer broker")
+            pid = str(ack.get("peer_id") or "").strip()
+            if not pid:
+                raise ConnectionError("empty peer_id in hello_ack")
+            self._peer_id = pid
+            self._relay_ready = bool(ack.get("relay_ready"))
+        except BaseException:
+            await self.close()
+            raise
+        self._read_task = asyncio.create_task(self._read_loop())
+
+    async def close(self) -> None:
+        self._closed = True
+        for fut in list(self._pending_acks.values()):
+            if not fut.done():
+                fut.set_exception(ConnectionError("relay peer client closed"))
+        self._pending_acks.clear()
+        for evt in list(self._call_cancels.values()):
+            evt.set()
+        self._call_cancels.clear()
+        tasks_to_wait: list[asyncio.Task[None]] = []
+        read_task = self._read_task
+        self._read_task = None
+        if read_task is not None and not read_task.done():
+            read_task.cancel()
+            tasks_to_wait.append(read_task)
+        for t in list(self._call_tasks.values()):
+            if not t.done():
+                t.cancel()
+            tasks_to_wait.append(t)
+        self._call_tasks.clear()
+        writer = self._writer
+        self._writer = None
+        self._reader = None
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
+        if tasks_to_wait:
+            await asyncio.gather(*tasks_to_wait, return_exceptions=True)
+        if writer is not None:
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+            except Exception:
+                try:
+                    transport = getattr(writer, "transport", None)
+                    if transport is not None and hasattr(transport, "abort"):
+                        transport.abort()
+                except Exception:
+                    pass
+        self._handlers.clear()
+
+    async def _send_frame(self, frame: dict[str, object]) -> None:
+        writer = self._writer
+        if self._closed or writer is None:
+            raise ConnectionError("relay peer client is not connected")
+        await _relay_peer_write_frame(
+            writer, self._write_lock, frame, self._max_line_bytes
+        )
+
+    async def _request_ack(
+        self,
+        frame: dict[str, object],
+        *,
+        timeout_s: float = _RELAY_PEER_ACK_TIMEOUT_SECONDS,
+    ) -> None:
+        req_id = f"req_{uuid.uuid4().hex[:10]}"
+        fut: asyncio.Future[tuple[bool, str]] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._pending_acks[req_id] = fut
+        payload = dict(frame)
+        payload["req_id"] = req_id
+        try:
+            await self._send_frame(payload)
+            ok, err = await asyncio.wait_for(fut, timeout=timeout_s)
+        finally:
+            self._pending_acks.pop(req_id, None)
+        if not ok:
+            low = err.lower()
+            if "own" in low or "permission" in low:
+                raise PermissionError(err or "relay peer request denied")
+            raise ValueError(err or "relay peer request rejected")
+
+    async def register_run(
+        self,
+        run_id: str,
+        tools: list[dict[str, object]],
+        handler: _RelayPeerToolHandler,
+        *,
+        session_id: str = "",
+    ) -> None:
+        rid = str(run_id or "").strip()
+        if not rid:
+            raise ValueError("run_id is required")
+        self._handlers[rid] = handler
+        try:
+            await self._request_ack(
+                {
+                    "type": "register_run",
+                    "run_id": rid,
+                    "tools": tools,
+                    "session_id": str(session_id or ""),
+                }
+            )
+        except BaseException:
+            self._handlers.pop(rid, None)
+            raise
+
+    async def update_tools(self, run_id: str, tools: list[dict[str, object]]) -> None:
+        rid = str(run_id or "").strip()
+        if not rid:
+            raise ValueError("run_id is required")
+        await self._request_ack(
+            {
+                "type": "update_tools",
+                "run_id": rid,
+                "tools": tools,
+            }
+        )
+
+    async def announce_pq(
+        self,
+        run_id: str,
+        *,
+        tool_name: str = "",
+        call_id: str = "",
+        wait_ack: bool = False,
+    ) -> None:
+        frame: dict[str, object] = {
+            "type": "pq_announce",
+            "run_id": str(run_id or "").strip(),
+            "tool_name": str(tool_name or "").strip(),
+            "call_id": str(call_id or "").strip(),
+        }
+        if wait_ack:
+            await self._request_ack(frame)
+        else:
+            await self._send_frame(frame)
+
+    async def retire_pq(
+        self,
+        run_id: str,
+        *,
+        call_id: str = "",
+        wait_ack: bool = False,
+    ) -> None:
+        frame: dict[str, object] = {
+            "type": "pq_retire",
+            "run_id": str(run_id or "").strip(),
+            "call_id": str(call_id or "").strip(),
+        }
+        if wait_ack:
+            await self._request_ack(frame)
+        else:
+            await self._send_frame(frame)
+
+    async def unregister_run(self, run_id: str) -> None:
+        rid = str(run_id or "").strip()
+        if not rid:
+            raise ValueError("run_id is required")
+        try:
+            await self._request_ack(
+                {
+                    "type": "unregister_run",
+                    "run_id": rid,
+                }
+            )
+        finally:
+            self._handlers.pop(rid, None)
+
+    async def _run_tool_call(
+        self,
+        call_token: str,
+        run_id: str,
+        tool_name: str,
+        arguments: dict[str, object],
+        cancel_evt: asyncio.Event,
+    ) -> None:
+        handler = self._handlers.get(run_id)
+        if handler is None:
+            result_dict: dict[str, object] = {
+                "status": "error",
+                "error": f"no handler registered for peer run {run_id!r}",
+            }
+            is_err = True
+            images: list[dict[str, str]] | None = None
+        else:
+            try:
+                result_dict, is_err, images = await handler(
+                    tool_name, arguments, cancel_evt
+                )
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                result_dict = {
+                    "status": "error",
+                    "error": f"peer tool handler error: {exc}",
+                }
+                is_err = True
+                images = None
+        if cancel_evt.is_set() or self._closed:
+            return
+        frame: dict[str, object] = {
+            "type": "tools_result",
+            "call_token": call_token,
+            "result": result_dict,
+            "is_error": bool(is_err),
+            "images": images,
+        }
+        try:
+            await self._send_frame(frame)
+        except (ValueError, TypeError) as exc:
+            err_text = f"peer tool result encode error: {type(exc).__name__}: {exc}"[
+                :512
+            ]
+            fallback_frame: dict[str, object] = {
+                "type": "tools_result",
+                "call_token": call_token,
+                "result": {"status": "error", "error": err_text},
+                "is_error": True,
+                "images": None,
+            }
+            try:
+                await self._send_frame(fallback_frame)
+            except (OSError, ConnectionError, ValueError, TypeError):
+                pass
+        except (OSError, ConnectionError):
+            pass
+
+    async def _read_loop(self) -> None:
+        reader = self._reader
+        if reader is None:
+            return
+        try:
+            while not self._closed:
+                try:
+                    raw_line = await reader.readline()
+                except (
+                    ValueError,
+                    asyncio.LimitOverrunError,
+                    ConnectionError,
+                    OSError,
+                ):
+                    break
+                if not raw_line:
+                    break
+                try:
+                    frame = json.loads(raw_line.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    break
+                if not isinstance(frame, dict):
+                    break
+                msg_type = str(frame.get("type") or "")
+                if msg_type == "ack":
+                    req_id = str(frame.get("req_id") or "")
+                    fut = self._pending_acks.get(req_id)
+                    if fut is not None and not fut.done():
+                        fut.set_result(
+                            (bool(frame.get("ok")), str(frame.get("error") or ""))
+                        )
+                elif msg_type == "ping":
+                    raw_ts = frame.get("ts")
+                    ts_val = (
+                        float(raw_ts)
+                        if isinstance(raw_ts, (int, float))
+                        and not isinstance(raw_ts, bool)
+                        else time.time()
+                    )
+                    try:
+                        await self._send_frame({"type": "pong", "ts": ts_val})
+                    except (OSError, ConnectionError, ValueError):
+                        break
+                elif msg_type == "tools_call":
+                    call_token = str(frame.get("call_token") or "").strip()
+                    run_id = str(frame.get("run_id") or "").strip()
+                    tool_name = str(frame.get("tool_name") or "").strip()
+                    raw_args = frame.get("arguments")
+                    args_dict: dict[str, object] = (
+                        {str(k): v for k, v in raw_args.items()}
+                        if isinstance(raw_args, Mapping)
+                        else {}
+                    )
+                    if not call_token or not run_id or not tool_name:
+                        continue
+                    cancel_evt = asyncio.Event()
+                    self._call_cancels[call_token] = cancel_evt
+                    task = asyncio.create_task(
+                        self._run_tool_call(
+                            call_token, run_id, tool_name, args_dict, cancel_evt
+                        )
+                    )
+                    self._call_tasks[call_token] = task
+
+                    def _cleanup_call_task(
+                        _done: asyncio.Task[None], _tok: str = call_token
+                    ) -> None:
+                        self._call_tasks.pop(_tok, None)
+                        self._call_cancels.pop(_tok, None)
+
+                    task.add_done_callback(_cleanup_call_task)
+                elif msg_type == "cancel":
+                    call_token = str(frame.get("call_token") or "").strip()
+                    evt = self._call_cancels.get(call_token)
+                    if evt is not None:
+                        evt.set()
+                    call_task = self._call_tasks.get(call_token)
+                    if call_task is not None and not call_task.done():
+                        call_task.cancel()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._closed = True
+            for evt in list(self._call_cancels.values()):
+                evt.set()
+            for call_task in list(self._call_tasks.values()):
+                if not call_task.done():
+                    call_task.cancel()
+            for fut in list(self._pending_acks.values()):
+                if not fut.done():
+                    fut.set_exception(ConnectionError("relay peer connection closed"))
+            self._pending_acks.clear()
+            writer = self._writer
+            self._writer = None
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+                except Exception:
+                    try:
+                        transport = getattr(writer, "transport", None)
+                        if transport is not None and hasattr(transport, "abort"):
+                            transport.abort()
+                    except Exception:
+                        pass
+
+
 # Relay HTTP response waiters
 #
 # In-memory only: one entry per public MCP `tools/call` that is still waiting for its
@@ -69851,6 +71119,7 @@ class _RobinRunActor:
     progress_at_tool_submit: tuple[int, int] = (0, 0)
     last_tool_submit_monotonic: float = 0.0
     last_ert_wakeup_monotonic: float = 0.0
+    _ert_last_ping_alive_monotonic: float = 0.0
     last_ert_outbound_monotonic: float = 0.0
     state_updates_at_tool_submit: int = 0
     last_submitted_ert_frames: list[bytes] = field(default_factory=list)
@@ -70924,6 +72193,7 @@ class _RobinRunActor:
                         self.ert_response = ert_resp
                         self.ert_iterator = ert_iter
                         self.ert_opened_monotonic = time.monotonic()
+                        self._ert_last_ping_alive_monotonic = 0.0
                         self.ert_rollover_deferred = False
                         self.run.ert_transport_state = "OPEN"
                         if (
@@ -72188,34 +73458,64 @@ class _RobinRunActor:
                     old_inv.last_response_frame = new_frame_bytes
 
         def _resolve_image_file_name(
-            frame_idx: int, out_item: dict[str, object], mime_type: str
+            frame_idx: int,
+            out_item: dict[str, object],
+            mime_type: str,
+            image_idx: int = 1,
         ) -> str:
             path_keys = (
+                "AbsolutePath",
                 "file_path",
                 "TargetFile",
-                "AbsolutePath",
                 "FilePath",
                 "filepath",
                 "path",
             )
+            candidates: list[str] = []
+
+            def _collect_from_map(arg_map: object) -> None:
+                if not isinstance(arg_map, dict):
+                    return
+                for key in path_keys:
+                    val = arg_map.get(key)
+                    if isinstance(val, str) and val.strip():
+                        candidates.append(val.strip())
+                nested = arg_map.get("Arguments") or arg_map.get("arguments")
+                if isinstance(nested, dict):
+                    for key in path_keys:
+                        val = nested.get(key)
+                        if isinstance(val, str) and val.strip():
+                            candidates.append(val.strip())
+
+            inv_obj = (
+                rec.frame_records[frame_idx][1]
+                if 0 <= frame_idx < len(rec.frame_records)
+                else None
+            )
+            # 1. inv_obj.adapted_args (canonical absolute paths from tool_ledger)
+            if inv_obj is not None:
+                _collect_from_map(inv_obj.adapted_args)
+            # 2. out_item (file_path / path)
             for key in ("file_path", "path"):
                 val = out_item.get(key)
                 if isinstance(val, str) and val.strip():
-                    base = os.path.basename(val.strip())
-                    if base:
-                        return base
-            if 0 <= frame_idx < len(rec.frame_records):
-                inv_obj = rec.frame_records[frame_idx][1]
-                if inv_obj is not None:
-                    for arg_map in (inv_obj.adapted_args, inv_obj.orig_args):
-                        if not isinstance(arg_map, dict):
-                            continue
-                        for key in path_keys:
-                            val = arg_map.get(key)
-                            if isinstance(val, str) and val.strip():
-                                base = os.path.basename(val.strip())
-                                if base:
-                                    return base
+                    candidates.append(val.strip())
+            # 3. inv_obj.orig_args
+            if inv_obj is not None:
+                _collect_from_map(inv_obj.orig_args)
+            # 4. Single-line <path>...</path> from out_item["output"] (never secondary notes)
+            out_raw = out_item.get("output")
+            if isinstance(out_raw, str) and out_raw:
+                path_m = re.search(r"<path>([^<\r\n]+)</path>", out_raw)
+                if path_m is not None and path_m.group(1).strip():
+                    candidates.append(path_m.group(1).strip())
+
+            for cand in candidates:
+                if os.path.isabs(cand):
+                    return cand
+            if candidates:
+                return candidates[0]
+
             ext_map = {
                 "image/png": "png",
                 "image/jpeg": "jpg",
@@ -72232,7 +73532,7 @@ class _RobinRunActor:
                 raw_sub = mime_type.split("/", 1)[1].strip().lower()
                 cleaned_sub = "".join(ch for ch in raw_sub if ch.isalnum())
                 ext = cleaned_sub or "png"
-            return f"image.{ext or 'png'}"
+            return f"image_{image_idx}.{ext or 'png'}"
 
         total_image_count = sum(len(imgs) for _, _, imgs in rec.ert_image_frame_items)
         total_image_b64_bytes = sum(
@@ -72260,6 +73560,11 @@ class _RobinRunActor:
                     "image_b64_bytes": total_image_b64_bytes,
                     "ert_attached_count": 0,
                     "upload_failed_count": total_image_count,
+                    "f4_mime_types": [],
+                    "f4_file_exts": [],
+                    "f4_file_name_is_abs": False,
+                    "f3_keys": [],
+                    "f3_content_matches_f4": False,
                 },
             )
             return
@@ -72289,7 +73594,7 @@ class _RobinRunActor:
                     f"Skipped {dropped} image(s) exceeding account attachment limit ({max_files})."
                 )
                 selected_images = norm_images[:max_files]
-            for img in selected_images:
+            for image_idx, img in enumerate(selected_images, start=1):
                 mime_type = str(img.get("mime_type") or "").strip().lower()
                 data_b64 = str(img.get("data_b64") or "").strip()
                 if not mime_type.startswith("image/") or not data_b64:
@@ -72328,7 +73633,9 @@ class _RobinRunActor:
                         f"Skipped oversized image ({len(raw_bytes)} bytes > {max_file_bytes} bytes)."
                     )
                     continue
-                file_name = _resolve_image_file_name(frame_idx, out_item, mime_type)
+                file_name = _resolve_image_file_name(
+                    frame_idx, out_item, mime_type, image_idx=image_idx
+                )
                 spec = _RobinAttachmentSpec(
                     file_name=file_name,
                     mime_type=mime_type,
@@ -72470,12 +73777,47 @@ class _RobinRunActor:
 
         if self._is_ert_closing():
             return
+        f4_mime_types: list[str] = []
+        f4_file_exts: list[str] = []
+        f4_all_abs_checks: list[bool] = []
+        f3_key_set: set[str] = set()
+        view_file_match_checks: list[bool] = []
         for frame_idx, out_item in frame_items_by_idx.items():
             atts = frame_attachments.get(frame_idx, [])
             notes = frame_notes.get(frame_idx, [])
             note_text = " ".join(notes).strip()
             if atts or note_text:
                 _patch_ert_frame(frame_idx, out_item, atts, note_text)
+            valid_atts = _robin_normalize_ert_attachments(atts) if atts else []
+            if valid_atts:
+                for att in valid_atts:
+                    m_t = att.get("mime_type", "")
+                    if m_t:
+                        f4_mime_types.append(m_t)
+                    f_n = att.get("file_name", "")
+                    _, ext_part = os.path.splitext(f_n)
+                    f4_file_exts.append(ext_part.lower() if ext_part else "")
+                    f4_all_abs_checks.append(os.path.isabs(f_n))
+                probe_item: dict[str, object] = dict(out_item)
+                saved_notice = rec.ert_harness_notice_by_frame_idx.get(frame_idx, "")
+                if saved_notice:
+                    probe_item["_robin_harness_notice"] = saved_notice
+                probe_item["_robin_ert_attachments"] = valid_atts
+                if note_text:
+                    probe_item["_robin_image_upload_note"] = note_text
+                projected_dict = _robin_project_tool_result_dict(probe_item)
+                f3_key_set.update(str(k) for k in projected_dict)
+                orig_call_name = str(
+                    out_item.get("_orig_call_name") or out_item.get("name") or ""
+                ).strip()
+                for pref in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
+                    if orig_call_name.startswith(pref):
+                        orig_call_name = orig_call_name[len(pref) :].strip()
+                        break
+                if orig_call_name == "view_file":
+                    view_file_match_checks.append(
+                        projected_dict.get("content") == valid_atts[0]["file_name"]
+                    )
 
         _gemini_debug_log_event(
             self.session_id,
@@ -72485,6 +73827,13 @@ class _RobinRunActor:
                 "image_b64_bytes": total_image_b64_bytes,
                 "ert_attached_count": ert_attached_count,
                 "upload_failed_count": upload_failed_count,
+                "f4_mime_types": f4_mime_types,
+                "f4_file_exts": f4_file_exts,
+                "f4_file_name_is_abs": bool(f4_all_abs_checks)
+                and all(f4_all_abs_checks),
+                "f3_keys": sorted(f3_key_set),
+                "f3_content_matches_f4": bool(view_file_match_checks)
+                and all(view_file_match_checks),
             },
         )
 
@@ -72686,6 +74035,7 @@ class _RobinRunActor:
                 self.decoder.step_ert_received_count = 0
                 self.decoder.step_ert_wakeup_done = False
                 self.decoder.step_unmatched_pq_tool_monotonic = time.monotonic()
+                self._ert_last_ping_alive_monotonic = 0.0
                 if not was_wakeup_cycle:
                     self.decoder.step_ert_wakeup_attempts = 0
             else:
@@ -72696,6 +74046,7 @@ class _RobinRunActor:
                 self.decoder.step_ert_wakeup_done = False
                 self.decoder.step_ert_wakeup_attempts = 0
                 self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                self._ert_last_ping_alive_monotonic = 0.0
         frames = rec.frames
         if frames:
             self.last_submitted_ert_frames = list(frames)
@@ -72878,6 +74229,7 @@ class _RobinRunActor:
                         <= self.decoder.step_ert_received_count
                     ):
                         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                        self._ert_last_ping_alive_monotonic = 0.0
             else:
                 self.run.relay_mode = True
 
@@ -73371,6 +74723,7 @@ class _RobinRunActor:
         self.ert_response = ert_resp
         self.ert_iterator = ert_iter
         self.ert_opened_monotonic = time.monotonic()
+        self._ert_last_ping_alive_monotonic = 0.0
         self.ert_rollover_deferred = False
         self.run.ert_transport_state = "OPEN"
         if (
@@ -75284,47 +76637,17 @@ class _RobinRunActor:
         self.ert_response = ert_resp
         self.ert_iterator = ert_iter
         self.ert_opened_monotonic = time.monotonic()
+        self._ert_last_ping_alive_monotonic = 0.0
         self.ert_rollover_deferred = False
         self.run.ert_transport_state = "OPEN"
         return ert_iter, 0, None, False, "ok"
 
-    def _ert_maybe_trigger_wakeup_reconnect(
-        self,
-        now_mono: float,
-        has_unmatched_pq_tools: bool,
-        ert_pending_tools: Sequence[object],
-    ) -> bool:
-        if not (
-            has_unmatched_pq_tools
-            and not ert_pending_tools
-            and not self.decoder.is_completed
-        ):
-            return False
-        unmatched_since = self.decoder.step_unmatched_pq_tool_monotonic or now_mono
-        last_ert_act = max(
-            self.ert_opened_monotonic,
-            self.decoder.last_ert_inbound_monotonic,
-            self.last_ert_wakeup_monotonic,
-            self.last_ert_outbound_monotonic,
-        )
-        partial_grace_active = self.decoder.has_active_ert_partial_frame(now_mono)
-        partial_timed_out = bool(self.decoder._ert_buf) and not partial_grace_active
-        outbound_ready = (
-            self.last_ert_outbound_monotonic <= 0.0
-            or (now_mono - self.last_ert_outbound_monotonic) >= 6.0
-        )
-        if not (
-            (now_mono - unmatched_since) >= 2.0
-            and (
-                partial_timed_out
-                or ((now_mono - last_ert_act) >= 2.0 and outbound_ready)
-            )
-        ):
-            return False
+    def _commit_ert_wakeup_reconnect(self, now_mono: float, reason: str) -> None:
         self.last_ert_wakeup_monotonic = now_mono
         prev_step_ann = self.decoder.step_announced_count
         prev_step_rec = self.decoder.step_ert_received_count
         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self._ert_last_ping_alive_monotonic = 0.0
         self.decoder.step_ert_wakeup_done = True
         self.decoder.step_announced_count = prev_step_rec
         self.decoder.step_wakeup_announced_count = max(
@@ -75340,11 +76663,7 @@ class _RobinRunActor:
             {
                 "run_id": self.run.run_id,
                 "conversation_id": self.decoder.conversation_id,
-                "reason": (
-                    "ert_partial_frame_timeout"
-                    if partial_timed_out
-                    else "pq_announced_tool_deficit"
-                ),
+                "reason": reason,
                 "announced_client_tools": len(self.decoder.announced_client_tool_ids),
                 "ert_seen_tools": len(self.decoder.ert_seen_wire_call_ids),
                 "step_announced": prev_step_ann,
@@ -75352,7 +76671,115 @@ class _RobinRunActor:
                 "ert_buf_len": len(self.decoder._ert_buf),
             },
         )
-        return True
+
+    async def _ert_maybe_trigger_wakeup_reconnect(
+        self,
+        now_mono: float,
+        has_unmatched_pq_tools: bool,
+        ert_pending_tools: Sequence[object],
+        *,
+        next_ert_task: asyncio.Task[bytes] | None = None,
+    ) -> tuple[bool, object | None]:
+        if self.run.relay_mode or ert_pending_tools or self.decoder.is_completed:
+            return False, None
+        # Branch 1: decoupled partial-frame protection (before unmatched-PQ-tools check).
+        if bool(self.decoder._ert_buf):
+            if not self.decoder.has_active_ert_partial_frame(now_mono):
+                self._commit_ert_wakeup_reconnect(now_mono, "ert_partial_frame_timeout")
+                return True, None
+            return False, None
+        if not has_unmatched_pq_tools:
+            return False, None
+        # Branch 2a: deterministic closed transport check.
+        ert_resp = self.ert_response
+        ert_mux = getattr(ert_resp, "_mux", None)
+        ert_state = getattr(ert_resp, "_state", None)
+        mux_dead = ert_mux is not None and bool(getattr(ert_mux, "closed", False))
+        stream_dead = (
+            ert_resp is None
+            or bool(getattr(ert_resp, "closed", False))
+            or bool(getattr(ert_resp, "_done", False))
+            or bool(getattr(ert_state, "closed", False))
+            or bool(getattr(ert_state, "ended", False))
+        )
+        if mux_dead:
+            self._commit_ert_wakeup_reconnect(now_mono, "ert_transport_unhealthy")
+            return True, ert_mux
+        if stream_dead:
+            self._commit_ert_wakeup_reconnect(now_mono, "ert_transport_unhealthy")
+            return True, None
+        # Branch 2b: deterministic HTTP/2 PING liveness probe racing with inbound ERT frame.
+        if next_ert_task is not None and next_ert_task.done():
+            return False, None
+        ping_reprobe_interval_s = float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+        if (
+            self._ert_last_ping_alive_monotonic > 0.0
+            and (now_mono - self._ert_last_ping_alive_monotonic)
+            < ping_reprobe_interval_s
+        ):
+            return False, None
+        ping_fn = getattr(ert_resp, "ping", None)
+        can_ping = callable(ping_fn) and (
+            ert_mux is None or callable(getattr(ert_mux, "ping", None))
+        )
+        if can_ping and callable(ping_fn):
+            ping_call = ping_fn
+
+            async def _run_ping() -> bool:
+                res = ping_call()
+                if inspect.isawaitable(res):
+                    return bool(await res)
+                return bool(res)
+
+            ping_task: asyncio.Task[bool] = asyncio.create_task(_run_ping())
+            try:
+                if next_ert_task is not None:
+                    done, _ = await asyncio.wait(
+                        {next_ert_task, ping_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                else:
+                    done, _ = await asyncio.wait(
+                        {ping_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+            finally:
+                if not ping_task.done():
+                    ping_task.cancel()
+                await asyncio.gather(ping_task, return_exceptions=True)
+            if next_ert_task is not None and next_ert_task in done:
+                return False, None
+            try:
+                alive = bool(ping_task.result())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                alive = False
+            if (
+                self._is_ert_closing()
+                or self.decoder.is_completed
+                or self.ert_response is not ert_resp
+            ):
+                return False, None
+            if alive:
+                self._ert_last_ping_alive_monotonic = time.monotonic()
+                _gemini_debug_log_event(
+                    self.session_id,
+                    "ert_ping_alive",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": self.decoder.conversation_id,
+                        "step_announced": self.decoder.step_announced_count,
+                        "step_received": self.decoder.step_ert_received_count,
+                    },
+                )
+                return False, None
+            self._commit_ert_wakeup_reconnect(time.monotonic(), "ert_ping_failed")
+            return True, ert_mux
+        # Branch 2c: open stream without real PING capability — do not blind-disconnect.
+        self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self._ert_last_ping_alive_monotonic = 0.0
+        return False, None
 
     async def _ert_process_inbound_frame(self, raw_bytes: bytes) -> bool:
         """Decode and dispatch one ERT inbound chunk. Returns True if desync requires wakeup reconnect."""
@@ -75527,6 +76954,15 @@ class _RobinRunActor:
                                 )
                                 await self.flush_pending_ert_outbound()
 
+                        if (
+                            self.ert_iterator is not None
+                            and self.ert_iterator is not cur_iter
+                        ):
+                            await _robin_cleanup_anext_future(next_ert_task)
+                            next_ert_task = None
+                            self.decoder.on_ert_stream_rollover()
+                            cur_iter = self.ert_iterator
+
                         now_mono = time.monotonic()
                         has_unmatched_pq_tools = (
                             not self.run.relay_mode
@@ -75536,11 +76972,33 @@ class _RobinRunActor:
                             and not self.decoder.step_ert_wakeup_done
                         )
                         ert_pending_tools = self.decoder._ert_pending_tool_calls()
-                        if self._ert_maybe_trigger_wakeup_reconnect(
-                            now_mono, has_unmatched_pq_tools, ert_pending_tools
+                        if (
+                            has_unmatched_pq_tools
+                            and not ert_pending_tools
+                            and not self.decoder.is_completed
+                            and not self.decoder._ert_buf
+                            and next_ert_task is None
                         ):
+                            next_ert_task = _robin_start_anext_future(cur_iter)
+                        (
+                            should_wakeup,
+                            dead_ert_mux,
+                        ) = await self._ert_maybe_trigger_wakeup_reconnect(
+                            now_mono,
+                            has_unmatched_pq_tools,
+                            ert_pending_tools,
+                            next_ert_task=next_ert_task,
+                        )
+                        if should_wakeup:
+                            if dead_ert_mux is not None:
+                                ert_avoid_mux = dead_ert_mux
                             wakeup_reconnect = True
                             break
+                        if (
+                            self.ert_iterator is not None
+                            and self.ert_iterator is not cur_iter
+                        ):
+                            continue
 
                         # ERT rollover is decided by ERT-source work only: a Relay
                         # invocation in flight must never defer the ERT window.
@@ -75565,7 +77023,14 @@ class _RobinRunActor:
                             elapsed = time.monotonic() - self.ert_opened_monotonic
                             remaining = GEMINI_ERT_ROLLOVER_SECONDS - elapsed
                             if remaining <= 0 or self.ert_rollover_deferred:
-                                if busy_with_tools or active_ert_partial:
+                                if (
+                                    busy_with_tools
+                                    or active_ert_partial
+                                    or (
+                                        next_ert_task is not None
+                                        and next_ert_task.done()
+                                    )
+                                ):
                                     self.ert_rollover_deferred = True
                                     remaining = _ERT_POLL_TIMEOUT_SECONDS
                                 else:
@@ -75577,15 +77042,23 @@ class _RobinRunActor:
                             )
                         elif needs_async_poll:
                             wait_timeout = _ERT_POLL_TIMEOUT_SECONDS
-
                         if (
-                            self.ert_iterator is not None
-                            and self.ert_iterator is not cur_iter
+                            has_unmatched_pq_tools
+                            and self._ert_last_ping_alive_monotonic > 0.0
                         ):
-                            await _robin_cleanup_anext_future(next_ert_task)
-                            next_ert_task = None
-                            self.decoder.on_ert_stream_rollover()
-                            cur_iter = self.ert_iterator
+                            reprobe_rem = max(
+                                0.02,
+                                float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+                                - (
+                                    time.monotonic()
+                                    - self._ert_last_ping_alive_monotonic
+                                ),
+                            )
+                            wait_timeout = (
+                                reprobe_rem
+                                if wait_timeout is None
+                                else min(wait_timeout, reprobe_rem)
+                            )
 
                         if next_ert_task is None:
                             next_ert_task = _robin_start_anext_future(cur_iter)
@@ -75930,6 +77403,7 @@ class _RobinRunActor:
                                 self.ert_response = ert_resp
                                 self.ert_iterator = ert_iter
                                 self.ert_opened_monotonic = time.monotonic()
+                                self._ert_last_ping_alive_monotonic = 0.0
                                 self.ert_rollover_deferred = False
                                 self.run.ert_transport_state = "OPEN"
                                 break
@@ -79190,6 +80664,18 @@ class _RobinMuxResponse(_RobinHTTP2Response):
             return await self.content.read_all()
         return await super().read()
 
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING on the underlying mux to verify connection liveness."""
+        if self._done or self._state.closed or self._state.ended:
+            return False
+        mux_ping = getattr(self._mux, "ping", None)
+        if callable(mux_ping):
+            res = mux_ping(timeout_s=timeout_s)
+            if isinstance(res, Awaitable):
+                return bool(await res)
+            return bool(res)
+        return False
+
     def _sync_drop_fallback(self) -> None:
         try:
             drop_fn = getattr(self._mux, "_drop_state_and_maybe_close_sync", None)
@@ -79366,6 +80852,7 @@ class _RobinHTTP2Mux:
         self._loop = asyncio.get_running_loop()
         self._lock = asyncio.Lock()
         self._window_event = self._WindowEventProxy(self)
+        self._pending_pings: dict[bytes, asyncio.Future[bool]] = {}
         self._release_tasks: set[asyncio.Task[None]] = set()
         self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -79459,12 +80946,39 @@ class _RobinHTTP2Mux:
         self._LIVE_RELEASE_TASKS.add(task)
         task.add_done_callback(self._LIVE_RELEASE_TASKS.discard)
 
+    def _fail_pending_pings(self) -> None:
+        """Resolve all in-flight PING futures to False across threads safely."""
+        pending = list(self._pending_pings.values())
+        self._pending_pings.clear()
+        if not pending:
+            return
+
+        def _resolve_false(f: asyncio.Future[bool]) -> None:
+            if not f.done():
+                f.set_result(False)
+
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        for fut in pending:
+            if fut.done():
+                continue
+            if cur_loop is self._loop:
+                _resolve_false(fut)
+            elif not self._loop.is_closed():
+                try:
+                    self._loop.call_soon_threadsafe(_resolve_false, fut)
+                except RuntimeError:
+                    pass
+
     def close_nowait(self) -> None:
         """Mark the mux closed, close the underlying transport, and cancel `_reader_task` cleanly."""
         self.closed = True
         self._mux_state = self.STATE_CLOSED
         self._LIVE_MUXES.discard(self)
         self._window_event.set()
+        self._fail_pending_pings()
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         closed_loop_fallback = self._loop.is_closed()
@@ -79553,6 +81067,7 @@ class _RobinHTTP2Mux:
                 if state.window_event is not None:
                     state.window_event.set()
             self._window_event.set()
+            self._fail_pending_pings()
             self.streams.clear()
             if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
                 _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
@@ -79609,9 +81124,61 @@ class _RobinHTTP2Mux:
                 self._window_event.set()
             elif state is not None and state.window_event is not None:
                 state.window_event.set()
+        elif isinstance(event, h2.events.PingAckReceived):
+            opaque = bytes(getattr(event, "ping_data", b"") or b"")
+            fut = self._pending_pings.pop(opaque, None)
+            if fut is not None and not fut.done():
+                fut.set_result(True)
         elif isinstance(event, h2.events.ConnectionTerminated):
             self.closed = True
             self._window_event.set()
+            self._fail_pending_pings()
+
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING frame and await the matching PING ACK within one deadline."""
+        if self.closed or self.conn is None:
+            return False
+        eff_timeout = (
+            self.DEFAULT_WRITE_TIMEOUT_SECONDS
+            if timeout_s is None
+            else max(0.05, float(timeout_s))
+        )
+        deadline = time.monotonic() + eff_timeout
+        loop = asyncio.get_running_loop()
+        opaque = os.urandom(8)
+        while opaque in self._pending_pings:
+            opaque = os.urandom(8)
+        fut: asyncio.Future[bool] = loop.create_future()
+        try:
+            rem_acq = deadline - time.monotonic()
+            await asyncio.wait_for(self._lock.acquire(), timeout=max(0.02, rem_acq))
+            try:
+                if self.closed or self.conn is None:
+                    return False
+                self._pending_pings[opaque] = fut
+                self.conn.ping(opaque)
+                await self._flush_locked(
+                    timeout_s=max(0.02, deadline - time.monotonic())
+                )
+            finally:
+                self._lock.release()
+                if self._write_failed and not self.closed:
+                    self.close_nowait()
+            rem_wait = max(0.02, deadline - time.monotonic())
+            return bool(await asyncio.wait_for(fut, timeout=rem_wait))
+        except asyncio.TimeoutError:
+            if not self.closed:
+                if self.draining:
+                    self.close_nowait()
+                else:
+                    self.enter_draining()
+            return False
+        except (OSError, H2Error, RuntimeError):
+            if not self.closed:
+                self.close_nowait()
+            return False
+        finally:
+            self._pending_pings.pop(opaque, None)
 
     async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()
@@ -80599,7 +82166,7 @@ async def _robin_call_process_file(
         session_id,
         "process_file",
         {
-            "file_name": spec.file_name,
+            "file_name": os.path.basename(spec.file_name) or spec.file_name,
             "mime_type": spec.mime_type,
             "blob_id": spec.blob_id,
             "processing_status": parsed.get("processing_status", 0),
@@ -80659,14 +82226,15 @@ async def _robin_upload_and_process_single_file(
 
     blob_id = spec.blob_id or reused_cached_blob
     if not blob_id:
+        safe_file_name = os.path.basename(spec.file_name) or spec.file_name
         raw_bytes = spec.raw_bytes
         if not raw_bytes:
             raise RuntimeError(
-                f"Attachment '{spec.file_name}' has neither raw_bytes nor blob_id"
+                f"Attachment '{safe_file_name}' has neither raw_bytes nor blob_id"
             )
         if len(raw_bytes) > max_file_bytes:
             raise RuntimeError(
-                f"Attachment '{spec.file_name}' ({len(raw_bytes)} bytes) exceeds account limit ({max_file_bytes} bytes)"
+                f"Attachment '{safe_file_name}' ({len(raw_bytes)} bytes) exceeds account limit ({max_file_bytes} bytes)"
             )
         content_len = str(len(raw_bytes))
         ua = _robin_upload_user_agent()
@@ -80687,6 +82255,7 @@ async def _robin_upload_and_process_single_file(
             GEMINI_ROBIN_UPLOAD_URL,
             data=b"",
             headers=start_headers,
+            skip_auto_headers={"Content-Type"},
         ) as start_resp:
             start_body = await start_resp.read()
             start_status = int(getattr(start_resp, "status", 200) or 0)
@@ -80718,16 +82287,14 @@ async def _robin_upload_and_process_single_file(
                 )
         if not upload_url:
             raise RuntimeError(
-                f"Resumable upload start for '{spec.file_name}' did not return x-goog-upload-url"
+                f"Resumable upload start for '{safe_file_name}' did not return x-goog-upload-url"
             )
 
         put_headers = {
-            "Content-Type": "application/octet-stream",
             "Accept": "*/*",
             "X-Goog-Upload-Protocol": "resumable",
             "X-Goog-Upload-Offset": "0",
             "X-Goog-Upload-Command": "upload, finalize",
-            "X-Goog-Upload-Content-Length": content_len,
             "Upload-Draft-Interop-Version": "6",
             "Upload-Complete": "?1",
             "User-Agent": ua,
@@ -80740,12 +82307,16 @@ async def _robin_upload_and_process_single_file(
                 upload_url,
                 data=raw_bytes,
                 headers={**put_headers, "X-Http-Method-Override": "PUT"},
+                skip_auto_headers={"Content-Type"},
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
         else:
             async with session.put(
-                upload_url, data=raw_bytes, headers=put_headers
+                upload_url,
+                data=raw_bytes,
+                headers=put_headers,
+                skip_auto_headers={"Content-Type"},
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
@@ -80760,13 +82331,13 @@ async def _robin_upload_and_process_single_file(
         blob_id = put_body.decode("utf-8", errors="replace").strip()
         if not blob_id:
             raise RuntimeError(
-                f"Resumable upload finalize for '{spec.file_name}' returned an empty blob_id"
+                f"Resumable upload finalize for '{safe_file_name}' returned an empty blob_id"
             )
         _gemini_debug_log_event(
             session_id,
             "file_uploaded",
             {
-                "file_name": spec.file_name,
+                "file_name": safe_file_name,
                 "mime_type": spec.mime_type,
                 "size_bytes": len(raw_bytes),
                 "blob_id": blob_id,
@@ -84763,6 +86334,28 @@ class _RelayPqAnnouncement:
             )
 
 
+@dataclass
+class _RelayPeerRunState:
+    run_id: str
+    peer_id: str
+    session_id: str
+    mcp_tools: list[dict[str, object]]
+    tool_names: frozenset[str]
+    conn_id: str
+    created_at: float
+    dispatch_cb: _RelayPeerDispatchCb
+    cancel_cb: _RelayPeerCancelCb
+
+
+@dataclass
+class _RelayRouteResolution:
+    kind: Literal["local", "peer", "none"]
+    local_run: _RobinRunState | None
+    local_actor: RobinRunActorProtocol | None
+    peer_run: _RelayPeerRunState | None
+    reason: str
+
+
 _RELAY_PQ_ANNOUNCE_TTL_SECONDS = 15.0
 
 _RELAY_PQ_CONFLICT_BARRIER_SECONDS = 2.5
@@ -84814,7 +86407,7 @@ def _relay_alloc_tl_id() -> str:
     """Allocate a monotonic timestamp `tl_<ns>` correlation ID for one `POST /mcp (tools/list)` response."""
     global _RELAY_TL_LAST_NS
     with _RELAY_REGISTRY_LOCK:
-        if not _RELAY_ACTIVE_RUNS:
+        if not _RELAY_ACTIVE_RUNS and not _RELAY_PEER_RUNS:
             return ""
         ts = time.time_ns()
         if ts <= _RELAY_TL_LAST_NS:
@@ -84908,8 +86501,38 @@ def _relay_bind_tl_id_cas(
     return True
 
 
+def _relay_bind_peer_tl_id_cas(
+    tl_id: str,
+    peer_run: _RelayPeerRunState,
+    *,
+    require_unbound_run: bool = False,
+) -> bool:
+    """Atomically bind `tl_id` to a live peer run via strict CAS and wake pending routing waiters."""
+    waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    with _RELAY_REGISTRY_LOCK:
+        if tl_id not in _RELAY_ISSUED_TL_IDS:
+            return False
+        rid = peer_run.run_id
+        if _RELAY_PEER_RUNS.get(rid) is not peer_run:
+            return False
+        if _RELAY_TL_TO_RUN.get(tl_id) is not None:
+            return False
+        if require_unbound_run and bool(_RELAY_RUN_TO_TL.get(rid)):
+            return False
+        _RELAY_TL_TO_RUN[tl_id] = rid
+        _RELAY_RUN_TO_TL.setdefault(rid, set()).add(tl_id)
+        waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
+    for loop, evt in waiters_snapshot:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(evt.set)
+        except RuntimeError:
+            pass
+    return True
+
+
 def _relay_evict_run_locked(rid: str) -> None:
-    """Evict `rid` from active Relay tables and release its bound `_ve_tl_id` entries under `_RELAY_REGISTRY_LOCK`."""
+    """Evict `rid` from active local Relay tables and release its bound `_ve_tl_id` entries under `_RELAY_REGISTRY_LOCK`."""
     _RELAY_ACTIVE_RUNS.pop(rid, None)
     _RELAY_ACTIVE_ACTORS.pop(rid, None)
     bound_tids = _RELAY_RUN_TO_TL.pop(rid, None)
@@ -84917,7 +86540,19 @@ def _relay_evict_run_locked(rid: str) -> None:
         for tid in bound_tids:
             _RELAY_TL_TO_RUN.pop(tid, None)
             _RELAY_ISSUED_TL_IDS.discard(tid)
-    if not _RELAY_ACTIVE_RUNS:
+    if not _RELAY_ACTIVE_RUNS and not _RELAY_PEER_RUNS:
+        _RELAY_ISSUED_TL_IDS.clear()
+
+
+def _relay_evict_peer_run_locked(rid: str) -> None:
+    """Evict `rid` from peer Relay tables and release its bound `_ve_tl_id` entries under `_RELAY_REGISTRY_LOCK`."""
+    _RELAY_PEER_RUNS.pop(rid, None)
+    bound_tids = _RELAY_RUN_TO_TL.pop(rid, None)
+    if bound_tids:
+        for tid in bound_tids:
+            _RELAY_TL_TO_RUN.pop(tid, None)
+            _RELAY_ISSUED_TL_IDS.discard(tid)
+    if not _RELAY_ACTIVE_RUNS and not _RELAY_PEER_RUNS:
         _RELAY_ISSUED_TL_IDS.clear()
 
 
@@ -85003,6 +86638,11 @@ def _relay_bind_active_run(
     global _RELAY_ACTIVE_RUN_ID, _RELAY_ACTIVE_ACTOR
     waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
     with _RELAY_REGISTRY_LOCK:
+        if run.run_id in _RELAY_PEER_RUNS:
+            _relay_evict_peer_run_locked(run.run_id)
+            _RELAY_PQ_ANNOUNCEMENTS[:] = [
+                ann for ann in _RELAY_PQ_ANNOUNCEMENTS if ann.run_id != run.run_id
+            ]
         _RELAY_ACTIVE_RUNS.pop(run.run_id, None)
         _RELAY_ACTIVE_RUNS[run.run_id] = run
         if actor is not None:
@@ -85035,6 +86675,7 @@ def _relay_clear_active_run(
         if run is None:
             _RELAY_ACTIVE_RUNS.clear()
             _RELAY_ACTIVE_ACTORS.clear()
+            _RELAY_PEER_RUNS.clear()
             _RELAY_PQ_ANNOUNCEMENTS.clear()
             _RELAY_ISSUED_TL_IDS.clear()
             _RELAY_TL_TO_RUN.clear()
@@ -85236,8 +86877,9 @@ def _relay_clear_session_runs(
 
 
 def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
-    """Return the deduplicated union of MCP tool catalogs across all live Relay runs."""
+    """Return the deduplicated union of MCP tool catalogs across all live local and peer Relay runs."""
     live_runs: list[_RobinRunState] = []
+    live_peer_runs: list[_RelayPeerRunState] = []
     with _RELAY_REGISTRY_LOCK:
         for rid in reversed(list(_RELAY_ACTIVE_RUNS.keys())):
             r = _RELAY_ACTIVE_RUNS.get(rid)
@@ -85246,7 +86888,8 @@ def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
                 live_runs.append(r)
             else:
                 _relay_evict_run_locked(rid)
-    if not live_runs:
+        live_peer_runs = list(_RELAY_PEER_RUNS.values())
+    if not live_runs and not live_peer_runs:
         active = _relay_active_run()
         return _relay_mcp_tool_catalog(active.tool_ledger) if active is not None else []
     merged: list[dict[str, Any]] = []
@@ -85257,23 +86900,42 @@ def _relay_merged_tool_catalog() -> list[dict[str, Any]]:
             if name and name not in seen_names:
                 seen_names.add(name)
                 merged.append(item)
+    for peer_r in live_peer_runs:
+        for item in peer_r.mcp_tools:
+            name = str(item.get("name") or "").strip()
+            if name and name not in seen_names:
+                seen_names.add(name)
+                merged.append(dict(item))
     return merged
 
 
-async def _relay_resolve_target(
+async def _relay_resolve_target_unified(
     tool_name: str,
-    tool_args: dict[str, Any],
+    tool_args: Mapping[str, object],
     wire_call_id: str,
     abort_evt: asyncio.Event | None,
     *,
     tl_id: object = None,
-) -> tuple[
-    _RobinRunState | None,
-    RobinRunActorProtocol | None,
-    str,
-]:
-    """Resolve which live `(run, actor)` owns an incoming Relay MCP `tools/call`."""
+) -> _RelayRouteResolution:
+    """Resolve which live local `(run, actor)` or peer run owns an incoming Relay MCP `tools/call`."""
     route_t0 = time.monotonic()
+
+    @dataclass
+    class _Cand:
+        run_id: str
+        kind: Literal["local", "peer"]
+        local_run: _RobinRunState | None
+        local_actor: RobinRunActorProtocol | None
+        peer_run: _RelayPeerRunState | None
+        tool_names: frozenset[str]
+
+    def _matches_tool(cand: _Cand) -> bool:
+        if cand.kind == "local":
+            return (
+                tool_name in ("command_status", "list_mcp")
+                or tool_name in cand.tool_names
+            )
+        return tool_name in cand.tool_names
 
     def _snapshot_candidate_states(
         cand_ids_list: list[str],
@@ -85283,51 +86945,63 @@ async def _relay_resolve_target(
             for cid in cand_ids_list:
                 r_c = _RELAY_ACTIVE_RUNS.get(cid)
                 a_c = _RELAY_ACTIVE_ACTORS.get(cid)
-                if r_c is None:
-                    continue
-                dec_c = getattr(a_c, "decoder", None) if a_c is not None else None
-                pend_ert = getattr(dec_c, "pending_tool_calls", None)
-                pending_ert_cnt = (
-                    sum(
-                        1
-                        for tc in pend_ert
-                        if not (
-                            isinstance(tc, dict)
-                            and str(tc.get("_source") or "ert") == "relay"
+                if r_c is not None:
+                    dec_c = getattr(a_c, "decoder", None) if a_c is not None else None
+                    pend_ert = getattr(dec_c, "pending_tool_calls", None)
+                    pending_ert_cnt = (
+                        sum(
+                            1
+                            for tc in pend_ert
+                            if not (
+                                isinstance(tc, dict)
+                                and str(tc.get("_source") or "ert") == "relay"
+                            )
                         )
+                        if isinstance(pend_ert, list)
+                        else 0
                     )
-                    if isinstance(pend_ert, list)
-                    else 0
-                )
-                pending_relay_cnt = sum(
-                    1
-                    for inv in r_c.tool_ledger.invocations.values()
-                    if inv.source == "relay"
-                    and inv.status not in ("REPORTED", "CANCELLED")
-                )
-                states.append(
-                    {
-                        "run_id": cid,
-                        "execution_state": str(r_c.execution_state or ""),
-                        "pending_relay": pending_relay_cnt,
-                        "pending_ert": pending_ert_cnt,
-                    }
-                )
+                    pending_relay_cnt = sum(
+                        1
+                        for inv in r_c.tool_ledger.invocations.values()
+                        if inv.source == "relay"
+                        and inv.status not in ("REPORTED", "CANCELLED")
+                    )
+                    states.append(
+                        {
+                            "run_id": cid,
+                            "kind": "local",
+                            "execution_state": str(r_c.execution_state or ""),
+                            "pending_relay": pending_relay_cnt,
+                            "pending_ert": pending_ert_cnt,
+                        }
+                    )
+                    continue
+                p_c = _RELAY_PEER_RUNS.get(cid)
+                if p_c is not None:
+                    states.append(
+                        {
+                            "run_id": cid,
+                            "kind": "peer",
+                            "peer_id": p_c.peer_id,
+                        }
+                    )
         return states
 
     def _emit_route_done(
-        r_obj: _RobinRunState | None,
-        a_obj: RobinRunActorProtocol | None,
+        cand: _Cand | None,
         reason: str,
         *,
         cand_ids_snap: list[str] | None = None,
-    ) -> tuple[
-        _RobinRunState | None,
-        RobinRunActorProtocol | None,
-        str,
-    ]:
+    ) -> _RelayRouteResolution:
         elapsed = (time.monotonic() - route_t0) * 1000.0
-        if r_obj is not None and a_obj is not None:
+        if (
+            cand is not None
+            and cand.kind == "local"
+            and cand.local_run is not None
+            and cand.local_actor is not None
+        ):
+            r_obj = cand.local_run
+            a_obj = cand.local_actor
             _emit_tool_call_event(
                 str(r_obj.client_session_id or r_obj.session_key or r_obj.run_id),
                 phase="relay_route_resolved",
@@ -85341,77 +87015,101 @@ async def _relay_resolve_target(
                 timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
                 outcome=reason,
             )
-        else:
-            cand_list = list(cand_ids_snap or [])
-            with _RELAY_REGISTRY_LOCK:
-                ann_snap = [
-                    {
-                        "run_id": ann.run_id,
-                        "tool_name": ann.tool_name,
-                        "conflict_barrier": ann.conflict_barrier,
-                    }
-                    for ann in _RELAY_PQ_ANNOUNCEMENTS
-                    if not ann.claimed
-                ]
+            return _RelayRouteResolution("local", r_obj, a_obj, None, reason)
+        if cand is not None and cand.kind == "peer" and cand.peer_run is not None:
+            p_obj = cand.peer_run
             _emit_tool_call_event(
-                "relay",
-                phase="relay_route_failed",
+                str(p_obj.session_id or p_obj.run_id),
+                phase="relay_route_resolved",
                 wire_call_id=wire_call_id,
                 tool_name=tool_name,
                 source="relay",
-                wait_owner=(
-                    "CLIENT_ABORT_OR_DISCONNECT"
-                    if reason == "aborted"
-                    else "LOCAL_RELAY_ROUTING"
-                ),
+                wait_owner="LOCAL_RELAY_ROUTING",
                 elapsed_ms=elapsed,
                 timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
                 outcome=reason,
-                error_class=reason,
-                extra={
-                    "candidate_run_ids": cand_list,
-                    "candidate_states": _snapshot_candidate_states(cand_list),
-                    "pq_announcements": ann_snap,
-                },
+                extra={"peer_id": p_obj.peer_id, "peer_run_id": p_obj.run_id},
             )
-        return r_obj, a_obj, reason
+            return _RelayRouteResolution("peer", None, None, p_obj, reason)
+        cand_list = list(cand_ids_snap or [])
+        with _RELAY_REGISTRY_LOCK:
+            ann_snap = [
+                {
+                    "run_id": ann.run_id,
+                    "tool_name": ann.tool_name,
+                    "conflict_barrier": ann.conflict_barrier,
+                }
+                for ann in _RELAY_PQ_ANNOUNCEMENTS
+                if not ann.claimed
+            ]
+        _emit_tool_call_event(
+            "relay",
+            phase="relay_route_failed",
+            wire_call_id=wire_call_id,
+            tool_name=tool_name,
+            source="relay",
+            wait_owner=(
+                "CLIENT_ABORT_OR_DISCONNECT"
+                if reason == "aborted"
+                else "LOCAL_RELAY_ROUTING"
+            ),
+            elapsed_ms=elapsed,
+            timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+            outcome=reason,
+            error_class=reason,
+            extra={
+                "candidate_run_ids": cand_list,
+                "candidate_states": _snapshot_candidate_states(cand_list),
+                "pq_announcements": ann_snap,
+            },
+        )
+        return _RelayRouteResolution("none", None, None, None, reason)
 
     def _has_bound_fk_conflict(
-        bound_run: _RobinRunState,
-        live_pairs: list[tuple[_RobinRunState, RobinRunActorProtocol]],
+        bound_cand: _Cand,
+        live_cands: list[_Cand],
     ) -> bool:
+        local_pairs = [
+            (c.local_run, c.local_actor)
+            for c in live_cands
+            if c.kind == "local"
+            and c.local_run is not None
+            and c.local_actor is not None
+        ]
         if tool_name == "command_status":
+            if bound_cand.kind != "local" or bound_cand.local_run is None:
+                return True
             cmd_id_fk = str(
                 tool_args.get("CommandId") or tool_args.get("command_id") or ""
             ).strip()
             if cmd_id_fk:
                 if any(
-                    r.run_id != bound_run.run_id
+                    r.run_id != bound_cand.run_id
                     and r.tool_ledger.has_exact_background_command_id(
                         cmd_id_fk, source="relay"
                     )
-                    for r, _ in live_pairs
+                    for r, _ in local_pairs
                 ):
                     return True
-                if len(live_pairs) > 1 and not (
-                    bound_run.tool_ledger.has_exact_background_command_id(
+                if len(local_pairs) > 1 and not (
+                    bound_cand.local_run.tool_ledger.has_exact_background_command_id(
                         cmd_id_fk, source="relay"
                     )
                 ):
                     return True
-        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+        if tool_name in ("job_output", "job_kill"):
             raw_jid_fk = tool_args.get("job_id") or tool_args.get("jobId")
             jid_fk = raw_jid_fk.strip() if isinstance(raw_jid_fk, str) else ""
             if jid_fk and any(
-                r.run_id != bound_run.run_id and r.tool_ledger.has_exact_job_id(jid_fk)
-                for r, _ in live_pairs
+                r.run_id != bound_cand.run_id and r.tool_ledger.has_exact_job_id(jid_fk)
+                for r, _ in local_pairs
             ):
                 return True
         if wire_call_id:
             if any(
-                r.run_id != bound_run.run_id
+                r.run_id != bound_cand.run_id
                 and wire_call_id in a.decoder.announced_client_tool_ids
-                for r, a in live_pairs
+                for r, a in local_pairs
             ):
                 return True
             now_fk = time.monotonic()
@@ -85420,7 +87118,7 @@ async def _relay_resolve_target(
                     not ann.claimed
                     and ann.expires_monotonic > now_fk
                     and ann.call_id == wire_call_id
-                    and ann.run_id != bound_run.run_id
+                    and ann.run_id != bound_cand.run_id
                     for ann in _RELAY_PQ_ANNOUNCEMENTS
                 ):
                     return True
@@ -85437,21 +87135,11 @@ async def _relay_resolve_target(
                 pass
 
     def _snapshot_live_and_pending() -> tuple[
-        list[
-            tuple[
-                _RobinRunState,
-                RobinRunActorProtocol,
-            ]
-        ],
+        list[_Cand],
         list[_RobinRunState],
         list[_RobinRunState],
     ]:
-        live_out: list[
-            tuple[
-                _RobinRunState,
-                RobinRunActorProtocol,
-            ]
-        ] = []
+        live_out: list[_Cand] = []
         pre_runs: list[_RobinRunState] = []
         waiters_snapshot: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
         evicted_any = False
@@ -85464,7 +87152,16 @@ async def _relay_resolve_target(
                         _relay_evict_run_locked(rid)
                         evicted_any = True
                         continue
-                    live_out.append((run_i, actor_i))
+                    live_out.append(
+                        _Cand(
+                            run_id=run_i.run_id,
+                            kind="local",
+                            local_run=run_i,
+                            local_actor=actor_i,
+                            peer_run=None,
+                            tool_names=frozenset(run_i.tool_ledger.local_tool_names),
+                        )
+                    )
                 else:
                     if not _relay_is_run_live(run_i, None):
                         _relay_evict_run_locked(rid)
@@ -85472,6 +87169,17 @@ async def _relay_resolve_target(
                         continue
                     if run_i is not None:
                         pre_runs.append(run_i)
+            for peer_r in list(_RELAY_PEER_RUNS.values()):
+                live_out.append(
+                    _Cand(
+                        run_id=peer_r.run_id,
+                        kind="peer",
+                        local_run=None,
+                        local_actor=None,
+                        peer_run=peer_r,
+                        tool_names=peer_r.tool_names,
+                    )
+                )
             tool_pre_runs = [
                 r
                 for r in pre_runs
@@ -85488,8 +87196,7 @@ async def _relay_resolve_target(
         tid: str,
     ) -> tuple[
         str,
-        _RobinRunState | None,
-        RobinRunActorProtocol | None,
+        _Cand | None,
         list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
     ]:
         bound_rid = _RELAY_TL_TO_RUN.get(tid)
@@ -85502,13 +87209,38 @@ async def _relay_resolve_target(
                 and a_b.run is r_b
                 and _relay_is_run_live(r_b, a_b)
             ):
-                return "bound", r_b, a_b, []
+                return (
+                    "bound",
+                    _Cand(
+                        run_id=r_b.run_id,
+                        kind="local",
+                        local_run=r_b,
+                        local_actor=a_b,
+                        peer_run=None,
+                        tool_names=frozenset(r_b.tool_ledger.local_tool_names),
+                    ),
+                    [],
+                )
+            p_b = _RELAY_PEER_RUNS.get(bound_rid)
+            if p_b is not None:
+                return (
+                    "bound",
+                    _Cand(
+                        run_id=p_b.run_id,
+                        kind="peer",
+                        local_run=None,
+                        local_actor=None,
+                        peer_run=p_b,
+                        tool_names=p_b.tool_names,
+                    ),
+                    [],
+                )
             a_check = a_b if (a_b is not None and a_b.run is r_b) else None
             if r_b is None or not _relay_is_run_live(r_b, a_check):
                 _relay_evict_run_locked(bound_rid)
                 _RELAY_TL_TO_RUN.pop(tid, None)
                 _RELAY_ISSUED_TL_IDS.discard(tid)
-                return "invalid", None, None, list(_RELAY_PQ_NOTIFY_WAITERS)
+                return "invalid", None, list(_RELAY_PQ_NOTIFY_WAITERS)
             _RELAY_TL_TO_RUN.pop(tid, None)
             _RELAY_ISSUED_TL_IDS.discard(tid)
             tids_b = _RELAY_RUN_TO_TL.get(bound_rid)
@@ -85516,29 +87248,49 @@ async def _relay_resolve_target(
                 tids_b.discard(tid)
                 if not tids_b:
                     _RELAY_RUN_TO_TL.pop(bound_rid, None)
-            return "invalid", None, None, []
+            return "invalid", None, []
         if tid in _RELAY_ISSUED_TL_IDS:
-            return "unbound", None, None, []
-        return "invalid", None, None, []
+            return "unbound", None, []
+        return "invalid", None, []
 
     def _resolve_bound_tl(
         tid: str,
-        r_b: _RobinRunState,
-        a_b: RobinRunActorProtocol,
+        cand_b: _Cand,
         *,
         claim_pq: bool = True,
-    ) -> tuple[
-        _RobinRunState | None,
-        RobinRunActorProtocol | None,
-        str,
-    ]:
-        live_b = _relay_live_actors()
-        if not any(r is r_b and a is a_b for r, a in live_b):
+    ) -> _RelayRouteResolution:
+        live_b, _, _ = _snapshot_live_and_pending()
+        still_live = any(
+            (
+                cand_b.kind == "local"
+                and c.kind == "local"
+                and c.local_run is cand_b.local_run
+                and c.local_actor is cand_b.local_actor
+            )
+            or (
+                cand_b.kind == "peer"
+                and c.kind == "peer"
+                and c.peer_run is cand_b.peer_run
+            )
+            for c in live_b
+        )
+        if not still_live:
             waiters_b: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
             with _RELAY_REGISTRY_LOCK:
-                rid_b = r_b.run_id
-                if _RELAY_ACTIVE_RUNS.get(rid_b) is r_b:
+                rid_b = cand_b.run_id
+                if (
+                    cand_b.kind == "local"
+                    and cand_b.local_run is not None
+                    and _RELAY_ACTIVE_RUNS.get(rid_b) is cand_b.local_run
+                ):
                     _relay_evict_run_locked(rid_b)
+                    waiters_b = list(_RELAY_PQ_NOTIFY_WAITERS)
+                elif (
+                    cand_b.kind == "peer"
+                    and cand_b.peer_run is not None
+                    and _RELAY_PEER_RUNS.get(rid_b) is cand_b.peer_run
+                ):
+                    _relay_evict_peer_run_locked(rid_b)
                     waiters_b = list(_RELAY_PQ_NOTIFY_WAITERS)
                 else:
                     _RELAY_TL_TO_RUN.pop(tid, None)
@@ -85550,43 +87302,51 @@ async def _relay_resolve_target(
                             _RELAY_RUN_TO_TL.pop(rid_b, None)
             if waiters_b:
                 _wake_waiters(waiters_b)
-            return _emit_route_done(None, None, "tl_id_invalid")
-        if _has_bound_fk_conflict(r_b, live_b):
-            return _emit_route_done(None, None, "tl_id_conflict")
+            return _emit_route_done(None, "tl_id_invalid")
+        if _has_bound_fk_conflict(cand_b, live_b):
+            return _emit_route_done(None, "tl_id_conflict")
         if claim_pq:
-            _relay_claim_pq_announcement(tool_name, wire_call_id, {r_b.run_id})
-        return _emit_route_done(r_b, a_b, "tl_id_bound")
+            _relay_claim_pq_announcement(tool_name, wire_call_id, {cand_b.run_id})
+        return _emit_route_done(cand_b, "tl_id_bound")
 
     def _finalize_tl_bind(
         tid: str,
-        r_target: _RobinRunState,
-        a_target: RobinRunActorProtocol,
+        target: _Cand,
         learned_reason: str,
         *,
         require_unbound_run: bool,
         claim_pq: bool,
-    ) -> (
-        tuple[
-            _RobinRunState | None,
-            RobinRunActorProtocol | None,
-            str,
-        ]
-        | None
-    ):
-        if _relay_bind_tl_id_cas(
-            tid, r_target, a_target, require_unbound_run=require_unbound_run
+    ) -> _RelayRouteResolution | None:
+        bound_ok = False
+        if (
+            target.kind == "local"
+            and target.local_run is not None
+            and target.local_actor is not None
         ):
+            bound_ok = _relay_bind_tl_id_cas(
+                tid,
+                target.local_run,
+                target.local_actor,
+                require_unbound_run=require_unbound_run,
+            )
+        elif target.kind == "peer" and target.peer_run is not None:
+            bound_ok = _relay_bind_peer_tl_id_cas(
+                tid,
+                target.peer_run,
+                require_unbound_run=require_unbound_run,
+            )
+        if bound_ok:
             if claim_pq:
-                _relay_claim_pq_announcement(tool_name, wire_call_id, {r_target.run_id})
-            return _emit_route_done(r_target, a_target, learned_reason)
+                _relay_claim_pq_announcement(tool_name, wire_call_id, {target.run_id})
+            return _emit_route_done(target, learned_reason)
         with _RELAY_REGISTRY_LOCK:
-            st_re, r_re, a_re, waiters_re = _classify_tl_id_locked(tid)
+            st_re, cand_re, waiters_re = _classify_tl_id_locked(tid)
         if waiters_re:
             _wake_waiters(waiters_re)
         if st_re == "invalid":
-            return _emit_route_done(None, None, "tl_id_invalid")
-        if st_re == "bound" and r_re is not None and a_re is not None:
-            return _resolve_bound_tl(tid, r_re, a_re, claim_pq=claim_pq)
+            return _emit_route_done(None, "tl_id_invalid")
+        if st_re == "bound" and cand_re is not None:
+            return _resolve_bound_tl(tid, cand_re, claim_pq=claim_pq)
         return None
 
     _emit_tool_call_event(
@@ -85599,18 +87359,13 @@ async def _relay_resolve_target(
         timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
     )
     if abort_evt is not None and abort_evt.is_set():
-        return _emit_route_done(None, None, "aborted")
+        return _emit_route_done(None, "aborted")
 
     tl_new = ""
     stale_tl_fallback = False
     prefetched_snap: (
         tuple[
-            list[
-                tuple[
-                    _RobinRunState,
-                    RobinRunActorProtocol,
-                ]
-            ],
+            list[_Cand],
             list[_RobinRunState],
             list[_RobinRunState],
         ]
@@ -85623,19 +87378,19 @@ async def _relay_resolve_target(
             or len(tl_id) <= 3
             or not (tl_id[3:].isascii() and tl_id[3:].isdigit())
         ):
-            return _emit_route_done(None, None, "tl_id_invalid")
+            return _emit_route_done(None, "tl_id_invalid")
         with _RELAY_REGISTRY_LOCK:
-            st_tl, r_tl, a_tl, waiters_tl = _classify_tl_id_locked(tl_id)
+            st_tl, cand_tl, waiters_tl = _classify_tl_id_locked(tl_id)
         if waiters_tl:
             _wake_waiters(waiters_tl)
         if st_tl == "invalid":
             prefetched_snap = _snapshot_live_and_pending()
             if not prefetched_snap[0]:
-                return _emit_route_done(None, None, "tl_id_invalid")
+                return _emit_route_done(None, "tl_id_invalid")
             stale_tl_fallback = True
             tl_new = ""
-        elif st_tl == "bound" and r_tl is not None and a_tl is not None:
-            return _resolve_bound_tl(tl_id, r_tl, a_tl, claim_pq=True)
+        elif st_tl == "bound" and cand_tl is not None:
+            return _resolve_bound_tl(tl_id, cand_tl, claim_pq=True)
         else:
             tl_new = tl_id
 
@@ -85643,20 +87398,13 @@ async def _relay_resolve_target(
         prefetched_snap if prefetched_snap is not None else _snapshot_live_and_pending()
     )
     if not live:
-        return _emit_route_done(
-            None, None, "tl_id_invalid" if stale_tl_fallback else "none"
-        )
+        return _emit_route_done(None, "tl_id_invalid" if stale_tl_fallback else "none")
 
     if not tl_new:
         if len(live) == 1 and not stale_tl_fallback and not pending_pre_runs:
-            return _emit_route_done(live[0][0], live[0][1], "single_active")
+            return _emit_route_done(live[0], "single_active")
 
-        candidates = [
-            (r, a)
-            for r, a in live
-            if tool_name in ("command_status", "list_mcp")
-            or tool_name in r.tool_ledger.local_tool_names
-        ]
+        candidates = [c for c in live if _matches_tool(c)]
         had_named_owner = bool(candidates or pending_tool_pre_runs)
         effective_pending = (
             pending_tool_pre_runs if had_named_owner else pending_pre_runs
@@ -85667,84 +87415,87 @@ async def _relay_resolve_target(
                 skip_init_routing = True
             else:
                 candidates = live
-        by_id = {r.run_id: (r, a) for r, a in candidates}
+        by_id = {c.run_id: c for c in candidates}
         cand_ids = set(by_id.keys())
 
         if not skip_init_routing:
             if len(candidates) == 1 and not stale_tl_fallback and not effective_pending:
-                return _emit_route_done(
-                    candidates[0][0], candidates[0][1], "unique_tool_owner"
-                )
+                return _emit_route_done(candidates[0], "unique_tool_owner")
 
             if tool_name == "command_status":
                 cmd_id = str(
                     tool_args.get("CommandId") or tool_args.get("command_id") or ""
                 ).strip()
+                local_cands = [
+                    c
+                    for c in candidates
+                    if c.kind == "local" and c.local_run is not None
+                ]
                 if cmd_id:
                     exact_matches = [
-                        (r, a)
-                        for r, a in candidates
-                        if r.tool_ledger.has_exact_background_command_id(
+                        c
+                        for c in local_cands
+                        if c.local_run is not None
+                        and c.local_run.tool_ledger.has_exact_background_command_id(
                             cmd_id, source="relay"
                         )
                     ]
                     if len(exact_matches) == 1:
-                        return _emit_route_done(
-                            exact_matches[0][0], exact_matches[0][1], "command_id"
-                        )
+                        return _emit_route_done(exact_matches[0], "command_id")
                     if len(exact_matches) > 1:
                         return _emit_route_done(
-                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                         )
                     return _emit_route_done(
-                        None,
-                        None,
-                        "command_id_not_found",
-                        cand_ids_snap=sorted(cand_ids),
+                        None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
                     )
                 bg_owners = [
-                    (r, a)
-                    for r, a in candidates
-                    if any(
+                    c
+                    for c in local_cands
+                    if c.local_run is not None
+                    and any(
                         inv.bg_parent_inv is None
                         and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
-                        for inv in r.tool_ledger._source_candidates("relay")
+                        for inv in c.local_run.tool_ledger._source_candidates("relay")
                     )
                 ]
                 if len(bg_owners) == 1:
-                    return _emit_route_done(
-                        bg_owners[0][0], bg_owners[0][1], "command_id"
-                    )
+                    return _emit_route_done(bg_owners[0], "command_id")
                 if not bg_owners and stale_tl_fallback:
                     return _emit_route_done(
-                        None, None, "tl_id_invalid", cand_ids_snap=sorted(cand_ids)
+                        None, "tl_id_invalid", cand_ids_snap=sorted(cand_ids)
                     )
                 return _emit_route_done(
-                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                 )
 
-            if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+            if tool_name in ("job_output", "job_kill"):
                 raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
                 jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
                 if jid:
                     job_matches = [
-                        (r, a)
-                        for r, a in candidates
-                        if r.tool_ledger.has_exact_job_id(jid)
+                        c
+                        for c in candidates
+                        if c.kind == "local"
+                        and c.local_run is not None
+                        and c.local_run.tool_ledger.has_exact_job_id(jid)
                     ]
                     if len(job_matches) == 1:
-                        return _emit_route_done(
-                            job_matches[0][0], job_matches[0][1], "job_id"
-                        )
+                        return _emit_route_done(job_matches[0], "job_id")
                     if len(job_matches) > 1:
                         return _emit_route_done(
-                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                         )
 
             if wire_call_id:
-                for r, a in reversed(candidates):
-                    if wire_call_id in a.decoder.announced_client_tool_ids:
-                        return _emit_route_done(r, a, "wire_call_id")
+                for c in reversed(candidates):
+                    if (
+                        c.kind == "local"
+                        and c.local_actor is not None
+                        and wire_call_id
+                        in c.local_actor.decoder.announced_client_tool_ids
+                    ):
+                        return _emit_route_done(c, "wire_call_id")
 
             conflict_rids_init = (
                 {r.run_id for r in effective_pending}
@@ -85758,14 +87509,12 @@ async def _relay_resolve_target(
                 matched_rid, reason = claimed
                 if reason == "ambiguous":
                     return _emit_route_done(
-                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                     )
-                pair = by_id.get(matched_rid)
-                if pair is not None:
-                    return _emit_route_done(pair[0], pair[1], reason)
+                matched_cand = by_id.get(matched_rid)
+                if matched_cand is not None:
+                    return _emit_route_done(matched_cand, reason)
 
-        # `POST /mcp` can arrive 10-150ms ahead of the owning run's `ProcessQuery` live frame;
-        # wait briefly with instant wakeup when any PQ announcement arrives.
         loop = asyncio.get_running_loop()
         notify_evt = asyncio.Event()
         entry = (loop, notify_evt)
@@ -85776,20 +87525,15 @@ async def _relay_resolve_target(
             while True:
                 notify_evt.clear()
                 if abort_evt is not None and abort_evt.is_set():
-                    return _emit_route_done(None, None, "aborted")
+                    return _emit_route_done(None, "aborted")
                 live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
                     _snapshot_live_and_pending()
                 )
                 if not live_now:
                     return _emit_route_done(
-                        None, None, "tl_id_invalid" if stale_tl_fallback else "none"
+                        None, "tl_id_invalid" if stale_tl_fallback else "none"
                     )
-                cands_now = [
-                    (r, a)
-                    for r, a in live_now
-                    if tool_name in ("command_status", "list_mcp")
-                    or tool_name in r.tool_ledger.local_tool_names
-                ]
+                cands_now = [c for c in live_now if _matches_tool(c)]
                 had_named_owner_now = bool(cands_now)
                 had_named_owner = (
                     had_named_owner
@@ -85800,9 +87544,7 @@ async def _relay_resolve_target(
                 if not cands_now:
                     if had_named_owner and not pending_tool_pre_runs_now:
                         return _emit_route_done(
-                            None,
-                            None,
-                            "tl_id_invalid" if stale_tl_fallback else "none",
+                            None, "tl_id_invalid" if stale_tl_fallback else "none"
                         )
                     if pending_tool_pre_runs_now:
                         skip_routing_round = True
@@ -85814,52 +87556,48 @@ async def _relay_resolve_target(
                         if had_named_owner_now
                         else pending_pre_runs_now
                     )
-                    by_id = {r.run_id: (r, a) for r, a in cands_now}
+                    by_id = {c.run_id: c for c in cands_now}
                     cand_ids = set(by_id.keys())
-                    if tool_name in ("job_output", "job_kill") and isinstance(
-                        tool_args, dict
-                    ):
+                    if tool_name in ("job_output", "job_kill"):
                         raw_jid_w = tool_args.get("job_id") or tool_args.get("jobId")
                         jid_w = raw_jid_w.strip() if isinstance(raw_jid_w, str) else ""
                         if jid_w:
                             job_matches_w = [
-                                (r, a)
-                                for r, a in cands_now
-                                if r.tool_ledger.has_exact_job_id(jid_w)
+                                c
+                                for c in cands_now
+                                if c.kind == "local"
+                                and c.local_run is not None
+                                and c.local_run.tool_ledger.has_exact_job_id(jid_w)
                             ]
                             if len(job_matches_w) == 1:
-                                return _emit_route_done(
-                                    job_matches_w[0][0], job_matches_w[0][1], "job_id"
-                                )
+                                return _emit_route_done(job_matches_w[0], "job_id")
                             if len(job_matches_w) > 1:
                                 return _emit_route_done(
-                                    None,
-                                    None,
-                                    "ambiguous",
-                                    cand_ids_snap=sorted(cand_ids),
+                                    None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                                 )
                     if not wire_call_id:
                         if (
                             len(live_now) == 1
-                            and live_now[0][0].run_id in by_id
+                            and live_now[0].run_id in by_id
                             and not stale_tl_fallback
                             and not pending_pre_runs_now
                         ):
-                            return _emit_route_done(
-                                live_now[0][0], live_now[0][1], "single_active"
-                            )
+                            return _emit_route_done(live_now[0], "single_active")
                         if (
                             len(cands_now) == 1
                             and not stale_tl_fallback
                             and not effective_pending_now
                         ):
-                            return _emit_route_done(
-                                cands_now[0][0], cands_now[0][1], "unique_tool_owner"
-                            )
+                            return _emit_route_done(cands_now[0], "unique_tool_owner")
                     else:
-                        for r, a in reversed(cands_now):
-                            if wire_call_id in a.decoder.announced_client_tool_ids:
-                                return _emit_route_done(r, a, "wire_call_id")
+                        for c in reversed(cands_now):
+                            if (
+                                c.kind == "local"
+                                and c.local_actor is not None
+                                and wire_call_id
+                                in c.local_actor.decoder.announced_client_tool_ids
+                            ):
+                                return _emit_route_done(c, "wire_call_id")
                     conflict_rids_now = (
                         {r.run_id for r in effective_pending_now}
                         if (not wire_call_id and effective_pending_now)
@@ -85875,18 +87613,18 @@ async def _relay_resolve_target(
                         matched_rid, reason = claimed
                         if reason == "ambiguous":
                             return _emit_route_done(
-                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                                None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                             )
-                        pair = by_id.get(matched_rid)
-                        if pair is not None:
-                            return _emit_route_done(pair[0], pair[1], reason)
+                        matched_cand = by_id.get(matched_rid)
+                        if matched_cand is not None:
+                            return _emit_route_done(matched_cand, reason)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0.0:
                     break
-                wait_tasks: list[asyncio.Task[Any]] = [
+                wait_tasks: list[asyncio.Task[object]] = [
                     asyncio.create_task(notify_evt.wait())
                 ]
-                abort_task: asyncio.Task[Any] | None = None
+                abort_task: asyncio.Task[object] | None = None
                 if abort_evt is not None:
                     abort_task = asyncio.create_task(abort_evt.wait())
                     wait_tasks.append(abort_task)
@@ -85908,23 +87646,14 @@ async def _relay_resolve_target(
                     pass
 
         if abort_evt is not None and abort_evt.is_set():
-            return _emit_route_done(None, None, "aborted")
+            return _emit_route_done(None, "aborted")
         return _emit_route_done(
-            None,
             None,
             "tl_id_invalid" if stale_tl_fallback else "ambiguous_no_announcement",
             cand_ids_snap=sorted(cand_ids),
         )
 
-    # State D: valid unbound `tl_new` -> P1 (strong FKs + command_status self-contained)
-    # -> P2 (single) -> P3 (unique tool) -> P4 (bound-run exclusion / narrowed PQ)
-    # -> P5 (event-driven wait & convergence).
-    candidates = [
-        (r, a)
-        for r, a in live
-        if tool_name in ("command_status", "list_mcp")
-        or tool_name in r.tool_ledger.local_tool_names
-    ]
+    candidates = [c for c in live if _matches_tool(c)]
     had_named_owner = bool(candidates or pending_tool_pre_runs)
     skip_init_routing_tl = False
     if not candidates:
@@ -85932,18 +87661,22 @@ async def _relay_resolve_target(
             skip_init_routing_tl = True
         else:
             candidates = live
-    by_id = {r.run_id: (r, a) for r, a in candidates}
+    by_id = {c.run_id: c for c in candidates}
     cand_ids = set(by_id.keys())
     saw_pq_ambiguous = False
     effective_pending = pending_tool_pre_runs if had_named_owner else pending_pre_runs
 
     if not skip_init_routing_tl:
         if tool_name == "command_status":
-            if len(live) == 1 and not pending_pre_runs and not wire_call_id:
+            if (
+                len(live) == 1
+                and live[0].kind == "local"
+                and not pending_pre_runs
+                and not wire_call_id
+            ):
                 res_cs_single = _finalize_tl_bind(
                     tl_new,
-                    live[0][0],
-                    live[0][1],
+                    live[0],
                     "tl_id_learned_single",
                     require_unbound_run=True,
                     claim_pq=True,
@@ -85953,19 +87686,22 @@ async def _relay_resolve_target(
             cmd_id = str(
                 tool_args.get("CommandId") or tool_args.get("command_id") or ""
             ).strip()
+            local_cands_tl = [
+                c for c in candidates if c.kind == "local" and c.local_run is not None
+            ]
             if cmd_id:
                 exact_matches = [
-                    (r, a)
-                    for r, a in candidates
-                    if r.tool_ledger.has_exact_background_command_id(
+                    c
+                    for c in local_cands_tl
+                    if c.local_run is not None
+                    and c.local_run.tool_ledger.has_exact_background_command_id(
                         cmd_id, source="relay"
                     )
                 ]
                 if len(exact_matches) == 1:
                     res_cmd = _finalize_tl_bind(
                         tl_new,
-                        exact_matches[0][0],
-                        exact_matches[0][1],
+                        exact_matches[0],
                         "tl_id_learned_command_id",
                         require_unbound_run=False,
                         claim_pq=True,
@@ -85973,54 +87709,52 @@ async def _relay_resolve_target(
                     if res_cmd is not None:
                         return res_cmd
                     return _emit_route_done(
-                        None,
-                        None,
-                        "command_id_not_found",
-                        cand_ids_snap=sorted(cand_ids),
+                        None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
                     )
                 if len(exact_matches) > 1:
                     return _emit_route_done(
-                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                     )
                 return _emit_route_done(
-                    None, None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
+                    None, "command_id_not_found", cand_ids_snap=sorted(cand_ids)
                 )
             bg_owners = [
-                (r, a)
-                for r, a in candidates
-                if any(
+                c
+                for c in local_cands_tl
+                if c.local_run is not None
+                and any(
                     inv.bg_parent_inv is None
                     and (inv.status == "BACKGROUNDED" or bool(inv.bg_command_id))
-                    for inv in r.tool_ledger._source_candidates("relay")
+                    for inv in c.local_run.tool_ledger._source_candidates("relay")
                 )
             ]
             if len(bg_owners) == 1:
                 res_bg = _finalize_tl_bind(
                     tl_new,
-                    bg_owners[0][0],
-                    bg_owners[0][1],
+                    bg_owners[0],
                     "tl_id_learned_command_id",
                     require_unbound_run=False,
                     claim_pq=True,
                 )
                 if res_bg is not None:
                     return res_bg
-            return _emit_route_done(
-                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
-            )
+            return _emit_route_done(None, "ambiguous", cand_ids_snap=sorted(cand_ids))
 
-        if tool_name in ("job_output", "job_kill") and isinstance(tool_args, dict):
+        if tool_name in ("job_output", "job_kill"):
             raw_jid = tool_args.get("job_id") or tool_args.get("jobId")
             jid = raw_jid.strip() if isinstance(raw_jid, str) else ""
             if jid:
                 job_matches = [
-                    (r, a) for r, a in candidates if r.tool_ledger.has_exact_job_id(jid)
+                    c
+                    for c in candidates
+                    if c.kind == "local"
+                    and c.local_run is not None
+                    and c.local_run.tool_ledger.has_exact_job_id(jid)
                 ]
                 if len(job_matches) == 1:
                     res_job = _finalize_tl_bind(
                         tl_new,
-                        job_matches[0][0],
-                        job_matches[0][1],
+                        job_matches[0],
                         "tl_id_learned_job_id",
                         require_unbound_run=False,
                         claim_pq=True,
@@ -86028,36 +87762,35 @@ async def _relay_resolve_target(
                     if res_job is not None:
                         return res_job
                     return _emit_route_done(
-                        None, None, "none", cand_ids_snap=sorted(cand_ids)
+                        None, "none", cand_ids_snap=sorted(cand_ids)
                     )
                 if len(job_matches) > 1:
                     return _emit_route_done(
-                        None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                        None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                     )
 
         if wire_call_id:
             wire_matches = [
-                (r, a)
-                for r, a in candidates
-                if wire_call_id in a.decoder.announced_client_tool_ids
+                c
+                for c in candidates
+                if c.kind == "local"
+                and c.local_actor is not None
+                and wire_call_id in c.local_actor.decoder.announced_client_tool_ids
             ]
             if len(wire_matches) == 1:
                 res_w = _finalize_tl_bind(
                     tl_new,
-                    wire_matches[0][0],
-                    wire_matches[0][1],
+                    wire_matches[0],
                     "tl_id_learned_wire_call_id",
                     require_unbound_run=False,
                     claim_pq=True,
                 )
                 if res_w is not None:
                     return res_w
-                return _emit_route_done(
-                    None, None, "none", cand_ids_snap=sorted(cand_ids)
-                )
+                return _emit_route_done(None, "none", cand_ids_snap=sorted(cand_ids))
             if len(wire_matches) > 1:
                 return _emit_route_done(
-                    None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                    None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                 )
             claimed_w = _relay_claim_pq_announcement(tool_name, wire_call_id, cand_ids)
             if claimed_w is not None:
@@ -86065,12 +87798,11 @@ async def _relay_resolve_target(
                 if reason == "ambiguous":
                     saw_pq_ambiguous = True
                 else:
-                    pair = by_id.get(matched_rid)
-                    if pair is not None:
+                    matched_cand = by_id.get(matched_rid)
+                    if matched_cand is not None:
                         res_pw = _finalize_tl_bind(
                             tl_new,
-                            pair[0],
-                            pair[1],
+                            matched_cand,
                             "tl_id_learned_wire_call_id",
                             require_unbound_run=False,
                             claim_pq=False,
@@ -86078,14 +87810,13 @@ async def _relay_resolve_target(
                         if res_pw is not None:
                             return res_pw
                         return _emit_route_done(
-                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                            None, "none", cand_ids_snap=sorted(cand_ids)
                         )
         else:
             if len(live) == 1 and not pending_pre_runs:
                 res_s = _finalize_tl_bind(
                     tl_new,
-                    live[0][0],
-                    live[0][1],
+                    live[0],
                     "tl_id_learned_single",
                     require_unbound_run=True,
                     claim_pq=True,
@@ -86095,8 +87826,7 @@ async def _relay_resolve_target(
             if had_named_owner and len(candidates) == 1 and not effective_pending:
                 res_u = _finalize_tl_bind(
                     tl_new,
-                    candidates[0][0],
-                    candidates[0][1],
+                    candidates[0],
                     "tl_id_learned_unique_tool",
                     require_unbound_run=True,
                     claim_pq=True,
@@ -86105,14 +87835,11 @@ async def _relay_resolve_target(
                     return res_u
             with _RELAY_REGISTRY_LOCK:
                 bound_rids = {rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids}
-            unbound_cands = [
-                (r, a) for r, a in candidates if r.run_id not in bound_rids
-            ]
+            unbound_cands = [c for c in candidates if c.run_id not in bound_rids]
             if len(unbound_cands) == 1 and not effective_pending:
                 res_ex = _finalize_tl_bind(
                     tl_new,
-                    unbound_cands[0][0],
-                    unbound_cands[0][1],
+                    unbound_cands[0],
                     "tl_id_exclusion",
                     require_unbound_run=True,
                     claim_pq=True,
@@ -86120,7 +87847,7 @@ async def _relay_resolve_target(
                 if res_ex is not None:
                     return res_ex
             elif unbound_cands and (len(unbound_cands) >= 2 or effective_pending):
-                unbound_ids = {r.run_id for r, _ in unbound_cands}
+                unbound_ids = {c.run_id for c in unbound_cands}
                 pending_conflict_rids = (
                     {r.run_id for r in effective_pending} if effective_pending else None
                 )
@@ -86132,12 +87859,11 @@ async def _relay_resolve_target(
                     if reason == "ambiguous":
                         saw_pq_ambiguous = True
                     else:
-                        pair = by_id.get(matched_rid)
-                        if pair is not None:
+                        matched_cand = by_id.get(matched_rid)
+                        if matched_cand is not None:
                             res_pq = _finalize_tl_bind(
                                 tl_new,
-                                pair[0],
-                                pair[1],
+                                matched_cand,
                                 "tl_id_learned_pq",
                                 require_unbound_run=True,
                                 claim_pq=False,
@@ -86151,12 +87877,11 @@ async def _relay_resolve_target(
                     if reason == "ambiguous":
                         saw_pq_ambiguous = True
                     else:
-                        pair = by_id.get(matched_rid)
-                        if pair is not None:
+                        matched_cand = by_id.get(matched_rid)
+                        if matched_cand is not None:
                             res_rl = _finalize_tl_bind(
                                 tl_new,
-                                pair[0],
-                                pair[1],
+                                matched_cand,
                                 "tl_id_learned_pq_relist",
                                 require_unbound_run=False,
                                 claim_pq=False,
@@ -86165,7 +87890,7 @@ async def _relay_resolve_target(
                                 return res_rl
 
     if tool_name == "command_status":
-        return _emit_route_done(None, None, "ambiguous", cand_ids_snap=sorted(cand_ids))
+        return _emit_route_done(None, "ambiguous", cand_ids_snap=sorted(cand_ids))
 
     loop = asyncio.get_running_loop()
     notify_evt = asyncio.Event()
@@ -86177,26 +87902,21 @@ async def _relay_resolve_target(
         while True:
             notify_evt.clear()
             if abort_evt is not None and abort_evt.is_set():
-                return _emit_route_done(None, None, "aborted")
+                return _emit_route_done(None, "aborted")
             with _RELAY_REGISTRY_LOCK:
-                st_p5, r_p5, a_p5, waiters_p5 = _classify_tl_id_locked(tl_new)
+                st_p5, cand_p5, waiters_p5 = _classify_tl_id_locked(tl_new)
             if waiters_p5:
                 _wake_waiters(waiters_p5)
             if st_p5 == "invalid":
-                return _emit_route_done(None, None, "tl_id_invalid")
-            if st_p5 == "bound" and r_p5 is not None and a_p5 is not None:
-                return _resolve_bound_tl(tl_new, r_p5, a_p5, claim_pq=True)
+                return _emit_route_done(None, "tl_id_invalid")
+            if st_p5 == "bound" and cand_p5 is not None:
+                return _resolve_bound_tl(tl_new, cand_p5, claim_pq=True)
             live_now, pending_pre_runs_now, pending_tool_pre_runs_now = (
                 _snapshot_live_and_pending()
             )
             if not live_now:
-                return _emit_route_done(None, None, "none")
-            cands_now = [
-                (r, a)
-                for r, a in live_now
-                if tool_name in ("command_status", "list_mcp")
-                or tool_name in r.tool_ledger.local_tool_names
-            ]
+                return _emit_route_done(None, "none")
+            cands_now = [c for c in live_now if _matches_tool(c)]
             had_named_owner_now = bool(cands_now)
             had_named_owner = (
                 had_named_owner
@@ -86206,35 +87926,34 @@ async def _relay_resolve_target(
             skip_routing_round = False
             if not cands_now:
                 if had_named_owner and not pending_tool_pre_runs_now:
-                    return _emit_route_done(None, None, "none")
+                    return _emit_route_done(None, "none")
                 if pending_tool_pre_runs_now:
                     skip_routing_round = True
                 else:
                     cands_now = live_now
             if not skip_routing_round:
-                by_id = {r.run_id: (r, a) for r, a in cands_now}
+                by_id = {c.run_id: c for c in cands_now}
                 cand_ids = set(by_id.keys())
                 effective_pending_now = (
                     pending_tool_pre_runs_now
                     if had_named_owner_now
                     else pending_pre_runs_now
                 )
-                if tool_name in ("job_output", "job_kill") and isinstance(
-                    tool_args, dict
-                ):
+                if tool_name in ("job_output", "job_kill"):
                     raw_jid_5 = tool_args.get("job_id") or tool_args.get("jobId")
                     jid_5 = raw_jid_5.strip() if isinstance(raw_jid_5, str) else ""
                     if jid_5:
                         job_matches_5 = [
-                            (r, a)
-                            for r, a in cands_now
-                            if r.tool_ledger.has_exact_job_id(jid_5)
+                            c
+                            for c in cands_now
+                            if c.kind == "local"
+                            and c.local_run is not None
+                            and c.local_run.tool_ledger.has_exact_job_id(jid_5)
                         ]
                         if len(job_matches_5) == 1:
                             res_job5 = _finalize_tl_bind(
                                 tl_new,
-                                job_matches_5[0][0],
-                                job_matches_5[0][1],
+                                job_matches_5[0],
                                 "tl_id_learned_job_id",
                                 require_unbound_run=False,
                                 claim_pq=True,
@@ -86242,23 +87961,25 @@ async def _relay_resolve_target(
                             if res_job5 is not None:
                                 return res_job5
                             return _emit_route_done(
-                                None, None, "none", cand_ids_snap=sorted(cand_ids)
+                                None, "none", cand_ids_snap=sorted(cand_ids)
                             )
                         if len(job_matches_5) > 1:
                             return _emit_route_done(
-                                None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                                None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                             )
                 if wire_call_id:
                     wire_matches_5 = [
-                        (r, a)
-                        for r, a in cands_now
-                        if wire_call_id in a.decoder.announced_client_tool_ids
+                        c
+                        for c in cands_now
+                        if c.kind == "local"
+                        and c.local_actor is not None
+                        and wire_call_id
+                        in c.local_actor.decoder.announced_client_tool_ids
                     ]
                     if len(wire_matches_5) == 1:
                         res_w5 = _finalize_tl_bind(
                             tl_new,
-                            wire_matches_5[0][0],
-                            wire_matches_5[0][1],
+                            wire_matches_5[0],
                             "tl_id_learned_wire_call_id",
                             require_unbound_run=False,
                             claim_pq=True,
@@ -86266,11 +87987,11 @@ async def _relay_resolve_target(
                         if res_w5 is not None:
                             return res_w5
                         return _emit_route_done(
-                            None, None, "none", cand_ids_snap=sorted(cand_ids)
+                            None, "none", cand_ids_snap=sorted(cand_ids)
                         )
                     if len(wire_matches_5) > 1:
                         return _emit_route_done(
-                            None, None, "ambiguous", cand_ids_snap=sorted(cand_ids)
+                            None, "ambiguous", cand_ids_snap=sorted(cand_ids)
                         )
                     claimed_w5 = _relay_claim_pq_announcement(
                         tool_name, wire_call_id, cand_ids
@@ -86280,12 +88001,11 @@ async def _relay_resolve_target(
                         if reason == "ambiguous":
                             saw_pq_ambiguous = True
                         else:
-                            pair = by_id.get(matched_rid)
-                            if pair is not None:
+                            matched_cand = by_id.get(matched_rid)
+                            if matched_cand is not None:
                                 res_pw5 = _finalize_tl_bind(
                                     tl_new,
-                                    pair[0],
-                                    pair[1],
+                                    matched_cand,
                                     "tl_id_learned_wire_call_id",
                                     require_unbound_run=False,
                                     claim_pq=False,
@@ -86293,18 +88013,17 @@ async def _relay_resolve_target(
                                 if res_pw5 is not None:
                                     return res_pw5
                                 return _emit_route_done(
-                                    None, None, "none", cand_ids_snap=sorted(cand_ids)
+                                    None, "none", cand_ids_snap=sorted(cand_ids)
                                 )
                 else:
                     if (
                         len(live_now) == 1
-                        and live_now[0][0].run_id in by_id
+                        and live_now[0].run_id in by_id
                         and not pending_pre_runs_now
                     ):
                         res_s5 = _finalize_tl_bind(
                             tl_new,
-                            live_now[0][0],
-                            live_now[0][1],
+                            live_now[0],
                             "tl_id_learned_single",
                             require_unbound_run=True,
                             claim_pq=True,
@@ -86318,8 +88037,7 @@ async def _relay_resolve_target(
                     ):
                         res_u5 = _finalize_tl_bind(
                             tl_new,
-                            cands_now[0][0],
-                            cands_now[0][1],
+                            cands_now[0],
                             "tl_id_learned_unique_tool",
                             require_unbound_run=True,
                             claim_pq=True,
@@ -86330,14 +88048,11 @@ async def _relay_resolve_target(
                         bound_rids_5 = {
                             rid for rid, tids in _RELAY_RUN_TO_TL.items() if tids
                         }
-                    unbound_now = [
-                        (r, a) for r, a in cands_now if r.run_id not in bound_rids_5
-                    ]
+                    unbound_now = [c for c in cands_now if c.run_id not in bound_rids_5]
                     if len(unbound_now) == 1 and not effective_pending_now:
                         res_ex5 = _finalize_tl_bind(
                             tl_new,
-                            unbound_now[0][0],
-                            unbound_now[0][1],
+                            unbound_now[0],
                             "tl_id_exclusion",
                             require_unbound_run=True,
                             claim_pq=True,
@@ -86347,7 +88062,7 @@ async def _relay_resolve_target(
                     elif unbound_now and (
                         len(unbound_now) >= 2 or effective_pending_now
                     ):
-                        unbound_ids_5 = {r.run_id for r, _ in unbound_now}
+                        unbound_ids_5 = {c.run_id for c in unbound_now}
                         pending_conflict_rids_5 = (
                             {r.run_id for r in effective_pending_now}
                             if effective_pending_now
@@ -86364,12 +88079,11 @@ async def _relay_resolve_target(
                             if reason == "ambiguous":
                                 saw_pq_ambiguous = True
                             else:
-                                pair = by_id.get(matched_rid)
-                                if pair is not None:
+                                matched_cand = by_id.get(matched_rid)
+                                if matched_cand is not None:
                                     res_pq5 = _finalize_tl_bind(
                                         tl_new,
-                                        pair[0],
-                                        pair[1],
+                                        matched_cand,
                                         "tl_id_learned_pq",
                                         require_unbound_run=True,
                                         claim_pq=False,
@@ -86385,12 +88099,11 @@ async def _relay_resolve_target(
                             if reason == "ambiguous":
                                 saw_pq_ambiguous = True
                             else:
-                                pair = by_id.get(matched_rid)
-                                if pair is not None:
+                                matched_cand = by_id.get(matched_rid)
+                                if matched_cand is not None:
                                     res_rl5 = _finalize_tl_bind(
                                         tl_new,
-                                        pair[0],
-                                        pair[1],
+                                        matched_cand,
                                         "tl_id_learned_pq_relist",
                                         require_unbound_run=False,
                                         claim_pq=False,
@@ -86425,13 +88138,36 @@ async def _relay_resolve_target(
                 pass
 
     if abort_evt is not None and abort_evt.is_set():
-        return _emit_route_done(None, None, "aborted")
+        return _emit_route_done(None, "aborted")
     return _emit_route_done(
-        None,
         None,
         "ambiguous" if saw_pq_ambiguous else "ambiguous_no_announcement",
         cand_ids_snap=sorted(cand_ids),
     )
+
+
+async def _relay_resolve_target(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    wire_call_id: str,
+    abort_evt: asyncio.Event | None,
+    *,
+    tl_id: object = None,
+) -> tuple[
+    _RobinRunState | None,
+    RobinRunActorProtocol | None,
+    str,
+]:
+    """Resolve which live local `(run, actor)` owns an incoming Relay MCP `tools/call`."""
+    res = await _relay_resolve_target_unified(
+        tool_name, tool_args, wire_call_id, abort_evt, tl_id=tl_id
+    )
+    if res.kind == "local":
+        return res.local_run, res.local_actor, res.reason
+    return None, None, res.reason
+
+
+_RELAY_RESOLVE_TARGET_DEFAULT = _relay_resolve_target
 
 
 def _relay_mcp_tool_catalog(
@@ -86833,18 +88569,42 @@ async def _relay_mcp_tools_call(
         ),
         payload_len=args_len,
     )
-    run, actor, routed_by = await _relay_resolve_target(
-        tool_name,
-        tool_args if isinstance(tool_args, dict) else {},
-        peek_wire_id,
-        abort_evt,
-        tl_id=tl_id_arg,
-    )
+    if _relay_resolve_target is not _RELAY_RESOLVE_TARGET_DEFAULT:
+        stub_run, stub_actor, stub_reason = await _relay_resolve_target(
+            tool_name,
+            tool_args if isinstance(tool_args, dict) else {},
+            peek_wire_id,
+            abort_evt,
+            tl_id=tl_id_arg,
+        )
+        resolution = _RelayRouteResolution(
+            kind="local"
+            if (stub_run is not None and stub_actor is not None)
+            else "none",
+            local_run=stub_run,
+            local_actor=stub_actor,
+            peer_run=None,
+            reason=stub_reason,
+        )
+    else:
+        resolution = await _relay_resolve_target_unified(
+            tool_name,
+            tool_args if isinstance(tool_args, dict) else {},
+            peek_wire_id,
+            abort_evt,
+            tl_id=tl_id_arg,
+        )
+    run = resolution.local_run
+    actor = resolution.local_actor
+    peer_run = resolution.peer_run
+    routed_by = resolution.reason
     if route_meta is not None:
         route_meta["routed_by"] = str(routed_by or "")
         route_meta["tool"] = str(tool_name or "")
-        if run is None or actor is None:
-            route_meta["active_run_count"] = str(len(_relay_live_actors()))
+        if resolution.kind == "none":
+            with _RELAY_REGISTRY_LOCK:
+                peer_count = len(_RELAY_PEER_RUNS)
+            route_meta["active_run_count"] = str(len(_relay_live_actors()) + peer_count)
     if routed_by == "aborted" or (abort_evt is not None and abort_evt.is_set()):
         return _relay_jsonrpc_result(
             rpc_id,
@@ -86896,6 +88656,218 @@ async def _relay_mcp_tools_call(
                     ),
                 },
                 is_error=True,
+            ),
+        )
+    if resolution.kind == "peer" and peer_run is not None:
+        if route_meta is not None:
+            route_meta["session_id"] = str(peer_run.session_id or "")
+        if not isinstance(tool_args, dict):
+            return _relay_jsonrpc_error(rpc_id, -32602, "arguments must be an object")
+        wire_call_id = str(tool_args.pop("_ve_wire_call_id", "") or "")
+        if tool_name == "list_mcp" or tool_name not in peer_run.tool_names:
+            avail_names = sorted(peer_run.tool_names)
+            if avail_names and tool_name != "list_mcp":
+                avail_preview = ", ".join(avail_names[:20])
+                err_msg = (
+                    f"unknown tool: {tool_name} (not enabled in current turn; "
+                    f"available tools: {avail_preview})"
+                )
+            else:
+                err_msg = f"unknown tool: {tool_name}"
+            return _relay_jsonrpc_error(rpc_id, -32602, err_msg)
+        peer_schema: dict[str, object] = {}
+        for item in peer_run.mcp_tools:
+            if item.get("name") == tool_name:
+                cand_schema = item.get("inputSchema")
+                if isinstance(cand_schema, dict):
+                    peer_schema = cand_schema
+                break
+        schema_error = _relay_validate_tool_args(peer_schema, tool_args)
+        if schema_error:
+            return _relay_jsonrpc_error(rpc_id, -32602, schema_error)
+        if abort_evt is not None and abort_evt.is_set():
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {"status": "cancelled", "error": "http request aborted"},
+                    is_error=True,
+                ),
+            )
+        call_token = f"peer_call_{uuid.uuid4().hex[:12]}"
+        fut = _relay_open_waiter(call_token)
+        if fut is None:
+            return _relay_jsonrpc_error(
+                rpc_id, -32603, "relay waiter registration failed"
+            )
+        peer_max_wait = float(VE_RELAY_TOOL_WAIT_MAX_SECONDS)
+        dispatch_timeout = max(
+            0.05, min(float(_RELAY_ACTOR_CALL_TIMEOUT_SECONDS), peer_max_wait)
+        )
+        try:
+            try:
+
+                async def _run_peer_dispatch() -> None:
+                    await peer_run.dispatch_cb(
+                        call_token,
+                        peer_run.run_id,
+                        tool_name,
+                        tool_args,
+                        wire_call_id,
+                        routed_by,
+                        peer_max_wait,
+                    )
+
+                dispatch_task: asyncio.Task[None] = asyncio.create_task(
+                    _run_peer_dispatch()
+                )
+                abort_wait_task: asyncio.Task[bool] | None = (
+                    asyncio.create_task(abort_evt.wait())
+                    if abort_evt is not None
+                    else None
+                )
+                try:
+                    wait_set: set[asyncio.Task[None] | asyncio.Task[bool]] = {
+                        dispatch_task
+                    }
+                    if abort_wait_task is not None:
+                        wait_set.add(abort_wait_task)
+                    done, _pending = await asyncio.wait(
+                        wait_set,
+                        timeout=dispatch_timeout,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if abort_wait_task is not None and not abort_wait_task.done():
+                        abort_wait_task.cancel()
+                        try:
+                            await abort_wait_task
+                        except BaseException:
+                            pass
+                    if dispatch_task not in done:
+                        dispatch_task.cancel()
+                        try:
+                            await dispatch_task
+                        except BaseException:
+                            pass
+                        _relay_drop_waiter(call_token)
+                        aborted = (
+                            abort_wait_task is not None and abort_wait_task in done
+                        )
+                        dispatch_cancel_reason = (
+                            "http_abort" if aborted else "dispatch_timeout"
+                        )
+                        try:
+                            await asyncio.wait_for(
+                                peer_run.cancel_cb(call_token, dispatch_cancel_reason),
+                                timeout=0.5,
+                            )
+                        except Exception:
+                            pass
+                        if aborted:
+                            return _relay_jsonrpc_result(
+                                rpc_id,
+                                _relay_mcp_tool_result(
+                                    {
+                                        "status": "cancelled",
+                                        "error": "http request aborted",
+                                    },
+                                    is_error=True,
+                                ),
+                            )
+                        return _relay_jsonrpc_result(
+                            rpc_id,
+                            _relay_mcp_tool_result(
+                                {
+                                    "status": "timeout",
+                                    "error": (
+                                        f"relay peer dispatch timed out after "
+                                        f"{dispatch_timeout:.1f}s"
+                                    ),
+                                },
+                                is_error=True,
+                            ),
+                        )
+                    try:
+                        dispatch_task.result()
+                    except (
+                        OSError,
+                        ConnectionError,
+                        RuntimeError,
+                        ValueError,
+                        TimeoutError,
+                    ) as exc:
+                        _relay_drop_waiter(call_token)
+                        return _relay_jsonrpc_result(
+                            rpc_id,
+                            _relay_mcp_tool_result(
+                                {
+                                    "status": "error",
+                                    "error": f"relay peer dispatch failed: {exc}",
+                                },
+                                is_error=True,
+                            ),
+                        )
+                except asyncio.CancelledError:
+                    for pending_t in (dispatch_task, abort_wait_task):
+                        if pending_t is not None and not pending_t.done():
+                            pending_t.cancel()
+                            try:
+                                await pending_t
+                            except BaseException:
+                                pass
+                    raise
+                p_state, p_payload = await _relay_wait_with_abort(
+                    fut, abort_evt, peer_max_wait
+                )
+            except asyncio.CancelledError:
+                _relay_drop_waiter(call_token)
+                try:
+                    await asyncio.wait_for(
+                        peer_run.cancel_cb(call_token, "task_cancelled"),
+                        timeout=0.5,
+                    )
+                except BaseException:
+                    pass
+                raise
+        finally:
+            _relay_drop_waiter(call_token)
+        if p_state != "result" or p_payload is None:
+            cancel_reason = "timeout" if p_state == "timeout" else "http_abort"
+            _relay_drop_waiter(call_token)
+            try:
+                await asyncio.wait_for(
+                    peer_run.cancel_cb(call_token, cancel_reason),
+                    timeout=0.5,
+                )
+            except Exception:
+                pass
+            if p_state == "timeout":
+                return _relay_jsonrpc_result(
+                    rpc_id,
+                    _relay_mcp_tool_result(
+                        {
+                            "status": "timeout",
+                            "error": (
+                                f"Tool call {tool_name!r} timed out after "
+                                f"{peer_max_wait:.1f}s waiting for peer result."
+                            ),
+                        },
+                        is_error=True,
+                    ),
+                )
+            return _relay_jsonrpc_result(
+                rpc_id,
+                _relay_mcp_tool_result(
+                    {"status": "cancelled", "error": "http request aborted"},
+                    is_error=True,
+                ),
+            )
+        p_res = p_payload.get("result") or {}
+        return _relay_jsonrpc_result(
+            rpc_id,
+            _relay_mcp_tool_result(
+                p_res,
+                is_error=bool(p_payload.get("is_error")),
+                images=p_payload.get("images"),
             ),
         )
     if run is None or actor is None:
@@ -87556,11 +89528,162 @@ class _VoiceEdgeRelayClient:
         self._stop = threading.Event()
         self._async_stop: asyncio.Event | None = None
         self._session_task: asyncio.Task[None] | None = None
+        self._peer_broker: _RelayPeerBroker | None = None
         self._auth_failed = False
         self._ws: Any = None
         self._last_seen = 0.0
         self._aborts: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
+
+    def _build_peer_broker(self, socket_path: str = "") -> _RelayPeerBroker:
+        def _wake_all(
+            waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]],
+        ) -> None:
+            for loop_w, evt_w in waiters:
+                try:
+                    if not loop_w.is_closed():
+                        loop_w.call_soon_threadsafe(evt_w.set)
+                except RuntimeError:
+                    pass
+
+        def _on_register_run(
+            peer_id: str,
+            conn_id: str,
+            run_id: str,
+            tools: list[dict[str, object]],
+            session_id: str,
+            dispatch_cb: _RelayPeerDispatchCb,
+            cancel_cb: _RelayPeerCancelCb,
+        ) -> tuple[bool, str]:
+            waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                if run_id in _RELAY_ACTIVE_RUNS:
+                    return False, "run_id conflicts with active local run"
+                existing = _RELAY_PEER_RUNS.get(run_id)
+                if existing is not None and existing.peer_id != peer_id:
+                    return False, "run_id already owned by another peer"
+                tool_names = frozenset(
+                    str(item.get("name") or "").strip()
+                    for item in tools
+                    if str(item.get("name") or "").strip()
+                )
+                _RELAY_PEER_RUNS[run_id] = _RelayPeerRunState(
+                    run_id=run_id,
+                    peer_id=peer_id,
+                    session_id=session_id,
+                    mcp_tools=[dict(item) for item in tools],
+                    tool_names=tool_names,
+                    conn_id=conn_id,
+                    created_at=time.monotonic(),
+                    dispatch_cb=dispatch_cb,
+                    cancel_cb=cancel_cb,
+                )
+                waiters_snap = list(_RELAY_PQ_NOTIFY_WAITERS)
+            _wake_all(waiters_snap)
+            return True, ""
+
+        def _on_update_tools(
+            peer_id: str, run_id: str, tools: list[dict[str, object]]
+        ) -> tuple[bool, str]:
+            waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                existing = _RELAY_PEER_RUNS.get(run_id)
+                if existing is None:
+                    return False, "unknown peer run_id"
+                if existing.peer_id != peer_id:
+                    return False, "peer_id does not own run_id"
+                existing.mcp_tools = [dict(item) for item in tools]
+                existing.tool_names = frozenset(
+                    str(item.get("name") or "").strip()
+                    for item in tools
+                    if str(item.get("name") or "").strip()
+                )
+                waiters_snap = list(_RELAY_PQ_NOTIFY_WAITERS)
+            _wake_all(waiters_snap)
+            return True, ""
+
+        def _on_unregister_run(peer_id: str, run_id: str) -> tuple[bool, str]:
+            waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                existing = _RELAY_PEER_RUNS.get(run_id)
+                if existing is None:
+                    return False, "unknown peer run_id"
+                if existing.peer_id != peer_id:
+                    return False, "peer_id does not own run_id"
+                _relay_evict_peer_run_locked(run_id)
+                _RELAY_PQ_ANNOUNCEMENTS[:] = [
+                    ann for ann in _RELAY_PQ_ANNOUNCEMENTS if ann.run_id != run_id
+                ]
+                waiters_snap = list(_RELAY_PQ_NOTIFY_WAITERS)
+            _wake_all(waiters_snap)
+            return True, ""
+
+        def _on_pq_announce(
+            peer_id: str, run_id: str, tool_name: str, call_id: str
+        ) -> tuple[bool, str]:
+            with _RELAY_REGISTRY_LOCK:
+                existing = _RELAY_PEER_RUNS.get(run_id)
+                if existing is None or existing.peer_id != peer_id:
+                    return False, "peer_id does not own run_id"
+            _relay_record_pq_announcement(run_id, tool_name=tool_name, call_id=call_id)
+            return True, ""
+
+        def _on_pq_retire(peer_id: str, run_id: str, call_id: str) -> tuple[bool, str]:
+            with _RELAY_REGISTRY_LOCK:
+                existing = _RELAY_PEER_RUNS.get(run_id)
+                if existing is None or existing.peer_id != peer_id:
+                    return False, "peer_id does not own run_id"
+            _relay_retire_pq_announcements(run_id, call_id=call_id)
+            return True, ""
+
+        def _on_peer_disconnect(peer_id: str, inflight_tokens: set[str]) -> None:
+            waiters_snap: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+            with _RELAY_REGISTRY_LOCK:
+                owned_rids = [
+                    rid
+                    for rid, peer_r in list(_RELAY_PEER_RUNS.items())
+                    if peer_r.peer_id == peer_id
+                ]
+                for rid in owned_rids:
+                    _relay_evict_peer_run_locked(rid)
+                if owned_rids:
+                    owned_set = set(owned_rids)
+                    _RELAY_PQ_ANNOUNCEMENTS[:] = [
+                        ann
+                        for ann in _RELAY_PQ_ANNOUNCEMENTS
+                        if ann.run_id not in owned_set
+                    ]
+                    waiters_snap = list(_RELAY_PQ_NOTIFY_WAITERS)
+            _wake_all(waiters_snap)
+            for tok in inflight_tokens:
+                _relay_settle(
+                    tok,
+                    {"status": "error", "error": "relay peer disconnected"},
+                    is_error=True,
+                )
+
+        def _on_settle_call(
+            call_token: str,
+            result_dict: dict[str, object],
+            is_error: bool,
+            clean_images: list[dict[str, str]] | None,
+        ) -> bool:
+            return _relay_settle(
+                call_token, result_dict, is_error=is_error, images=clean_images
+            )
+
+        return _RelayPeerBroker(
+            socket_path=socket_path,
+            max_line_bytes=VE_RELAY_WS_MAX_MESSAGE_BYTES,
+            is_relay_ready=self.is_ready,
+            on_register_run=_on_register_run,
+            on_update_tools=_on_update_tools,
+            on_unregister_run=_on_unregister_run,
+            on_pq_announce=_on_pq_announce,
+            on_pq_retire=_on_pq_retire,
+            on_peer_disconnect=_on_peer_disconnect,
+            on_settle_call=_on_settle_call,
+        )
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -87645,6 +89768,20 @@ class _VoiceEdgeRelayClient:
         self._async_stop = async_stop
         if self._stop.is_set():
             async_stop.set()
+        broker: _RelayPeerBroker | None = None
+        if _relay_enabled() and _relay_peer_enabled():
+            candidate = self._build_peer_broker()
+            try:
+                await candidate.start()
+                broker = candidate
+                self._peer_broker = broker
+            except Exception as exc:
+                _llm_log.error(
+                    "VEH relay peer broker failed to start (continuing WSS without peer broker): %s",
+                    exc,
+                )
+                broker = None
+                self._peer_broker = None
         try:
             while not self._stop.is_set():
                 if self._auth_failed:
@@ -87708,6 +89845,24 @@ class _VoiceEdgeRelayClient:
                     pass
                 backoff = min(backoff * 2.0, VE_RELAY_RECONNECT_MAX_SECONDS)
         finally:
+            pending_tasks = [t for t in list(self._tasks) if not t.done()]
+            for pending_t in pending_tasks:
+                pending_t.cancel()
+            if pending_tasks:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*pending_tasks, return_exceptions=True),
+                        timeout=0.5,
+                    )
+                except Exception:
+                    pass
+            self._tasks.clear()
+            if broker is not None:
+                try:
+                    await broker.close()
+                except Exception as exc:
+                    _llm_log.debug("VEH relay peer broker close error: %s", exc)
+                self._peer_broker = None
             self._async_stop = None
             self._session_task = None
 
@@ -87904,6 +90059,8 @@ _RELAY_ACTIVE_RUNS: dict[str, _RobinRunState] = {}
 
 _RELAY_ACTIVE_ACTORS: dict[str, RobinRunActorProtocol] = {}
 
+_RELAY_PEER_RUNS: dict[str, _RelayPeerRunState] = {}
+
 _RELAY_PQ_ANNOUNCEMENTS: list[_RelayPqAnnouncement] = []
 
 _RELAY_PQ_NOTIFY_WAITERS: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
@@ -87950,6 +90107,14 @@ def _relay_reset_veh_injection_for_tests() -> None:
 def _relay_start_client() -> None:
     if _relay_enabled():
         _RELAY_CLIENT.start()
+
+
+def _relay_stop_client(timeout: float = 2.0) -> None:
+    """Stop the Relay client (and any local peer broker) and wait boundedly for exit."""
+    _RELAY_CLIENT.stop()
+    thread = _RELAY_CLIENT._thread
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=max(0.0, float(timeout)))
 
 
 def _relay_wait_ready(timeout: float = VE_RELAY_READY_TIMEOUT_SECONDS) -> bool:
@@ -117173,6 +119338,10 @@ def test_robin_long_running_tool_background_and_command_status():
             ) -> None:
                 self.released_streams.append(stream_id)
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         wk_mux = _WakeupDummyMux()
         stale_st = _RobinHTTP2StreamState(
             stream_id=91,
@@ -117320,6 +119489,10 @@ def test_robin_long_running_tool_background_and_command_status():
             ) -> None:
                 self.released_streams.append(stream_id)
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         rm_mux = _RearmDummyMux()
 
         def _make_ert_resp(
@@ -117447,18 +119620,11 @@ def test_robin_long_running_tool_background_and_command_status():
             assert rm_sess.ert_connect_calls == 1
             assert rm_dec.step_ert_wakeup_done is True
 
-            # 2) New client tool #2 is announced in ProcessQuery -> must reset
-            #    step_ert_wakeup_done, but MUST respect the 2.0s cooldown before reconnecting.
+            # 2) New client tool #2 is announced in ProcessQuery -> resets
+            #    step_ert_wakeup_done and triggers deterministic second wakeup on PING failure.
             rm_dec.feed_pq_frame(_build_pq_tool_announce(b"call_wakeup_rearm_2"))
             assert rm_dec.step_ert_wakeup_done is False
             assert rm_dec.step_unmatched_pq_tool_monotonic > 0.0
-            await asyncio.sleep(0.15)
-            assert rm_sess.ert_connect_calls == 1
-
-            # 3) Once the 2.0s cooldown elapses, the second wakeup reconnect triggers.
-            rm_dec.step_unmatched_pq_tool_monotonic = time.monotonic() - 2.1
-            rm_actor.ert_opened_monotonic = time.monotonic() - 2.5
-            rm_actor.last_ert_wakeup_monotonic = time.monotonic() - 2.5
 
             q_item_2 = await asyncio.wait_for(rm_actor.mux_queue.get(), timeout=1.5)
             assert q_item_2[0] == "ert_chunks"
@@ -117503,6 +119669,10 @@ def test_robin_long_running_tool_background_and_command_status():
                 self, stream_id: int, *, reset: bool = False
             ) -> None:
                 self.released_streams.append(stream_id)
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
 
         pd_mux = _PreDoneMux()
 
@@ -120258,6 +122428,8 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             _ = (self_session, json, kwargs)
             hdrs = dict(headers or {})
             if url == GEMINI_ROBIN_UPLOAD_URL:
+                skip_hdrs = kwargs.get("skip_auto_headers")
+                assert skip_hdrs is not None and "Content-Type" in set(skip_hdrs)
                 assert hdrs.get("X-Goog-Upload-Protocol") == "resumable"
                 assert hdrs.get("X-Goog-Upload-Command") == "start"
                 assert hdrs.get("X-Tenant-Id") == GEMINI_ROBIN_UPLOAD_TENANT_ID
@@ -120398,10 +122570,10 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             assert hdrs.get("X-Goog-Upload-Protocol") == "resumable"
             assert hdrs.get("X-Goog-Upload-Offset") == "0"
             assert hdrs.get("X-Goog-Upload-Command") == "upload, finalize"
-            assert hdrs.get("X-Goog-Upload-Content-Length") in (
-                str(len(pdf_bytes)),
-                str(len(img_bytes)),
-            )
+            assert "X-Goog-Upload-Content-Length" not in hdrs
+            assert "Content-Type" not in hdrs
+            skip_hdrs_put = kwargs.get("skip_auto_headers")
+            assert skip_hdrs_put is not None and "Content-Type" in set(skip_hdrs_put)
             assert hdrs.get("Upload-Draft-Interop-Version") == "6"
             assert hdrs.get("Upload-Complete") == "?1"
             assert bytes(data or b"") in (pdf_bytes, img_bytes)
@@ -134524,9 +136696,21 @@ def test_robin_protocol_alignment_contract() -> None:
 
     assert GEMINI_ROBIN_GRPC_USER_AGENT == "JanusMacOS grpc-swift grpc-objc"
     assert _ROBIN_DEFAULT_LOCALE == "en"
-    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 194
-    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 194
+    assert GEMINI_ROBIN_REGISTER_CAPABILITIES == (
+        379,
+        467,
+        491,
+        451,
+        506,
+        558,
+        524,
+        609,
+        453,
+    )
+    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 213
+    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 213
     assert 726 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
+    assert 999 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
     for cap in (
         123,
         376,
@@ -134551,7 +136735,26 @@ def test_robin_protocol_alignment_contract() -> None:
         967,
         972,
         974,
-        999,
+        426,
+        656,
+        665,
+        983,
+        872,
+        936,
+        979,
+        1041,
+        868,
+        940,
+        795,
+        963,
+        1042,
+        841,
+        781,
+        850,
+        933,
+        1037,
+        902,
+        1039,
     ):
         assert cap in GEMINI_ROBIN_CLIENT_CAPABILITIES
 
@@ -134744,7 +136947,12 @@ def test_robin_protocol_alignment_contract() -> None:
     pq_init_f = {fno: val for fno, _, val in _pb_iter_fields(bytes(pq_init))}
     pq_loc, pq_caps = _extract_meta_locale_and_caps(bytes(pq_init_f[1]))
     assert pq_loc == "en"
-    assert len(pq_caps) == 194 and len(set(pq_caps)) == 194 and 726 not in pq_caps
+    assert (
+        len(pq_caps) == 213
+        and len(set(pq_caps)) == 213
+        and 726 not in pq_caps
+        and 999 not in pq_caps
+    )
     cgr_f = {
         fno: val
         for fno, _, val in _pb_iter_fields(
@@ -146297,6 +148505,10 @@ def test_ert_wakeup_partial_redelivery_rearms_residual_deficit() -> None:
                 _ = reset
                 self.released = True
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         class _GateIter:
             def __init__(self) -> None:
                 self.gate = asyncio.Event()
@@ -146451,6 +148663,10 @@ def test_ert_wakeup_partial_redelivery_caps_at_two_attempts() -> None:
             async def arelease(self, *, reset: bool = True) -> None:
                 _ = reset
                 return None
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
 
         class _GateIter:
             def __init__(self) -> None:
@@ -149400,9 +151616,14 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                 await arelease_gate.wait()
                 arelease_done.set()
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         class _SingleChunkThenEndIter:
             def __init__(self) -> None:
                 self._yielded = False
+                self._hang = asyncio.Event()
 
             def __aiter__(self) -> _SingleChunkThenEndIter:
                 return self
@@ -149411,6 +151632,7 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                 if not self._yielded:
                     self._yielded = True
                     return b""
+                await self._hang.wait()
                 raise StopAsyncIteration
 
         pq_mux, _, _, _ = _rr_make_stub_mux(auto_status=200)
@@ -150279,15 +152501,24 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                 return getattr(self._wrapped, name)
 
         class _OutboundErtResp(_rr_StubResp):
-            def __init__(self) -> None:
+            def __init__(self, ping_alive: list[bool]) -> None:
                 super().__init__()
                 self.sent_frames: list[bytes] = []
+                self._ping_alive = ping_alive
+                self.ping_count: int = 0
+                self.ping_called: asyncio.Event = asyncio.Event()
 
             async def send_grpc_frames(
                 self, frames: list[bytes], *, end_stream: bool = False
             ) -> None:
                 _ = end_stream
                 self.sent_frames.extend(frames)
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                self.ping_count += 1
+                self.ping_called.set()
+                return bool(self._ping_alive[0])
 
         class _GateIter:
             def __init__(self) -> None:
@@ -150304,9 +152535,10 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
         real_time = _rr_set_actor_time(_ProxyTime(time))
         _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.01)
         try:
-            # Part A: 2.3s after flush_pending_ert_outbound -> MUST NOT wakeup; >= 6.0s -> MUST wakeup
+            # Part A: healthy PING -> MUST NOT disconnect; failed PING -> immediate deterministic wakeup
             actor = _rr_make_actor(run_id="run_d5_grace")
-            ert_resp = _OutboundErtResp()
+            ping_state_a = [True]
+            ert_resp = _OutboundErtResp(ping_state_a)
             ert_iter = _GateIter()
             actor.ert_response = ert_resp
             actor.ert_iterator = ert_iter
@@ -150323,17 +152555,26 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             fake_now[0] = 102.3
             task = asyncio.create_task(actor._ert_driver_loop(initial_iter=ert_iter))
             try:
+                await asyncio.wait_for(ert_resp.ping_called.wait(), timeout=0.5)
                 await _rr_yield_loop_tick()
-                ert_iter.gate.set()
                 await _rr_yield_loop_tick()
+                assert ert_resp.ping_count == 1
                 assert actor.decoder.step_ert_wakeup_done is False, (
-                    "ERT deficit wakeup fired only 2.3s after ert_outbound"
+                    "Healthy ERT stream with PING ACK must not be disconnected"
                 )
-                fake_now[0] = 106.1
+                assert actor.decoder.step_unmatched_pq_tool_monotonic > 0.0
+                assert actor._ert_last_ping_alive_monotonic > 0.0
+                ping_state_a[0] = False
+                fake_now[0] = (
+                    actor._ert_last_ping_alive_monotonic
+                    + float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+                    + 0.1
+                )
                 ert_iter.gate.set()
                 await asyncio.wait_for(task, timeout=0.5)
+                assert ert_resp.ping_count >= 2
                 assert actor.decoder.step_ert_wakeup_done is True, (
-                    "ERT deficit wakeup did not fire after >= 6.0s silence"
+                    "ERT deficit wakeup did not fire when PING failed"
                 )
             finally:
                 actor._ert_closing = True
@@ -150345,10 +152586,10 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                     except BaseException:
                         pass
 
-            # Part B: partial_timed_out is EXEMPT from outbound_grace_s=6.0
+            # Part B: partial_timed_out reconnects immediately even when PING would succeed
             fake_now[0] = 200.0
             actor2 = _rr_make_actor(run_id="run_d5_partial")
-            ert_resp2 = _OutboundErtResp()
+            ert_resp2 = _OutboundErtResp([True])
             ert_iter2 = _GateIter()
             actor2.ert_response = ert_resp2
             actor2.ert_iterator = ert_iter2
@@ -150370,7 +152611,7 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             try:
                 await asyncio.wait_for(task2, timeout=0.5)
                 assert actor2.decoder.step_ert_wakeup_done is True, (
-                    "partial_timed_out must be exempt from 6.0s outbound grace"
+                    "partial_timed_out must trigger immediate reconnect"
                 )
             finally:
                 actor2._ert_closing = True
@@ -166010,9 +168251,14 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             self.next_put_gate: asyncio.Event | None = None
 
         def post(
-            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+            self,
+            url: str,
+            *,
+            data: bytes = b"",
+            headers: dict[str, str] | None = None,
+            skip_auto_headers: Iterable[str] | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers)
+            _ = (url, data, headers, skip_auto_headers)
             self.post_count += 1
             return _FakeRespCtx(
                 200,
@@ -166021,9 +168267,14 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             )
 
         def put(
-            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+            self,
+            url: str,
+            *,
+            data: bytes = b"",
+            headers: dict[str, str] | None = None,
+            skip_auto_headers: Iterable[str] | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers)
+            _ = (url, data, headers, skip_auto_headers)
             self.put_count += 1
             on_aenter = self.next_put_entered
             wait_gate = self.next_put_gate
@@ -166446,6 +168697,3495 @@ def test_robin_relay_read_image_clean_result_and_telemetry() -> None:
         _ve_patch_global("_emit_tool_call_event", orig_emit)
 
 
+_EPL_WORKSPACE = "/w/workspace"
+
+
+class _EPL_FakeH2Writer:
+    """In-memory StreamWriter feeding bytes to an H2 server peer callback."""
+
+    def __init__(self, on_write: object) -> None:
+        self._on_write = on_write
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        if callable(self._on_write):
+            self._on_write(bytes(data))
+
+    async def drain(self) -> None:
+        await asyncio.sleep(0)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _epl_make_h2_mux_pair(
+    *,
+    mode: str,
+) -> tuple[
+    _RobinHTTP2Mux,
+    asyncio.StreamReader,
+    h2.connection.H2Connection,
+    asyncio.Event,
+]:
+    """Create a real _RobinHTTP2Mux paired with a real server-side H2Connection."""
+    from h2.config import H2Configuration
+
+    client_reader = asyncio.StreamReader()
+    server_conn = h2.connection.H2Connection(config=H2Configuration(client_side=False))
+    server_conn.initiate_connection()
+    client_reader.feed_data(server_conn.data_to_send())
+    ping_seen = asyncio.Event()
+
+    def _on_client_write(raw: bytes) -> None:
+        if not raw:
+            return
+        events = server_conn.receive_data(raw)
+        for ev in events:
+            if isinstance(ev, h2.events.PingReceived):
+                ping_seen.set()
+                if mode == "ack":
+                    out = server_conn.data_to_send()
+                    if out:
+                        client_reader.feed_data(out)
+                elif mode == "goaway":
+                    _ = server_conn.data_to_send()
+                    server_conn.close_connection()
+                    out = server_conn.data_to_send()
+                    if out:
+                        client_reader.feed_data(out)
+                elif mode == "eof":
+                    client_reader.feed_eof()
+                elif mode == "blackhole":
+                    _ = server_conn.data_to_send()
+        if mode == "ack":
+            out = server_conn.data_to_send()
+            if out:
+                client_reader.feed_data(out)
+
+    client_writer = _EPL_FakeH2Writer(_on_client_write)
+    client_conn = h2.connection.H2Connection(config=H2Configuration(client_side=True))
+    client_conn.initiate_connection()
+    client_writer.write(client_conn.data_to_send())
+    mux = _RobinHTTP2Mux(
+        host="selftest.robin.local",
+        reader=client_reader,
+        writer=cast(asyncio.StreamWriter, client_writer),
+        conn=client_conn,
+        pool_key=None,
+    )
+    return mux, client_reader, server_conn, ping_seen
+
+
+def _epl_build_ert_tool_frame(call_id: bytes) -> bytes:
+    """Build a valid packed gRPC ExecuteRemoteTools tool-call frame."""
+    pb_b = _pb_bytes_field
+    arg_entry = pb_b(1, b"AbsolutePath") + pb_b(
+        2, pb_b(3, f"{_EPL_WORKSPACE}/sample.py".encode("utf-8"))
+    )
+    fc_pb = (
+        pb_b(1, b"client:view_file") + pb_b(2, call_id) + pb_b(3, pb_b(1, arg_entry))
+    )
+    return _robin_pack_grpc_frames([pb_b(2, pb_b(1, fc_pb))])
+
+
+def _epl_make_actor(
+    *,
+    run_id: str,
+    ert_resp: object,
+    ert_iter: object,
+) -> _RobinRunActor:
+    class _FakeSess:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    run = _RobinRunState(
+        run_id=run_id,
+        session_key=f"sk_{run_id}",
+        client_session_id=f"sid_{run_id}",
+        principal_id="cred_epl_01",
+        execution_state="RUNNING",
+        attachment_state="STREAMING",
+        conversation_id=f"c_{run_id}",
+        request_id=f"r_{run_id}",
+    )
+    tools: list[dict[str, object]] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "Read file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                },
+            },
+        }
+    ]
+    run.tool_ledger = _RobinToolLedger(
+        run_id, tools, connected_folders=[_EPL_WORKSPACE]
+    )
+    dec = _RobinStreamDecoder(f"chatcmpl-{run_id}", 1700000000, "gemini-3-pro", run=run)
+    dec.conversation_id = f"c_{run_id}"
+    dec.request_id = f"r_{run_id}"
+    return _RobinRunActor(
+        session_id=f"sid_{run_id}",
+        session_key=f"sk_{run_id}",
+        boot_key=f"bk_{run_id}",
+        full_key=f"fk_{run_id}",
+        http_session=cast(aiohttp.ClientSession, _FakeSess()),
+        response=object(),
+        iterator=None,
+        decoder=dec,
+        run=run,
+        conversation_id=f"c_{run_id}",
+        request_id=f"r_{run_id}",
+        access_token="tok_epl_01",
+        ert_response=ert_resp,
+        ert_iterator=ert_iter,
+    )
+
+
+def test_robin_h2_mux_ping_ack_timeout_and_terminated() -> None:
+    """BUG_REPRO: _RobinHTTP2Mux.ping handles PingAckReceived, GOAWAY, silent EOF, and timeout->draining cleanly."""
+
+    async def _scenario() -> None:
+        # 1. Peer replies with PING ACK -> returns True, mux stays ACTIVE, _pending_pings cleared
+        mux_ack, _, _, ping_seen_ack = _epl_make_h2_mux_pair(mode="ack")
+        try:
+            ok = await mux_ack.ping(timeout_s=0.5)
+            assert ok is True
+            assert ping_seen_ack.is_set()
+            assert mux_ack.closed is False
+            assert mux_ack.draining is False
+            assert not mux_ack._pending_pings
+        finally:
+            mux_ack.close_nowait()
+            await asyncio.gather(mux_ack._reader_task, return_exceptions=True)
+
+        # 2. Peer sends GOAWAY (ConnectionTerminated) -> returns False immediately
+        mux_go, _, _, ping_seen_go = _epl_make_h2_mux_pair(mode="goaway")
+        try:
+            t0 = time.monotonic()
+            ok_go = await mux_go.ping(timeout_s=0.5)
+            assert ok_go is False
+            assert ping_seen_go.is_set()
+            assert (time.monotonic() - t0) < 0.3
+            assert mux_go.closed is True
+            assert not mux_go._pending_pings
+        finally:
+            mux_go.close_nowait()
+            await asyncio.gather(mux_go._reader_task, return_exceptions=True)
+
+        # 3. Peer closes with silent EOF -> _read_loop finally wakes pending ping with False
+        mux_eof, _, _, ping_seen_eof = _epl_make_h2_mux_pair(mode="eof")
+        try:
+            t0 = time.monotonic()
+            ok_eof = await mux_eof.ping(timeout_s=0.5)
+            assert ok_eof is False
+            assert ping_seen_eof.is_set()
+            assert (time.monotonic() - t0) < 0.3
+            assert mux_eof.closed is True
+            assert not mux_eof._pending_pings
+        finally:
+            mux_eof.close_nowait()
+            await asyncio.gather(mux_eof._reader_task, return_exceptions=True)
+
+        # 4. Blackhole peer drops PING -> times out, enters draining (not closed while stream active), then closes on last stream release
+        mux_bh, _, _, ping_seen_bh = _epl_make_h2_mux_pair(mode="blackhole")
+        try:
+            hdr_ready_bh: asyncio.Future[bool] = (
+                asyncio.get_running_loop().create_future()
+            )
+            hdr_ready_bh.set_result(True)
+            mux_bh.streams[1] = _RobinHTTP2StreamState(
+                stream_id=1,
+                status=200,
+                headers={":status": "200"},
+                queue=asyncio.Queue(),
+                headers_ready=hdr_ready_bh,
+                ended_event=asyncio.Event(),
+            )
+            ok_bh = await mux_bh.ping(timeout_s=0.08)
+            assert ok_bh is False
+            assert ping_seen_bh.is_set()
+            assert mux_bh.draining is True and mux_bh.closed is False
+            assert not mux_bh._pending_pings
+            await mux_bh.release_stream(1, reset=False)
+            assert mux_bh.closed is True
+        finally:
+            mux_bh.close_nowait()
+            await asyncio.gather(mux_bh._reader_task, return_exceptions=True)
+
+    asyncio.run(_scenario())
+
+
+def test_robin_ert_wakeup_ping_alive_preserves_stream_and_dead_reconnects() -> None:
+    """BUG_REPRO: _ert_driver_loop preserves healthy PING-alive streams, cancels PING on frame arrival, and reconnects on PING failure or dead stream."""
+    orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+    orig_dbg = _ve_get_global("_gemini_debug_log_event")
+    orig_poll = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+
+    async def _scenario() -> None:
+        dbg_events: list[tuple[str, dict[str, object]]] = []
+
+        def _capture_dbg(
+            _sid: str, name: str, payload: dict[str, object] | None = None
+        ) -> None:
+            dbg_events.append((name, dict(payload or {})))
+
+        _ve_patch_global("_gemini_debug_log_event", _capture_dbg)
+        _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.02)
+
+        # --- Case A: ping() -> True preserves stream, keeps step_unmatched_pq_tool_monotonic for cooldown reprobe,
+        #             delayed ERT frame arrives cleanly, and later partial-frame timeout still reconnects ---
+        class _AliveMux:
+            conn = None
+            closed = False
+            draining = False
+
+            def __init__(self) -> None:
+                self.ping_calls = 0
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                self.ping_calls += 1
+                return True
+
+            async def release_stream(
+                self, stream_id: int, *, reset: bool = False
+            ) -> None:
+                _ = (stream_id, reset)
+
+        alive_mux = _AliveMux()
+        st_a = _RobinHTTP2StreamState(
+            stream_id=201,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_a = _RobinMuxResponse(cast(_RobinHTTP2Mux, alive_mux), st_a)
+        resp_a.keep_open = True
+        iter_a = resp_a.content.iter_any()
+        actor_a = _epl_make_actor(run_id="epl_case_a", ert_resp=resp_a, ert_iter=iter_a)
+        actor_a.decoder.step_announced_count = 1
+        actor_a.decoder.step_ert_received_count = 0
+        actor_a.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        connect_a_calls: list[object] = []
+        partial_reconnected = asyncio.Event()
+
+        async def _fake_open_a(
+            *_args: object, **kwargs: object
+        ) -> tuple[object, object]:
+            connect_a_calls.append(kwargs.get("avoid_mux"))
+            partial_reconnected.set()
+            actor_a._ert_closing = True
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_a)
+        task_a = asyncio.create_task(actor_a._ert_driver_loop(iter_a))
+        try:
+            for _ in range(30):
+                if alive_mux.ping_calls > 0:
+                    break
+                await asyncio.sleep(0.01)
+            assert alive_mux.ping_calls == 1
+            assert connect_a_calls == []
+            assert actor_a.decoder.step_ert_wakeup_done is False
+            assert actor_a.decoder.step_unmatched_pq_tool_monotonic > 0.0
+            assert actor_a._ert_last_ping_alive_monotonic > 0.0
+            assert any(name == "ert_ping_alive" for name, _ in dbg_events)
+
+            # Rewind ping-alive cooldown -> triggers a second PING reprobe on the same step
+            actor_a._ert_last_ping_alive_monotonic = (
+                time.monotonic()
+                - float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+                - 0.1
+            )
+            for _ in range(30):
+                if alive_mux.ping_calls >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            assert alive_mux.ping_calls >= 2
+            assert connect_a_calls == []
+
+            # Delayed tool frame arrives on the preserved stream
+            st_a.queue.put_nowait(_epl_build_ert_tool_frame(b"call_epl_delayed_1"))
+            q_item = await asyncio.wait_for(actor_a.mux_queue.get(), timeout=1.0)
+            assert q_item[0] == "ert_chunks"
+            assert connect_a_calls == []
+
+            # Clear pending tool and inject timed-out partial frame via real timestamps -> triggers ert_partial_frame_timeout
+            actor_a.decoder.pending_tool_calls.clear()
+            actor_a.decoder._ert_buf.extend(b"\x00\x00\x00\x00\x10abc")
+            actor_a.decoder.last_ert_inbound_monotonic = time.monotonic() - 15.0
+            actor_a.decoder._ert_partial_since_monotonic = time.monotonic() - 15.0
+            await asyncio.wait_for(partial_reconnected.wait(), timeout=1.0)
+            await asyncio.wait_for(task_a, timeout=1.0)
+            assert len(connect_a_calls) == 1
+            assert any(
+                name == "ert_wakeup_reconnect"
+                and payload.get("reason") == "ert_partial_frame_timeout"
+                for name, payload in dbg_events
+            )
+        finally:
+            actor_a._ert_closing = True
+            st_a.queue.put_nowait(None)
+            if not task_a.done():
+                task_a.cancel()
+                await asyncio.gather(task_a, return_exceptions=True)
+
+        # --- Case B: ERT frame arrives while PING is pending -> cancels ping_task, zero dropped frame ---
+        ping_started_b = asyncio.Event()
+        ping_cancelled_b = asyncio.Event()
+
+        class _SlowPingMux:
+            conn = None
+            closed = False
+            draining = False
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                ping_started_b.set()
+                try:
+                    await asyncio.sleep(5.0)
+                    return False
+                except asyncio.CancelledError:
+                    ping_cancelled_b.set()
+                    raise
+
+            async def release_stream(
+                self, stream_id: int, *, reset: bool = False
+            ) -> None:
+                _ = (stream_id, reset)
+
+        st_b = _RobinHTTP2StreamState(
+            stream_id=202,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_b = _RobinMuxResponse(cast(_RobinHTTP2Mux, _SlowPingMux()), st_b)
+        resp_b.keep_open = True
+        iter_b = resp_b.content.iter_any()
+        actor_b = _epl_make_actor(run_id="epl_case_b", ert_resp=resp_b, ert_iter=iter_b)
+        actor_b.decoder.step_announced_count = 1
+        actor_b.decoder.step_ert_received_count = 0
+        actor_b.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        connect_b_calls = 0
+
+        async def _fake_open_b(
+            *_args: object, **_kwargs: object
+        ) -> tuple[object, object]:
+            nonlocal connect_b_calls
+            connect_b_calls += 1
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_b)
+        task_b = asyncio.create_task(actor_b._ert_driver_loop(iter_b))
+        try:
+            await asyncio.wait_for(ping_started_b.wait(), timeout=1.0)
+            st_b.queue.put_nowait(_epl_build_ert_tool_frame(b"call_epl_race_win"))
+            q_item_b = await asyncio.wait_for(actor_b.mux_queue.get(), timeout=1.0)
+            assert q_item_b[0] == "ert_chunks"
+            await asyncio.wait_for(ping_cancelled_b.wait(), timeout=1.0)
+            assert connect_b_calls == 0
+        finally:
+            actor_b._ert_closing = True
+            st_b.queue.put_nowait(None)
+            if not task_b.done():
+                task_b.cancel()
+                await asyncio.gather(task_b, return_exceptions=True)
+
+        # --- Case C: ping() -> False triggers ert_ping_failed and passes dead_ert_mux as avoid_mux ---
+        class _DeadPingMux:
+            conn = None
+            closed = False
+            draining = False
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
+            async def release_stream(
+                self, stream_id: int, *, reset: bool = False
+            ) -> None:
+                _ = (stream_id, reset)
+
+        dead_mux_c = _DeadPingMux()
+        st_c = _RobinHTTP2StreamState(
+            stream_id=203,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_c = _RobinMuxResponse(cast(_RobinHTTP2Mux, dead_mux_c), st_c)
+        resp_c.keep_open = True
+        iter_c = resp_c.content.iter_any()
+        actor_c = _epl_make_actor(run_id="epl_case_c", ert_resp=resp_c, ert_iter=iter_c)
+        actor_c.decoder.step_announced_count = 1
+        actor_c.decoder.step_ert_received_count = 0
+        actor_c.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        avoid_mux_c: list[object] = []
+
+        async def _fake_open_c(
+            *_args: object, **kwargs: object
+        ) -> tuple[object, object]:
+            avoid_mux_c.append(kwargs.get("avoid_mux"))
+            actor_c._ert_closing = True
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_c)
+        task_c = asyncio.create_task(actor_c._ert_driver_loop(iter_c))
+        try:
+            await asyncio.wait_for(task_c, timeout=1.0)
+            assert avoid_mux_c == [dead_mux_c]
+            assert any(
+                name == "ert_wakeup_reconnect"
+                and payload.get("reason") == "ert_ping_failed"
+                for name, payload in dbg_events
+            )
+        finally:
+            actor_c._ert_closing = True
+            st_c.queue.put_nowait(None)
+            if not task_c.done():
+                task_c.cancel()
+                await asyncio.gather(task_c, return_exceptions=True)
+
+        # --- Case D: Single stream closed while shared mux healthy -> reconnects with avoid_mux=None ---
+        healthy_shared_mux = _AliveMux()
+        st_d = _RobinHTTP2StreamState(
+            stream_id=204,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+            closed=True,
+        )
+        resp_d = _RobinMuxResponse(cast(_RobinHTTP2Mux, healthy_shared_mux), st_d)
+        resp_d.keep_open = True
+        iter_d = resp_d.content.iter_any()
+        actor_d = _epl_make_actor(run_id="epl_case_d", ert_resp=resp_d, ert_iter=iter_d)
+        actor_d.decoder.step_announced_count = 1
+        actor_d.decoder.step_ert_received_count = 0
+        actor_d.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        avoid_mux_d: list[object] = []
+
+        async def _fake_open_d(
+            *_args: object, **kwargs: object
+        ) -> tuple[object, object]:
+            avoid_mux_d.append(kwargs.get("avoid_mux"))
+            actor_d._ert_closing = True
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_d)
+        task_d = asyncio.create_task(actor_d._ert_driver_loop(iter_d))
+        try:
+            await asyncio.wait_for(task_d, timeout=1.0)
+            assert avoid_mux_d == [None]
+        finally:
+            actor_d._ert_closing = True
+            st_d.queue.put_nowait(None)
+            if not task_d.done():
+                task_d.cancel()
+                await asyncio.gather(task_d, return_exceptions=True)
+
+        # --- Case E: _RobinMuxResponse wrapping stub mux without .ping -> branch 2c, never disconnects ---
+        class _NoPingMux:
+            conn = None
+            closed = False
+            draining = False
+
+            async def release_stream(
+                self, stream_id: int, *, reset: bool = False
+            ) -> None:
+                _ = (stream_id, reset)
+
+        st_e = _RobinHTTP2StreamState(
+            stream_id=205,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_e = _RobinMuxResponse(cast(_RobinHTTP2Mux, _NoPingMux()), st_e)
+        resp_e.keep_open = True
+        iter_e = resp_e.content.iter_any()
+        actor_e = _epl_make_actor(run_id="epl_case_e", ert_resp=resp_e, ert_iter=iter_e)
+        actor_e.decoder.step_announced_count = 1
+        actor_e.decoder.step_ert_received_count = 0
+        actor_e.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        connect_e_calls = 0
+
+        async def _fake_open_e(
+            *_args: object, **_kwargs: object
+        ) -> tuple[object, object]:
+            nonlocal connect_e_calls
+            connect_e_calls += 1
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_e)
+        task_e = asyncio.create_task(actor_e._ert_driver_loop(iter_e))
+        try:
+            await asyncio.sleep(0.06)
+            assert connect_e_calls == 0
+            assert actor_e.decoder.step_unmatched_pq_tool_monotonic == 0.0
+            assert actor_e.decoder.step_ert_wakeup_done is False
+        finally:
+            actor_e._ert_closing = True
+            st_e.queue.put_nowait(None)
+            if not task_e.done():
+                task_e.cancel()
+                await asyncio.gather(task_e, return_exceptions=True)
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
+        _ve_patch_global("_gemini_debug_log_event", orig_dbg)
+        _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll)
+
+
+def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> None:
+    """BUG_REPRO: ERT view_file aligns f3.content == f4[0].f2 full path, preserves note/fallback/isolation, and strips Content-Type on upload wire."""
+    # 1. Direct payload.py contract: view_file with attachment aligns f3["content"] == f4[0].f2
+    item_ok: dict[str, object] = {
+        "id": "call_vf_align_1",
+        "wire_call_id": "wire_vf_align_1",
+        "wire_call_id_present": True,
+        "name": "read_image",
+        "_orig_call_name": "client:view_file",
+        "output": "Image loaded: sample_image.png",
+        "_robin_ert_attachments": [
+            {
+                "blob_id": "/contrib_service/ttl_1d/selftest_align_01",
+                "mime_type": "image/png",
+                "file_name": "/w/workspace/sample_image.png",
+            }
+        ],
+        "_spliced_user_notice": "keep user notice",
+        "_robin_image_upload_note": "keep upload note",
+    }
+    proj_ok = _robin_project_tool_result_dict(item_ok)
+    assert proj_ok["status"] == "success"
+    assert proj_ok["content"] == "/w/workspace/sample_image.png"
+    assert proj_ok["note"] == "Image loaded: sample_image.png"
+    assert "keep user notice" in str(proj_ok["harness_user_notice"])
+    assert proj_ok["image_upload_note"] == "keep upload note"
+
+    # Encoded wire frame: f1 == b"view_file", f4[0].f2 == b"/w/workspace/sample_image.png"
+    frame_ok = _robin_build_execute_remote_tools_result_frames([item_ok])[0]
+    fn_ok = _rri_ert_decode_fn_resp(frame_ok)
+    assert fn_ok[1][0][1] == b"view_file"
+    att0_pb = _rri_ert_parse_pb(cast(bytes, fn_ok[4][0][1]))
+    assert att0_pb[2][0][1] == b"/w/workspace/sample_image.png"
+
+    # Whitespace-only output must NOT create an empty note key
+    item_ws = dict(item_ok)
+    item_ws["output"] = "   \n\t  "
+    proj_ws = _robin_project_tool_result_dict(item_ws)
+    assert proj_ws["content"] == "/w/workspace/sample_image.png"
+    assert "note" not in proj_ws
+
+    # Empty file_name falls back to "image.png" identically in f3 and f4
+    item_empty_fn: dict[str, object] = {
+        "id": "call_vf_empty_fn",
+        "wire_call_id": "wire_vf_empty_fn",
+        "wire_call_id_present": True,
+        "name": "read_image",
+        "_orig_call_name": "client:view_file",
+        "output": "ok",
+        "_robin_ert_attachments": [
+            {
+                "blob_id": "/contrib_service/ttl_1d/selftest_empty_fn",
+                "mime_type": "image/png",
+                "file_name": "",
+            }
+        ],
+    }
+    proj_empty_fn = _robin_project_tool_result_dict(item_empty_fn)
+    assert proj_empty_fn["content"] == "image.png"
+    frame_empty_fn = _robin_build_execute_remote_tools_result_frames([item_empty_fn])[0]
+    fn_empty_fn = _rri_ert_decode_fn_resp(frame_empty_fn)
+    att_empty_pb = _rri_ert_parse_pb(cast(bytes, fn_empty_fn[4][0][1]))
+    assert att_empty_pb[2][0][1] == b"image.png"
+
+    # Non-image view_file and execute_mcp(read_image) keep original projection
+    item_text_vf: dict[str, object] = {
+        "id": "call_vf_txt",
+        "name": "view_file",
+        "_orig_call_name": "client:view_file",
+        "output": "line 1\nline 2",
+    }
+    proj_txt = _robin_project_tool_result_dict(item_text_vf)
+    assert proj_txt["status"] == "success"
+    assert proj_txt["content"] == "line 1\nline 2"
+    assert "note" not in proj_txt
+
+    item_mcp_img: dict[str, object] = {
+        "id": "call_mcp_img",
+        "name": "read_image",
+        "_orig_call_name": "client:execute_mcp",
+        "_mcp_server": "veh",
+        "_mcp_tool": "read_image",
+        "output": "Image loaded via MCP",
+        "_robin_ert_attachments": item_ok["_robin_ert_attachments"],
+    }
+    proj_mcp = _robin_project_tool_result_dict(item_mcp_img)
+    assert proj_mcp["tool"] == "read_image"
+    assert proj_mcp["output"] == "Image loaded via MCP"
+    assert "content" not in proj_mcp
+
+    # 2. End-to-end actor path priority, multi-image fallback, partial batch isolation, DSH XML <path>, and telemetry
+    class _FakeHttpSession:
+        closed = False
+
+    orig_upload = _ve_get_global("_robin_upload_and_process_single_file")
+    orig_dbg = _ve_get_global("_gemini_debug_log_event")
+
+    async def _run_actor_checks() -> None:
+        fr_events: list[tuple[str, str, dict[str, object]]] = []
+
+        def _cap_dbg(sid: str, ev: str, data: dict[str, object]) -> None:
+            fr_events.append((sid, ev, dict(data)))
+
+        _ve_patch_global("_gemini_debug_log_event", _cap_dbg)
+        uploaded_names: list[str] = []
+
+        async def _fake_up(
+            session: object,
+            access_token: str,
+            spec: _RobinAttachmentSpec,
+            *,
+            device_id: str,
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "default",
+            run_process_file: bool = True,
+        ) -> _RobinAttachmentSpec:
+            _ = (
+                session,
+                access_token,
+                device_id,
+                bard_mode_id,
+                server_token,
+                session_id,
+                run_process_file,
+            )
+            if spec.file_name == "/w/workspace/fail_me.png":
+                raise RuntimeError("simulated upload error")
+            uploaded_names.append(spec.file_name)
+            return _RobinAttachmentSpec(
+                file_name=spec.file_name,
+                mime_type=spec.mime_type,
+                raw_bytes=spec.raw_bytes,
+                file_type=1,
+                blob_id=f"/contrib_service/ttl_1d/selftest_path_{len(uploaded_names):02d}",
+                cache_key="",
+            )
+
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_up)
+
+        # (a) Relative orig_args + absolute adapted_args -> prefers absolute path;
+        #     partial failure on frame 1 leaves frame 1 text intact
+        inv_rel = _RobinToolInvocation(
+            invocation_id="inv_rel",
+            run_id="run_path",
+            wire_call_id="wire_rel",
+            wire_call_id_present=True,
+            public_tool_call_id="call_rel",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "./pic.png"},
+            adapted_args={"file_path": "/w/workspace/pic.png"},
+            source="ert",
+        )
+        inv_fail = _RobinToolInvocation(
+            invocation_id="inv_fail",
+            run_id="run_path",
+            wire_call_id="wire_fail",
+            wire_call_id_present=True,
+            public_tool_call_id="call_fail",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={"AbsolutePath": "/w/workspace/fail_me.png"},
+            adapted_args={"file_path": "/w/workspace/fail_me.png"},
+            source="ert",
+        )
+        actor_p = _rri_ert_make_actor(
+            session_id="ert_path_align",
+            http_session=_FakeHttpSession(),
+            tool_calls=[],
+            invocations=[inv_rel, inv_fail],
+        )
+        out_0: dict[str, object] = {
+            "id": "call_rel",
+            "wire_call_id": "wire_rel",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "<path>/w/workspace/pic.png</path>\n<type>image</type>\nNormalized copy at /tmp/norm_copy.webp",
+        }
+        out_1: dict[str, object] = {
+            "id": "call_fail",
+            "wire_call_id": "wire_fail",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Fallback text for failed image",
+        }
+        f0 = _robin_build_execute_remote_tools_result_frames([out_0])[0]
+        f1 = _robin_build_execute_remote_tools_result_frames([out_1])[0]
+        rec_p = _RobinToolOutputReconcile()
+        rec_p.frames = [f0, f1]
+        rec_p.frame_records = [
+            ("call_rel", inv_rel, "DISPATCHED", "", f0),
+            ("call_fail", inv_fail, "DISPATCHED", "", f1),
+        ]
+        rec_p.ert_image_frame_items = [
+            (0, out_0, [{"mime_type": "image/webp", "data_b64": _RRI_ERT_PNG_1X1_B64}]),
+            (1, out_1, [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}]),
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_p)
+        assert uploaded_names == ["/w/workspace/pic.png"]
+        fn_0 = _rri_ert_decode_fn_resp(rec_p.frames[0])
+        fn_1 = _rri_ert_decode_fn_resp(rec_p.frames[1])
+        att_0 = _rri_ert_parse_pb(cast(bytes, fn_0[4][0][1]))
+        assert att_0[2][0][1] == b"/w/workspace/pic.png"
+        assert b"/w/workspace/pic.png" in cast(bytes, fn_0[3][0][1])
+        assert 4 not in fn_1
+        assert b"Fallback text for failed image" in cast(bytes, fn_1[3][0][1])
+        ert_fr = [ev for ev in fr_events if ev[1] == "ert_image_upload"][-1][2]
+        assert ert_fr["f4_mime_types"] == ["image/webp"]
+        assert ert_fr["f4_file_exts"] == [".png"]
+        assert ert_fr["f4_file_name_is_abs"] is True
+        assert ert_fr["f3_content_matches_f4"] is True
+        assert "content" in cast(list[str], ert_fr["f3_keys"])
+        assert "/w/workspace/pic.png" not in json.dumps(ert_fr)
+
+        # (b) Multi-image single frame without path -> image_1.png, image_2.png fallback & DSH XML <path> without Normalized copy
+        uploaded_names.clear()
+        inv_no_path = _RobinToolInvocation(
+            invocation_id="inv_np",
+            run_id="run_np",
+            wire_call_id="wire_np",
+            wire_call_id_present=True,
+            public_tool_call_id="call_np",
+            orig_call_name="client:view_file",
+            dsh_tool_name="read_image",
+            orig_args={},
+            adapted_args={},
+            source="ert",
+        )
+        out_np: dict[str, object] = {
+            "id": "call_np",
+            "wire_call_id": "wire_np",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "Normalized copy at /tmp/should_not_grab.webp",
+        }
+        f_np = _robin_build_execute_remote_tools_result_frames([out_np])[0]
+        rec_np = _RobinToolOutputReconcile()
+        rec_np.frames = [f_np]
+        rec_np.frame_records = [("call_np", inv_no_path, "DISPATCHED", "", f_np)]
+        rec_np.ert_image_frame_items = [
+            (
+                0,
+                out_np,
+                [
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                    {"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64},
+                ],
+            )
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_np)
+        assert uploaded_names == ["image_1.png", "image_2.png"]
+
+        # (b2) Positive control: orig_args={} & adapted_args={} with DSH XML <path> -> extracts <path> and ignores Normalized copy
+        uploaded_names.clear()
+        out_xml: dict[str, object] = {
+            "id": "call_np",
+            "wire_call_id": "wire_np",
+            "wire_call_id_present": True,
+            "name": "read_image",
+            "_orig_call_name": "client:view_file",
+            "output": "<path>/w/workspace/from_xml.png</path>\nNormalized copy at /tmp/norm.webp",
+        }
+        f_xml = _robin_build_execute_remote_tools_result_frames([out_xml])[0]
+        rec_xml = _RobinToolOutputReconcile()
+        rec_xml.frames = [f_xml]
+        rec_xml.frame_records = [("call_np", inv_no_path, "DISPATCHED", "", f_xml)]
+        rec_xml.ert_image_frame_items = [
+            (
+                0,
+                out_xml,
+                [{"mime_type": "image/png", "data_b64": _RRI_ERT_PNG_1X1_B64}],
+            )
+        ]
+        await actor_p._upload_and_patch_ert_image_frames(rec_xml)
+        assert uploaded_names == ["/w/workspace/from_xml.png"]
+
+        # (c) Real aiohttp.ClientRequest + _robin_upload_and_process_single_file wire header verification
+        import aiohttp.client_reqrep
+        import yarl
+
+        req_start = aiohttp.client_reqrep.ClientRequest(
+            "POST",
+            yarl.URL("https://upload.example.invalid/upload/"),
+            data=b"",
+            headers={"X-Goog-Upload-Command": "start"},
+            skip_auto_headers={"Content-Type"},
+        )
+        assert "Content-Type" not in req_start.headers
+        req_put = aiohttp.client_reqrep.ClientRequest(
+            "PUT",
+            yarl.URL("https://upload.example.invalid/upload/?upload_id=u1"),
+            data=b"abc",
+            headers={"X-Goog-Upload-Command": "upload, finalize"},
+            skip_auto_headers={"Content-Type"},
+        )
+        assert "Content-Type" not in req_put.headers
+
+        recorded_calls: list[tuple[str, dict[str, str], set[str]]] = []
+
+        class _WireResp:
+            def __init__(self, body: bytes, hdrs: dict[str, str]) -> None:
+                self.status = 200
+                self.headers = hdrs
+                self._body = body
+
+            async def __aenter__(self) -> _WireResp:
+                return self
+
+            async def __aexit__(self, *_a: object) -> None:
+                return None
+
+            async def read(self) -> bytes:
+                return self._body
+
+        class _WireSession:
+            def post(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                recorded_calls.append(
+                    ("POST", dict(headers or {}), set(skip_auto_headers or ()))
+                )
+                return _WireResp(
+                    b"", {"x-goog-upload-url": "https://upload.example.invalid/?u=1"}
+                )
+
+            def put(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                recorded_calls.append(
+                    ("PUT", dict(headers or {}), set(skip_auto_headers or ()))
+                )
+                return _WireResp(b"/contrib_service/ttl_1d/selftest_wire_01", {})
+
+        spec_wire = _RobinAttachmentSpec(
+            file_name="/w/workspace/wire_test.png",
+            mime_type="image/png",
+            raw_bytes=base64.b64decode(_RRI_ERT_PNG_1X1_B64),
+            file_type=1,
+        )
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        up_res = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, _WireSession()),
+            "tok_wire_unique_01",
+            spec_wire,
+            device_id="dev_wire_01",
+            run_process_file=False,
+        )
+        assert up_res.blob_id == "/contrib_service/ttl_1d/selftest_wire_01"
+        assert len(recorded_calls) == 2
+        assert recorded_calls[0][0] == "POST"
+        assert "Content-Type" in recorded_calls[0][2]
+        assert recorded_calls[1][0] == "PUT"
+        assert "Content-Type" not in recorded_calls[1][1]
+        assert "X-Goog-Upload-Content-Length" not in recorded_calls[1][1]
+        assert "Content-Type" in recorded_calls[1][2]
+        # file_uploaded debug log uses basename only (desensitized)
+        fu_evts = [ev[2] for ev in fr_events if ev[1] == "file_uploaded"]
+        assert fu_evts and fu_evts[-1]["file_name"] == "wire_test.png"
+
+        # (d) X-Http-Method-Override: PUT fallback branch (custom post, non-custom put)
+        override_calls: list[tuple[dict[str, str], set[str]]] = []
+
+        class _WirePostOnlySession:
+            def post(
+                self,
+                url: str,
+                *,
+                data: bytes = b"",
+                headers: dict[str, str] | None = None,
+                skip_auto_headers: Iterable[str] | None = None,
+            ) -> _WireResp:
+                _ = (url, data)
+                hdrs = dict(headers or {})
+                override_calls.append((hdrs, set(skip_auto_headers or ())))
+                if hdrs.get("X-Http-Method-Override") == "PUT":
+                    return _WireResp(
+                        b"/contrib_service/ttl_1d/selftest_override_01", {}
+                    )
+                return _WireResp(
+                    b"", {"x-goog-upload-url": "https://upload.example.invalid/?u=2"}
+                )
+
+        spec_override = _RobinAttachmentSpec(
+            file_name="/w/workspace/override_test.png",
+            mime_type="image/png",
+            raw_bytes=base64.b64decode(_RRI_ERT_PNG_1X1_B64) + b"\x02",
+            file_type=1,
+        )
+        up_ov = await _robin_upload_and_process_single_file(
+            cast(aiohttp.ClientSession, _WirePostOnlySession()),
+            "tok_wire_unique_02",
+            spec_override,
+            device_id="dev_wire_02",
+            run_process_file=False,
+        )
+        assert up_ov.blob_id == "/contrib_service/ttl_1d/selftest_override_01"
+        assert len(override_calls) == 2
+        assert "Content-Type" in override_calls[0][1]
+        assert override_calls[1][0].get("X-Http-Method-Override") == "PUT"
+        assert "Content-Type" not in override_calls[1][0]
+        assert "X-Goog-Upload-Content-Length" not in override_calls[1][0]
+        assert "Content-Type" in override_calls[1][1]
+
+    try:
+        asyncio.run(_run_actor_checks())
+    finally:
+        _ve_patch_global("_robin_upload_and_process_single_file", orig_upload)
+        _ve_patch_global("_gemini_debug_log_event", orig_dbg)
+
+
+def test_robin_h2_mux_draining_ping_4states_and_actor_preservation() -> None:
+    """BUG_REPRO: STATE_DRAINING mux supports real HTTP/2 PING across all 4 states and actor preserves live draining ERT stream."""
+    orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+    orig_dbg = _ve_get_global("_gemini_debug_log_event")
+    orig_poll = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+
+    async def _scenario() -> None:
+        # 1. Real _RobinHTTP2Mux in STATE_DRAINING (with 1 active stream) across all 4 modes
+        for mode in ("ack", "goaway", "eof", "blackhole"):
+            mux, _, _, ping_seen = _epl_make_h2_mux_pair(mode=mode)
+            try:
+                hdr_ready: asyncio.Future[bool] = (
+                    asyncio.get_running_loop().create_future()
+                )
+                hdr_ready.set_result(True)
+                active_st = _RobinHTTP2StreamState(
+                    stream_id=1,
+                    status=200,
+                    headers={":status": "200"},
+                    queue=asyncio.Queue(),
+                    headers_ready=hdr_ready,
+                    ended_event=asyncio.Event(),
+                )
+                mux.streams[1] = active_st
+                mux.enter_draining()
+                assert mux.draining is True and mux.closed is False
+                ok = await mux.ping(timeout_s=0.08 if mode == "blackhole" else 0.5)
+                assert ping_seen.is_set()
+                if mode == "ack":
+                    assert ok is True
+                    assert mux.draining is True and mux.closed is False
+                    assert not mux._pending_pings
+                elif mode == "goaway":
+                    assert ok is False
+                    assert mux.closed is True
+                    assert not mux._pending_pings
+                elif mode == "eof":
+                    assert ok is False
+                    assert mux.closed is True
+                    assert not mux._pending_pings
+                else:
+                    assert ok is False
+                    assert mux.closed is True and mux.draining is False
+                    assert not mux._pending_pings
+            finally:
+                mux.close_nowait()
+                await asyncio.gather(mux._reader_task, return_exceptions=True)
+
+        # 2. actor._ert_driver_loop with draining=True, closed=False
+        dbg_events: list[tuple[str, dict[str, object]]] = []
+
+        def _cap_dbg(
+            _sid: str, name: str, payload: dict[str, object] | None = None
+        ) -> None:
+            dbg_events.append((name, dict(payload or {})))
+
+        _ve_patch_global("_gemini_debug_log_event", _cap_dbg)
+        _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.02)
+
+        class _DrainingMux:
+            conn = None
+            closed = False
+            draining = True
+
+            def __init__(self, *, alive: bool) -> None:
+                self._alive = alive
+                self.ping_calls = 0
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                self.ping_calls += 1
+                return self._alive
+
+            async def release_stream(
+                self, stream_id: int, *, reset: bool = False
+            ) -> None:
+                _ = (stream_id, reset)
+
+        # (a) draining=True + ping()->True preserves stream, zero ert_transport_unhealthy
+        dr_alive_mux = _DrainingMux(alive=True)
+        st_da = _RobinHTTP2StreamState(
+            stream_id=301,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_da = _RobinMuxResponse(cast(_RobinHTTP2Mux, dr_alive_mux), st_da)
+        resp_da.keep_open = True
+        iter_da = resp_da.content.iter_any()
+        actor_da = _epl_make_actor(
+            run_id="epl_drain_alive", ert_resp=resp_da, ert_iter=iter_da
+        )
+        actor_da.decoder.step_announced_count = 1
+        actor_da.decoder.step_ert_received_count = 0
+        actor_da.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        connect_da = 0
+
+        async def _fake_open_da(*_a: object, **_kw: object) -> tuple[object, object]:
+            nonlocal connect_da
+            connect_da += 1
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_da)
+        task_da = asyncio.create_task(actor_da._ert_driver_loop(iter_da))
+        try:
+            for _ in range(30):
+                if dr_alive_mux.ping_calls > 0:
+                    break
+                await asyncio.sleep(0.01)
+            assert dr_alive_mux.ping_calls == 1
+            assert connect_da == 0
+            assert not any(
+                n == "ert_wakeup_reconnect"
+                and p.get("reason") == "ert_transport_unhealthy"
+                for n, p in dbg_events
+            )
+            assert any(n == "ert_ping_alive" for n, _ in dbg_events)
+        finally:
+            actor_da._ert_closing = True
+            st_da.queue.put_nowait(None)
+            if not task_da.done():
+                task_da.cancel()
+                await asyncio.gather(task_da, return_exceptions=True)
+
+        # (b) draining=True + ping()->False triggers ert_ping_failed with avoid_mux=dr_dead_mux
+        dr_dead_mux = _DrainingMux(alive=False)
+        st_dd = _RobinHTTP2StreamState(
+            stream_id=302,
+            status=200,
+            headers={":status": "200"},
+            queue=asyncio.Queue(),
+            headers_ready=asyncio.get_running_loop().create_future(),
+            ended_event=asyncio.Event(),
+        )
+        resp_dd = _RobinMuxResponse(cast(_RobinHTTP2Mux, dr_dead_mux), st_dd)
+        resp_dd.keep_open = True
+        iter_dd = resp_dd.content.iter_any()
+        actor_dd = _epl_make_actor(
+            run_id="epl_drain_dead", ert_resp=resp_dd, ert_iter=iter_dd
+        )
+        actor_dd.decoder.step_announced_count = 1
+        actor_dd.decoder.step_ert_received_count = 0
+        actor_dd.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+
+        avoid_dd: list[object] = []
+
+        async def _fake_open_dd(*_a: object, **kw: object) -> tuple[object, object]:
+            avoid_dd.append(kw.get("avoid_mux"))
+            actor_dd._ert_closing = True
+            return None, None
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_dd)
+        task_dd = asyncio.create_task(actor_dd._ert_driver_loop(iter_dd))
+        try:
+            await asyncio.wait_for(task_dd, timeout=1.0)
+            assert dr_dead_mux.ping_calls == 1
+            assert avoid_dd == [dr_dead_mux]
+            assert any(
+                n == "ert_wakeup_reconnect" and p.get("reason") == "ert_ping_failed"
+                for n, p in dbg_events
+            )
+        finally:
+            actor_dd._ert_closing = True
+            st_dd.queue.put_nowait(None)
+            if not task_dd.done():
+                task_dd.cancel()
+                await asyncio.gather(task_dd, return_exceptions=True)
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
+        _ve_patch_global("_gemini_debug_log_event", orig_dbg)
+        _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll)
+
+
+def _trp_setattr(obj: object, name: str, value: object) -> None:
+    setattr(obj, name, value)
+
+
+def _trp_path_exists(path: str) -> bool:
+    return os.path.exists(path)
+
+
+def _trp_is_symlink(path: str) -> bool:
+    return os.path.islink(path)
+
+
+def _trp_write_bytes(path: str, data: bytes) -> None:
+    with open(path, "wb") as fp:
+        fp.write(data)
+
+
+def _trp_make_temp_dir(prefix: str = "vrp_") -> str:
+    path = f"/tmp/{prefix}{uuid.uuid4().hex[:8]}"
+    os.mkdir(path, 0o700)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _trp_save_env(keys: tuple[str, ...]) -> dict[str, str | None]:
+    return {k: os.environ.get(k) for k in keys}
+
+
+def _trp_restore_env(saved: dict[str, str | None]) -> None:
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
+def _trp_reset_relay_state(local_run_ids: list[str] | None = None) -> None:
+    _relay_clear_active_run(None)
+    _RELAY_HTTP_WAITERS.clear()
+    for rid in local_run_ids or []:
+        _ROBIN_ACTIVE_RUNS.pop(rid, None)
+
+
+def _trp_sample_dsh_tools(desc_tag: str = "prod") -> list[dict[str, object]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "read_image",
+                "description": f"Read image ({desc_tag})",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": f"Read text ({desc_tag})",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file": {"type": "string"}},
+                    "required": ["file"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": f"Run shell ({desc_tag})",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"cmd": {"type": "string"}},
+                    "required": ["cmd"],
+                },
+            },
+        },
+    ]
+
+
+def _trp_sample_mcp_tools(desc_tag: str = "peer") -> list[dict[str, object]]:
+    return [
+        {
+            "name": "read_image",
+            "description": f"Read image ({desc_tag})",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "read",
+            "description": f"Read text ({desc_tag})",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}},
+                "required": ["file"],
+            },
+        },
+        {
+            "name": "bash",
+            "description": f"Run shell ({desc_tag})",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"cmd": {"type": "string"}},
+                "required": ["cmd"],
+            },
+        },
+    ]
+
+
+class _trp_DummyDecoder:
+    def __init__(self) -> None:
+        self.is_completed = False
+        self.announced_client_tool_ids: set[str] = set()
+        self.pending_tool_calls: list[dict[str, object]] = []
+
+
+class _trp_LocalResult:
+    def __init__(self, response_dict: dict[str, object]) -> None:
+        self.response_dict = response_dict
+
+
+class _trp_FakeActor:
+    def __init__(
+        self,
+        run: _RobinRunState,
+        loop: asyncio.AbstractEventLoop,
+        *,
+        owner_tag: str = "prod",
+    ) -> None:
+        self.run = run
+        self.loop = loop
+        self.decoder = _trp_DummyDecoder()
+        self.owner_tag = owner_tag
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.command_status_calls: list[dict[str, object]] = []
+
+    async def _relay_dispatch_tool_call(
+        self,
+        tool_name: str,
+        tool_args: dict[str, object],
+        job_id: str,
+        ctx: dict[str, object],
+    ) -> tuple[object | None, _trp_LocalResult]:
+        _ = (job_id, ctx)
+        self.calls.append((tool_name, dict(tool_args)))
+        return None, _trp_LocalResult(
+            {
+                "owner": self.owner_tag,
+                "tool": tool_name,
+                "args": dict(tool_args),
+            }
+        )
+
+    async def _relay_dispatch_command_status(
+        self,
+        tool_args: dict[str, object],
+        job_id: str,
+        ctx: dict[str, object],
+    ) -> tuple[dict[str, object], str]:
+        _ = (job_id, ctx)
+        self.command_status_calls.append(dict(tool_args))
+        return {"owner": self.owner_tag, "status": "done", "output": "ok"}, "done"
+
+    async def _relay_release_carrier(
+        self, job_id: str, *, build_snapshot: bool = False
+    ) -> dict[str, object]:
+        _ = (job_id, build_snapshot)
+        return {"status": "done"}
+
+    async def _relay_abort_tool_call(self, job_id: str) -> None:
+        _ = job_id
+
+    async def _relay_try_background(self, inv: object) -> dict[str, object] | None:
+        _ = inv
+        return None
+
+
+def _trp_make_local_run(
+    run_id: str,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    desc_tag: str = "prod",
+) -> tuple[_RobinRunState, _trp_FakeActor]:
+    dsh_tools = _trp_sample_dsh_tools(desc_tag)
+    run = _RobinRunState(
+        run_id=run_id,
+        session_key=f"sess_{run_id}",
+        client_session_id=f"csid_{run_id}",
+        principal_id="principal_selftest",
+        boot_key=f"boot_{run_id}",
+        full_key=f"full_{run_id}",
+        dsh_tools=dsh_tools,
+    )
+    actor = _trp_FakeActor(run, loop, owner_tag=desc_tag)
+    _ROBIN_ACTIVE_RUNS[run_id] = run
+    _relay_bind_active_run(run, cast(RobinRunActorProtocol, actor))
+    return run, actor
+
+
+def _trp_parse_mcp_call_body(body: bytes) -> dict[str, object]:
+    data = json.loads(body.decode("utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def test_relay_peer_default_disabled_no_socket_created() -> None:
+    """BUG_REPRO: Peer Broker is strictly disabled by default and creates 0700/0600 UDS only when enabled."""
+    env_keys = (
+        "VE_RELAY_PEER_ENABLED",
+        "VE_RELAY_PEER_SOCKET_PATH",
+        "VE_USER_TOOL_RELAY_ENABLED",
+        "VE_USER_TOOL_RELAY_URL",
+        "VE_USER_TOOL_RELAY_TOKEN",
+    )
+    saved = _trp_save_env(env_keys)
+    tmp_root = f"/tmp/vrp_dis_{uuid.uuid4().hex[:8]}"
+    sock_path = f"{tmp_root}/broker.sock"
+    try:
+        os.environ.pop("VE_RELAY_PEER_ENABLED", None)
+        assert _relay_peer_enabled() is False
+        os.environ["VE_RELAY_PEER_ENABLED"] = "0"
+        assert _relay_peer_enabled() is False
+        os.environ["VE_RELAY_PEER_SOCKET_PATH"] = sock_path
+        os.environ["VE_USER_TOOL_RELAY_ENABLED"] = "1"
+        os.environ["VE_USER_TOOL_RELAY_URL"] = "wss://127.0.0.1:9/ws"
+        os.environ["VE_USER_TOOL_RELAY_TOKEN"] = "tok_test_disabled"
+
+        async def _run() -> None:
+            client = _VoiceEdgeRelayClient()
+
+            async def _fake_session_once(_url: str) -> None:
+                assert not _trp_path_exists(tmp_root)
+                assert not _trp_path_exists(sock_path)
+                client._stop.set()
+
+            _trp_setattr(client, "_session_once", _fake_session_once)
+            await client._run_forever()
+            assert client._peer_broker is None
+            assert not _trp_path_exists(tmp_root)
+            assert not _trp_path_exists(sock_path)
+
+            os.environ["VE_RELAY_PEER_ENABLED"] = "1"
+            assert _relay_peer_enabled() is True
+            client2 = _VoiceEdgeRelayClient()
+            observed_serving = False
+
+            async def _fake_session_enabled(_url: str) -> None:
+                nonlocal observed_serving
+                assert client2._peer_broker is not None
+                observed_serving = client2._peer_broker.is_serving
+                dir_st = os.lstat(tmp_root)
+                sock_st = os.lstat(sock_path)
+                assert stat.S_ISDIR(dir_st.st_mode)
+                assert not stat.S_ISLNK(dir_st.st_mode)
+                assert dir_st.st_uid == os.getuid()
+                assert stat.S_IMODE(dir_st.st_mode) == 0o700
+                assert stat.S_ISSOCK(sock_st.st_mode)
+                assert not stat.S_ISLNK(sock_st.st_mode)
+                assert sock_st.st_uid == os.getuid()
+                assert stat.S_IMODE(sock_st.st_mode) == 0o600
+                client2._stop.set()
+
+            _trp_setattr(client2, "_session_once", _fake_session_enabled)
+            await client2._run_forever()
+            assert observed_serving is True
+            assert client2._peer_broker is None
+            assert not _trp_path_exists(sock_path)
+
+        asyncio.run(_run())
+    finally:
+        _trp_restore_env(saved)
+        _trp_reset_relay_state()
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def test_relay_peer_uds_security_symlink_and_length_guard() -> None:
+    """BUG_REPRO: Enforce UDS symlink/file/length/wide-parent guards, stale cleanup, and client checks."""
+    tmp_priv = _trp_make_temp_dir("vrp_sec_")
+    tmp_wide = f"/tmp/vrp_w_{uuid.uuid4().hex[:8]}"
+    os.mkdir(tmp_wide, 0o755)
+    os.chmod(tmp_wide, 0o755)
+    try:
+
+        async def _run() -> None:
+            client = _VoiceEdgeRelayClient()
+
+            # 1. Relative path rejected
+            b_rel = client._build_peer_broker("relative/broker.sock")
+            try:
+                await b_rel.start()
+                raise AssertionError("expected ValueError for relative path")
+            except ValueError:
+                pass
+
+            # 2. >103 byte path rejected
+            overlong = f"{tmp_priv}/" + ("a" * 100) + ".sock"
+            assert len(os.fsencode(overlong)) > 103
+            b_long = client._build_peer_broker(overlong)
+            try:
+                await b_long.start()
+                raise AssertionError("expected ValueError for overlong path")
+            except ValueError:
+                pass
+
+            # 3. Wide-permission existing parent (/tmp or 0755 dir) rejected without chmod
+            wide_sock = f"{tmp_wide}/b.sock"
+            b_wide = client._build_peer_broker(wide_sock)
+            try:
+                await b_wide.start()
+                raise AssertionError("expected PermissionError for 0755 parent")
+            except PermissionError:
+                pass
+            assert stat.S_IMODE(os.lstat(tmp_wide).st_mode) == 0o755
+
+            b_tmp_root = client._build_peer_broker(
+                f"/tmp/vrp_root_{uuid.uuid4().hex[:6]}.sock"
+            )
+            try:
+                await b_tmp_root.start()
+                raise AssertionError("expected PermissionError for /tmp root parent")
+            except PermissionError:
+                pass
+
+            # 4. Symlink target rejected
+            link_target = f"{tmp_priv}/real.sock"
+            sym_sock = f"{tmp_priv}/sym.sock"
+            os.symlink(link_target, sym_sock)
+            b_sym = client._build_peer_broker(sym_sock)
+            try:
+                await b_sym.start()
+                raise AssertionError("expected PermissionError for symlink target")
+            except PermissionError:
+                pass
+            assert _trp_is_symlink(sym_sock)
+
+            # Client-side check also rejects symlink and regular file
+            peer_sym = RelayPeerClient(socket_path=sym_sock)
+            try:
+                await peer_sym.connect()
+                raise AssertionError(
+                    "expected PermissionError on client symlink connect"
+                )
+            except PermissionError:
+                pass
+
+            # 5. Regular file target rejected
+            reg_file = f"{tmp_priv}/plain.sock"
+            _trp_write_bytes(reg_file, b"not a socket")
+            b_reg = client._build_peer_broker(reg_file)
+            try:
+                await b_reg.start()
+                raise AssertionError("expected PermissionError for regular file target")
+            except PermissionError:
+                pass
+            peer_reg = RelayPeerClient(socket_path=reg_file)
+            try:
+                await peer_reg.connect()
+                raise AssertionError(
+                    "expected PermissionError on client regular file connect"
+                )
+            except PermissionError:
+                pass
+
+            # 6. Stale socket safely unlinked and taken over; active broker refuses hijack without unlinking
+            stale_path = f"{tmp_priv}/live.sock"
+            stale_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stale_sock.bind(stale_path)
+            stale_sock.close()
+            assert _trp_path_exists(stale_path)
+
+            b_live = client._build_peer_broker(stale_path)
+            await b_live.start()
+            try:
+                assert b_live.is_serving
+                st_live = os.lstat(stale_path)
+                assert stat.S_IMODE(st_live.st_mode) == 0o600
+                assert b_live._bound_inode == (st_live.st_dev, st_live.st_ino)
+                b_dup = client._build_peer_broker(stale_path)
+                try:
+                    await b_dup.start()
+                    raise AssertionError(
+                        "expected OSError when hijacking active broker"
+                    )
+                except OSError:
+                    pass
+                assert _trp_path_exists(stale_path)
+            finally:
+                await b_live.close()
+            assert not _trp_path_exists(stale_path)
+            assert b_live._bound_inode is None
+            assert b_live._bound_path == ""
+
+            # 7. close() inode guard prevents unlinking replaced socket / regular file / symlink
+            rep_sock_path = f"{tmp_priv}/rep_sock.sock"
+            b_rep_sock = client._build_peer_broker(rep_sock_path)
+            await b_rep_sock.start()
+            st_orig_sock = os.lstat(rep_sock_path)
+            orig_sock_inode = (st_orig_sock.st_dev, st_orig_sock.st_ino)
+            assert b_rep_sock._bound_inode == orig_sock_inode
+            other_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                os.unlink(rep_sock_path)
+                other_sock.bind(rep_sock_path)
+                st_new_sock = os.lstat(rep_sock_path)
+                new_sock_inode = (st_new_sock.st_dev, st_new_sock.st_ino)
+                assert new_sock_inode != orig_sock_inode
+                await b_rep_sock.close()
+                assert b_rep_sock._bound_inode is None
+                assert b_rep_sock._bound_path == ""
+                st_after_sock = os.lstat(rep_sock_path)
+                assert stat.S_ISSOCK(st_after_sock.st_mode)
+                assert (st_after_sock.st_dev, st_after_sock.st_ino) == new_sock_inode
+            finally:
+                other_sock.close()
+
+            rep_file_path = f"{tmp_priv}/rep_file.sock"
+            b_rep_file = client._build_peer_broker(rep_file_path)
+            await b_rep_file.start()
+            st_orig_file = os.lstat(rep_file_path)
+            assert b_rep_file._bound_inode == (
+                st_orig_file.st_dev,
+                st_orig_file.st_ino,
+            )
+            os.unlink(rep_file_path)
+            _trp_write_bytes(rep_file_path, b"replaced_regular_file")
+            await b_rep_file.close()
+            assert b_rep_file._bound_inode is None
+            assert stat.S_ISREG(os.lstat(rep_file_path).st_mode)
+
+            rep_sym_path = f"{tmp_priv}/rep_sym.sock"
+            b_rep_sym = client._build_peer_broker(rep_sym_path)
+            await b_rep_sym.start()
+            st_orig_sym = os.lstat(rep_sym_path)
+            assert b_rep_sym._bound_inode == (st_orig_sym.st_dev, st_orig_sym.st_ino)
+            os.unlink(rep_sym_path)
+            os.symlink(f"{tmp_priv}/nonexistent_target", rep_sym_path)
+            await b_rep_sym.close()
+            assert b_rep_sym._bound_inode is None
+            assert _trp_is_symlink(rep_sym_path)
+
+            # 8. _unlink_socket_safely(path, None) fail-safe skips symlink, regular file, and socket
+            _RelayPeerBroker._unlink_socket_safely(rep_sym_path, None)
+            assert _trp_is_symlink(rep_sym_path)
+            _RelayPeerBroker._unlink_socket_safely(rep_file_path, None)
+            assert stat.S_ISREG(os.lstat(rep_file_path).st_mode)
+            fs_sock_path = f"{tmp_priv}/fs_none.sock"
+            fs_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                fs_sock.bind(fs_sock_path)
+                _RelayPeerBroker._unlink_socket_safely(fs_sock_path, None)
+                assert stat.S_ISSOCK(os.lstat(fs_sock_path).st_mode)
+            finally:
+                fs_sock.close()
+
+            # 9. start() rollback symmetric guard: replaced target preserved, unreplaced socket cleaned
+            orig_start_unix = asyncio.start_unix_server
+            rb_neg_path = f"{tmp_priv}/rb_neg.sock"
+            rb_pos_path = f"{tmp_priv}/rb_pos.sock"
+
+            async def _fail_after_replace(*_args: object, **_kwargs: object) -> object:
+                os.unlink(rb_neg_path)
+                _trp_write_bytes(rb_neg_path, b"replaced_during_start")
+                raise RuntimeError("injected start_unix_server failure (replaced)")
+
+            async def _fail_without_replace(
+                *_args: object, **_kwargs: object
+            ) -> object:
+                raise RuntimeError("injected start_unix_server failure (unreplaced)")
+
+            try:
+                _trp_setattr(asyncio, "start_unix_server", _fail_after_replace)
+                b_rb_neg = client._build_peer_broker(rb_neg_path)
+                try:
+                    await b_rb_neg.start()
+                    raise AssertionError("expected RuntimeError on start rollback neg")
+                except RuntimeError:
+                    pass
+                assert b_rb_neg._bound_inode is None
+                assert b_rb_neg._bound_path == ""
+                assert stat.S_ISREG(os.lstat(rb_neg_path).st_mode)
+
+                _trp_setattr(asyncio, "start_unix_server", _fail_without_replace)
+                b_rb_pos = client._build_peer_broker(rb_pos_path)
+                try:
+                    await b_rb_pos.start()
+                    raise AssertionError("expected RuntimeError on start rollback pos")
+                except RuntimeError:
+                    pass
+                assert b_rb_pos._bound_inode is None
+                assert b_rb_pos._bound_path == ""
+                assert not _trp_path_exists(rb_pos_path)
+            finally:
+                _trp_setattr(asyncio, "start_unix_server", orig_start_unix)
+
+        asyncio.run(_run())
+    finally:
+        _trp_reset_relay_state()
+        shutil.rmtree(tmp_priv, ignore_errors=True)
+        shutil.rmtree(tmp_wide, ignore_errors=True)
+
+
+def test_relay_peer_multi_peer_and_prod_same_tool_zero_crosstalk() -> None:
+    """BUG_REPRO: Prod + 2 peers with identical tools route with zero crosstalk, prod-first schema, and strict auth."""
+    tmp_dir = _trp_make_temp_dir("vrp_mp_")
+    sock_path = f"{tmp_dir}/b.sock"
+    local_rids: list[str] = []
+    orig_pq_wait = _RELAY_PQ_WAIT_SECONDS
+    try:
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", 0.12)
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            prod_run, prod_actor = _trp_make_local_run(
+                "run_prod_mp", loop, desc_tag="prod_primary"
+            )
+            local_rids.append(prod_run.run_id)
+            client = _VoiceEdgeRelayClient()
+            broker = client._build_peer_broker(sock_path)
+            await broker.start()
+
+            peer_a_calls: list[tuple[str, dict[str, object]]] = []
+            peer_b_calls: list[tuple[str, dict[str, object]]] = []
+            a_hold_started = asyncio.Event()
+            a_hold_release = asyncio.Event()
+
+            async def _handler_a(
+                tool_name: str,
+                arguments: dict[str, object],
+                _cancel: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                peer_a_calls.append((tool_name, dict(arguments)))
+                if arguments.get("path") == "/p/hold_forge.png":
+                    a_hold_started.set()
+                    await a_hold_release.wait()
+                return (
+                    {"owner": "peer_a", "tool": tool_name, "args": dict(arguments)},
+                    False,
+                    None,
+                )
+
+            async def _handler_b(
+                tool_name: str,
+                arguments: dict[str, object],
+                _cancel: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                peer_b_calls.append((tool_name, dict(arguments)))
+                return (
+                    {"owner": "peer_b", "tool": tool_name, "args": dict(arguments)},
+                    False,
+                    None,
+                )
+
+            try:
+                async with (
+                    RelayPeerClient(
+                        socket_path=sock_path, peer_name="peer_a"
+                    ) as peer_a,
+                    RelayPeerClient(
+                        socket_path=sock_path, peer_name="peer_b"
+                    ) as peer_b,
+                ):
+                    await peer_a.register_run(
+                        "run_peer_a",
+                        _trp_sample_mcp_tools("peer_a"),
+                        _handler_a,
+                        session_id="sess_peer_a",
+                    )
+                    await peer_b.register_run(
+                        "run_peer_b",
+                        _trp_sample_mcp_tools("peer_b"),
+                        _handler_b,
+                        session_id="sess_peer_b",
+                    )
+
+                    # 1. Merged catalog deduplicates with prod schema first + monotonic _ve_tl_id
+                    merged = _relay_merged_tool_catalog()
+                    by_name = {str(t["name"]): t for t in merged}
+                    assert "read_image" in by_name
+                    assert "prod_primary" in str(by_name["read_image"]["description"])
+                    tl1 = _relay_alloc_tl_id()
+                    tl2 = _relay_alloc_tl_id()
+                    tl3 = _relay_alloc_tl_id()
+                    assert (
+                        tl1
+                        and tl2
+                        and tl3
+                        and int(tl1[3:]) < int(tl2[3:]) < int(tl3[3:])
+                    )
+
+                    # 2. Announce PQ wire_call_ids for all three runs and call concurrently
+                    prod_actor.decoder.announced_client_tool_ids.add("wid_prod_1")
+                    await peer_a.announce_pq(
+                        "run_peer_a",
+                        tool_name="read_image",
+                        call_id="wid_peer_a_1",
+                        wait_ack=True,
+                    )
+                    await peer_b.announce_pq(
+                        "run_peer_b",
+                        tool_name="read_image",
+                        call_id="wid_peer_b_1",
+                        wait_ack=True,
+                    )
+
+                    meta_prod: dict[str, str] = {}
+                    meta_a: dict[str, str] = {}
+                    meta_b: dict[str, str] = {}
+                    r_prod, r_a, r_b = await asyncio.gather(
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {
+                                "path": "/p/prod.png",
+                                "_ve_tl_id": tl1,
+                                "_ve_wire_call_id": "wid_prod_1",
+                            },
+                            1,
+                            http_id="h1",
+                            connection_id="c1",
+                            abort_evt=None,
+                            route_meta=meta_prod,
+                        ),
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {
+                                "path": "/p/a.png",
+                                "_ve_tl_id": tl2,
+                                "_ve_wire_call_id": "wid_peer_a_1",
+                            },
+                            2,
+                            http_id="h2",
+                            connection_id="c2",
+                            abort_evt=None,
+                            route_meta=meta_a,
+                        ),
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {
+                                "path": "/p/b.png",
+                                "_ve_tl_id": tl3,
+                                "_ve_wire_call_id": "wid_peer_b_1",
+                            },
+                            3,
+                            http_id="h3",
+                            connection_id="c3",
+                            abort_evt=None,
+                            route_meta=meta_b,
+                        ),
+                    )
+                    res_prod = _trp_parse_mcp_call_body(r_prod[2])["result"]
+                    res_a = _trp_parse_mcp_call_body(r_a[2])["result"]
+                    res_b = _trp_parse_mcp_call_body(r_b[2])["result"]
+                    assert isinstance(res_prod, dict) and res_prod["isError"] is False
+                    assert isinstance(res_a, dict) and res_a["isError"] is False
+                    assert isinstance(res_b, dict) and res_b["isError"] is False
+                    assert (
+                        json.loads(res_prod["content"][0]["text"])["owner"]
+                        == "prod_primary"
+                    )
+                    assert json.loads(res_a["content"][0]["text"])["owner"] == "peer_a"
+                    assert json.loads(res_b["content"][0]["text"])["owner"] == "peer_b"
+                    assert meta_a.get("session_id") == "sess_peer_a"
+                    assert meta_b.get("session_id") == "sess_peer_b"
+                    assert len(prod_actor.calls) == 1
+                    assert len(peer_a_calls) == 1
+                    assert len(peer_b_calls) == 1
+
+                    # 3. command_status routes strictly to prod (never polluted by peers)
+                    st_cs = await _relay_mcp_tools_call(
+                        "command_status",
+                        {"CommandId": "cmd_1"},
+                        4,
+                        http_id="h4",
+                        connection_id="c4",
+                        abort_evt=None,
+                    )
+                    cs_res = _trp_parse_mcp_call_body(st_cs[2])["result"]
+                    assert isinstance(cs_res, dict) and cs_res["isError"] is False
+                    assert (
+                        json.loads(cs_res["content"][0]["text"])["owner"]
+                        == "prod_primary"
+                    )
+
+                    # 4. Ambiguous call without disambiguation fails closed (isError=True)
+                    st_amb = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/amb.png"},
+                        5,
+                        http_id="h5",
+                        connection_id="c5",
+                        abort_evt=None,
+                    )
+                    amb_res = _trp_parse_mcp_call_body(st_amb[2])["result"]
+                    assert isinstance(amb_res, dict) and amb_res["isError"] is True
+
+                    # 5. Cross-peer ownership violation rejected
+                    try:
+                        await peer_b.update_tools(
+                            "run_peer_a", _trp_sample_mcp_tools("hijack")
+                        )
+                        raise AssertionError(
+                            "expected PermissionError on cross-peer update_tools"
+                        )
+                    except PermissionError:
+                        pass
+                    try:
+                        await peer_b.unregister_run("run_peer_a")
+                        raise AssertionError(
+                            "expected PermissionError on cross-peer unregister_run"
+                        )
+                    except PermissionError:
+                        pass
+
+                    # 6. Cross-peer forged tools_result for a live inflight call is ignored
+                    forge_task = asyncio.create_task(
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/hold_forge.png", "_ve_tl_id": tl2},
+                            60,
+                            http_id="hf1",
+                            connection_id="cf1",
+                            abort_evt=None,
+                        )
+                    )
+                    try:
+                        await asyncio.wait_for(a_hold_started.wait(), timeout=2.0)
+                        conn_a = broker._conns[peer_a.peer_id]
+                        inflight_tokens = list(conn_a.inflight_calls.keys())
+                        assert len(inflight_tokens) == 1
+                        real_call_token = inflight_tokens[0]
+                        assert real_call_token in _RELAY_HTTP_WAITERS
+                        await peer_b._send_frame(
+                            {
+                                "type": "tools_result",
+                                "call_token": real_call_token,
+                                "result": {"owner": "forged"},
+                                "is_error": False,
+                            }
+                        )
+                        await peer_b.announce_pq(
+                            "run_peer_b",
+                            tool_name="read_image",
+                            call_id="wid_forge_barrier",
+                            wait_ack=True,
+                        )
+                        assert not forge_task.done()
+                        assert real_call_token in _RELAY_HTTP_WAITERS
+                        a_hold_release.set()
+                        _st_fg, _h_fg, body_fg = await asyncio.wait_for(
+                            forge_task, timeout=2.0
+                        )
+                        res_fg = _trp_parse_mcp_call_body(body_fg)["result"]
+                        assert isinstance(res_fg, dict) and res_fg["isError"] is False
+                        assert (
+                            json.loads(res_fg["content"][0]["text"])["owner"]
+                            == "peer_a"
+                        )
+                    finally:
+                        a_hold_release.set()
+                        if not forge_task.done():
+                            forge_task.cancel()
+                            await asyncio.gather(forge_task, return_exceptions=True)
+
+                    # 7. Invalid params on peer run return JSON-RPC -32602
+                    st_bad = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"_ve_tl_id": tl2},
+                        6,
+                        http_id="h6",
+                        connection_id="c6",
+                        abort_evt=None,
+                    )
+                    bad_body = _trp_parse_mcp_call_body(st_bad[2])
+                    bad_err = bad_body.get("error")
+                    assert isinstance(bad_err, dict)
+                    assert bad_err["code"] == -32602
+            finally:
+                await broker.close()
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("_RELAY_PQ_WAIT_SECONDS", orig_pq_wait)
+        _trp_reset_relay_state(local_rids)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_relay_peer_cancel_propagation_and_timeout_cleanup() -> None:
+    """BUG_REPRO: Both abort_evt and tool timeout propagate cancel to peer and free all waiter slots."""
+    tmp_dir = _trp_make_temp_dir("vrp_can_")
+    sock_path = f"{tmp_dir}/b.sock"
+    orig_wait_max = VE_RELAY_TOOL_WAIT_MAX_SECONDS
+    try:
+
+        async def _run() -> None:
+            client = _VoiceEdgeRelayClient()
+            broker = client._build_peer_broker(sock_path)
+            await broker.start()
+            started_evt = asyncio.Event()
+            cancel_observed = asyncio.Event()
+
+            async def _blocking_handler(
+                _tool_name: str,
+                _arguments: dict[str, object],
+                cancel_evt: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                started_evt.set()
+                try:
+                    await cancel_evt.wait()
+                except asyncio.CancelledError:
+                    cancel_observed.set()
+                    raise
+                cancel_observed.set()
+                return {"status": "cancelled"}, True, None
+
+            try:
+                async with RelayPeerClient(
+                    socket_path=sock_path, peer_name="peer_cancel"
+                ) as peer:
+                    await peer.register_run(
+                        "run_cancel",
+                        _trp_sample_mcp_tools("peer_cancel"),
+                        _blocking_handler,
+                    )
+                    # A. abort_evt propagation
+                    abort_evt = asyncio.Event()
+                    call_task = asyncio.create_task(
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/slow.png"},
+                            10,
+                            http_id="hc1",
+                            connection_id="cc1",
+                            abort_evt=abort_evt,
+                        )
+                    )
+                    await asyncio.wait_for(started_evt.wait(), timeout=2.0)
+                    abort_evt.set()
+                    status_code, _hdrs, body = await asyncio.wait_for(
+                        call_task, timeout=2.0
+                    )
+                    assert status_code == 200
+                    res = _trp_parse_mcp_call_body(body)["result"]
+                    assert isinstance(res, dict) and res["isError"] is True
+                    await asyncio.wait_for(cancel_observed.wait(), timeout=2.0)
+                    assert len(_RELAY_HTTP_WAITERS) == 0
+                    for conn in broker._conns.values():
+                        assert len(conn.inflight_calls) == 0
+
+                    # B. Timeout propagation
+                    started_evt.clear()
+                    cancel_observed.clear()
+                    _ve_patch_global("VE_RELAY_TOOL_WAIT_MAX_SECONDS", 0.12)
+                    (
+                        status_to,
+                        _hdrs_to,
+                        body_to,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/timeout.png"},
+                        11,
+                        http_id="hc2",
+                        connection_id="cc2",
+                        abort_evt=None,
+                    )
+                    assert status_to == 200
+                    res_to = _trp_parse_mcp_call_body(body_to)["result"]
+                    assert isinstance(res_to, dict) and res_to["isError"] is True
+                    assert (
+                        json.loads(res_to["content"][0]["text"])["status"] == "timeout"
+                    )
+                    await asyncio.wait_for(cancel_observed.wait(), timeout=2.0)
+                    assert len(_RELAY_HTTP_WAITERS) == 0
+                    for conn in broker._conns.values():
+                        assert len(conn.inflight_calls) == 0
+
+                    # C. Hanging cancel_cb bounded timeout (timeout, http_abort, and CancelledError penetration)
+                    peer_run = _RELAY_PEER_RUNS["run_cancel"]
+                    orig_cancel_cb = peer_run.cancel_cb
+                    recorded_cancels: list[tuple[str, str, bool]] = []
+                    all_hang_tokens: list[str] = []
+                    cancel_entered = asyncio.Event()
+
+                    async def _hanging_cancel_cb(call_token: str, reason: str) -> None:
+                        in_waiters = call_token in _RELAY_HTTP_WAITERS
+                        recorded_cancels.append((call_token, reason, in_waiters))
+                        all_hang_tokens.append(call_token)
+                        cancel_entered.set()
+                        await asyncio.Event().wait()
+
+                    _trp_setattr(peer_run, "cancel_cb", _hanging_cancel_cb)
+                    try:
+                        # C1. timeout path with hanging cancel_cb
+                        started_evt.clear()
+                        cancel_entered.clear()
+                        recorded_cancels.clear()
+                        _ve_patch_global("VE_RELAY_TOOL_WAIT_MAX_SECONDS", 0.08)
+                        t0 = time.monotonic()
+                        (
+                            status_hto,
+                            _hdrs_hto,
+                            body_hto,
+                        ) = await _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/hang_timeout.png"},
+                            12,
+                            http_id="hc3",
+                            connection_id="cc3",
+                            abort_evt=None,
+                        )
+                        elapsed_hto = time.monotonic() - t0
+                        assert status_hto == 200
+                        res_hto = _trp_parse_mcp_call_body(body_hto)["result"]
+                        assert isinstance(res_hto, dict) and res_hto["isError"] is True
+                        assert (
+                            json.loads(res_hto["content"][0]["text"])["status"]
+                            == "timeout"
+                        )
+                        assert len(recorded_cancels) == 1
+                        assert recorded_cancels[0][1] == "timeout"
+                        assert recorded_cancels[0][2] is False
+                        assert 0.4 <= elapsed_hto < 1.5
+                        assert len(_RELAY_HTTP_WAITERS) == 0
+
+                        # C2. http_abort path with hanging cancel_cb (restore long timeout first)
+                        _ve_patch_global(
+                            "VE_RELAY_TOOL_WAIT_MAX_SECONDS", orig_wait_max
+                        )
+                        started_evt.clear()
+                        cancel_entered.clear()
+                        recorded_cancels.clear()
+                        abort_evt_c2 = asyncio.Event()
+                        task_c2 = asyncio.create_task(
+                            _relay_mcp_tools_call(
+                                "read_image",
+                                {"path": "/p/hang_abort.png"},
+                                13,
+                                http_id="hc4",
+                                connection_id="cc4",
+                                abort_evt=abort_evt_c2,
+                            )
+                        )
+                        await asyncio.wait_for(started_evt.wait(), timeout=2.0)
+                        t1 = time.monotonic()
+                        abort_evt_c2.set()
+                        status_hab, _hdrs_hab, body_hab = await asyncio.wait_for(
+                            task_c2, timeout=2.0
+                        )
+                        elapsed_hab = time.monotonic() - t1
+                        assert status_hab == 200
+                        res_hab = _trp_parse_mcp_call_body(body_hab)["result"]
+                        assert isinstance(res_hab, dict) and res_hab["isError"] is True
+                        payload_hab = json.loads(res_hab["content"][0]["text"])
+                        assert payload_hab["status"] == "cancelled"
+                        assert "aborted" in str(payload_hab.get("error", "")).lower()
+                        assert len(recorded_cancels) == 1
+                        assert recorded_cancels[0][1] == "http_abort"
+                        assert recorded_cancels[0][2] is False
+                        assert 0.4 <= elapsed_hab < 1.5
+                        assert len(_RELAY_HTTP_WAITERS) == 0
+
+                        # C3. External CancelledError penetration while inside hanging cancel_cb
+                        started_evt.clear()
+                        cancel_entered.clear()
+                        recorded_cancels.clear()
+                        abort_evt_c3 = asyncio.Event()
+                        task_c3 = asyncio.create_task(
+                            _relay_mcp_tools_call(
+                                "read_image",
+                                {"path": "/p/hang_pen.png"},
+                                14,
+                                http_id="hc5",
+                                connection_id="cc5",
+                                abort_evt=abort_evt_c3,
+                            )
+                        )
+                        await asyncio.wait_for(started_evt.wait(), timeout=2.0)
+                        abort_evt_c3.set()
+                        await asyncio.wait_for(cancel_entered.wait(), timeout=2.0)
+                        task_c3.cancel()
+                        try:
+                            await task_c3
+                            raise AssertionError(
+                                "expected CancelledError penetration from cancel_cb"
+                            )
+                        except asyncio.CancelledError:
+                            pass
+                        assert len(recorded_cancels) == 1
+                        assert recorded_cancels[0][1] == "http_abort"
+                        assert recorded_cancels[0][2] is False
+                        assert len(_RELAY_HTTP_WAITERS) == 0
+                    finally:
+                        _trp_setattr(peer_run, "cancel_cb", orig_cancel_cb)
+                        for hang_tok in all_hang_tokens:
+                            await orig_cancel_cb(hang_tok, "test_cleanup")
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline:
+                            if all(
+                                len(c.inflight_calls) == 0
+                                for c in broker._conns.values()
+                            ):
+                                break
+                            await asyncio.sleep(0.02)
+                        for conn in broker._conns.values():
+                            assert len(conn.inflight_calls) == 0
+
+                    # D. Fix 1 tests: hanging dispatch_cb interrupted by abort_evt / timeout + UDS write lock timeout
+                    orig_dispatch_cb = peer_run.dispatch_cb
+                    dispatch_entered = asyncio.Event()
+
+                    async def _hanging_dispatch_cb(
+                        _call_token: str,
+                        _run_id: str,
+                        _tool_name: str,
+                        _arguments: dict[str, object],
+                        _wire_call_id: str,
+                        _routed_by: str,
+                        _timeout_s: float,
+                    ) -> None:
+                        dispatch_entered.set()
+                        await asyncio.Event().wait()
+
+                    _trp_setattr(peer_run, "dispatch_cb", _hanging_dispatch_cb)
+                    try:
+                        # D1. abort_evt interrupts hanging dispatch_cb promptly
+                        _ve_patch_global(
+                            "VE_RELAY_TOOL_WAIT_MAX_SECONDS", orig_wait_max
+                        )
+                        dispatch_entered.clear()
+                        abort_d1 = asyncio.Event()
+                        task_d1 = asyncio.create_task(
+                            _relay_mcp_tools_call(
+                                "read_image",
+                                {"path": "/p/hang_dispatch_abort.png"},
+                                15,
+                                http_id="hc6",
+                                connection_id="cc6",
+                                abort_evt=abort_d1,
+                            )
+                        )
+                        await asyncio.wait_for(dispatch_entered.wait(), timeout=2.0)
+                        t_d1 = time.monotonic()
+                        abort_d1.set()
+                        st_d1, _h_d1, body_d1 = await asyncio.wait_for(
+                            task_d1, timeout=2.0
+                        )
+                        assert time.monotonic() - t_d1 < 1.0
+                        assert st_d1 == 200
+                        res_d1 = _trp_parse_mcp_call_body(body_d1)["result"]
+                        assert isinstance(res_d1, dict) and res_d1["isError"] is True
+                        assert (
+                            json.loads(res_d1["content"][0]["text"])["status"]
+                            == "cancelled"
+                        )
+                        assert len(_RELAY_HTTP_WAITERS) == 0
+
+                        # D2. bounded timeout interrupts hanging dispatch_cb promptly
+                        dispatch_entered.clear()
+                        _ve_patch_global("VE_RELAY_TOOL_WAIT_MAX_SECONDS", 0.15)
+                        t_d2 = time.monotonic()
+                        (
+                            st_d2,
+                            _h_d2,
+                            body_d2,
+                        ) = await _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/hang_dispatch_timeout.png"},
+                            16,
+                            http_id="hc7",
+                            connection_id="cc7",
+                            abort_evt=None,
+                        )
+                        assert time.monotonic() - t_d2 < 1.0
+                        assert st_d2 == 200
+                        res_d2 = _trp_parse_mcp_call_body(body_d2)["result"]
+                        assert isinstance(res_d2, dict) and res_d2["isError"] is True
+                        assert (
+                            json.loads(res_d2["content"][0]["text"])["status"]
+                            == "timeout"
+                        )
+                        assert len(_RELAY_HTTP_WAITERS) == 0
+                    finally:
+                        _trp_setattr(peer_run, "dispatch_cb", orig_dispatch_cb)
+                        _ve_patch_global(
+                            "VE_RELAY_TOOL_WAIT_MAX_SECONDS", orig_wait_max
+                        )
+
+                    # D3. _relay_peer_write_frame write_lock timeout closes wedged writer, aborts transport, and raises ConnectionError
+                    class _FakeTransport:
+                        def __init__(self) -> None:
+                            self.aborted = False
+
+                        def abort(self) -> None:
+                            self.aborted = True
+
+                    class _FakeWedgedWriter:
+                        def __init__(self) -> None:
+                            self.closed = False
+                            self.transport = _FakeTransport()
+
+                        def is_closing(self) -> bool:
+                            return self.closed
+
+                        def close(self) -> None:
+                            self.closed = True
+
+                        def write(self, _data: bytes) -> None:
+                            return None
+
+                        async def drain(self) -> None:
+                            await asyncio.Event().wait()
+
+                    wedged_writer = _FakeWedgedWriter()
+                    held_lock = asyncio.Lock()
+                    await held_lock.acquire()
+                    try:
+                        try:
+                            await _relay_peer_write_frame(
+                                cast(asyncio.StreamWriter, wedged_writer),
+                                held_lock,
+                                {"type": "ping", "ts": 1.0},
+                                65536,
+                                write_timeout_s=0.05,
+                            )
+                            raise AssertionError(
+                                "expected ConnectionError on write lock timeout"
+                            )
+                        except ConnectionError:
+                            pass
+                        assert wedged_writer.is_closing() is True
+                        assert wedged_writer.transport.aborted is True
+                    finally:
+                        held_lock.release()
+
+                    # R2-4 & R3-5: unlocked write_lock + wedged writer.drain() hits drain timeout branch, aborts transport, and releases lock
+                    drain_writer = _FakeWedgedWriter()
+                    free_lock = asyncio.Lock()
+                    try:
+                        await _relay_peer_write_frame(
+                            cast(asyncio.StreamWriter, drain_writer),
+                            free_lock,
+                            {"type": "ping", "ts": 2.0},
+                            65536,
+                            write_timeout_s=0.05,
+                        )
+                        raise AssertionError(
+                            "expected ConnectionError on writer.drain() timeout"
+                        )
+                    except ConnectionError as drain_exc:
+                        assert "drain timed out" in str(drain_exc)
+                    assert drain_writer.is_closing() is True
+                    assert drain_writer.transport.aborted is True
+                    assert free_lock.locked() is False
+
+                    # R3-5: _relay_peer_write_frame rejects frames exceeding max_line_bytes (4096)
+                    try:
+                        await _relay_peer_write_frame(
+                            cast(asyncio.StreamWriter, _FakeWedgedWriter()),
+                            free_lock,
+                            {"type": "ping", "pad": "z" * 5000},
+                            4096,
+                            write_timeout_s=0.05,
+                        )
+                        raise AssertionError(
+                            "expected ValueError for frame exceeding max_line_bytes"
+                        )
+                    except ValueError as max_exc:
+                        assert "exceeds max_line_bytes" in str(max_exc)
+            finally:
+                await broker.close()
+
+        asyncio.run(_run())
+    finally:
+        _ve_patch_global("VE_RELAY_TOOL_WAIT_MAX_SECONDS", orig_wait_max)
+        _trp_reset_relay_state()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_relay_peer_disconnect_isolation_preserves_prod_and_other_peer() -> None:
+    """BUG_REPRO: Peer A EOF cleans only Peer A and unblocks inflight calls; prod, Peer B, and write-fail short-circuit stay healthy."""
+    tmp_dir = _trp_make_temp_dir("vrp_iso_")
+    sock_path = f"{tmp_dir}/b.sock"
+    local_rids: list[str] = []
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            prod_run, prod_actor = _trp_make_local_run(
+                "run_prod_iso", loop, desc_tag="prod_iso"
+            )
+            local_rids.append(prod_run.run_id)
+            client = _VoiceEdgeRelayClient()
+            broker = client._build_peer_broker(sock_path)
+            await broker.start()
+
+            a_started = asyncio.Event()
+
+            async def _handler_a(
+                _tool_name: str,
+                _arguments: dict[str, object],
+                cancel_evt: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                a_started.set()
+                await cancel_evt.wait()
+                return {"owner": "peer_a"}, False, None
+
+            async def _handler_b(
+                tool_name: str,
+                arguments: dict[str, object],
+                _cancel_evt: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                return (
+                    {"owner": "peer_b", "tool": tool_name, "args": dict(arguments)},
+                    False,
+                    None,
+                )
+
+            peer_a = RelayPeerClient(socket_path=sock_path, peer_name="peer_a")
+            peer_b = RelayPeerClient(socket_path=sock_path, peer_name="peer_b")
+            try:
+                await peer_a.connect()
+                await peer_b.connect()
+                await peer_a.register_run(
+                    "run_a_iso", _trp_sample_mcp_tools("a"), _handler_a
+                )
+                await peer_b.register_run(
+                    "run_b_iso", _trp_sample_mcp_tools("b"), _handler_b
+                )
+                tl_a = _relay_alloc_tl_id()
+                tl_b = _relay_alloc_tl_id()
+                await peer_a.announce_pq(
+                    "run_a_iso",
+                    tool_name="read_image",
+                    call_id="wid_a_iso",
+                    wait_ack=True,
+                )
+                await peer_b.announce_pq(
+                    "run_b_iso",
+                    tool_name="read_image",
+                    call_id="wid_b_iso",
+                    wait_ack=True,
+                )
+
+                inflight_a = asyncio.create_task(
+                    _relay_mcp_tools_call(
+                        "read_image",
+                        {
+                            "path": "/p/a.png",
+                            "_ve_tl_id": tl_a,
+                            "_ve_wire_call_id": "wid_a_iso",
+                        },
+                        20,
+                        http_id="hi1",
+                        connection_id="ci1",
+                        abort_evt=None,
+                    )
+                )
+                await asyncio.wait_for(a_started.wait(), timeout=2.0)
+
+                # Abruptly close Peer A transport (EOF)
+                await peer_a.close()
+                _st_a, _h_a, body_a = await asyncio.wait_for(inflight_a, timeout=2.0)
+                res_a = _trp_parse_mcp_call_body(body_a)["result"]
+                assert isinstance(res_a, dict) and res_a["isError"] is True
+                assert (
+                    "disconnected" in json.loads(res_a["content"][0]["text"])["error"]
+                )
+
+                # Wait briefly for broker disconnect cleanup
+                for _ in range(40):
+                    if "run_a_iso" not in _RELAY_PEER_RUNS:
+                        break
+                    await asyncio.sleep(0.02)
+                assert "run_a_iso" not in _RELAY_PEER_RUNS
+                assert "run_b_iso" in _RELAY_PEER_RUNS
+                assert prod_run.run_id in _RELAY_ACTIVE_RUNS
+                assert tl_a not in _RELAY_TL_TO_RUN
+
+                # Peer B and Prod still work cleanly
+                (
+                    _st_b,
+                    _h_b,
+                    body_b,
+                ) = await _relay_mcp_tools_call(
+                    "read_image",
+                    {
+                        "path": "/p/b.png",
+                        "_ve_tl_id": tl_b,
+                        "_ve_wire_call_id": "wid_b_iso",
+                    },
+                    21,
+                    http_id="hi2",
+                    connection_id="ci2",
+                    abort_evt=None,
+                )
+                res_b = _trp_parse_mcp_call_body(body_b)["result"]
+                assert isinstance(res_b, dict) and res_b["isError"] is False
+                assert json.loads(res_b["content"][0]["text"])["owner"] == "peer_b"
+
+                prod_actor.decoder.announced_client_tool_ids.add("wid_prod_iso")
+                (
+                    _st_p,
+                    _h_p,
+                    body_p,
+                ) = await _relay_mcp_tools_call(
+                    "read_image",
+                    {
+                        "path": "/p/prod_after_eof.png",
+                        "_ve_wire_call_id": "wid_prod_iso",
+                    },
+                    23,
+                    http_id="hi_prod",
+                    connection_id="ci_prod",
+                    abort_evt=None,
+                )
+                res_p = _trp_parse_mcp_call_body(body_p)["result"]
+                assert isinstance(res_p, dict) and res_p["isError"] is False
+                assert json.loads(res_p["content"][0]["text"])["owner"] == "prod_iso"
+
+                # Write-failure short-circuit: dispatch_cb raising ConnectionError returns immediately
+                async def _failing_dispatch(
+                    _tok: str,
+                    _rid: str,
+                    _tn: str,
+                    _args: dict[str, object],
+                    _wid: str,
+                    _rb: str,
+                    _to: float,
+                ) -> None:
+                    raise ConnectionError("broken pipe simulated")
+
+                peer_b_state = _RELAY_PEER_RUNS["run_b_iso"]
+                orig_b_dispatch = peer_b_state.dispatch_cb
+                peer_b_state.dispatch_cb = _failing_dispatch
+                t0 = time.monotonic()
+                (
+                    _st_wf,
+                    _h_wf,
+                    body_wf,
+                ) = await _relay_mcp_tools_call(
+                    "read_image",
+                    {"path": "/p/wf.png", "_ve_tl_id": tl_b},
+                    22,
+                    http_id="hi3",
+                    connection_id="ci3",
+                    abort_evt=None,
+                )
+                elapsed = time.monotonic() - t0
+                assert elapsed < 1.0
+                res_wf = _trp_parse_mcp_call_body(body_wf)["result"]
+                assert isinstance(res_wf, dict) and res_wf["isError"] is True
+                assert len(_RELAY_HTTP_WAITERS) == 0
+
+                # Fix 2 test: Broker EOF causes RelayPeerClient._read_loop to set _closed=True,
+                # set inflight cancel_evt, clear _writer, and fail-fast subsequent control calls.
+                peer_b_state.dispatch_cb = orig_b_dispatch
+                b_eof_started = asyncio.Event()
+                b_eof_cancelled = asyncio.Event()
+
+                async def _handler_b_blocking(
+                    _tool_name: str,
+                    _arguments: dict[str, object],
+                    cancel_evt: asyncio.Event,
+                ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                    b_eof_started.set()
+                    try:
+                        await cancel_evt.wait()
+                    finally:
+                        if cancel_evt.is_set():
+                            b_eof_cancelled.set()
+                    return {"owner": "peer_b_eof"}, True, None
+
+                await peer_b.register_run(
+                    "run_b_eof", _trp_sample_mcp_tools("b_eof"), _handler_b_blocking
+                )
+                tl_b_eof = _relay_alloc_tl_id()
+                await peer_b.announce_pq(
+                    "run_b_eof",
+                    tool_name="read_image",
+                    call_id="wid_b_eof",
+                    wait_ack=True,
+                )
+                inflight_b_eof = asyncio.create_task(
+                    _relay_mcp_tools_call(
+                        "read_image",
+                        {
+                            "path": "/p/b_eof.png",
+                            "_ve_tl_id": tl_b_eof,
+                            "_ve_wire_call_id": "wid_b_eof",
+                        },
+                        23,
+                        http_id="hi4",
+                        connection_id="ci4",
+                        abort_evt=None,
+                    )
+                )
+                await asyncio.wait_for(b_eof_started.wait(), timeout=2.0)
+
+                # Close broker so peer_b._read_loop receives EOF
+                await broker.close()
+                await asyncio.wait_for(b_eof_cancelled.wait(), timeout=2.0)
+                await asyncio.wait_for(inflight_b_eof, timeout=2.0)
+                for _ in range(40):
+                    if peer_b._closed and peer_b._writer is None:
+                        break
+                    await asyncio.sleep(0.02)
+                assert peer_b._closed is True
+                assert peer_b._writer is None
+                t_ff = time.monotonic()
+                try:
+                    await peer_b.unregister_run("run_b_eof")
+                    raise AssertionError("expected ConnectionError after broker EOF")
+                except ConnectionError:
+                    pass
+                assert time.monotonic() - t_ff < 0.5
+            finally:
+                await peer_a.close()
+                await peer_b.close()
+                await broker.close()
+
+        asyncio.run(_run())
+    finally:
+        _trp_reset_relay_state(local_rids)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_relay_peer_only_peer_and_prod_evict_preserves_peer_tl() -> None:
+    """BUG_REPRO: Peer-only tools/list issues _ve_tl_id, and evicting the last prod run keeps peer _ve_tl_id alive."""
+    tmp_dir = _trp_make_temp_dir("vrp_only_")
+    sock_path = f"{tmp_dir}/b.sock"
+    local_rids: list[str] = []
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            client = _VoiceEdgeRelayClient()
+            broker = client._build_peer_broker(sock_path)
+            await broker.start()
+
+            unreg_call_started = asyncio.Event()
+            unreg_call_release = asyncio.Event()
+
+            async def _peer_handler(
+                tool_name: str,
+                arguments: dict[str, object],
+                _cancel: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                req_path = arguments.get("path")
+                if req_path == "/p/raise_exc.png":
+                    raise RuntimeError("peer handler boom")
+                if req_path == "/p/oversized.png":
+                    return {"blob": "x" * 8192}, False, None
+                if req_path == "/p/unserializable.png":
+                    return {"bad": object()}, False, None
+                if req_path == "/p/block_unreg.png":
+                    unreg_call_started.set()
+                    await unreg_call_release.wait()
+                return (
+                    {
+                        "owner": "only_peer",
+                        "tool": tool_name,
+                        "path": req_path,
+                    },
+                    False,
+                    None,
+                )
+
+            orig_oauth = _RELAY_OAUTH_STORE
+
+            class _FakeOAuthStore:
+                def is_token_valid(self, token: str) -> bool:
+                    return token == "tok_trp_tools_list"
+
+            mcp_headers = {
+                "content-type": "application/json",
+                "accept": "application/json, text/event-stream",
+                "authorization": "Bearer tok_trp_tools_list",
+            }
+            tools_list_body = json.dumps(
+                {"jsonrpc": "2.0", "id": 100, "method": "tools/list"}
+            ).encode("utf-8")
+
+            _ve_patch_global("_RELAY_OAUTH_STORE", _FakeOAuthStore())
+            try:
+                # Item 5a: _relay_mcp_post tools/list with no active runs -> empty tools
+                (
+                    st_e,
+                    _he,
+                    raw_e,
+                ) = await _relay_mcp_post(
+                    mcp_headers,
+                    tools_list_body,
+                    http_id="htl_empty",
+                    connection_id="ctl_empty",
+                    abort_evt=None,
+                )
+                assert st_e == 200
+                res_e = json.loads(raw_e)["result"]
+                assert res_e["tools"] == []
+
+                async with RelayPeerClient(
+                    socket_path=sock_path, peer_name="only_peer"
+                ) as peer:
+                    await peer.register_run(
+                        "run_only_peer",
+                        _trp_sample_mcp_tools("only_peer"),
+                        _peer_handler,
+                    )
+                    # Item 5b: _relay_mcp_post tools/list with peer-only run
+                    (
+                        st_p,
+                        _hp,
+                        raw_p,
+                    ) = await _relay_mcp_post(
+                        mcp_headers,
+                        tools_list_body,
+                        http_id="htl_peer",
+                        connection_id="ctl_peer",
+                        abort_evt=None,
+                    )
+                    assert st_p == 200
+                    tools_p = json.loads(raw_p)["result"]["tools"]
+                    ri_p = [t for t in tools_p if t.get("name") == "read_image"]
+                    assert len(ri_p) == 1
+                    tl_prop_p = ri_p[0]["inputSchema"]["properties"]["_ve_tl_id"]
+                    assert isinstance(tl_prop_p.get("enum"), list)
+                    assert len(tl_prop_p["enum"]) == 1
+                    tl_peer = str(tl_prop_p["enum"][0])
+                    assert tl_peer.startswith("tl_")
+                    # Original registered peer tool dict must NOT be mutated with _ve_tl_id
+                    orig_peer_ri = next(
+                        t
+                        for t in _RELAY_PEER_RUNS["run_only_peer"].mcp_tools
+                        if t.get("name") == "read_image"
+                    )
+                    orig_peer_schema = orig_peer_ri["inputSchema"]
+                    assert isinstance(orig_peer_schema, dict)
+                    orig_peer_props = orig_peer_schema.get("properties")
+                    assert isinstance(orig_peer_props, dict)
+                    assert "_ve_tl_id" not in orig_peer_props
+
+                    (
+                        _st1,
+                        _h1,
+                        b1,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/first.png", "_ve_tl_id": tl_peer},
+                        30,
+                        http_id="ho1",
+                        connection_id="co1",
+                        abort_evt=None,
+                    )
+                    r1 = _trp_parse_mcp_call_body(b1)["result"]
+                    assert isinstance(r1, dict) and r1["isError"] is False
+                    assert json.loads(r1["content"][0]["text"])["owner"] == "only_peer"
+                    assert _RELAY_TL_TO_RUN.get(tl_peer) == "run_only_peer"
+
+                    # Add a local prod run: test Item 5c (prod+peer dedup via _relay_mcp_post) + Item 7a (register_run negative boundaries)
+                    prod_run, _ = _trp_make_local_run(
+                        "run_prod_tmp", loop, desc_tag="prod_tmp"
+                    )
+                    local_rids.append(prod_run.run_id)
+                    (
+                        st_pp,
+                        _hpp,
+                        raw_pp,
+                    ) = await _relay_mcp_post(
+                        mcp_headers,
+                        tools_list_body,
+                        http_id="htl_pp",
+                        connection_id="ctl_pp",
+                        abort_evt=None,
+                    )
+                    assert st_pp == 200
+                    tools_pp = json.loads(raw_pp)["result"]["tools"]
+                    ri_pp = [t for t in tools_pp if t.get("name") == "read_image"]
+                    assert len(ri_pp) == 1
+                    assert "Read image (prod_tmp)" in str(ri_pp[0]["description"])
+                    assert "only_peer" not in str(ri_pp[0]["description"])
+                    tl_prop_pp = ri_pp[0]["inputSchema"]["properties"]["_ve_tl_id"]
+                    assert (
+                        isinstance(tl_prop_pp.get("enum"), list)
+                        and len(tl_prop_pp["enum"]) == 1
+                    )
+                    assert "_ve_tl_id" not in orig_peer_props
+
+                    # Item 7a: register_run negative boundaries (reserved list_mcp, _ve_tl_id in schema, prod/peer run_id collision)
+                    try:
+                        await peer.register_run(
+                            "run_bad_list_mcp",
+                            [
+                                {
+                                    "name": "list_mcp",
+                                    "description": "bad",
+                                    "inputSchema": {"type": "object", "properties": {}},
+                                }
+                            ],
+                            _peer_handler,
+                        )
+                        raise AssertionError("expected ValueError for list_mcp tool")
+                    except ValueError:
+                        pass
+                    assert "run_bad_list_mcp" not in _RELAY_PEER_RUNS
+
+                    try:
+                        await peer.register_run(
+                            "run_bad_tl_schema",
+                            [
+                                {
+                                    "name": "custom_tool",
+                                    "description": "bad schema",
+                                    "inputSchema": {
+                                        "type": "object",
+                                        "properties": {"_ve_tl_id": {"type": "string"}},
+                                    },
+                                }
+                            ],
+                            _peer_handler,
+                        )
+                        raise AssertionError("expected ValueError for _ve_tl_id schema")
+                    except ValueError:
+                        pass
+                    assert "run_bad_tl_schema" not in _RELAY_PEER_RUNS
+
+                    try:
+                        await peer.register_run(
+                            "run_prod_tmp",
+                            _trp_sample_mcp_tools("collide_prod"),
+                            _peer_handler,
+                        )
+                        raise AssertionError(
+                            "expected ValueError for prod run_id collision"
+                        )
+                    except ValueError:
+                        pass
+                    assert "run_prod_tmp" in _RELAY_ACTIVE_RUNS
+                    assert "run_prod_tmp" not in _RELAY_PEER_RUNS
+
+                    async with RelayPeerClient(
+                        socket_path=sock_path, peer_name="peer_intruder"
+                    ) as peer2:
+                        try:
+                            await peer2.register_run(
+                                "run_only_peer",
+                                _trp_sample_mcp_tools("collide_peer"),
+                                _peer_handler,
+                            )
+                            raise AssertionError(
+                                "expected PermissionError for peer run_id collision"
+                            )
+                        except PermissionError:
+                            pass
+                        assert _RELAY_PEER_RUNS["run_only_peer"].peer_id == peer.peer_id
+
+                        # R2-6: cross-peer announce_pq rejection without polluting _RELAY_PQ_ANNOUNCEMENTS
+                        try:
+                            await peer2.announce_pq(
+                                "run_only_peer",
+                                tool_name="read_image",
+                                call_id="wid_forged_pq",
+                                wait_ack=True,
+                            )
+                            raise AssertionError(
+                                "expected PermissionError for cross-peer announce_pq"
+                            )
+                        except PermissionError:
+                            pass
+                        assert not any(
+                            a.call_id == "wid_forged_pq"
+                            for a in _RELAY_PQ_ANNOUNCEMENTS
+                        )
+
+                        # Item 6: retire_pq cross-peer rejection & positive retirement
+                        await peer.announce_pq(
+                            "run_only_peer",
+                            tool_name="read_image",
+                            call_id="wid_retire_1",
+                            wait_ack=True,
+                        )
+                        assert any(
+                            a.call_id == "wid_retire_1" for a in _RELAY_PQ_ANNOUNCEMENTS
+                        )
+                        try:
+                            await peer2.retire_pq(
+                                "run_only_peer",
+                                call_id="wid_retire_1",
+                                wait_ack=True,
+                            )
+                            raise AssertionError(
+                                "expected PermissionError for cross-peer retire_pq"
+                            )
+                        except PermissionError:
+                            pass
+                        assert any(
+                            a.call_id == "wid_retire_1" for a in _RELAY_PQ_ANNOUNCEMENTS
+                        )
+                        await peer.retire_pq(
+                            "run_only_peer",
+                            call_id="wid_retire_1",
+                            wait_ack=True,
+                        )
+                        assert not any(
+                            a.call_id == "wid_retire_1" for a in _RELAY_PQ_ANNOUNCEMENTS
+                        )
+
+                    # Evict local prod run: peer's _ve_tl_id must remain intact
+                    _relay_clear_active_run(prod_run)
+                    assert tl_peer in _RELAY_ISSUED_TL_IDS
+                    assert _RELAY_TL_TO_RUN.get(tl_peer) == "run_only_peer"
+
+                    (
+                        _st2,
+                        _h2,
+                        b2,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/second.png", "_ve_tl_id": tl_peer},
+                        31,
+                        http_id="ho2",
+                        connection_id="co2",
+                        abort_evt=None,
+                    )
+                    r2 = _trp_parse_mcp_call_body(b2)["result"]
+                    assert isinstance(r2, dict) and r2["isError"] is False
+                    assert (
+                        json.loads(r2["content"][0]["text"])["path"] == "/p/second.png"
+                    )
+
+                    # Item 6: update_tools positive add (echo_peer) & remove (bash)
+                    updated_tools: list[dict[str, object]] = [
+                        {
+                            "name": "read_image",
+                            "description": "Read image (updated)",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"path": {"type": "string"}},
+                                "required": ["path"],
+                            },
+                        },
+                        {
+                            "name": "echo_peer",
+                            "description": "Echo tool added via update_tools",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"path": {"type": "string"}},
+                                "required": ["path"],
+                            },
+                        },
+                    ]
+                    await peer.update_tools("run_only_peer", updated_tools)
+                    cat_u = _relay_merged_tool_catalog()
+                    cat_names = {str(t.get("name") or "") for t in cat_u}
+                    assert "echo_peer" in cat_names and "bash" not in cat_names
+
+                    (
+                        _st_echo,
+                        _h_echo,
+                        b_echo,
+                    ) = await _relay_mcp_tools_call(
+                        "echo_peer",
+                        {"path": "/p/echo.txt", "_ve_tl_id": tl_peer},
+                        32,
+                        http_id="ho3",
+                        connection_id="co3",
+                        abort_evt=None,
+                    )
+                    r_echo = _trp_parse_mcp_call_body(b_echo)["result"]
+                    assert isinstance(r_echo, dict) and r_echo["isError"] is False
+                    assert (
+                        json.loads(r_echo["content"][0]["text"])["tool"] == "echo_peer"
+                    )
+
+                    (
+                        _st_rm,
+                        _h_rm,
+                        b_rm,
+                    ) = await _relay_mcp_tools_call(
+                        "bash",
+                        {"cmd": "echo hi", "_ve_tl_id": tl_peer},
+                        33,
+                        http_id="ho4",
+                        connection_id="co4",
+                        abort_evt=None,
+                    )
+                    err_rm = _trp_parse_mcp_call_body(b_rm).get("error")
+                    assert isinstance(err_rm, dict) and err_rm["code"] == -32602
+
+                    # R2-8a: update_tools rejects reserved tool name (list_mcp) & reserved schema field (_ve_tl_id)
+                    try:
+                        await peer.update_tools(
+                            "run_only_peer",
+                            [
+                                {
+                                    "name": "list_mcp",
+                                    "description": "Reserved name",
+                                    "inputSchema": {"type": "object", "properties": {}},
+                                }
+                            ],
+                        )
+                        raise AssertionError(
+                            "expected ValueError for reserved tool name list_mcp in update_tools"
+                        )
+                    except ValueError:
+                        pass
+                    try:
+                        await peer.update_tools(
+                            "run_only_peer",
+                            [
+                                {
+                                    "name": "bad_schema_tool",
+                                    "description": "Reserved schema field",
+                                    "inputSchema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "_ve_tl_id": {"type": "string"},
+                                        },
+                                    },
+                                }
+                            ],
+                        )
+                        raise AssertionError(
+                            "expected ValueError for reserved _ve_tl_id field in update_tools"
+                        )
+                    except ValueError:
+                        pass
+                    cat_after_bad = _relay_merged_tool_catalog()
+                    cat_after_bad_names = {
+                        str(t.get("name") or "") for t in cat_after_bad
+                    }
+                    assert cat_after_bad_names == {"read_image", "echo_peer"}
+
+                    # R2-8b: uncaught handler exception returns isError=True and preserves connection
+                    (
+                        _st_exc,
+                        _h_exc,
+                        b_exc,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/raise_exc.png", "_ve_tl_id": tl_peer},
+                        331,
+                        http_id="ho_exc",
+                        connection_id="co_exc",
+                        abort_evt=None,
+                    )
+                    r_exc = _trp_parse_mcp_call_body(b_exc)["result"]
+                    assert isinstance(r_exc, dict) and r_exc["isError"] is True
+                    assert "peer handler boom" in str(r_exc["content"][0]["text"])
+
+                    (
+                        _st_ok_after,
+                        _h_ok_after,
+                        b_ok_after,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/after_exc.png", "_ve_tl_id": tl_peer},
+                        332,
+                        http_id="ho_after_exc",
+                        connection_id="co_after_exc",
+                        abort_evt=None,
+                    )
+                    r_ok_after = _trp_parse_mcp_call_body(b_ok_after)["result"]
+                    assert (
+                        isinstance(r_ok_after, dict) and r_ok_after["isError"] is False
+                    )
+                    assert (
+                        json.loads(r_ok_after["content"][0]["text"])["path"]
+                        == "/p/after_exc.png"
+                    )
+
+                    # R3-5 Group 2: _run_tool_call oversized (ValueError) & unserializable (TypeError) fallback (<1s) + connection stays alive
+                    orig_peer_max = peer._max_line_bytes
+                    peer._max_line_bytes = 4096
+                    try:
+                        t_ov = time.monotonic()
+                        (
+                            _st_ov,
+                            _h_ov,
+                            b_ov,
+                        ) = await _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/oversized.png", "_ve_tl_id": tl_peer},
+                            334,
+                            http_id="ho_ov",
+                            connection_id="co_ov",
+                            abort_evt=None,
+                        )
+                        assert time.monotonic() - t_ov < 1.0
+                        r_ov = _trp_parse_mcp_call_body(b_ov)["result"]
+                        assert isinstance(r_ov, dict) and r_ov["isError"] is True
+                        assert "peer tool result encode error" in str(
+                            r_ov["content"][0]["text"]
+                        )
+
+                        t_uns = time.monotonic()
+                        (
+                            _st_uns,
+                            _h_uns,
+                            b_uns,
+                        ) = await _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/unserializable.png", "_ve_tl_id": tl_peer},
+                            335,
+                            http_id="ho_uns",
+                            connection_id="co_uns",
+                            abort_evt=None,
+                        )
+                        assert time.monotonic() - t_uns < 1.0
+                        r_uns = _trp_parse_mcp_call_body(b_uns)["result"]
+                        assert isinstance(r_uns, dict) and r_uns["isError"] is True
+                        assert "peer tool result encode error" in str(
+                            r_uns["content"][0]["text"]
+                        )
+                    finally:
+                        peer._max_line_bytes = orig_peer_max
+
+                    # Same connection remains alive after encode errors
+                    (
+                        _st_alive,
+                        _h_alive,
+                        b_alive,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/after_encode_err.png", "_ve_tl_id": tl_peer},
+                        336,
+                        http_id="ho_alive",
+                        connection_id="co_alive",
+                        abort_evt=None,
+                    )
+                    r_alive = _trp_parse_mcp_call_body(b_alive)["result"]
+                    assert isinstance(r_alive, dict) and r_alive["isError"] is False
+                    assert (
+                        json.loads(r_alive["content"][0]["text"])["path"]
+                        == "/p/after_encode_err.png"
+                    )
+
+                    # R3-5 Group 3: raw UDS protocol violations (pre-hello business frame, malformed JSON, oversized line)
+                    raw_r1, raw_w1 = await asyncio.open_unix_connection(sock_path)
+                    try:
+                        raw_w1.write(
+                            b'{"type":"register_run","req_id":"r_bad","run_id":"rogue","tools":[]}\n'
+                        )
+                        await raw_w1.drain()
+                        assert (
+                            await asyncio.wait_for(raw_r1.readline(), timeout=2.0)
+                            == b""
+                        )
+                    finally:
+                        raw_w1.close()
+                        await raw_w1.wait_closed()
+
+                    raw_r2, raw_w2 = await asyncio.open_unix_connection(sock_path)
+                    try:
+                        raw_w2.write(b"not-valid-json{{{\n")
+                        await raw_w2.drain()
+                        assert (
+                            await asyncio.wait_for(raw_r2.readline(), timeout=2.0)
+                            == b""
+                        )
+                    finally:
+                        raw_w2.close()
+                        await raw_w2.wait_closed()
+
+                    orig_broker_max = broker._max_line_bytes
+                    broker._max_line_bytes = 4096
+                    try:
+                        raw_r3, raw_w3 = await asyncio.open_unix_connection(sock_path)
+                        try:
+                            raw_w3.write(
+                                b'{"type":"hello","protocol":1,"peer_name":"'
+                                + b"x" * 5000
+                                + b'"}\n'
+                            )
+                            await raw_w3.drain()
+                            assert (
+                                await asyncio.wait_for(raw_r3.readline(), timeout=2.0)
+                                == b""
+                            )
+                        finally:
+                            raw_w3.close()
+                            await raw_w3.wait_closed()
+                    finally:
+                        broker._max_line_bytes = orig_broker_max
+
+                    # Healthy peer remains completely unaffected after rogue UDS connections
+                    (
+                        _st_h,
+                        _h_h,
+                        b_h,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/after_rogue.png", "_ve_tl_id": tl_peer},
+                        337,
+                        http_id="ho_h",
+                        connection_id="co_h",
+                        abort_evt=None,
+                    )
+                    r_h = _trp_parse_mcp_call_body(b_h)["result"]
+                    assert isinstance(r_h, dict) and r_h["isError"] is False
+                    assert (
+                        json.loads(r_h["content"][0]["text"])["path"]
+                        == "/p/after_rogue.png"
+                    )
+
+                    # Item 6 & R2-5: unregister_run positive cleanup (incl. in-flight call) + connection reuse
+                    await peer.announce_pq(
+                        "run_only_peer",
+                        tool_name="read_image",
+                        call_id="wid_unreg_1",
+                        wait_ack=True,
+                    )
+                    inflight_unreg_task = asyncio.create_task(
+                        _relay_mcp_tools_call(
+                            "read_image",
+                            {"path": "/p/block_unreg.png", "_ve_tl_id": tl_peer},
+                            333,
+                            http_id="ho_unreg_inflight",
+                            connection_id="co_unreg_inflight",
+                            abort_evt=None,
+                        )
+                    )
+                    try:
+                        await asyncio.wait_for(unreg_call_started.wait(), timeout=2.0)
+                        await peer.unregister_run("run_only_peer")
+                        (
+                            _st_unreg,
+                            _h_unreg,
+                            b_unreg,
+                        ) = await asyncio.wait_for(inflight_unreg_task, timeout=2.0)
+                    finally:
+                        unreg_call_release.set()
+                        if not inflight_unreg_task.done():
+                            inflight_unreg_task.cancel()
+                            try:
+                                await inflight_unreg_task
+                            except BaseException:
+                                pass
+                    r_unreg = _trp_parse_mcp_call_body(b_unreg)["result"]
+                    assert isinstance(r_unreg, dict) and r_unreg["isError"] is True
+                    assert "unregistered" in str(r_unreg["content"][0]["text"]).lower()
+                    assert len(_RELAY_HTTP_WAITERS) == 0
+                    assert all(
+                        len(conn.inflight_calls) == 0 for conn in broker._conns.values()
+                    )
+                    assert "run_only_peer" not in _RELAY_PEER_RUNS
+                    assert tl_peer not in _RELAY_TL_TO_RUN
+                    assert not any(
+                        a.call_id == "wid_unreg_1" for a in _RELAY_PQ_ANNOUNCEMENTS
+                    )
+                    await peer.register_run(
+                        "run_only_peer_reused",
+                        _trp_sample_mcp_tools("reused"),
+                        _peer_handler,
+                    )
+                    tl_reused = _relay_alloc_tl_id()
+                    (
+                        _st_re,
+                        _h_re,
+                        b_re,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/reused.png", "_ve_tl_id": tl_reused},
+                        34,
+                        http_id="ho5",
+                        connection_id="co5",
+                        abort_evt=None,
+                    )
+                    r_re = _trp_parse_mcp_call_body(b_re)["result"]
+                    assert isinstance(r_re, dict) and r_re["isError"] is False
+                    assert (
+                        json.loads(r_re["content"][0]["text"])["path"]
+                        == "/p/reused.png"
+                    )
+            finally:
+                _ve_patch_global("_RELAY_OAUTH_STORE", orig_oauth)
+                await broker.close()
+
+        asyncio.run(_run())
+    finally:
+        _trp_reset_relay_state(local_rids)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_relay_peer_absent_zero_regression() -> None:
+    """PRESERVATION: Without any peer APIs or peer runs, baseline local Relay routing and errors are unchanged."""
+    local_rids: list[str] = []
+    try:
+
+        async def _run() -> None:
+            loop = asyncio.get_running_loop()
+            # No active runs: tools/list empty and tools/call returns isError=True
+            assert _relay_merged_tool_catalog() == []
+            assert _relay_alloc_tl_id() == ""
+            _s0, _h0, b0 = await _relay_mcp_tools_call(
+                "read_image",
+                {"path": "/p/none.png"},
+                40,
+                http_id="hz0",
+                connection_id="cz0",
+                abort_evt=None,
+            )
+            r0 = _trp_parse_mcp_call_body(b0)["result"]
+            assert isinstance(r0, dict) and r0["isError"] is True
+
+            # Single local run: catalog, _ve_tl_id, call, and unknown tool -32602
+            prod_run, prod_actor = _trp_make_local_run(
+                "run_pres_only", loop, desc_tag="pres"
+            )
+            local_rids.append(prod_run.run_id)
+            cat = _relay_merged_tool_catalog()
+            assert any(t.get("name") == "read_image" for t in cat)
+            tl = _relay_alloc_tl_id()
+            assert tl.startswith("tl_")
+
+            _s1, _h1, b1 = await _relay_mcp_tools_call(
+                "read_image",
+                {"path": "/p/ok.png", "_ve_tl_id": tl},
+                41,
+                http_id="hz1",
+                connection_id="cz1",
+                abort_evt=None,
+            )
+            r1 = _trp_parse_mcp_call_body(b1)["result"]
+            assert isinstance(r1, dict) and r1["isError"] is False
+            assert json.loads(r1["content"][0]["text"])["owner"] == "pres"
+            assert len(prod_actor.calls) == 1
+
+            _s2, _h2, b2 = await _relay_mcp_tools_call(
+                "nonexistent_tool",
+                {"_ve_tl_id": tl},
+                42,
+                http_id="hz2",
+                connection_id="cz2",
+                abort_evt=None,
+            )
+            err2 = _trp_parse_mcp_call_body(b2).get("error")
+            assert isinstance(err2, dict) and err2["code"] == -32602
+
+            _relay_clear_active_run(prod_run)
+            assert _relay_alloc_tl_id() == ""
+
+        asyncio.run(_run())
+    finally:
+        _trp_reset_relay_state(local_rids)
+
+
+def test_relay_peer_image_payload_roundtrip_and_zero_task_leak() -> None:
+    """REGRESSION: >64 KiB base64 image roundtrip, WSS reconnect survival, bounded _relay_stop_client, zero task leak."""
+    env_keys = (
+        "VE_RELAY_PEER_ENABLED",
+        "VE_RELAY_PEER_SOCKET_PATH",
+        "VE_USER_TOOL_RELAY_ENABLED",
+        "VE_USER_TOOL_RELAY_URL",
+        "VE_USER_TOOL_RELAY_TOKEN",
+    )
+    saved = _trp_save_env(env_keys)
+    tmp_dir = _trp_make_temp_dir("vrp_img_")
+    sock_path = f"{tmp_dir}/b.sock"
+    orig_reconnect_init = _VE_RELAY_RECONNECT_INITIAL_SECONDS
+    try:
+        big_raw = b"\x89PNG\r\n\x1a\n" + (b"A" * 70000)
+        big_b64 = base64.b64encode(big_raw).decode("ascii")
+        assert len(big_b64) > 65536
+
+        # Part 1: >64 KiB image payload roundtrip + zero asyncio task leak
+        async def _run_roundtrip() -> None:
+            loop = asyncio.get_running_loop()
+            current = asyncio.current_task(loop)
+            baseline_tasks = {t for t in asyncio.all_tasks(loop) if not t.done()}
+            client = _VoiceEdgeRelayClient()
+            broker = client._build_peer_broker(sock_path)
+            await broker.start()
+
+            async def _img_handler(
+                tool_name: str,
+                arguments: dict[str, object],
+                _cancel: asyncio.Event,
+            ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                return (
+                    {"status": "ok", "tool": tool_name, "path": arguments.get("path")},
+                    False,
+                    [{"mime_type": "image/png", "data_b64": big_b64}],
+                )
+
+            try:
+                async with RelayPeerClient(
+                    socket_path=sock_path, peer_name="img_peer"
+                ) as peer:
+                    await peer.register_run(
+                        "run_img_rt", _trp_sample_mcp_tools("img"), _img_handler
+                    )
+                    (
+                        _st,
+                        _hdrs,
+                        body,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/big.png"},
+                        50,
+                        http_id="hm1",
+                        connection_id="cm1",
+                        abort_evt=None,
+                    )
+                    res = _trp_parse_mcp_call_body(body)["result"]
+                    assert isinstance(res, dict) and res["isError"] is False
+                    content = res["content"]
+                    assert isinstance(content, list) and len(content) == 2
+                    assert set(content[0].keys()) == {"type", "text"}
+                    assert content[1] == {
+                        "type": "image",
+                        "data": big_b64,
+                        "mimeType": "image/png",
+                    }
+            finally:
+                await broker.close()
+
+            leaked = [
+                t
+                for t in asyncio.all_tasks(loop)
+                if not t.done() and t is not current and t not in baseline_tasks
+            ]
+            assert not leaked, f"leaked tasks: {leaked}"
+
+        asyncio.run(_run_roundtrip())
+
+        # Part 2: Broker survives _session_once reconnects + _relay_stop_client bounded join unlinks UDS
+        os.environ["VE_RELAY_PEER_ENABLED"] = "1"
+        os.environ["VE_RELAY_PEER_SOCKET_PATH"] = sock_path
+        os.environ["VE_USER_TOOL_RELAY_ENABLED"] = "1"
+        os.environ["VE_USER_TOOL_RELAY_URL"] = "wss://127.0.0.1:9/ws"
+        os.environ["VE_USER_TOOL_RELAY_TOKEN"] = "tok_test_reconnect"
+        _ve_patch_global("_VE_RELAY_RECONNECT_INITIAL_SECONDS", 0.02)
+
+        temp_client = _VoiceEdgeRelayClient()
+        orig_relay_client = _RELAY_CLIENT
+        _ve_patch_global("_RELAY_CLIENT", temp_client)
+        session_attempts = 0
+        reconnected_evt = threading.Event()
+
+        async def _flaky_session(_url: str) -> None:
+            nonlocal session_attempts
+            session_attempts += 1
+            if session_attempts == 1:
+                await asyncio.sleep(0.05)
+                raise OSError("simulated wss disconnect")
+            temp_client._ready.set()
+            reconnected_evt.set()
+            stop_evt = temp_client._async_stop
+            if stop_evt is not None:
+                await stop_evt.wait()
+
+        _trp_setattr(temp_client, "_session_once", _flaky_session)
+        try:
+            temp_client.start()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and not os.path.exists(sock_path):
+                time.sleep(0.02)
+            assert os.path.exists(sock_path)
+
+            async def _verify_peer_across_reconnect() -> None:
+                async with RelayPeerClient(
+                    socket_path=sock_path, peer_name="survive_peer"
+                ) as peer:
+
+                    async def _echo(
+                        tool_name: str,
+                        arguments: dict[str, object],
+                        _cancel: asyncio.Event,
+                    ) -> tuple[dict[str, object], bool, list[dict[str, str]] | None]:
+                        return (
+                            {"ok": True, "tool": tool_name, "args": dict(arguments)},
+                            False,
+                            None,
+                        )
+
+                    await peer.register_run(
+                        "run_survive", _trp_sample_mcp_tools("s"), _echo
+                    )
+                    ok_reconn = await asyncio.to_thread(reconnected_evt.wait, 3.0)
+                    assert ok_reconn and session_attempts >= 2
+                    # Peer still registered and callable after WSS reconnect
+                    (
+                        _st,
+                        _h,
+                        body,
+                    ) = await _relay_mcp_tools_call(
+                        "read_image",
+                        {"path": "/p/after_reconnect.png"},
+                        51,
+                        http_id="hm2",
+                        connection_id="cm2",
+                        abort_evt=None,
+                    )
+                    res = _trp_parse_mcp_call_body(body)["result"]
+                    assert isinstance(res, dict) and res["isError"] is False
+                    assert json.loads(res["content"][0]["text"])["ok"] is True
+
+                    # Stop client while peer is still connected: must not hang and must unlink UDS
+                    t0 = time.monotonic()
+                    await asyncio.to_thread(_relay_stop_client, 2.0)
+                    assert (time.monotonic() - t0) < 2.0
+                    assert not _trp_path_exists(sock_path)
+
+            asyncio.run(_verify_peer_across_reconnect())
+        finally:
+            _relay_stop_client(2.0)
+            _ve_patch_global("_RELAY_CLIENT", orig_relay_client)
+    finally:
+        _ve_patch_global("_VE_RELAY_RECONNECT_INITIAL_SECONDS", orig_reconnect_init)
+        _trp_restore_env(saved)
+        _trp_reset_relay_state()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def run_self_tests() -> None:
     """Run all built-in offline self-tests in an isolated temporary state directory."""
     global _GEMINI_DSH_STORE
@@ -166759,6 +172499,18 @@ def run_self_tests() -> None:
         test_robin_read_image_relay_end_to_end_pipeline,
         test_robin_dual_path_upload_cache_orthogonality,
         test_robin_relay_read_image_clean_result_and_telemetry,
+        test_robin_h2_mux_ping_ack_timeout_and_terminated,
+        test_robin_ert_wakeup_ping_alive_preserves_stream_and_dead_reconnects,
+        test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers,
+        test_robin_h2_mux_draining_ping_4states_and_actor_preservation,
+        test_relay_peer_default_disabled_no_socket_created,
+        test_relay_peer_uds_security_symlink_and_length_guard,
+        test_relay_peer_multi_peer_and_prod_same_tool_zero_crosstalk,
+        test_relay_peer_cancel_propagation_and_timeout_cleanup,
+        test_relay_peer_disconnect_isolation_preserves_prod_and_other_peer,
+        test_relay_peer_only_peer_and_prod_evict_preserves_peer_tl,
+        test_relay_peer_absent_zero_regression,
+        test_relay_peer_image_payload_roundtrip_and_zero_task_leak,
     ]
     passed = 0
     # Self-tests must never touch the developer's live session store: point the store at
@@ -167422,6 +173174,12 @@ def main():
             stop_voice_chat_subsystem()
         except Exception as e:
             _app_log.debug(f"stop_voice_chat_subsystem ignored error: {e}")
+
+        # Stop the optional user-tool relay client and any local peer broker.
+        try:
+            _relay_stop_client(timeout=2.0)
+        except Exception as e:
+            _app_log.debug(f"_relay_stop_client ignored error: {e}")
 
         # 1. 进入 shutdown 状态：拒绝新的 tool call / stream
         SERVER_SHUTTING_DOWN.set()

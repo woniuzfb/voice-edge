@@ -2494,9 +2494,14 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                 await arelease_gate.wait()
                 arelease_done.set()
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         class _SingleChunkThenEndIter:
             def __init__(self) -> None:
                 self._yielded = False
+                self._hang = asyncio.Event()
 
             def __aiter__(self) -> _SingleChunkThenEndIter:
                 return self
@@ -2505,6 +2510,7 @@ def test_ert_driver_wakeup_reconnect_awaits_old_stream_release_before_reopen() -
                 if not self._yielded:
                     self._yielded = True
                     return b""
+                await self._hang.wait()
                 raise StopAsyncIteration
 
         pq_mux, _, _, _ = _rr_make_stub_mux(auto_status=200)
@@ -3382,15 +3388,24 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                 return getattr(self._wrapped, name)
 
         class _OutboundErtResp(_rr_StubResp):
-            def __init__(self) -> None:
+            def __init__(self, ping_alive: list[bool]) -> None:
                 super().__init__()
                 self.sent_frames: list[bytes] = []
+                self._ping_alive = ping_alive
+                self.ping_count: int = 0
+                self.ping_called: asyncio.Event = asyncio.Event()
 
             async def send_grpc_frames(
                 self, frames: list[bytes], *, end_stream: bool = False
             ) -> None:
                 _ = end_stream
                 self.sent_frames.extend(frames)
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                self.ping_count += 1
+                self.ping_called.set()
+                return bool(self._ping_alive[0])
 
         class _GateIter:
             def __init__(self) -> None:
@@ -3407,9 +3422,10 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
         real_time = _rr_set_actor_time(_ProxyTime(time))
         _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.01)
         try:
-            # Part A: 2.3s after flush_pending_ert_outbound -> MUST NOT wakeup; >= 6.0s -> MUST wakeup
+            # Part A: healthy PING -> MUST NOT disconnect; failed PING -> immediate deterministic wakeup
             actor = _rr_make_actor(run_id="run_d5_grace")
-            ert_resp = _OutboundErtResp()
+            ping_state_a = [True]
+            ert_resp = _OutboundErtResp(ping_state_a)
             ert_iter = _GateIter()
             actor.ert_response = ert_resp
             actor.ert_iterator = ert_iter
@@ -3426,17 +3442,26 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             fake_now[0] = 102.3
             task = asyncio.create_task(actor._ert_driver_loop(initial_iter=ert_iter))
             try:
+                await asyncio.wait_for(ert_resp.ping_called.wait(), timeout=0.5)
                 await _rr_yield_loop_tick()
-                ert_iter.gate.set()
                 await _rr_yield_loop_tick()
+                assert ert_resp.ping_count == 1
                 assert actor.decoder.step_ert_wakeup_done is False, (
-                    "ERT deficit wakeup fired only 2.3s after ert_outbound"
+                    "Healthy ERT stream with PING ACK must not be disconnected"
                 )
-                fake_now[0] = 106.1
+                assert actor.decoder.step_unmatched_pq_tool_monotonic > 0.0
+                assert actor._ert_last_ping_alive_monotonic > 0.0
+                ping_state_a[0] = False
+                fake_now[0] = (
+                    actor._ert_last_ping_alive_monotonic
+                    + float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+                    + 0.1
+                )
                 ert_iter.gate.set()
                 await asyncio.wait_for(task, timeout=0.5)
+                assert ert_resp.ping_count >= 2
                 assert actor.decoder.step_ert_wakeup_done is True, (
-                    "ERT deficit wakeup did not fire after >= 6.0s silence"
+                    "ERT deficit wakeup did not fire when PING failed"
                 )
             finally:
                 actor._ert_closing = True
@@ -3448,10 +3473,10 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                     except BaseException:
                         pass
 
-            # Part B: partial_timed_out is EXEMPT from outbound_grace_s=6.0
+            # Part B: partial_timed_out reconnects immediately even when PING would succeed
             fake_now[0] = 200.0
             actor2 = _rr_make_actor(run_id="run_d5_partial")
-            ert_resp2 = _OutboundErtResp()
+            ert_resp2 = _OutboundErtResp([True])
             ert_iter2 = _GateIter()
             actor2.ert_response = ert_resp2
             actor2.ert_iterator = ert_iter2
@@ -3473,7 +3498,7 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             try:
                 await asyncio.wait_for(task2, timeout=0.5)
                 assert actor2.decoder.step_ert_wakeup_done is True, (
-                    "partial_timed_out must be exempt from 6.0s outbound grace"
+                    "partial_timed_out must trigger immediate reconnect"
                 )
             finally:
                 actor2._ert_closing = True

@@ -593,7 +593,7 @@ async def _robin_call_process_file(
         session_id,
         "process_file",
         {
-            "file_name": spec.file_name,
+            "file_name": os.path.basename(spec.file_name) or spec.file_name,
             "mime_type": spec.mime_type,
             "blob_id": spec.blob_id,
             "processing_status": parsed.get("processing_status", 0),
@@ -657,14 +657,15 @@ async def _robin_upload_and_process_single_file(
 
     blob_id = spec.blob_id or reused_cached_blob
     if not blob_id:
+        safe_file_name = os.path.basename(spec.file_name) or spec.file_name
         raw_bytes = spec.raw_bytes
         if not raw_bytes:
             raise RuntimeError(
-                f"Attachment '{spec.file_name}' has neither raw_bytes nor blob_id"
+                f"Attachment '{safe_file_name}' has neither raw_bytes nor blob_id"
             )
         if len(raw_bytes) > max_file_bytes:
             raise RuntimeError(
-                f"Attachment '{spec.file_name}' ({len(raw_bytes)} bytes) exceeds account limit ({max_file_bytes} bytes)"
+                f"Attachment '{safe_file_name}' ({len(raw_bytes)} bytes) exceeds account limit ({max_file_bytes} bytes)"
             )
         content_len = str(len(raw_bytes))
         ua = _robin_upload_user_agent()
@@ -685,6 +686,7 @@ async def _robin_upload_and_process_single_file(
             _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_URL,
             data=b"",
             headers=start_headers,
+            skip_auto_headers={"Content-Type"},
         ) as start_resp:
             start_body = await start_resp.read()
             start_status = int(getattr(start_resp, "status", 200) or 0)
@@ -716,16 +718,14 @@ async def _robin_upload_and_process_single_file(
                 )
         if not upload_url:
             raise RuntimeError(
-                f"Resumable upload start for '{spec.file_name}' did not return x-goog-upload-url"
+                f"Resumable upload start for '{safe_file_name}' did not return x-goog-upload-url"
             )
 
         put_headers = {
-            "Content-Type": "application/octet-stream",
             "Accept": "*/*",
             "X-Goog-Upload-Protocol": "resumable",
             "X-Goog-Upload-Offset": "0",
             "X-Goog-Upload-Command": "upload, finalize",
-            "X-Goog-Upload-Content-Length": content_len,
             "Upload-Draft-Interop-Version": "6",
             "Upload-Complete": "?1",
             "User-Agent": ua,
@@ -738,12 +738,16 @@ async def _robin_upload_and_process_single_file(
                 upload_url,
                 data=raw_bytes,
                 headers={**put_headers, "X-Http-Method-Override": "PUT"},
+                skip_auto_headers={"Content-Type"},
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
         else:
             async with session.put(
-                upload_url, data=raw_bytes, headers=put_headers
+                upload_url,
+                data=raw_bytes,
+                headers=put_headers,
+                skip_auto_headers={"Content-Type"},
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
@@ -758,13 +762,13 @@ async def _robin_upload_and_process_single_file(
         blob_id = put_body.decode("utf-8", errors="replace").strip()
         if not blob_id:
             raise RuntimeError(
-                f"Resumable upload finalize for '{spec.file_name}' returned an empty blob_id"
+                f"Resumable upload finalize for '{safe_file_name}' returned an empty blob_id"
             )
         _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
             session_id,
             "file_uploaded",
             {
-                "file_name": spec.file_name,
+                "file_name": safe_file_name,
                 "mime_type": spec.mime_type,
                 "size_bytes": len(raw_bytes),
                 "blob_id": blob_id,

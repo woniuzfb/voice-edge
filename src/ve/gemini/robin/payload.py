@@ -582,6 +582,28 @@ def _robin_truncate_command_output(
     return f"{s[:head_len]}{marker}{s[-tail_len:]}"
 
 
+def _robin_normalize_ert_attachments(raw_atts: object) -> list[dict[str, str]]:
+    """Normalize valid ERT attachment dicts so f3 Struct and f4 wire entries stay identical."""
+    if not isinstance(raw_atts, list):
+        return []
+    valid_atts: list[dict[str, str]] = []
+    for raw_att in raw_atts:
+        if not isinstance(raw_att, dict):
+            continue
+        b_id = str(raw_att.get("blob_id") or "").strip()
+        m_type = str(raw_att.get("mime_type") or "").strip()
+        f_name = str(raw_att.get("file_name") or "").strip()
+        if b_id and m_type:
+            valid_atts.append(
+                {
+                    "blob_id": b_id,
+                    "mime_type": m_type,
+                    "file_name": f_name or "image.png",
+                }
+            )
+    return valid_atts
+
+
 def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     """Project one reconciled tool output into the per-tool result dictionary.
 
@@ -638,8 +660,17 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
                 struct_dict["error"] = out_str
                 struct_dict["content"] = ""
             else:
+                valid_atts = _robin_normalize_ert_attachments(
+                    item.get("_robin_ert_attachments")
+                )
                 struct_dict["status"] = "success"
-                struct_dict["content"] = out_str
+                if valid_atts:
+                    struct_dict["content"] = valid_atts[0]["file_name"]
+                    stripped_out = out_str.strip()
+                    if stripped_out and stripped_out != struct_dict["content"]:
+                        struct_dict["note"] = out_str
+                else:
+                    struct_dict["content"] = out_str
         elif orig_name == "list_dir":
             dir_path = str(
                 orig_args.get("DirectoryPath") or orig_args.get("path") or "."
@@ -948,26 +979,10 @@ def _robin_build_execute_remote_tools_result_frames(
             else ""
         )
         wire_id_present = bool(item.get("wire_call_id_present", True))
-        raw_ert_atts = item.get("_robin_ert_attachments")
-        ert_atts: list[dict[str, str]] | None = None
-        if isinstance(raw_ert_atts, list):
-            valid_atts: list[dict[str, str]] = []
-            for raw_att in raw_ert_atts:
-                if not isinstance(raw_att, dict):
-                    continue
-                b_id = str(raw_att.get("blob_id") or "").strip()
-                m_type = str(raw_att.get("mime_type") or "").strip()
-                f_name = str(raw_att.get("file_name") or "").strip()
-                if b_id and m_type:
-                    valid_atts.append(
-                        {
-                            "blob_id": b_id,
-                            "mime_type": m_type,
-                            "file_name": f_name or "image.png",
-                        }
-                    )
-            if valid_atts:
-                ert_atts = valid_atts
+        valid_atts = _robin_normalize_ert_attachments(
+            item.get("_robin_ert_attachments")
+        )
+        ert_atts: list[dict[str, str]] | None = valid_atts or None
         frames.append(
             _robin_build_execute_remote_tools_result_frame(
                 name=orig_name,

@@ -538,7 +538,26 @@ GEMINI_ROBIN_CLIENT_CAPABILITIES: tuple[int, ...] = (
     967,
     972,
     974,
-    999,
+    426,
+    656,
+    665,
+    983,
+    872,
+    936,
+    979,
+    1041,
+    868,
+    940,
+    795,
+    963,
+    1042,
+    841,
+    781,
+    850,
+    933,
+    1037,
+    902,
+    1039,
 )
 
 # Ordered packed varint sequence for HTTP/2 metadata header `x-goog-ext-202964622-bin`
@@ -697,9 +716,12 @@ _ROBIN_DEFAULT_EXT_EXPERIMENTS_IDS: tuple[int, ...] = (
 GEMINI_ROBIN_REGISTER_CAPABILITIES: tuple[int, ...] = (
     379,
     467,
+    491,
     451,
     506,
+    558,
     524,
+    609,
     453,
 )
 

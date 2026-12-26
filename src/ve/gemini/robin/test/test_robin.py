@@ -95,6 +95,7 @@ from ve.gemini.common.flight_recorder import (
 )
 from ve.gemini.common.models import (
     GEMINI_ROBIN_CLIENT_CAPABILITIES,
+    GEMINI_ROBIN_REGISTER_CAPABILITIES,
     GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS,
     GEMINI_ROBIN_EXECUTE_REMOTE_TOOLS_URL,
     GEMINI_ROBIN_GRPC_USER_AGENT,
@@ -3849,6 +3850,10 @@ def test_robin_long_running_tool_background_and_command_status():
             ) -> None:
                 self.released_streams.append(stream_id)
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         wk_mux = _WakeupDummyMux()
         stale_st = _RobinHTTP2StreamState(
             stream_id=91,
@@ -3996,6 +4001,10 @@ def test_robin_long_running_tool_background_and_command_status():
             ) -> None:
                 self.released_streams.append(stream_id)
 
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
+
         rm_mux = _RearmDummyMux()
 
         def _make_ert_resp(
@@ -4123,18 +4132,11 @@ def test_robin_long_running_tool_background_and_command_status():
             assert rm_sess.ert_connect_calls == 1
             assert rm_dec.step_ert_wakeup_done is True
 
-            # 2) New client tool #2 is announced in ProcessQuery -> must reset
-            #    step_ert_wakeup_done, but MUST respect the 2.0s cooldown before reconnecting.
+            # 2) New client tool #2 is announced in ProcessQuery -> resets
+            #    step_ert_wakeup_done and triggers deterministic second wakeup on PING failure.
             rm_dec.feed_pq_frame(_build_pq_tool_announce(b"call_wakeup_rearm_2"))
             assert rm_dec.step_ert_wakeup_done is False
             assert rm_dec.step_unmatched_pq_tool_monotonic > 0.0
-            await asyncio.sleep(0.15)
-            assert rm_sess.ert_connect_calls == 1
-
-            # 3) Once the 2.0s cooldown elapses, the second wakeup reconnect triggers.
-            rm_dec.step_unmatched_pq_tool_monotonic = time.monotonic() - 2.1
-            rm_actor.ert_opened_monotonic = time.monotonic() - 2.5
-            rm_actor.last_ert_wakeup_monotonic = time.monotonic() - 2.5
 
             q_item_2 = await asyncio.wait_for(rm_actor.mux_queue.get(), timeout=1.5)
             assert q_item_2[0] == "ert_chunks"
@@ -4179,6 +4181,10 @@ def test_robin_long_running_tool_background_and_command_status():
                 self, stream_id: int, *, reset: bool = False
             ) -> None:
                 self.released_streams.append(stream_id)
+
+            async def ping(self, *, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                return False
 
         pd_mux = _PreDoneMux()
 
@@ -6367,6 +6373,8 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             _ = (self_session, json, kwargs)
             hdrs = dict(headers or {})
             if url == GEMINI_ROBIN_UPLOAD_URL:
+                skip_hdrs = kwargs.get("skip_auto_headers")
+                assert skip_hdrs is not None and "Content-Type" in set(skip_hdrs)
                 assert hdrs.get("X-Goog-Upload-Protocol") == "resumable"
                 assert hdrs.get("X-Goog-Upload-Command") == "start"
                 assert hdrs.get("X-Tenant-Id") == GEMINI_ROBIN_UPLOAD_TENANT_ID
@@ -6507,10 +6515,10 @@ def test_robin_state_seq_rollover_and_compaction_provisional_binding():
             assert hdrs.get("X-Goog-Upload-Protocol") == "resumable"
             assert hdrs.get("X-Goog-Upload-Offset") == "0"
             assert hdrs.get("X-Goog-Upload-Command") == "upload, finalize"
-            assert hdrs.get("X-Goog-Upload-Content-Length") in (
-                str(len(pdf_bytes)),
-                str(len(img_bytes)),
-            )
+            assert "X-Goog-Upload-Content-Length" not in hdrs
+            assert "Content-Type" not in hdrs
+            skip_hdrs_put = kwargs.get("skip_auto_headers")
+            assert skip_hdrs_put is not None and "Content-Type" in set(skip_hdrs_put)
             assert hdrs.get("Upload-Draft-Interop-Version") == "6"
             assert hdrs.get("Upload-Complete") == "?1"
             assert bytes(data or b"") in (pdf_bytes, img_bytes)
@@ -17927,9 +17935,21 @@ def test_robin_protocol_alignment_contract() -> None:
 
     assert GEMINI_ROBIN_GRPC_USER_AGENT == "JanusMacOS grpc-swift grpc-objc"
     assert _ROBIN_DEFAULT_LOCALE == "en"
-    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 194
-    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 194
+    assert GEMINI_ROBIN_REGISTER_CAPABILITIES == (
+        379,
+        467,
+        491,
+        451,
+        506,
+        558,
+        524,
+        609,
+        453,
+    )
+    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 213
+    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 213
     assert 726 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
+    assert 999 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
     for cap in (
         123,
         376,
@@ -17954,7 +17974,26 @@ def test_robin_protocol_alignment_contract() -> None:
         967,
         972,
         974,
-        999,
+        426,
+        656,
+        665,
+        983,
+        872,
+        936,
+        979,
+        1041,
+        868,
+        940,
+        795,
+        963,
+        1042,
+        841,
+        781,
+        850,
+        933,
+        1037,
+        902,
+        1039,
     ):
         assert cap in GEMINI_ROBIN_CLIENT_CAPABILITIES
 
@@ -18147,7 +18186,12 @@ def test_robin_protocol_alignment_contract() -> None:
     pq_init_f = {fno: val for fno, _, val in _pb_iter_fields(bytes(pq_init))}
     pq_loc, pq_caps = _extract_meta_locale_and_caps(bytes(pq_init_f[1]))
     assert pq_loc == "en"
-    assert len(pq_caps) == 194 and len(set(pq_caps)) == 194 and 726 not in pq_caps
+    assert (
+        len(pq_caps) == 213
+        and len(set(pq_caps)) == 213
+        and 726 not in pq_caps
+        and 999 not in pq_caps
+    )
     cgr_f = {
         fno: val
         for fno, _, val in _pb_iter_fields(

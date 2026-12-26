@@ -60,7 +60,10 @@ from ve.gateway.routes.models_debug import (
     ShutdownSafeASGI,
     _build_mcp_asgi_app,
 )
-from ve.gemini.robin.relay_client import _relay_start_client
+from ve.gemini.robin.relay_client import (
+    _relay_start_client,
+    _relay_stop_client,
+)
 from ve.lifecycle.service import (
     _force_close_uvicorn_connections,
     _initialize_logging_and_preloads,
@@ -684,6 +687,12 @@ def main():
             stop_voice_chat_subsystem()
         except Exception as e:
             _app_log.debug(f"stop_voice_chat_subsystem ignored error: {e}")
+
+        # Stop the optional user-tool relay client and any local peer broker.
+        try:
+            _relay_stop_client(timeout=2.0)
+        except Exception as e:
+            _app_log.debug(f"_relay_stop_client ignored error: {e}")
 
         # 1. 进入 shutdown 状态：拒绝新的 tool call / stream
         SERVER_SHUTTING_DOWN.set()

@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Iterable
 from typing import cast
 
 import aiohttp
@@ -735,9 +736,14 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             self.next_put_gate: asyncio.Event | None = None
 
         def post(
-            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+            self,
+            url: str,
+            *,
+            data: bytes = b"",
+            headers: dict[str, str] | None = None,
+            skip_auto_headers: Iterable[str] | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers)
+            _ = (url, data, headers, skip_auto_headers)
             self.post_count += 1
             return _FakeRespCtx(
                 200,
@@ -746,9 +752,14 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             )
 
         def put(
-            self, url: str, *, data: bytes = b"", headers: dict[str, str] | None = None
+            self,
+            url: str,
+            *,
+            data: bytes = b"",
+            headers: dict[str, str] | None = None,
+            skip_auto_headers: Iterable[str] | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers)
+            _ = (url, data, headers, skip_auto_headers)
             self.put_count += 1
             on_aenter = self.next_put_entered
             wait_gate = self.next_put_gate

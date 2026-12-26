@@ -134,6 +134,7 @@ class _RobinRunActor:
     progress_at_tool_submit: tuple[int, int] = (0, 0)
     last_tool_submit_monotonic: float = 0.0
     last_ert_wakeup_monotonic: float = 0.0
+    _ert_last_ping_alive_monotonic: float = 0.0
     last_ert_outbound_monotonic: float = 0.0
     state_updates_at_tool_submit: int = 0
     last_submitted_ert_frames: list[bytes] = field(default_factory=list)
@@ -1216,6 +1217,7 @@ class _RobinRunActor:
                         self.ert_response = ert_resp
                         self.ert_iterator = ert_iter
                         self.ert_opened_monotonic = time.monotonic()
+                        self._ert_last_ping_alive_monotonic = 0.0
                         self.ert_rollover_deferred = False
                         self.run.ert_transport_state = "OPEN"
                         if (
@@ -2507,34 +2509,64 @@ class _RobinRunActor:
                     old_inv.last_response_frame = new_frame_bytes
 
         def _resolve_image_file_name(
-            frame_idx: int, out_item: dict[str, object], mime_type: str
+            frame_idx: int,
+            out_item: dict[str, object],
+            mime_type: str,
+            image_idx: int = 1,
         ) -> str:
             path_keys = (
+                "AbsolutePath",
                 "file_path",
                 "TargetFile",
-                "AbsolutePath",
                 "FilePath",
                 "filepath",
                 "path",
             )
+            candidates: list[str] = []
+
+            def _collect_from_map(arg_map: object) -> None:
+                if not isinstance(arg_map, dict):
+                    return
+                for key in path_keys:
+                    val = arg_map.get(key)
+                    if isinstance(val, str) and val.strip():
+                        candidates.append(val.strip())
+                nested = arg_map.get("Arguments") or arg_map.get("arguments")
+                if isinstance(nested, dict):
+                    for key in path_keys:
+                        val = nested.get(key)
+                        if isinstance(val, str) and val.strip():
+                            candidates.append(val.strip())
+
+            inv_obj = (
+                rec.frame_records[frame_idx][1]
+                if 0 <= frame_idx < len(rec.frame_records)
+                else None
+            )
+            # 1. inv_obj.adapted_args (canonical absolute paths from tool_ledger)
+            if inv_obj is not None:
+                _collect_from_map(inv_obj.adapted_args)
+            # 2. out_item (file_path / path)
             for key in ("file_path", "path"):
                 val = out_item.get(key)
                 if isinstance(val, str) and val.strip():
-                    base = os.path.basename(val.strip())
-                    if base:
-                        return base
-            if 0 <= frame_idx < len(rec.frame_records):
-                inv_obj = rec.frame_records[frame_idx][1]
-                if inv_obj is not None:
-                    for arg_map in (inv_obj.adapted_args, inv_obj.orig_args):
-                        if not isinstance(arg_map, dict):
-                            continue
-                        for key in path_keys:
-                            val = arg_map.get(key)
-                            if isinstance(val, str) and val.strip():
-                                base = os.path.basename(val.strip())
-                                if base:
-                                    return base
+                    candidates.append(val.strip())
+            # 3. inv_obj.orig_args
+            if inv_obj is not None:
+                _collect_from_map(inv_obj.orig_args)
+            # 4. Single-line <path>...</path> from out_item["output"] (never secondary notes)
+            out_raw = out_item.get("output")
+            if isinstance(out_raw, str) and out_raw:
+                path_m = re.search(r"<path>([^<\r\n]+)</path>", out_raw)
+                if path_m is not None and path_m.group(1).strip():
+                    candidates.append(path_m.group(1).strip())
+
+            for cand in candidates:
+                if os.path.isabs(cand):
+                    return cand
+            if candidates:
+                return candidates[0]
+
             ext_map = {
                 "image/png": "png",
                 "image/jpeg": "jpg",
@@ -2551,7 +2583,7 @@ class _RobinRunActor:
                 raw_sub = mime_type.split("/", 1)[1].strip().lower()
                 cleaned_sub = "".join(ch for ch in raw_sub if ch.isalnum())
                 ext = cleaned_sub or "png"
-            return f"image.{ext or 'png'}"
+            return f"image_{image_idx}.{ext or 'png'}"
 
         total_image_count = sum(len(imgs) for _, _, imgs in rec.ert_image_frame_items)
         total_image_b64_bytes = sum(
@@ -2579,6 +2611,11 @@ class _RobinRunActor:
                     "image_b64_bytes": total_image_b64_bytes,
                     "ert_attached_count": 0,
                     "upload_failed_count": total_image_count,
+                    "f4_mime_types": [],
+                    "f4_file_exts": [],
+                    "f4_file_name_is_abs": False,
+                    "f3_keys": [],
+                    "f3_content_matches_f4": False,
                 },
             )
             return
@@ -2614,7 +2651,7 @@ class _RobinRunActor:
                     f"Skipped {dropped} image(s) exceeding account attachment limit ({max_files})."
                 )
                 selected_images = norm_images[:max_files]
-            for img in selected_images:
+            for image_idx, img in enumerate(selected_images, start=1):
                 mime_type = str(img.get("mime_type") or "").strip().lower()
                 data_b64 = str(img.get("data_b64") or "").strip()
                 if not mime_type.startswith("image/") or not data_b64:
@@ -2653,7 +2690,9 @@ class _RobinRunActor:
                         f"Skipped oversized image ({len(raw_bytes)} bytes > {max_file_bytes} bytes)."
                     )
                     continue
-                file_name = _resolve_image_file_name(frame_idx, out_item, mime_type)
+                file_name = _resolve_image_file_name(
+                    frame_idx, out_item, mime_type, image_idx=image_idx
+                )
                 spec = _m_ve_gemini_common_models._RobinAttachmentSpec(
                     file_name=file_name,
                     mime_type=mime_type,
@@ -2795,12 +2834,55 @@ class _RobinRunActor:
 
         if self._is_ert_closing():
             return
+        f4_mime_types: list[str] = []
+        f4_file_exts: list[str] = []
+        f4_all_abs_checks: list[bool] = []
+        f3_key_set: set[str] = set()
+        view_file_match_checks: list[bool] = []
         for frame_idx, out_item in frame_items_by_idx.items():
             atts = frame_attachments.get(frame_idx, [])
             notes = frame_notes.get(frame_idx, [])
             note_text = " ".join(notes).strip()
             if atts or note_text:
                 _patch_ert_frame(frame_idx, out_item, atts, note_text)
+            valid_atts = (
+                _m_ve_gemini_robin_payload._robin_normalize_ert_attachments(atts)
+                if atts
+                else []
+            )
+            if valid_atts:
+                for att in valid_atts:
+                    m_t = att.get("mime_type", "")
+                    if m_t:
+                        f4_mime_types.append(m_t)
+                    f_n = att.get("file_name", "")
+                    _, ext_part = os.path.splitext(f_n)
+                    f4_file_exts.append(ext_part.lower() if ext_part else "")
+                    f4_all_abs_checks.append(os.path.isabs(f_n))
+                probe_item: dict[str, object] = dict(out_item)
+                saved_notice = rec.ert_harness_notice_by_frame_idx.get(frame_idx, "")
+                if saved_notice:
+                    probe_item["_robin_harness_notice"] = saved_notice
+                probe_item["_robin_ert_attachments"] = valid_atts
+                if note_text:
+                    probe_item["_robin_image_upload_note"] = note_text
+                projected_dict = (
+                    _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+                        probe_item
+                    )
+                )
+                f3_key_set.update(str(k) for k in projected_dict)
+                orig_call_name = str(
+                    out_item.get("_orig_call_name") or out_item.get("name") or ""
+                ).strip()
+                for pref in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
+                    if orig_call_name.startswith(pref):
+                        orig_call_name = orig_call_name[len(pref) :].strip()
+                        break
+                if orig_call_name == "view_file":
+                    view_file_match_checks.append(
+                        projected_dict.get("content") == valid_atts[0]["file_name"]
+                    )
 
         _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
             self.session_id,
@@ -2810,6 +2892,13 @@ class _RobinRunActor:
                 "image_b64_bytes": total_image_b64_bytes,
                 "ert_attached_count": ert_attached_count,
                 "upload_failed_count": upload_failed_count,
+                "f4_mime_types": f4_mime_types,
+                "f4_file_exts": f4_file_exts,
+                "f4_file_name_is_abs": bool(f4_all_abs_checks)
+                and all(f4_all_abs_checks),
+                "f3_keys": sorted(f3_key_set),
+                "f3_content_matches_f4": bool(view_file_match_checks)
+                and all(view_file_match_checks),
             },
         )
 
@@ -3013,6 +3102,7 @@ class _RobinRunActor:
                 self.decoder.step_ert_received_count = 0
                 self.decoder.step_ert_wakeup_done = False
                 self.decoder.step_unmatched_pq_tool_monotonic = time.monotonic()
+                self._ert_last_ping_alive_monotonic = 0.0
                 if not was_wakeup_cycle:
                     self.decoder.step_ert_wakeup_attempts = 0
             else:
@@ -3023,6 +3113,7 @@ class _RobinRunActor:
                 self.decoder.step_ert_wakeup_done = False
                 self.decoder.step_ert_wakeup_attempts = 0
                 self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                self._ert_last_ping_alive_monotonic = 0.0
         frames = rec.frames
         if frames:
             self.last_submitted_ert_frames = list(frames)
@@ -3207,6 +3298,7 @@ class _RobinRunActor:
                         <= self.decoder.step_ert_received_count
                     ):
                         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                        self._ert_last_ping_alive_monotonic = 0.0
             else:
                 self.run.relay_mode = True
 
@@ -3702,6 +3794,7 @@ class _RobinRunActor:
         self.ert_response = ert_resp
         self.ert_iterator = ert_iter
         self.ert_opened_monotonic = time.monotonic()
+        self._ert_last_ping_alive_monotonic = 0.0
         self.ert_rollover_deferred = False
         self.run.ert_transport_state = "OPEN"
         if (
@@ -5658,47 +5751,17 @@ class _RobinRunActor:
         self.ert_response = ert_resp
         self.ert_iterator = ert_iter
         self.ert_opened_monotonic = time.monotonic()
+        self._ert_last_ping_alive_monotonic = 0.0
         self.ert_rollover_deferred = False
         self.run.ert_transport_state = "OPEN"
         return ert_iter, 0, None, False, "ok"
 
-    def _ert_maybe_trigger_wakeup_reconnect(
-        self,
-        now_mono: float,
-        has_unmatched_pq_tools: bool,
-        ert_pending_tools: Sequence[object],
-    ) -> bool:
-        if not (
-            has_unmatched_pq_tools
-            and not ert_pending_tools
-            and not self.decoder.is_completed
-        ):
-            return False
-        unmatched_since = self.decoder.step_unmatched_pq_tool_monotonic or now_mono
-        last_ert_act = max(
-            self.ert_opened_monotonic,
-            self.decoder.last_ert_inbound_monotonic,
-            self.last_ert_wakeup_monotonic,
-            self.last_ert_outbound_monotonic,
-        )
-        partial_grace_active = self.decoder.has_active_ert_partial_frame(now_mono)
-        partial_timed_out = bool(self.decoder._ert_buf) and not partial_grace_active
-        outbound_ready = (
-            self.last_ert_outbound_monotonic <= 0.0
-            or (now_mono - self.last_ert_outbound_monotonic) >= 6.0
-        )
-        if not (
-            (now_mono - unmatched_since) >= 2.0
-            and (
-                partial_timed_out
-                or ((now_mono - last_ert_act) >= 2.0 and outbound_ready)
-            )
-        ):
-            return False
+    def _commit_ert_wakeup_reconnect(self, now_mono: float, reason: str) -> None:
         self.last_ert_wakeup_monotonic = now_mono
         prev_step_ann = self.decoder.step_announced_count
         prev_step_rec = self.decoder.step_ert_received_count
         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self._ert_last_ping_alive_monotonic = 0.0
         self.decoder.step_ert_wakeup_done = True
         self.decoder.step_announced_count = prev_step_rec
         self.decoder.step_wakeup_announced_count = max(
@@ -5714,11 +5777,7 @@ class _RobinRunActor:
             {
                 "run_id": self.run.run_id,
                 "conversation_id": self.decoder.conversation_id,
-                "reason": (
-                    "ert_partial_frame_timeout"
-                    if partial_timed_out
-                    else "pq_announced_tool_deficit"
-                ),
+                "reason": reason,
                 "announced_client_tools": len(self.decoder.announced_client_tool_ids),
                 "ert_seen_tools": len(self.decoder.ert_seen_wire_call_ids),
                 "step_announced": prev_step_ann,
@@ -5726,7 +5785,117 @@ class _RobinRunActor:
                 "ert_buf_len": len(self.decoder._ert_buf),
             },
         )
-        return True
+
+    async def _ert_maybe_trigger_wakeup_reconnect(
+        self,
+        now_mono: float,
+        has_unmatched_pq_tools: bool,
+        ert_pending_tools: Sequence[object],
+        *,
+        next_ert_task: asyncio.Task[bytes] | None = None,
+    ) -> tuple[bool, object | None]:
+        if self.run.relay_mode or ert_pending_tools or self.decoder.is_completed:
+            return False, None
+        # Branch 1: decoupled partial-frame protection (before unmatched-PQ-tools check).
+        if bool(self.decoder._ert_buf):
+            if not self.decoder.has_active_ert_partial_frame(now_mono):
+                self._commit_ert_wakeup_reconnect(now_mono, "ert_partial_frame_timeout")
+                return True, None
+            return False, None
+        if not has_unmatched_pq_tools:
+            return False, None
+        # Branch 2a: deterministic closed transport check.
+        ert_resp = self.ert_response
+        ert_mux = getattr(ert_resp, "_mux", None)
+        ert_state = getattr(ert_resp, "_state", None)
+        mux_dead = ert_mux is not None and bool(getattr(ert_mux, "closed", False))
+        stream_dead = (
+            ert_resp is None
+            or bool(getattr(ert_resp, "closed", False))
+            or bool(getattr(ert_resp, "_done", False))
+            or bool(getattr(ert_state, "closed", False))
+            or bool(getattr(ert_state, "ended", False))
+        )
+        if mux_dead:
+            self._commit_ert_wakeup_reconnect(now_mono, "ert_transport_unhealthy")
+            return True, ert_mux
+        if stream_dead:
+            self._commit_ert_wakeup_reconnect(now_mono, "ert_transport_unhealthy")
+            return True, None
+        # Branch 2b: deterministic HTTP/2 PING liveness probe racing with inbound ERT frame.
+        if next_ert_task is not None and next_ert_task.done():
+            return False, None
+        ping_reprobe_interval_s = float(
+            _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS
+        )
+        if (
+            self._ert_last_ping_alive_monotonic > 0.0
+            and (now_mono - self._ert_last_ping_alive_monotonic)
+            < ping_reprobe_interval_s
+        ):
+            return False, None
+        ping_fn = getattr(ert_resp, "ping", None)
+        can_ping = callable(ping_fn) and (
+            ert_mux is None or callable(getattr(ert_mux, "ping", None))
+        )
+        if can_ping and callable(ping_fn):
+            ping_call = ping_fn
+
+            async def _run_ping() -> bool:
+                res = ping_call()
+                if inspect.isawaitable(res):
+                    return bool(await res)
+                return bool(res)
+
+            ping_task: asyncio.Task[bool] = asyncio.create_task(_run_ping())
+            try:
+                if next_ert_task is not None:
+                    done, _ = await asyncio.wait(
+                        {next_ert_task, ping_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                else:
+                    done, _ = await asyncio.wait(
+                        {ping_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+            finally:
+                if not ping_task.done():
+                    ping_task.cancel()
+                await asyncio.gather(ping_task, return_exceptions=True)
+            if next_ert_task is not None and next_ert_task in done:
+                return False, None
+            try:
+                alive = bool(ping_task.result())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                alive = False
+            if (
+                self._is_ert_closing()
+                or self.decoder.is_completed
+                or self.ert_response is not ert_resp
+            ):
+                return False, None
+            if alive:
+                self._ert_last_ping_alive_monotonic = time.monotonic()
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "ert_ping_alive",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": self.decoder.conversation_id,
+                        "step_announced": self.decoder.step_announced_count,
+                        "step_received": self.decoder.step_ert_received_count,
+                    },
+                )
+                return False, None
+            self._commit_ert_wakeup_reconnect(time.monotonic(), "ert_ping_failed")
+            return True, ert_mux
+        # Branch 2c: open stream without real PING capability — do not blind-disconnect.
+        self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self._ert_last_ping_alive_monotonic = 0.0
+        return False, None
 
     async def _ert_process_inbound_frame(self, raw_bytes: bytes) -> bool:
         """Decode and dispatch one ERT inbound chunk. Returns True if desync requires wakeup reconnect."""
@@ -5901,6 +6070,19 @@ class _RobinRunActor:
                                 )
                                 await self.flush_pending_ert_outbound()
 
+                        if (
+                            self.ert_iterator is not None
+                            and self.ert_iterator is not cur_iter
+                        ):
+                            await (
+                                _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                                    next_ert_task
+                                )
+                            )
+                            next_ert_task = None
+                            self.decoder.on_ert_stream_rollover()
+                            cur_iter = self.ert_iterator
+
                         now_mono = time.monotonic()
                         has_unmatched_pq_tools = (
                             not self.run.relay_mode
@@ -5910,11 +6092,37 @@ class _RobinRunActor:
                             and not self.decoder.step_ert_wakeup_done
                         )
                         ert_pending_tools = self.decoder._ert_pending_tool_calls()
-                        if self._ert_maybe_trigger_wakeup_reconnect(
-                            now_mono, has_unmatched_pq_tools, ert_pending_tools
+                        if (
+                            has_unmatched_pq_tools
+                            and not ert_pending_tools
+                            and not self.decoder.is_completed
+                            and not self.decoder._ert_buf
+                            and next_ert_task is None
                         ):
+                            next_ert_task = (
+                                _m_ve_gemini_robin_payload._robin_start_anext_future(
+                                    cur_iter
+                                )
+                            )
+                        (
+                            should_wakeup,
+                            dead_ert_mux,
+                        ) = await self._ert_maybe_trigger_wakeup_reconnect(
+                            now_mono,
+                            has_unmatched_pq_tools,
+                            ert_pending_tools,
+                            next_ert_task=next_ert_task,
+                        )
+                        if should_wakeup:
+                            if dead_ert_mux is not None:
+                                ert_avoid_mux = dead_ert_mux
                             wakeup_reconnect = True
                             break
+                        if (
+                            self.ert_iterator is not None
+                            and self.ert_iterator is not cur_iter
+                        ):
+                            continue
 
                         # ERT rollover is decided by ERT-source work only: a Relay
                         # invocation in flight must never defer the ERT window.
@@ -5939,7 +6147,14 @@ class _RobinRunActor:
                             elapsed = time.monotonic() - self.ert_opened_monotonic
                             remaining = GEMINI_ERT_ROLLOVER_SECONDS - elapsed
                             if remaining <= 0 or self.ert_rollover_deferred:
-                                if busy_with_tools or active_ert_partial:
+                                if (
+                                    busy_with_tools
+                                    or active_ert_partial
+                                    or (
+                                        next_ert_task is not None
+                                        and next_ert_task.done()
+                                    )
+                                ):
                                     self.ert_rollover_deferred = True
                                     remaining = _ERT_POLL_TIMEOUT_SECONDS
                                 else:
@@ -5951,19 +6166,25 @@ class _RobinRunActor:
                             )
                         elif needs_async_poll:
                             wait_timeout = _ERT_POLL_TIMEOUT_SECONDS
-
                         if (
-                            self.ert_iterator is not None
-                            and self.ert_iterator is not cur_iter
+                            has_unmatched_pq_tools
+                            and self._ert_last_ping_alive_monotonic > 0.0
                         ):
-                            await (
-                                _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                                    next_ert_task
+                            reprobe_rem = max(
+                                0.02,
+                                float(
+                                    _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS
                                 )
+                                - (
+                                    time.monotonic()
+                                    - self._ert_last_ping_alive_monotonic
+                                ),
                             )
-                            next_ert_task = None
-                            self.decoder.on_ert_stream_rollover()
-                            cur_iter = self.ert_iterator
+                            wait_timeout = (
+                                reprobe_rem
+                                if wait_timeout is None
+                                else min(wait_timeout, reprobe_rem)
+                            )
 
                         if next_ert_task is None:
                             next_ert_task = (
@@ -6320,6 +6541,7 @@ class _RobinRunActor:
                                 self.ert_response = ert_resp
                                 self.ert_iterator = ert_iter
                                 self.ert_opened_monotonic = time.monotonic()
+                                self._ert_last_ping_alive_monotonic = 0.0
                                 self.ert_rollover_deferred = False
                                 self.run.ert_transport_state = "OPEN"
                                 break

@@ -234,6 +234,8 @@ ENV_REGISTRY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("VE_RELAY_OAUTH_CLIENT_SECRET", '""'),
     ("VE_RELAY_OAUTH_REDIRECT_URI", '""'),
     ("VE_RELAY_OAUTH_DB", '"~/.voice-edge/relay_oauth.sqlite3"'),
+    ("VE_RELAY_PEER_ENABLED", '"0"'),
+    ("VE_RELAY_PEER_SOCKET_PATH", '""'),
     ("VE_RELAY_PQ_WAIT_SECONDS", '"1.5"'),
     ("VE_RELAY_PUBLIC_BASE_URL", '""'),
     ("VE_RELAY_TOOL_WAIT_MAX_SECONDS", '"180.0"'),
@@ -494,6 +496,8 @@ ENV_REGISTRY_TEMPLATE_LINES: tuple[str, ...] = (
     '#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L77129',
     '#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L77133',
     '#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L77155',
+    '#    VE_RELAY_PEER_ENABLED                  "0"                                          L77000',
+    '#    VE_RELAY_PEER_SOCKET_PATH              ""                                           L77001',
     '#    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L77517',
     '#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L77121',
     '#    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L77519',
@@ -501,7 +505,7 @@ ENV_REGISTRY_TEMPLATE_LINES: tuple[str, ...] = (
     '#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L77099',
     '#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L77107',
     '#    VE_USER_TOOL_RELAY_URL                 ""                                           L77103',
-    "# 合计 230 个唯一环境变量。",
+    "# 合计 232 个唯一环境变量。",
     "# ============================================================================",
 )
 
