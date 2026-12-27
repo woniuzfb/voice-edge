@@ -250,6 +250,66 @@ _ROBIN_DEFAULT_LOCALE = "en"
 
 GEMINI_ROBIN_MCP_SERVER_NAME = "veh"
 
+GEMINI_ROBIN_VEH_MCP_STEER_TOOL_NAME = "activate_veh_mcp_server"
+
+GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT = "internal_veh_steer"
+GEMINI_ROBIN_VEH_STEER_STATUS_OK = "ok"
+GEMINI_ROBIN_VEH_STEER_STATUS_DISABLED = "disabled"
+GEMINI_ROBIN_VEH_STEER_STATUS_ALREADY_INJECTED = "already_injected"
+GEMINI_ROBIN_VEH_STEER_PROMPT = (
+    "Please activate @VEH MCP Server now and continue the current task "
+    "using the available VEH MCP tools."
+)
+GEMINI_ROBIN_VEH_MCP_RECOVERY_HINT = (
+    "(VEH MCP Relay Recovery) If `@VEH MCP Server` or MCP relay tools are unavailable, "
+    "unloaded, or failing to connect, call the built-in ERT recovery tool "
+    f'`client:execute_mcp(ServerName="veh", ToolName="{GEMINI_ROBIN_VEH_MCP_STEER_TOOL_NAME}", '
+    "Arguments={}, destructiveHint=False)` (this built-in recovery exception is allowed in all modes) "
+    "to inject `@VEH MCP Server` via a steer message and restore MCP relay access."
+)
+GEMINI_ROBIN_VEH_MCP_STEER_TOOL_DESC = (
+    "Built-in ERT recovery tool for @VEH MCP Server. "
+    "Call this tool when @VEH MCP Server or MCP relay tools are "
+    "unavailable, unloaded, or failing to connect; it injects "
+    "@VEH MCP Server as a steer message to restore MCP relay access."
+)
+GEMINI_ROBIN_STEER_STALE_PAYLOAD_KEYS: tuple[str, ...] = (
+    "_ve_robin_attachments",
+    "_ve_robin_uploaded_attachments",
+    "_ve_robin_parent_req_id",
+    "_ve_robin_parent_resp_id",
+    "_ve_relay_inject_veh_mention",
+    "_ve_relay_veh_tools_hash",
+)
+
+_ROBIN_TRANSPORT_CLOSE_TIMEOUT_S: float = 1.0
+_ROBIN_PUMP_CANCEL_TIMEOUT_S: float = 1.0
+_ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S: float = 1.5
+_ROBIN_STEER_DRAIN_QUICK_CHECK_S: float = 0.2
+_ROBIN_UPLOAD_RETRYABLE_STATUSES: frozenset[int] = frozenset(
+    {408, 429, 500, 502, 503, 504}
+)
+
+
+class _RobinUploadHttpError(RuntimeError):
+    """Structured HTTP error raised by Robin resumable file uploads."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after_s: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code: int | None = status_code
+        self.retry_after_s: float | None = retry_after_s
+
+
+class _RobinEmptyBlobIdError(RuntimeError):
+    """Raised when Robin resumable upload finalize returns an empty blob_id."""
+
+
 GEMINI_ROBIN_MCP_SERVER_DESCRIPTION = (
     "VoiceEdge Harness client tools. Prefer top-level native `client:*` tools "
     "(`client:view_file`, `client:write_to_file`, `client:replace_file_content`, "
@@ -344,6 +404,8 @@ GEMINI_ROBIN_DOWNGRADE_REASONS = {
 # Packed repeated varints for RequestMetadata.client_capabilities (field 6, inner field 2).
 # Note: Capability 726 (ACTION_CARD_REMY_CONFIRMATION_CARD) is intentionally omitted
 # in headless DSH relay mode so the server does not block on GUI confirmation cards.
+# Capability 963 is also intentionally omitted because it independently causes the
+# server to skip ERT `list_mcp` discovery.
 GEMINI_ROBIN_CLIENT_CAPABILITIES: tuple[int, ...] = (
     1,
     10,
@@ -549,7 +611,6 @@ GEMINI_ROBIN_CLIENT_CAPABILITIES: tuple[int, ...] = (
     868,
     940,
     795,
-    963,
     1042,
     841,
     781,
@@ -713,13 +774,14 @@ _ROBIN_DEFAULT_EXT_EXPERIMENTS_IDS: tuple[int, ...] = (
 )
 
 # Packed repeated varints for DesktopDeviceInfo.supported_client_capabilities (field 7).
+# Note: Capability 558 is intentionally omitted because it causes the server to skip
+# ERT `list_mcp` discovery, making `read_image` and `activate_veh_mcp_server` invisible.
 GEMINI_ROBIN_REGISTER_CAPABILITIES: tuple[int, ...] = (
     379,
     467,
     491,
     451,
     506,
-    558,
     524,
     609,
     453,
@@ -1359,6 +1421,7 @@ _GEMINI_INTERNAL_PAYLOAD_KEYS: frozenset[str] = frozenset(
         "_ve_robin_conv_id",
         "_ve_robin_parent_req_id",
         "_ve_robin_parent_resp_id",
+        "_ve_robin_steer_active_req_id",
         "_ve_query_text",
         "_ve_robin_tools",
         "_ve_robin_device_id",
@@ -1405,6 +1468,7 @@ class TurnRequestKind:
     SHORT_CIRCUIT_STALE_EDIT = "SHORT_CIRCUIT_STALE_EDIT"
     SHORT_CIRCUIT_ABORTED_TOOL_STOP = "SHORT_CIRCUIT_ABORTED_TOOL_STOP"
     IN_FLIGHT_TOOL_CONTINUATION = "IN_FLIGHT_TOOL_CONTINUATION"
+    CONCURRENT_MID_TURN_STEER = "CONCURRENT_MID_TURN_STEER"
     ORPHANED_TOOL_CONTINUATION = "ORPHANED_TOOL_CONTINUATION"
     CRASH_RECOVERY_DEFERRED_CHAIN = "CRASH_RECOVERY_DEFERRED_CHAIN"
     CRASH_RECOVERY_FLUSH_AND_CHAIN = "CRASH_RECOVERY_FLUSH_AND_CHAIN"

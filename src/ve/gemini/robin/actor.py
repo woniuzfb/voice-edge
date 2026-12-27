@@ -4,6 +4,11 @@ import ve.gemini.robin.actor_effects as _m_ve_gemini_robin_actor_effects
 import ve.gemini.robin.actor_state_machine as _m_ve_gemini_robin_actor_state_machine
 from ve.providers.opencode import _opencode_google_payload
 from ve.providers.opencode import OpenCodeModelSpec
+from ve.gemini.common.contracts import (
+    RobinRunStateProtocol,
+    _RobinErtByteIteratorProtocol,
+    _RobinErtResponseProtocol,
+)
 from ve.gemini.common.models import TurnRequestKind
 from ve.gemini.common.models import GeminiModelSpec
 from ve.gemini.common.models import GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
@@ -28,6 +33,7 @@ from dataclasses import dataclass, field
 import inspect
 import json
 import os
+import random
 import re
 import time
 import urllib.parse
@@ -170,10 +176,12 @@ class _RobinRunActor:
 
     pq_recovery_exhausted: bool = False
     pq_recovery_exhausted_reason: str = ""
+    pending_internal_veh_steer: bool = False
     _ert_closing: bool = False
     _ert_cleanup_done: bool = False
     _ert_cleanup_task: asyncio.Task[None] | None = None
     _ert_open_lock: asyncio.Lock | None = None
+    _ert_handing_over: bool = False
     _ert_last_401_force_refresh_mono: float = 0.0
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
@@ -186,45 +194,183 @@ class _RobinRunActor:
         default_factory=_m_ve_gemini_robin_actor_effects.RobinActorEffects
     )
 
+    def _get_ert_open_lock(self) -> asyncio.Lock:
+        lock = self._ert_open_lock
+        if lock is None:
+            lock = asyncio.Lock()
+            self._ert_open_lock = lock
+        return lock
+
+    def mark_ert_closing(self) -> None:
+        self._ert_closing = True
+
+    def is_pq_pump_active(self) -> bool:
+        t = self.pq_pump_task
+        return bool(t is not None and isinstance(t, asyncio.Task) and not t.done())
+
+    def get_pq_last_activity_monotonic(self) -> float:
+        resp_mono = 0.0
+        resp = self.response
+        if resp is not None:
+            try:
+                raw_resp_mono = resp.last_data_monotonic
+                if isinstance(raw_resp_mono, (int, float)):
+                    resp_mono = float(raw_resp_mono)
+            except AttributeError:
+                pass
+        dec_mono = float(self.decoder.last_pq_activity_monotonic or 0.0)
+        run_mono = float(self.run.last_pq_data_monotonic or 0.0)
+        return max(resp_mono, dec_mono, run_mono)
+
+    async def detach_ert_channel_for_handover(
+        self,
+    ) -> (
+        tuple[_RobinErtResponseProtocol, _RobinErtByteIteratorProtocol, bytes, float]
+        | None
+    ):
+        """Detach and transfer ownership of the live ERT stream to a superseding steer actor."""
+        async with self._get_ert_open_lock():
+            handover_succeeded = False
+            self._ert_handing_over = True
+            try:
+                ert_resp: _RobinErtResponseProtocol | None = self.ert_response
+                if ert_resp is None:
+                    return None
+                if ert_resp.is_closed_or_ended:
+                    return None
+                opened_mono = float(self.ert_opened_monotonic or time.monotonic())
+                old_iter = self.ert_iterator
+                self.ert_response = None
+                self.ert_iterator = None
+                ert_pump = self.ert_pump_task
+                self.ert_pump_task = None
+                ert_resp.preserve_for_handover(True)
+                if (
+                    ert_pump is not None
+                    and isinstance(ert_pump, asyncio.Task)
+                    and not ert_pump.done()
+                    and ert_pump is not asyncio.current_task()
+                ):
+                    ert_pump.cancel()
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(ert_pump, return_exceptions=True),
+                            timeout=_m_ve_gemini_common_models._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
+                        )
+                    except asyncio.CancelledError:
+                        if not ert_pump.done():
+                            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(ert_pump)
+                            ert_pump.add_done_callback(
+                                _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard
+                            )
+                        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                            self.session_id,
+                            "robin_ert_handover_cancelled",
+                            {"run_id": self.run.run_id},
+                        )
+                        try:
+                            ert_resp.preserve_for_handover(False)
+                            await self._release_ert_response_async(ert_resp, reset=True)
+                        except Exception:
+                            pass
+                        raise
+                    except asyncio.TimeoutError:
+                        pass
+                    if not ert_pump.done():
+                        _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(ert_pump)
+                        ert_pump.add_done_callback(
+                            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard
+                        )
+                        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                            self.session_id,
+                            "robin_ert_handover_pump_cancel_timeout",
+                            {"run_id": self.run.run_id},
+                        )
+                        try:
+                            ert_resp.preserve_for_handover(False)
+                            await self._release_ert_response_async(ert_resp, reset=True)
+                        except Exception:
+                            pass
+                        return None
+                if ert_resp.is_closed_or_ended:
+                    try:
+                        ert_resp.preserve_for_handover(False)
+                        await self._release_ert_response_async(ert_resp, reset=True)
+                    except Exception:
+                        pass
+                    return None
+                if old_iter is not None:
+                    aclose_fn = getattr(old_iter, "aclose", None)
+                    if callable(aclose_fn):
+                        try:
+                            res = aclose_fn()
+                            if inspect.isawaitable(res):
+                                await res
+                        except asyncio.CancelledError:
+                            try:
+                                ert_resp.preserve_for_handover(False)
+                                await self._release_ert_response_async(
+                                    ert_resp, reset=True
+                                )
+                            except Exception:
+                                pass
+                            raise
+                        except Exception:
+                            pass
+                ert_buf = bytes(self.decoder._ert_buf)
+                self.decoder._ert_buf.clear()
+                try:
+                    new_iter = ert_resp.content.iter_any()
+                except Exception:
+                    try:
+                        ert_resp.preserve_for_handover(False)
+                        await self._release_ert_response_async(ert_resp, reset=True)
+                    except Exception:
+                        pass
+                    return None
+                handover_succeeded = True
+                return (ert_resp, new_iter, ert_buf, opened_mono)
+            finally:
+                if not handover_succeeded:
+                    self._ert_handing_over = False
+
     def _is_ert_closing(self) -> bool:
         return bool(
             self._ert_closing
+            or self._ert_handing_over
             or self.pq_recovery_exhausted
             or self.run.execution_state == "TERMINAL"
             or self.run.cancellation_state != "NONE"
         )
 
     def _attach_ert_write_guard(
-        self, ert_resp: _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None
+        self, ert_resp: _RobinErtResponseProtocol | None
     ) -> None:
         if ert_resp is None:
             return
         try:
-            ert_resp._write_guard = lambda: not self._is_ert_closing()
-        except Exception:
+            ert_resp.set_write_guard(lambda: not self._is_ert_closing())
+        except AttributeError:
             pass
 
     async def _release_ert_response_async(
         self,
-        resp: _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None,
+        resp: _RobinErtResponseProtocol | None,
         *,
         reset: bool = True,
     ) -> None:
         if resp is None:
             return
         try:
-            resp.keep_open = False
+            resp.preserve_for_handover(False)
+        except AttributeError:
+            pass
         except Exception:
             pass
-        arelease_fn = getattr(resp, "arelease", None)
-        if callable(arelease_fn):
-            res = arelease_fn(reset=reset)
-            if inspect.isawaitable(res):
-                await res
-        else:
-            release_fn = getattr(resp, "release", None)
-            if callable(release_fn):
-                release_fn()
+        try:
+            await resp.arelease(reset=reset)
+        except AttributeError:
+            resp.release()
 
     async def _run_ert_cleanup(self, *, exclude_task: object | None = None) -> None:
         self._ert_closing = True
@@ -1213,23 +1359,35 @@ class _RobinRunActor:
                             else:
                                 avoid_mux = None
                             continue
-                        self._attach_ert_write_guard(ert_resp)
-                        self.ert_response = ert_resp
-                        self.ert_iterator = ert_iter
-                        self.ert_opened_monotonic = time.monotonic()
-                        self._ert_last_ping_alive_monotonic = 0.0
-                        self.ert_rollover_deferred = False
-                        self.run.ert_transport_state = "OPEN"
-                        if (
-                            self.has_robin_tools
-                            and not self._is_ert_closing()
-                            and (
-                                self.ert_pump_task is None or self.ert_pump_task.done()
-                            )
-                        ):
-                            self.ert_pump_task = asyncio.create_task(
-                                self._ert_driver_loop(self.ert_iterator)
-                            )
+                        async with self._get_ert_open_lock():
+                            if self._is_ert_closing():
+                                try:
+                                    await self._release_ert_response_async(
+                                        ert_resp, reset=True
+                                    )
+                                except Exception:
+                                    pass
+                                sent_ok = False
+                                last_err = last_err or "ert_closing_cancelled"
+                                break
+                            self._attach_ert_write_guard(ert_resp)
+                            self.ert_response = ert_resp
+                            self.ert_iterator = ert_iter
+                            self.ert_opened_monotonic = time.monotonic()
+                            self._ert_last_ping_alive_monotonic = 0.0
+                            self.ert_rollover_deferred = False
+                            self.run.ert_transport_state = "OPEN"
+                            if (
+                                self.has_robin_tools
+                                and not self._is_ert_closing()
+                                and (
+                                    self.ert_pump_task is None
+                                    or self.ert_pump_task.done()
+                                )
+                            ):
+                                self.ert_pump_task = asyncio.create_task(
+                                    self._ert_driver_loop(self.ert_iterator)
+                                )
                     if self._is_ert_closing():
                         sent_ok = False
                         last_err = last_err or "ert_closing_cancelled"
@@ -2461,7 +2619,10 @@ class _RobinRunActor:
         return rec
 
     async def _upload_and_patch_ert_image_frames(
-        self, rec: _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile
+        self,
+        rec: _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile,
+        *,
+        timeout_s: float | None = None,
     ) -> None:
         """Upload ERT tool-output images to `bard-storage` (without `ProcessFile`) and patch `FunctionResponse.f4`."""
         if not rec.ert_image_frame_items or self._is_ert_closing():
@@ -2629,7 +2790,11 @@ class _RobinRunActor:
             limits.get("max_file_bytes")
             or _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_MAX_BYTES
         )
-        timeout_s = max(30.0, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS))
+        eff_timeout_s = (
+            max(0.5, float(timeout_s))
+            if timeout_s is not None
+            else max(30.0, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS))
+        )
 
         frame_items_by_idx: dict[int, dict[str, object]] = {}
         frame_notes: dict[int, list[str]] = {}
@@ -2704,89 +2869,99 @@ class _RobinRunActor:
         refresh_lock = asyncio.Lock()
         refreshed_once = False
         sem = asyncio.Semaphore(4)
+        upload_errors: list[dict[str, object]] = []
+        _TRANSIENT_BACKOFFS: tuple[float, ...] = (0.3, 0.8)
+
+        def _extract_http_status(exc: Exception) -> int | None:
+            if isinstance(exc, _m_ve_gemini_common_models._RobinUploadHttpError):
+                return exc.status_code
+            if isinstance(exc, aiohttp.ClientResponseError):
+                return exc.status
+            return None
+
+        def _extract_retry_after(exc: Exception) -> float | None:
+            if isinstance(exc, _m_ve_gemini_common_models._RobinUploadHttpError):
+                return exc.retry_after_s
+            return None
 
         def _is_http_401(exc: Exception) -> bool:
-            return getattr(exc, "status", None) == 401 or "status=401" in str(exc)
+            return _extract_http_status(exc) == 401
+
+        def _is_transient_upload_error(exc: Exception) -> bool:
+            st = _extract_http_status(exc)
+            if st is not None:
+                return st in _m_ve_gemini_common_models._ROBIN_UPLOAD_RETRYABLE_STATUSES
+            if isinstance(
+                exc,
+                (
+                    aiohttp.ClientError,
+                    asyncio.TimeoutError,
+                    OSError,
+                    _m_ve_gemini_common_models._RobinEmptyBlobIdError,
+                ),
+            ):
+                return True
+            return False
 
         async def _upload_one(
             frame_idx: int, spec: _m_ve_gemini_common_models._RobinAttachmentSpec
-        ) -> tuple[int, dict[str, str] | None, str]:
+        ) -> tuple[int, dict[str, str] | None, str, dict[str, object] | None]:
             nonlocal refreshed_once
             async with sem:
                 if self._is_ert_closing():
-                    return frame_idx, None, ""
+                    return frame_idx, None, "", None
                 used_token = self.access_token
                 if not used_token:
                     return (
                         frame_idx,
                         None,
                         "Skipped image upload: access token unavailable.",
-                    )
-                try:
-                    uploaded = await asyncio.wait_for(
-                        _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
-                            self.http_session,
-                            used_token,
-                            spec,
-                            device_id=self.device_id,
-                            bard_mode_id=self.bard_mode_id or None,
-                            server_token=self.server_token,
-                            session_id=self.session_id,
-                            run_process_file=False,
-                        ),
-                        timeout=timeout_s,
-                    )
-                    if self._is_ert_closing():
-                        return frame_idx, None, ""
-                    return (
-                        frame_idx,
                         {
-                            "blob_id": uploaded.blob_id,
-                            "mime_type": uploaded.mime_type or spec.mime_type,
-                            "file_name": uploaded.file_name or spec.file_name,
+                            "error_type": "MissingAccessToken",
+                            "status": None,
+                            "attempts": 0,
                         },
-                        "",
                     )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    if not _is_http_401(exc) or self._is_ert_closing():
+                caller_timeout = max(0.5, float(eff_timeout_s))
+                overall_budget = caller_timeout * 1.5
+                overall_deadline = time.monotonic() + overall_budget
+                min_attempt_window = min(0.5, caller_timeout * 0.25)
+                transient_retries = 0
+                auth_401_retries = 0
+                attempts = 0
+                last_exc: Exception | None = None
+                while True:
+                    if self._is_ert_closing():
+                        return frame_idx, None, "", None
+                    remaining = overall_deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        err_type = (
+                            type(last_exc).__name__
+                            if last_exc is not None
+                            else "TimeoutError"
+                        )
+                        err_st = (
+                            _extract_http_status(last_exc)
+                            if last_exc is not None
+                            else None
+                        )
                         return (
                             frame_idx,
                             None,
-                            f"Image upload failed ({type(exc).__name__}).",
+                            f"Image upload failed ({err_type}).",
+                            {
+                                "error_type": err_type,
+                                "status": err_st,
+                                "attempts": attempts,
+                            },
                         )
-                    retry_token = ""
-                    async with refresh_lock:
-                        if self.access_token and self.access_token != used_token:
-                            retry_token = self.access_token
-                        elif (
-                            not refreshed_once
-                            and self.credential is not None
-                            and self.token_refresher is not None
-                        ):
-                            refreshed_once = True
-                            try:
-                                new_token = await self._ensure_fresh_access_token(
-                                    force=True
-                                )
-                            except asyncio.CancelledError:
-                                raise
-                            except Exception:
-                                new_token = ""
-                            if new_token and new_token != used_token:
-                                retry_token = new_token
-                    if not retry_token or self._is_ert_closing():
-                        return (
-                            frame_idx,
-                            None,
-                            "Image upload failed after HTTP 401 (token refresh unavailable).",
-                        )
+                    attempts += 1
+                    attempt_timeout = min(caller_timeout, remaining)
                     try:
-                        uploaded_retry = await asyncio.wait_for(
+                        uploaded = await asyncio.wait_for(
                             _m_ve_gemini_robin_auth._robin_upload_and_process_single_file(
                                 self.http_session,
-                                retry_token,
+                                used_token,
                                 spec,
                                 device_id=self.device_id,
                                 bard_mode_id=self.bard_mode_id or None,
@@ -2794,26 +2969,102 @@ class _RobinRunActor:
                                 session_id=self.session_id,
                                 run_process_file=False,
                             ),
-                            timeout=timeout_s,
+                            timeout=attempt_timeout,
                         )
                         if self._is_ert_closing():
-                            return frame_idx, None, ""
+                            return frame_idx, None, "", None
+                        blob_id_str = str(uploaded.blob_id or "").strip()
+                        if not blob_id_str:
+                            raise _m_ve_gemini_common_models._RobinEmptyBlobIdError(
+                                "empty blob_id"
+                            )
                         return (
                             frame_idx,
                             {
-                                "blob_id": uploaded_retry.blob_id,
-                                "mime_type": uploaded_retry.mime_type or spec.mime_type,
-                                "file_name": uploaded_retry.file_name or spec.file_name,
+                                "blob_id": blob_id_str,
+                                "mime_type": uploaded.mime_type or spec.mime_type,
+                                "file_name": uploaded.file_name or spec.file_name,
                             },
                             "",
+                            None,
                         )
                     except asyncio.CancelledError:
                         raise
-                    except Exception as retry_exc:
+                    except Exception as exc:
+                        last_exc = exc
+                        if self._is_ert_closing():
+                            return frame_idx, None, "", None
+                        if _is_http_401(exc) and auth_401_retries < 1:
+                            auth_401_retries += 1
+                            retry_token = ""
+                            async with refresh_lock:
+                                if (
+                                    self.access_token
+                                    and self.access_token != used_token
+                                ):
+                                    retry_token = self.access_token
+                                elif (
+                                    not refreshed_once
+                                    and self.credential is not None
+                                    and self.token_refresher is not None
+                                ):
+                                    refreshed_once = True
+                                    try:
+                                        new_token = (
+                                            await self._ensure_fresh_access_token(
+                                                force=True
+                                            )
+                                        )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception:
+                                        new_token = ""
+                                    if new_token and new_token != used_token:
+                                        retry_token = new_token
+                            if self._is_ert_closing():
+                                return frame_idx, None, "", None
+                            if retry_token:
+                                used_token = retry_token
+                                continue
+                            return (
+                                frame_idx,
+                                None,
+                                "Image upload failed after HTTP 401 (token refresh unavailable).",
+                                {
+                                    "error_type": type(exc).__name__,
+                                    "status": 401,
+                                    "attempts": attempts,
+                                },
+                            )
+                        if _is_transient_upload_error(exc) and transient_retries < len(
+                            _TRANSIENT_BACKOFFS
+                        ):
+                            base_delay = _TRANSIENT_BACKOFFS[transient_retries]
+                            ra_s = _extract_retry_after(exc)
+                            delay_s = (
+                                ra_s
+                                if (ra_s is not None and ra_s >= 0.0)
+                                else (base_delay * random.uniform(0.8, 1.2))
+                            )
+                            transient_retries += 1
+                            rem_for_sleep = overall_deadline - time.monotonic()
+                            if (
+                                delay_s < rem_for_sleep - min_attempt_window
+                                and not self._is_ert_closing()
+                            ):
+                                await asyncio.sleep(delay_s)
+                                if self._is_ert_closing():
+                                    return frame_idx, None, "", None
+                                continue
                         return (
                             frame_idx,
                             None,
-                            f"Image upload retry failed ({type(retry_exc).__name__}).",
+                            f"Image upload failed ({type(exc).__name__}).",
+                            {
+                                "error_type": type(exc).__name__,
+                                "status": _extract_http_status(exc),
+                                "attempts": attempts,
+                            },
                         )
 
         ert_attached_count = 0
@@ -2824,13 +3075,15 @@ class _RobinRunActor:
             )
             if self._is_ert_closing():
                 return
-            for f_idx, att_dict, err_note in upload_results:
+            for f_idx, att_dict, err_note, err_meta in upload_results:
                 if att_dict is not None and att_dict.get("blob_id"):
                     frame_attachments[f_idx].append(att_dict)
                     ert_attached_count += 1
                 elif err_note:
                     upload_failed_count += 1
                     frame_notes[f_idx].append(err_note)
+                    if err_meta is not None:
+                        upload_errors.append(err_meta)
 
         if self._is_ert_closing():
             return
@@ -2879,7 +3132,7 @@ class _RobinRunActor:
                     if orig_call_name.startswith(pref):
                         orig_call_name = orig_call_name[len(pref) :].strip()
                         break
-                if orig_call_name == "view_file":
+                if orig_call_name in ("view_file", "read_image"):
                     view_file_match_checks.append(
                         projected_dict.get("content") == valid_atts[0]["file_name"]
                     )
@@ -2892,6 +3145,7 @@ class _RobinRunActor:
                 "image_b64_bytes": total_image_b64_bytes,
                 "ert_attached_count": ert_attached_count,
                 "upload_failed_count": upload_failed_count,
+                "upload_errors": upload_errors,
                 "f4_mime_types": f4_mime_types,
                 "f4_file_exts": f4_file_exts,
                 "f4_file_name_is_abs": bool(f4_all_abs_checks)
@@ -3790,21 +4044,28 @@ class _RobinRunActor:
             return False
         if ert_resp is None or ert_iter is None:
             return False
-        self._attach_ert_write_guard(ert_resp)
-        self.ert_response = ert_resp
-        self.ert_iterator = ert_iter
-        self.ert_opened_monotonic = time.monotonic()
-        self._ert_last_ping_alive_monotonic = 0.0
-        self.ert_rollover_deferred = False
-        self.run.ert_transport_state = "OPEN"
-        if (
-            self.has_robin_tools
-            and not self._is_ert_closing()
-            and (self.ert_pump_task is None or self.ert_pump_task.done())
-        ):
-            self.ert_pump_task = asyncio.create_task(
-                self._ert_driver_loop(self.ert_iterator)
-            )
+        async with self._get_ert_open_lock():
+            if self._is_ert_closing():
+                try:
+                    await self._release_ert_response_async(ert_resp, reset=True)
+                except Exception:
+                    pass
+                return False
+            self._attach_ert_write_guard(ert_resp)
+            self.ert_response = ert_resp
+            self.ert_iterator = ert_iter
+            self.ert_opened_monotonic = time.monotonic()
+            self._ert_last_ping_alive_monotonic = 0.0
+            self.ert_rollover_deferred = False
+            self.run.ert_transport_state = "OPEN"
+            if (
+                self.has_robin_tools
+                and not self._is_ert_closing()
+                and (self.ert_pump_task is None or self.ert_pump_task.done())
+            ):
+                self.ert_pump_task = asyncio.create_task(
+                    self._ert_driver_loop(self.ert_iterator)
+                )
         return True
 
     def _pq_handle_stream_exception(
@@ -3956,6 +4217,7 @@ class _RobinRunActor:
                 and self.run.cancellation_state == "NONE"
                 and not self.decoder.is_completed
                 and not self.resume_turn_already_finished
+                and not self.run.superseded_by_steer
             )
 
         try:
@@ -4195,6 +4457,7 @@ class _RobinRunActor:
                             )
                     else:
                         if raw_bytes:
+                            self.run.last_pq_data_monotonic = time.monotonic()
                             self._pq_scan_initial_identities(raw_bytes, id_scan_buf)
                             await self.mux_queue.put(("pq", bytes(raw_bytes)))
                         if not rollover_done_this_turn:
@@ -4382,6 +4645,17 @@ class _RobinRunActor:
         live_max_at_stream_open: int,
     ) -> tuple[bool, object, float, int, int, bool, tuple[int, int], int]:
         """Handle PQ EOF or recoverable fault. Returns (should_continue, cur_iter, ...)."""
+        if self.run.superseded_by_steer:
+            return (
+                False,
+                self.iterator,
+                next_rollover_deadline,
+                no_progress_reconnects,
+                tool_wait_timeouts,
+                in_unplanned_reconnect,
+                progress_at_stream_open,
+                live_max_at_stream_open,
+            )
         self.recovery_epoch += 1
         if active_recovery_fault is None and self.pending_recovery_fault is not None:
             active_recovery_fault = self.pending_recovery_fault
@@ -5649,7 +5923,7 @@ class _RobinRunActor:
             )
         await self._ensure_fresh_access_token(force=ert_force_token_refresh)
         ert_force_token_refresh = False
-        if self._is_ert_closing():
+        if self._ert_handing_over or self._is_ert_closing():
             return (
                 None,
                 ert_connect_failures,
@@ -5709,9 +5983,9 @@ class _RobinRunActor:
                 self.run.run_id,
             )
             ert_resp, ert_iter = None, None
-        if self._is_ert_closing():
+        if self._ert_handing_over or self._is_ert_closing():
             if ert_resp is not None:
-                await self._release_ert_response_async(ert_resp)
+                await self._release_ert_response_async(ert_resp, reset=True)
             return (
                 None,
                 ert_connect_failures,
@@ -5747,13 +6021,23 @@ class _RobinRunActor:
                 ert_force_token_refresh,
                 "continue",
             )
-        self._attach_ert_write_guard(ert_resp)
-        self.ert_response = ert_resp
-        self.ert_iterator = ert_iter
-        self.ert_opened_monotonic = time.monotonic()
-        self._ert_last_ping_alive_monotonic = 0.0
-        self.ert_rollover_deferred = False
-        self.run.ert_transport_state = "OPEN"
+        async with self._get_ert_open_lock():
+            if self._ert_handing_over or self._is_ert_closing():
+                await self._release_ert_response_async(ert_resp, reset=True)
+                return (
+                    None,
+                    ert_connect_failures,
+                    ert_avoid_mux,
+                    ert_force_token_refresh,
+                    "break",
+                )
+            self._attach_ert_write_guard(ert_resp)
+            self.ert_response = ert_resp
+            self.ert_iterator = ert_iter
+            self.ert_opened_monotonic = time.monotonic()
+            self._ert_last_ping_alive_monotonic = 0.0
+            self.ert_rollover_deferred = False
+            self.run.ert_transport_state = "OPEN"
         return ert_iter, 0, None, False, "ok"
 
     def _commit_ert_wakeup_reconnect(self, now_mono: float, reason: str) -> None:
@@ -5949,6 +6233,29 @@ class _RobinRunActor:
                 self.decoder.pending_ert_outbound_frames
             )
             await self.flush_pending_ert_outbound()
+        if self.decoder.pending_veh_mention_steer:
+            self.decoder.pending_veh_mention_steer = False
+            self.pending_internal_veh_steer = True
+            steer_conv_id = str(
+                self.decoder.conversation_id
+                or self.conversation_id
+                or self.run.conversation_id
+                or ""
+            ).strip()
+            steer_req_id = str(
+                self.decoder.request_id or self.request_id or self.run.request_id or ""
+            ).strip()
+            await self.mux_queue.put(
+                (
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": steer_conv_id,
+                        "active_req_id": steer_req_id,
+                        "fallback_ert_chunks": ert_chunks,
+                    },
+                )
+            )
+            return False
         if ert_chunks:
             await self.mux_queue.put(("ert_chunks", ert_chunks))
         return False
@@ -6024,6 +6331,7 @@ class _RobinRunActor:
         ert_connect_failures: int = 0
         ert_avoid_mux: object | None = None
         ert_force_token_refresh: bool = False
+        handover_drained: bool = False
         try:
             while not self._is_ert_closing():
                 if cur_iter is None:
@@ -6056,6 +6364,14 @@ class _RobinRunActor:
                     while True:
                         if self._is_ert_closing():
                             break
+                        if not handover_drained:
+                            handover_drained = True
+                            if self.decoder._ert_buf:
+                                if await self._ert_process_inbound_frame(b""):
+                                    wakeup_reconnect = True
+                                    break
+                                if self._is_ert_closing():
+                                    break
                         ledger = getattr(self.run, "tool_ledger", None)
                         if ledger is not None:
                             async_frames = ledger.collect_async_keepalive_frames()
@@ -6219,6 +6535,16 @@ class _RobinRunActor:
                 except StopAsyncIteration:
                     pass
                 except asyncio.CancelledError:
+                    if (
+                        self._ert_handing_over
+                        and next_ert_task is not None
+                        and next_ert_task.done()
+                        and not next_ert_task.cancelled()
+                        and next_ert_task.exception() is None
+                    ):
+                        raw_chunk = next_ert_task.result()
+                        if isinstance(raw_chunk, (bytes, bytearray)) and raw_chunk:
+                            self.decoder._ert_buf.extend(raw_chunk)
                     await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
                         next_ert_task
                     )
@@ -6461,15 +6787,13 @@ class _RobinRunActor:
             self.has_robin_tools
             and not _is_turn_remotely_ended()
             and not self._is_ert_closing()
+            and not self._ert_handing_over
             and (self.ert_pump_task is None or self.ert_pump_task.done())
         ):
-            ert_open_lock = getattr(self, "_ert_open_lock", None)
-            if ert_open_lock is None:
-                ert_open_lock = asyncio.Lock()
-                self._ert_open_lock = ert_open_lock
-            async with ert_open_lock:
+            async with self._get_ert_open_lock():
                 if (
                     not self._is_ert_closing()
+                    and not self._ert_handing_over
                     and not _is_turn_remotely_ended()
                     and (self.ert_pump_task is None or self.ert_pump_task.done())
                 ):
@@ -7410,6 +7734,7 @@ class GeminiTurnPlan:
     connected_folders: list[str]
     matched_actor: _RobinRunActor | None = None
     lookup_actor_keys: list[str] = field(default_factory=list)
+    superseded_run: RobinRunStateProtocol | None = None
 
 
 def _gemini_classify_robin_turn_kind(
@@ -7443,7 +7768,10 @@ def _gemini_classify_robin_turn_kind(
         and not transcript.tail_human_attachments
     ):
         return TurnRequestKind.SHORT_CIRCUIT_ABORTED_TOOL_STOP
-    if matched_actor is not None and actor_kind:
+    if actor_kind and (
+        matched_actor is not None
+        or actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+    ):
         return actor_kind
     if transcript.is_tool_continuation:
         return TurnRequestKind.ORPHANED_TOOL_CONTINUATION
@@ -7482,6 +7810,37 @@ def _gemini_refresh_robin_turn_plan(
     matched_actor = (
         _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
     )
+    superseded_run: RobinRunStateProtocol | None = None
+    if (
+        matched_actor is not None
+        and actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+    ):
+        superseded_run = matched_actor.run
+    elif (
+        matched_actor is None
+        and not actor_kind
+        and not (
+            transcript.is_auxiliary_req
+            or transcript.is_ve_fork_tool_reply
+            or transcript.is_post_turn_notice_only
+            or post_notice_only
+            or fork_prompt_needed
+            or fork_cancelled
+            or transcript.tail_has_crashed_tool
+            or transcript.tail_seen_turn_boundary
+            or transcript.tail_has_aborted_tool
+        )
+        and (
+            bool(transcript.tail_human_attachments)
+            or bool(transcript.tail_steer_user_texts)
+            or bool(transcript.tail_human_user_texts)
+        )
+    ):
+        superseded_run = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+            lookup_keys
+        )
+        if superseded_run is not None:
+            actor_kind = TurnRequestKind.CONCURRENT_MID_TURN_STEER
     req_kind = _gemini_classify_robin_turn_kind(
         transcript,
         matched_actor=matched_actor,
@@ -7498,6 +7857,7 @@ def _gemini_refresh_robin_turn_plan(
         existing.transcript = transcript
         existing.matched_actor = matched_actor
         existing.lookup_actor_keys = lookup_keys
+        existing.superseded_run = superseded_run
         base_payload["_ve_request_kind"] = req_kind
         return existing
 
@@ -7522,6 +7882,7 @@ def _gemini_refresh_robin_turn_plan(
         connected_folders=list(base_payload.get("_ve_robin_connected_folders") or []),
         matched_actor=matched_actor,
         lookup_actor_keys=lookup_keys,
+        superseded_run=superseded_run,
     )
     base_payload["_ve_turn_plan"] = plan
     base_payload["_ve_request_kind"] = req_kind
@@ -7657,6 +8018,35 @@ def _gemini_base_payload(
     matched_actor = (
         _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
     )
+    superseded_run: RobinRunStateProtocol | None = None
+    if (
+        matched_actor is not None
+        and actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+    ):
+        superseded_run = matched_actor.run
+    elif (
+        matched_actor is None
+        and not actor_kind
+        and not (
+            transcript.is_auxiliary_req
+            or transcript.is_ve_fork_tool_reply
+            or transcript.is_post_turn_notice_only
+            or bool(base.get("_ve_fork_cancelled"))
+            or transcript.tail_has_crashed_tool
+            or transcript.tail_seen_turn_boundary
+            or transcript.tail_has_aborted_tool
+        )
+        and (
+            bool(transcript.tail_human_attachments)
+            or bool(transcript.tail_steer_user_texts)
+            or bool(transcript.tail_human_user_texts)
+        )
+    ):
+        superseded_run = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+            lookup_actor_keys
+        )
+        if superseded_run is not None:
+            actor_kind = TurnRequestKind.CONCURRENT_MID_TURN_STEER
     in_flight_actor = (
         matched_actor
         if actor_kind
@@ -7666,11 +8056,22 @@ def _gemini_base_payload(
         )
         else None
     )
+    steer_src_run = (
+        matched_actor.run
+        if matched_actor is not None
+        and actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+        else superseded_run
+    )
     if in_flight_actor is not None and not transcript.has_explicit_policy:
         if in_flight_actor.run.dsh_sandbox_mode:
             dsh_policy["sandbox_mode"] = in_flight_actor.run.dsh_sandbox_mode
         if in_flight_actor.run.dsh_approval_policy:
             dsh_policy["approval_policy"] = in_flight_actor.run.dsh_approval_policy
+    elif steer_src_run is not None and not transcript.has_explicit_policy:
+        if steer_src_run.dsh_sandbox_mode:
+            dsh_policy["sandbox_mode"] = steer_src_run.dsh_sandbox_mode
+        if steer_src_run.dsh_approval_policy:
+            dsh_policy["approval_policy"] = steer_src_run.dsh_approval_policy
     base["_ve_dsh_sandbox_mode"] = dsh_policy["sandbox_mode"]
     base["_ve_dsh_approval_policy"] = dsh_policy["approval_policy"]
 
@@ -7698,7 +8099,84 @@ def _gemini_base_payload(
         }
 
     has_remote_parent = False
-    if in_flight_actor is not None:
+    if (
+        actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+        and steer_src_run is not None
+    ):
+        st_sid = (
+            (matched_actor.session_id if matched_actor is not None else "")
+            or steer_src_run.client_session_id
+            or client_sid
+        )
+        st_sk = (
+            (matched_actor.session_key if matched_actor is not None else "")
+            or steer_src_run.session_key
+            or session_key
+        )
+        st_bk = (
+            (matched_actor.boot_key if matched_actor is not None else "")
+            or steer_src_run.boot_key
+            or boot_key
+        )
+        st_fk = (
+            (matched_actor.full_key if matched_actor is not None else "")
+            or steer_src_run.full_key
+            or full_key
+        )
+        client_sid, session_key, boot_key, full_key = st_sid, st_sk, st_bk, st_fk
+        base["_ve_session_id"] = client_sid
+        base["_ve_session_key"] = session_key
+        base["_ve_boot_key"] = boot_key
+        base["_ve_full_key"] = full_key
+        st_conv_id = str(
+            steer_src_run.conversation_id
+            or (
+                matched_actor.decoder.conversation_id
+                if matched_actor is not None
+                else ""
+            )
+            or (matched_actor.conversation_id if matched_actor is not None else "")
+            or ""
+        ).strip()
+        st_active_req_id = str(
+            steer_src_run.request_id
+            or (matched_actor.decoder.request_id if matched_actor is not None else "")
+            or (matched_actor.request_id if matched_actor is not None else "")
+            or ""
+        ).strip()
+        if st_conv_id:
+            base["_ve_robin_conv_id"] = st_conv_id
+        if st_active_req_id:
+            base["_ve_robin_steer_active_req_id"] = st_active_req_id
+        base.pop("_ve_robin_parent_req_id", None)
+        base.pop("_ve_robin_parent_resp_id", None)
+        base["_ve_conv_base_msg_idx"] = steer_src_run.conv_base_msg_idx
+        base["_ve_synced_turn_count"] = steer_src_run.synced_turn_count
+        base["_ve_base_context_tokens"] = steer_src_run.base_context_tokens
+        extracted_folders = _m_ve_gemini_common_store._robin_extract_connected_folders(
+            messages, body
+        )
+        if steer_src_run.connected_folders:
+            folders = list(extracted_folders)
+            for cf in steer_src_run.connected_folders:
+                if cf not in folders:
+                    folders.append(cf)
+        else:
+            folders = extracted_folders
+        base["_ve_robin_connected_folders"] = folders
+        steer_text_parts: list[str] = []
+        for txt_item in (
+            *transcript.tail_steer_user_texts,
+            *transcript.tail_human_user_texts,
+        ):
+            cleaned_txt = str(txt_item or "").strip()
+            if cleaned_txt and cleaned_txt not in steer_text_parts:
+                steer_text_parts.append(cleaned_txt)
+        base["_ve_query_text"] = "\n\n".join(steer_text_parts)
+        if transcript.tail_human_attachments:
+            base["_ve_robin_attachments"] = list(transcript.tail_human_attachments)
+        has_remote_parent = bool(st_conv_id and st_active_req_id)
+    elif in_flight_actor is not None:
         (
             client_sid,
             session_key,
@@ -7770,6 +8248,7 @@ def _gemini_base_payload(
         connected_folders=list(base.get("_ve_robin_connected_folders") or []),
         matched_actor=matched_actor,
         lookup_actor_keys=lookup_actor_keys,
+        superseded_run=superseded_run,
     )
     base["_ve_transcript_view"] = transcript
     base["_ve_turn_plan"] = turn_plan

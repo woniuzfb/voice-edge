@@ -83,6 +83,8 @@ class _RobinHTTP2Response:
         self._pump_body = pump_body
         self._enqueue_body = enqueue_body
         self.keep_open = False
+        self._write_guard: Callable[[], bool] | None = None
+        self._last_data_monotonic: float = time.monotonic() if self._pending else 0.0
         self.content: Any = (
             _RobinHTTP2StreamContent(self)
             if reader is not None and writer is not None
@@ -97,6 +99,20 @@ class _RobinHTTP2Response:
     def _ended(self, value: bool) -> None:
         self._ended_flag = bool(value)
 
+    @property
+    def is_closed_or_ended(self) -> bool:
+        return bool(self._done or self._ended)
+
+    @property
+    def last_data_monotonic(self) -> float:
+        return self._last_data_monotonic
+
+    def set_write_guard(self, guard: Callable[[], bool] | None) -> None:
+        self._write_guard = guard
+
+    def preserve_for_handover(self, enable: bool = True) -> None:
+        self.keep_open = bool(enable)
+
     def __await__(self):
         async def _coro():
             return self
@@ -106,6 +122,10 @@ class _RobinHTTP2Response:
     async def send_grpc_frames(
         self, frames: list[bytes], *, end_stream: bool = False
     ) -> None:
+        if self._write_guard is not None and not self._write_guard():
+            raise _m_ve_gemini_common_models.GeminiStreamError(
+                "RobinService HTTP/2 stream write blocked by closing guard"
+            )
         if (
             self._done
             or self._client_ended
@@ -193,6 +213,20 @@ class _RobinHTTP2Response:
     def release(self) -> None:
         self._close(reset=not self._ended)
 
+    async def arelease(self, *, reset: bool | None = None) -> None:
+        """Close the stream and await transport closure so no ResourceWarning leaks."""
+        do_reset = (not self._ended) if reset is None else bool(reset)
+        writer = self._write
+        self._close(reset=do_reset)
+        if writer is not None:
+            try:
+                await asyncio.wait_for(
+                    writer.wait_closed(),
+                    timeout=_m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+                )
+            except (asyncio.TimeoutError, OSError, RuntimeError):
+                pass
+
     def _close(self, *, reset: bool) -> None:
         if self._done:
             return
@@ -228,6 +262,7 @@ class _RobinHTTP2StreamContent:
         if response._pending:
             for chunk in response._pending:
                 response._raw.extend(chunk)
+                response._last_data_monotonic = time.monotonic()
                 yield chunk
             response._pending = []
         deadline = (
@@ -259,6 +294,7 @@ class _RobinHTTP2StreamContent:
                         )
                         if chunk:
                             response._raw.extend(chunk)
+                            response._last_data_monotonic = time.monotonic()
                             chunks_to_yield.append(chunk)
                     elif isinstance(event, h2.events.TrailersReceived):
                         _robin_absorb_headers(response.headers, event.headers)
@@ -473,6 +509,11 @@ class _RobinMuxResponse(_RobinHTTP2Response):
     @property
     def reset_error_code(self) -> int | None:
         return self._state.reset_error_code
+
+    @property
+    def is_closed_or_ended(self) -> bool:
+        mux_closed = isinstance(self._mux, _RobinHTTP2Mux) and self._mux.closed
+        return bool(self._done or self._state.closed or self._state.ended or mux_closed)
 
     @property
     def last_data_monotonic(self) -> float:
@@ -785,6 +826,73 @@ class _RobinHTTP2Mux:
                 pass
         cls._LIVE_MUXES.clear()
         _ROBIN_HTTP2_MUXES.clear()
+        return closed_cnt
+
+    @classmethod
+    async def aclose_all_live(
+        cls,
+        timeout_s: float = _m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+    ) -> int:
+        """Close all live muxes and await reader tasks and transport closure within bounded timeout."""
+        unique: dict[int, _RobinHTTP2Mux] = {}
+        for mux in list(cls._LIVE_MUXES):
+            unique[id(mux)] = mux
+        for mux in list(_ROBIN_HTTP2_MUXES.values()):
+            unique[id(mux)] = mux
+        writers: list[asyncio.StreamWriter] = []
+        reader_tasks: list[asyncio.Task[None]] = []
+        cur_task = asyncio.current_task()
+        closed_cnt = 0
+        for mux in unique.values():
+            if mux.writer is not None:
+                writers.append(mux.writer)
+            if (
+                mux._reader_task is not None
+                and not mux._reader_task.done()
+                and mux._reader_task is not cur_task
+            ):
+                reader_tasks.append(mux._reader_task)
+            try:
+                mux.close_nowait()
+                closed_cnt += 1
+            except Exception:
+                pass
+        cls._LIVE_MUXES.clear()
+        _ROBIN_HTTP2_MUXES.clear()
+        bound = max(0.02, float(timeout_s))
+        cancelled = False
+        if reader_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*reader_tasks, return_exceptions=True),
+                    timeout=bound,
+                )
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                pass
+        wait_coros = []
+        for w in writers:
+            wait_closed = getattr(w, "wait_closed", None)
+            if callable(wait_closed):
+                try:
+                    res = wait_closed()
+                    if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
+                        wait_coros.append(res)
+                except Exception:
+                    pass
+        if wait_coros:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*wait_coros, return_exceptions=True),
+                    timeout=bound,
+                )
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                pass
+        if cancelled:
+            raise asyncio.CancelledError()
         return closed_cnt
 
     def _drop_state_and_maybe_close_sync(self, stream_id: int) -> None:

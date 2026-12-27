@@ -695,12 +695,42 @@ async def _robin_upload_and_process_single_file(
                 str(k).lower(): str(v).strip() for k, v in resp_headers.items()
             }
 
-        if start_status == 401:
-            raise RuntimeError("Resumable upload start failed with HTTP status=401")
+        def _parse_retry_after(hdrs: dict[str, str]) -> float | None:
+            raw_ra = hdrs.get("retry-after", "").strip()
+            if not raw_ra:
+                return None
+            try:
+                sec = float(raw_ra)
+                if sec >= 0.0 and sec < 1e9:
+                    return sec
+                return None
+            except ValueError:
+                pass
+            try:
+                from email.utils import parsedate_to_datetime
+
+                dt = parsedate_to_datetime(raw_ra)
+                if dt is not None:
+                    delta = dt.timestamp() - time.time()
+                    if delta >= 0.0 and delta < 1e9:
+                        return delta
+            except Exception:
+                pass
+            return None
+
         if start_status >= 400:
+            ra_start = _parse_retry_after(lower_hdrs)
+            if start_status == 401:
+                raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                    "Resumable upload start failed with HTTP status=401",
+                    status_code=401,
+                    retry_after_s=ra_start,
+                )
             err_txt = start_body.decode("utf-8", errors="replace")[:200]
-            raise RuntimeError(
-                f"Resumable upload start failed with HTTP status={start_status}: {err_txt}"
+            raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                f"Resumable upload start failed with HTTP status={start_status}: {err_txt}",
+                status_code=start_status,
+                retry_after_s=ra_start,
             )
 
         upload_url = (
@@ -731,6 +761,7 @@ async def _robin_upload_and_process_single_file(
             "User-Agent": ua,
             "Accept-Language": "en-US;q=0.9",
         }
+        put_lower_hdrs: dict[str, str] = {}
         if _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(
             session
         ) and not _m_ve_gemini_robin_h2_mux._robin_session_put_is_custom(session):
@@ -742,6 +773,10 @@ async def _robin_upload_and_process_single_file(
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
+                p_hdrs = getattr(put_resp, "headers", {}) or {}
+                put_lower_hdrs = {
+                    str(k).lower(): str(v).strip() for k, v in p_hdrs.items()
+                }
         else:
             async with session.put(
                 upload_url,
@@ -751,17 +786,28 @@ async def _robin_upload_and_process_single_file(
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
+                p_hdrs = getattr(put_resp, "headers", {}) or {}
+                put_lower_hdrs = {
+                    str(k).lower(): str(v).strip() for k, v in p_hdrs.items()
+                }
 
-        if put_status == 401:
-            raise RuntimeError("Resumable upload finalize failed with HTTP status=401")
         if put_status >= 400:
+            ra_put = _parse_retry_after(put_lower_hdrs)
+            if put_status == 401:
+                raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                    "Resumable upload finalize failed with HTTP status=401",
+                    status_code=401,
+                    retry_after_s=ra_put,
+                )
             err_txt = put_body.decode("utf-8", errors="replace")[:200]
-            raise RuntimeError(
-                f"Resumable upload finalize failed with HTTP status={put_status}: {err_txt}"
+            raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                f"Resumable upload finalize failed with HTTP status={put_status}: {err_txt}",
+                status_code=put_status,
+                retry_after_s=ra_put,
             )
         blob_id = put_body.decode("utf-8", errors="replace").strip()
         if not blob_id:
-            raise RuntimeError(
+            raise _m_ve_gemini_common_models._RobinEmptyBlobIdError(
                 f"Resumable upload finalize for '{safe_file_name}' returned an empty blob_id"
             )
         _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(

@@ -702,6 +702,26 @@ def _relay_alloc_tl_id() -> str:
         return tid
 
 
+_RELAY_MCP_PROD_EXCLUDED_TOOLS: frozenset[str] = frozenset({"read_image"})
+
+
+def _relay_filter_prod_tools_list(
+    tools: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Exclude native-ERT-only tools from the production MCP `tools/list` surface."""
+    out: list[dict[str, object]] = []
+    for item in tools:
+        clean_name = str(item.get("name") or "").strip()
+        for prefix in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
+            if clean_name.startswith(prefix):
+                clean_name = clean_name[len(prefix) :].strip()
+                break
+        if clean_name in _RELAY_MCP_PROD_EXCLUDED_TOOLS:
+            continue
+        out.append(dict(item))
+    return out
+
+
 def _relay_inject_tl_id_schema(
     tools: Sequence[Mapping[str, object]], tl_id: str
 ) -> list[dict[str, object]]:
@@ -3708,7 +3728,7 @@ async def _relay_mcp_post(
     if method == "ping":
         return _relay_jsonrpc_result(rpc_id, {})
     if method == "tools/list":
-        tools = _relay_merged_tool_catalog()
+        tools = _relay_filter_prod_tools_list(_relay_merged_tool_catalog())
         if tools:
             tl_id = _relay_alloc_tl_id()
             if not tl_id:

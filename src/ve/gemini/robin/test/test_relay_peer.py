@@ -1616,22 +1616,23 @@ def test_relay_peer_only_peer_and_prod_evict_preserves_peer_tl() -> None:
                     )
                     assert st_p == 200
                     tools_p = json.loads(raw_p)["result"]["tools"]
-                    ri_p = [t for t in tools_p if t.get("name") == "read_image"]
-                    assert len(ri_p) == 1
-                    tl_prop_p = ri_p[0]["inputSchema"]["properties"]["_ve_tl_id"]
+                    assert all(t.get("name") != "read_image" for t in tools_p)
+                    rd_p = [t for t in tools_p if t.get("name") == "read"]
+                    assert len(rd_p) == 1
+                    tl_prop_p = rd_p[0]["inputSchema"]["properties"]["_ve_tl_id"]
                     assert isinstance(tl_prop_p.get("enum"), list)
                     assert len(tl_prop_p["enum"]) == 1
                     tl_peer = str(tl_prop_p["enum"][0])
                     assert tl_peer.startswith("tl_")
                     # Original registered peer tool dict must NOT be mutated with _ve_tl_id
-                    orig_peer_ri = next(
+                    orig_peer_rd = next(
                         t
                         for t in _m_ve_gemini_robin_relay_client._RELAY_PEER_RUNS[
                             "run_only_peer"
                         ].mcp_tools
-                        if t.get("name") == "read_image"
+                        if t.get("name") == "read"
                     )
-                    orig_peer_schema = orig_peer_ri["inputSchema"]
+                    orig_peer_schema = orig_peer_rd["inputSchema"]
                     assert isinstance(orig_peer_schema, dict)
                     orig_peer_props = orig_peer_schema.get("properties")
                     assert isinstance(orig_peer_props, dict)
@@ -1642,8 +1643,8 @@ def test_relay_peer_only_peer_and_prod_evict_preserves_peer_tl() -> None:
                         _h1,
                         b1,
                     ) = await _m_ve_gemini_robin_relay_client._relay_mcp_tools_call(
-                        "read_image",
-                        {"path": "/p/first.png", "_ve_tl_id": tl_peer},
+                        "read",
+                        {"file": "/p/first.txt", "_ve_tl_id": tl_peer},
                         30,
                         http_id="ho1",
                         connection_id="co1",
@@ -1675,11 +1676,12 @@ def test_relay_peer_only_peer_and_prod_evict_preserves_peer_tl() -> None:
                     )
                     assert st_pp == 200
                     tools_pp = json.loads(raw_pp)["result"]["tools"]
-                    ri_pp = [t for t in tools_pp if t.get("name") == "read_image"]
-                    assert len(ri_pp) == 1
-                    assert "Read image (prod_tmp)" in str(ri_pp[0]["description"])
-                    assert "only_peer" not in str(ri_pp[0]["description"])
-                    tl_prop_pp = ri_pp[0]["inputSchema"]["properties"]["_ve_tl_id"]
+                    assert all(t.get("name") != "read_image" for t in tools_pp)
+                    rd_pp = [t for t in tools_pp if t.get("name") == "read"]
+                    assert len(rd_pp) == 1
+                    assert "Read text (prod_tmp)" in str(rd_pp[0]["description"])
+                    assert "only_peer" not in str(rd_pp[0]["description"])
+                    tl_prop_pp = rd_pp[0]["inputSchema"]["properties"]["_ve_tl_id"]
                     assert (
                         isinstance(tl_prop_pp.get("enum"), list)
                         and len(tl_prop_pp["enum"]) == 1

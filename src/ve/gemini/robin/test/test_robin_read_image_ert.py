@@ -642,12 +642,14 @@ def test_robin_ert_image_upload_401_single_flight_and_cancel() -> None:
             if access_token == "tok_ert_stale":
                 if not first_401_seen.is_set():
                     first_401_seen.set()
-                    raise RuntimeError(
-                        "Resumable upload start failed with HTTP status=401"
+                    raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                        "Resumable upload start failed with HTTP status=401",
+                        status_code=401,
                     )
                 await asyncio.sleep(0.02)
-                raise RuntimeError(
-                    "Resumable upload finalize failed with HTTP status=401"
+                raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                    "Resumable upload finalize failed with HTTP status=401",
+                    status_code=401,
                 )
             return _m_ve_gemini_common_models._RobinAttachmentSpec(
                 file_name=spec.file_name,
@@ -715,7 +717,7 @@ def test_robin_ert_image_upload_401_single_flight_and_cancel() -> None:
         await actor_s2._upload_and_patch_ert_image_frames(rec_s2)
         assert refresh_calls == 1
         fn_s2 = _rri_ert_decode_fn_resp(rec_s2.frames[0])
-        assert len(fn_s2.get(4, [])) == 2
+        assert len(fn_s2.get(4, [])) == 1
         assert inv_401.last_response_frame == rec_s2.frames[0]
 
         # Empty refresh never retries with stale token
@@ -729,7 +731,10 @@ def test_robin_ert_image_upload_401_single_flight_and_cancel() -> None:
         ) -> _m_ve_gemini_common_models._RobinAttachmentSpec:
             nonlocal stale_retry_attempts
             stale_retry_attempts += 1
-            raise RuntimeError("Resumable upload start failed with HTTP status=401")
+            raise _m_ve_gemini_common_models._RobinUploadHttpError(
+                "Resumable upload start failed with HTTP status=401",
+                status_code=401,
+            )
 
         _ve_patch_global("_robin_upload_and_process_single_file", _always_401_upload)
         actor_s3 = _rri_ert_make_actor(
@@ -968,7 +973,7 @@ def test_robin_ert_image_upload_limits_and_degradation() -> None:
         # 127B ("==") and 128B ("=") pass; 129B (no "=") is O(1) rejected; 4th image is truncated by max_attachments=3
         assert sorted(uploaded_sizes) == [127, 128]
         fn_lim = _rri_ert_decode_fn_resp(rec_lim.frames[0])
-        assert len(fn_lim.get(4, [])) == 2
+        assert len(fn_lim.get(4, [])) == 1
         f3_lim = fn_lim[3][0][1]
         assert isinstance(f3_lim, bytes)
         assert b"image_upload_note" in f3_lim

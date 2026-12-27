@@ -180,9 +180,16 @@ def _robin_build_client_generate_request(
     attachments: Sequence[_RobinAttachmentSpec | dict[str, Any]] | None = None,
     mode_category: int = _m_ve_gemini_common_models.GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
     mode_variant_id: str = "",
+    steer_active_request_id: str = "",
 ) -> bytes:
     """Build ClientGenerateRequest (`[1000].[1001].f1`)."""
     _ = remy_settings
+    clean_conv_id = str(conversation_id or "").strip()
+    clean_steer_req_id = str(steer_active_request_id or "").strip()
+    if clean_steer_req_id and not clean_conv_id:
+        raise ValueError("steer_active_request_id requires a non-empty conversation_id")
+    is_concurrent_steer = bool(clean_conv_id and clean_steer_req_id)
+
     user_query = _m_ve_gemini_common_protobuf._pb_bytes_field(
         1, query_text.encode("utf-8")
     )
@@ -223,10 +230,11 @@ def _robin_build_client_generate_request(
         mode_category
         or _m_ve_gemini_common_models.GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
     )
-    cgr = (
-        _m_ve_gemini_common_protobuf._pb_bytes_field(1, user_query)
-        + _m_ve_gemini_common_protobuf._pb_bytes_field(4, identifiers)
-        + _m_ve_gemini_common_protobuf._pb_varint_field(5, 1)
+    cgr = _m_ve_gemini_common_protobuf._pb_bytes_field(1, user_query)
+    if not is_concurrent_steer:
+        cgr += _m_ve_gemini_common_protobuf._pb_bytes_field(4, identifiers)
+    cgr += (
+        _m_ve_gemini_common_protobuf._pb_varint_field(5, 1)
         + _m_ve_gemini_common_protobuf._pb_bytes_field(
             6, _m_ve_gemini_common_protobuf._pb_varint_field(1, 1)
         )
@@ -237,8 +245,19 @@ def _robin_build_client_generate_request(
         + _m_ve_gemini_common_protobuf._pb_varint_field(17, 2)
         + _m_ve_gemini_common_protobuf._pb_varint_field(18, 1)
         + _m_ve_gemini_common_protobuf._pb_varint_field(26, 41)
-        + _m_ve_gemini_common_protobuf._pb_varint_field(47, eff_category)
     )
+    if is_concurrent_steer:
+        steer_f46 = _m_ve_gemini_common_protobuf._pb_bytes_field(
+            1, clean_conv_id
+        ) + _m_ve_gemini_common_protobuf._pb_bytes_field(
+            4,
+            _m_ve_gemini_common_protobuf._pb_bytes_field(
+                1,
+                _m_ve_gemini_common_protobuf._pb_bytes_field(1, clean_steer_req_id),
+            ),
+        )
+        cgr += _m_ve_gemini_common_protobuf._pb_bytes_field(46, steer_f46)
+    cgr += _m_ve_gemini_common_protobuf._pb_varint_field(47, eff_category)
 
     if include_thinking_field_48 and thinking_level:
         level_enum = _m_ve_gemini_common_models.GEMINI_ROBIN_ThinkingLevel_Map.get(
@@ -323,6 +342,7 @@ def _robin_build_process_query_frames(
     attachments: Sequence[_RobinAttachmentSpec | dict[str, Any]] | None = None,
     mode_category: int = _m_ve_gemini_common_models.GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK,
     mode_variant_id: str = "",
+    steer_active_request_id: str = "",
 ) -> list[bytes]:
     """Build the ProcessQuery outbound gRPC frame sequence (4 frames when device_id is set)."""
     req_meta = _m_ve_gemini_common_protobuf._robin_build_request_metadata(
@@ -347,6 +367,7 @@ def _robin_build_process_query_frames(
         attachments=attachments,
         mode_category=mode_category,
         mode_variant_id=mode_variant_id,
+        steer_active_request_id=steer_active_request_id,
     )
     init_req = (
         _m_ve_gemini_common_protobuf._pb_bytes_field(1, req_meta)
@@ -503,9 +524,7 @@ def _robin_build_execute_remote_tools_result_frame(
         and any(k in response_dict for k in _internal_keys)
         else response_dict
     )
-    fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(
-        3, _m_ve_gemini_common_protobuf._pb_encode_struct(safe_response_dict)
-    )
+    first_valid_att: tuple[str, str, str] | None = None
     if attachments:
         for att in attachments:
             if not isinstance(att, Mapping):
@@ -515,15 +534,41 @@ def _robin_build_execute_remote_tools_result_frame(
             file_name = str(att.get("file_name") or "").strip() or "image.png"
             if not blob_id or not mime_type:
                 continue
-            att_pb = _robin_build_file_attachment_pb(
-                blob_id=blob_id,
-                mime_type=mime_type,
-                file_name=file_name,
-                file_type=1,
-                cache_key="",
-                storage_type=1,
+            first_valid_att = (blob_id, mime_type, file_name)
+            break
+    if (
+        first_valid_att is not None
+        and isinstance(safe_response_dict, dict)
+        and "content" in safe_response_dict
+        and safe_response_dict["content"] != first_valid_att[2]
+    ):
+        safe_response_dict = dict(safe_response_dict)
+        prev_content = str(safe_response_dict["content"] or "").strip()
+        if prev_content:
+            existing_note = str(safe_response_dict.get("note") or "").strip()
+            safe_response_dict["note"] = (
+                f"{existing_note}\n{prev_content}" if existing_note else prev_content
             )
-            fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(4, att_pb)
+        is_err_status = str(
+            safe_response_dict.get("status") or ""
+        ).strip().lower() == "error" or bool(safe_response_dict.get("error"))
+        if clean_name in ("view_file", "read_image") and not is_err_status:
+            safe_response_dict["content"] = first_valid_att[2]
+        else:
+            safe_response_dict.pop("content", None)
+    fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(
+        3, _m_ve_gemini_common_protobuf._pb_encode_struct(safe_response_dict)
+    )
+    if first_valid_att is not None:
+        att_pb = _robin_build_file_attachment_pb(
+            blob_id=first_valid_att[0],
+            mime_type=first_valid_att[1],
+            file_name=first_valid_att[2],
+            file_type=1,
+            cache_key="",
+            storage_type=1,
+        )
+        fn_resp += _m_ve_gemini_common_protobuf._pb_bytes_field(4, att_pb)
     return _m_ve_gemini_common_protobuf._pb_bytes_field(
         2, _m_ve_gemini_common_protobuf._pb_bytes_field(1, fn_resp)
     )
@@ -654,7 +699,7 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
         struct_dict = {}
         if isinstance(raw_out, dict):
             struct_dict.update(raw_out)
-        elif orig_name == "view_file":
+        elif orig_name in ("view_file", "read_image"):
             if is_err:
                 struct_dict["status"] = "error"
                 struct_dict["error"] = out_str
@@ -792,6 +837,29 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     img_note = str(item.get("_robin_image_upload_note") or "").strip()
     if img_note:
         struct_dict["image_upload_note"] = img_note
+    valid_atts_guard = _robin_normalize_ert_attachments(
+        item.get("_robin_ert_attachments")
+    )
+    if valid_atts_guard:
+        first_att_name = valid_atts_guard[0]["file_name"]
+        if "content" in struct_dict and struct_dict["content"] != first_att_name:
+            prev_content = str(struct_dict["content"] or "").strip()
+            if prev_content:
+                existing_note = str(struct_dict.get("note") or "").strip()
+                struct_dict["note"] = (
+                    f"{existing_note}\n{prev_content}"
+                    if existing_note
+                    else prev_content
+                )
+            is_err_status = (
+                is_err
+                or str(struct_dict.get("status") or "").strip().lower() == "error"
+                or bool(struct_dict.get("error"))
+            )
+            if orig_name in ("view_file", "read_image") and not is_err_status:
+                struct_dict["content"] = first_att_name
+            else:
+                struct_dict.pop("content", None)
     return struct_dict
 
 
@@ -1439,6 +1507,7 @@ class GeminiTranscriptView:
     tail_has_aborted_tool: bool = False
     tail_aborted_tool_ids: frozenset[str] = field(default_factory=frozenset)
     tail_steer_user_texts: list[str] = field(default_factory=list)
+    tail_seen_turn_boundary: bool = False
 
     def summary_dict(self) -> dict[str, Any]:
         """Return a compact JSON-serializable summary of this `GeminiTranscriptView`."""
@@ -1891,6 +1960,7 @@ def _gemini_parse_transcript(
         tail_has_aborted_tool=tail_has_aborted_tool,
         tail_aborted_tool_ids=frozenset(tail_aborted_tool_ids),
         tail_steer_user_texts=tail_steer_user_texts,
+        tail_seen_turn_boundary=seen_turn_boundary,
     )
 
 

@@ -1458,6 +1458,7 @@ def _robin_build_dsh_mcp_description(
     max_chars: int | None = None,
     local_tool_names: Iterable[str] | None = None,
     preserve_tail: bool = True,
+    relay_enabled: bool = False,
 ) -> str:
     """Build the `veh` MCP server description tailored to the active preset mode with monotonic head+tail truncation."""
     preset_mode = _robin_detect_veh_preset_mode(local_tool_names, prompt_context)
@@ -1539,6 +1540,11 @@ def _robin_build_dsh_mcp_description(
         base_desc = (
             f"{base_desc}\n{_m_ve_gemini_robin_payload._ROBIN_WAIT_AGENT_RUNTIME_RULE}"
         )
+    if relay_enabled:
+        base_desc = (
+            f"{base_desc}\n"
+            f"{_m_ve_gemini_common_models.GEMINI_ROBIN_VEH_MCP_RECOVERY_HINT}"
+        )
     ctx = str(prompt_context or "").strip()
     if not ctx:
         return base_desc
@@ -1569,6 +1575,7 @@ class _RobinToolLedger:
         connected_folders: Sequence[str] | None = None,
         dsh_sandbox_mode: str = "workspace-write",
         dsh_approval_policy: str = "ask",
+        relay_enabled: bool = False,
     ) -> None:
         self.run_id = run_id
         self.dsh_tools = list(dsh_tools or [])
@@ -1576,6 +1583,7 @@ class _RobinToolLedger:
         self.connected_folders: list[str] = list(connected_folders or [os.getcwd()])
         self.dsh_sandbox_mode = str(dsh_sandbox_mode or "workspace-write")
         self.dsh_approval_policy = str(dsh_approval_policy or "ask")
+        self.relay_enabled: bool = bool(relay_enabled)
         self.normalized_mcp_tools = _robin_normalize_dsh_tools(self.dsh_tools)
         self.local_tool_names: set[str] = {
             str(item["name"]) for item in self.normalized_mcp_tools if item.get("name")
@@ -1651,6 +1659,23 @@ class _RobinToolLedger:
     def workspace_root(self) -> str:
         return self.connected_folders[0] if self.connected_folders else ""
 
+    @staticmethod
+    def build_veh_mcp_steer_response_frame(
+        wire_call_id: str,
+        payload: dict[str, object],
+        *,
+        wire_call_id_present: bool = True,
+    ) -> bytes:
+        """Build an immediate ERT FunctionResponse frame for the virtual `@VEH MCP Server` steer tool."""
+        return (
+            _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frame(
+                name="execute_mcp",
+                call_id=wire_call_id,
+                response_dict=dict(payload),
+                call_id_present=wire_call_id_present,
+            )
+        )
+
     def build_list_mcp_response_frame(
         self,
         wire_call_id: str = "",
@@ -1658,8 +1683,31 @@ class _RobinToolLedger:
         wire_call_id_present: bool = True,
         max_context_chars: int | None = None,
         max_frame_bytes: int = GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES,
+        relay_enabled: bool | None = None,
     ) -> bytes:
         """Build the local ERT FunctionResponse frame for `list_mcp` (`id=""` encoded as `12 00`)."""
+        effective_relay_enabled = (
+            self.relay_enabled if relay_enabled is None else bool(relay_enabled)
+        )
+        tools_out = list(self.normalized_mcp_tools)
+        steer_tool_name = (
+            _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_MCP_STEER_TOOL_NAME
+        )
+        if effective_relay_enabled and not any(
+            str(item.get("name") or "") == steer_tool_name for item in tools_out
+        ):
+            tools_out.append(
+                {
+                    "name": steer_tool_name,
+                    "description": _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_MCP_STEER_TOOL_DESC,
+                    "toolAnnotations": {
+                        "readOnlyHint": True,
+                        "destructiveHint": False,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
+                }
+            )
 
         def _encode_with_limit(
             char_limit: int | None, *, preserve_tail: bool = True
@@ -1671,8 +1719,9 @@ class _RobinToolLedger:
                     max_chars=char_limit,
                     local_tool_names=self.local_tool_names,
                     preserve_tail=preserve_tail,
+                    relay_enabled=effective_relay_enabled,
                 ),
-                "tools": self.normalized_mcp_tools,
+                "tools": tools_out,
             }
             return _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frame(
                 name="list_mcp",
@@ -2093,7 +2142,9 @@ class _RobinToolLedger:
 
         if orig_name == "list_mcp":
             return None, self.build_list_mcp_response_frame(
-                wire_call_id=wire_id, wire_call_id_present=wire_id_present
+                wire_call_id=wire_id,
+                wire_call_id_present=wire_id_present,
+                relay_enabled=self.relay_enabled,
             )
 
         if target_name in ("command_status", "send_command_input"):

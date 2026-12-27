@@ -11887,8 +11887,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         boot_key=inf_boot_key,
         full_key="",
         conversation_id="c_inf_chain_01",
-        request_id="r_steer_att_1",
-        response_id="rc_steer_att_1",
+        request_id="",
+        response_id="",
         query_text=inf_t1_prompt,
         initial_messages=list(inf_t1_init_msgs),
         execution_state="WAITING_TOOLS",
@@ -11911,8 +11911,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         "chatcmpl-steeratt01", int(time.time()), spec.public_id, run=steer_att_run
     )
     steer_att_dec.conversation_id = "c_inf_chain_01"
-    steer_att_dec.request_id = "r_steer_att_1"
-    steer_att_dec.response_id = "rc_steer_att_1"
+    steer_att_dec.request_id = ""
+    steer_att_dec.response_id = ""
     steer_att_dec.pending_tool_calls = [dict(inf_pending_list[0])]
     steer_att_ert = _AcceptERTResp()
     t1_att_done_frame = _build_completed_pq_frame(
@@ -11932,8 +11932,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
         decoder=steer_att_dec,
         run=steer_att_run,
         conversation_id="c_inf_chain_01",
-        request_id="r_steer_att_1",
-        response_id="rc_steer_att_1",
+        request_id="",
+        response_id="",
         ert_response=cast(Any, steer_att_ert),
         credential_id=fake_cred_a.credential_id,
         access_token="tok_cred_a",
@@ -12094,8 +12094,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             boot_key=inf_boot_key,
             full_key="",
             conversation_id="c_inf_chain_01",
-            request_id=f"r_coal_t1_{run_Pass_idx}",
-            response_id=f"rc_coal_t1_{run_Pass_idx}",
+            request_id="",
+            response_id="",
             query_text=inf_t1_prompt,
             initial_messages=list(inf_t1_init_msgs),
             execution_state="WAITING_TOOLS",
@@ -12121,8 +12121,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             run=coal_t1_run,
         )
         coal_t1_dec.conversation_id = "c_inf_chain_01"
-        coal_t1_dec.request_id = f"r_coal_t1_{run_Pass_idx}"
-        coal_t1_dec.response_id = f"rc_coal_t1_{run_Pass_idx}"
+        coal_t1_dec.request_id = ""
+        coal_t1_dec.response_id = ""
         coal_t1_dec.pending_tool_calls = [dict(inf_pending_list[0])]
         coal_t1_done_frame = _build_completed_pq_frame(
             "c_inf_chain_01",
@@ -12141,8 +12141,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
             decoder=coal_t1_dec,
             run=coal_t1_run,
             conversation_id="c_inf_chain_01",
-            request_id=f"r_coal_t1_{run_Pass_idx}",
-            response_id=f"rc_coal_t1_{run_Pass_idx}",
+            request_id="",
+            response_id="",
             ert_response=cast(Any, _AcceptERTResp()),
             credential_id=fake_cred_a.credential_id,
             access_token="tok_cred_a",
@@ -12929,8 +12929,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 boot_key=inf_boot_key,
                 full_key="",
                 conversation_id="c_inf_chain_01",
-                request_id=f"r_pre_to_t1_{mode_idx}",
-                response_id=f"rc_pre_to_t1_{mode_idx}",
+                request_id="",
+                response_id="",
                 query_text=inf_t1_prompt,
                 initial_messages=list(inf_t1_init_msgs),
                 execution_state="WAITING_TOOLS",
@@ -12956,8 +12956,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 run=pre_to_t1_run,
             )
             pre_to_t1_dec.conversation_id = "c_inf_chain_01"
-            pre_to_t1_dec.request_id = f"r_pre_to_t1_{mode_idx}"
-            pre_to_t1_dec.response_id = f"rc_pre_to_t1_{mode_idx}"
+            pre_to_t1_dec.request_id = ""
+            pre_to_t1_dec.response_id = ""
             pre_to_t1_dec.pending_tool_calls = [dict(inf_pending_list[0])]
             pre_to_t1_done_fr = _build_completed_pq_frame(
                 "c_inf_chain_01",
@@ -12976,8 +12976,8 @@ def test_robin_unplanned_eof_resume_fork_account_and_cache_usage():
                 decoder=pre_to_t1_dec,
                 run=pre_to_t1_run,
                 conversation_id="c_inf_chain_01",
-                request_id=f"r_pre_to_t1_{mode_idx}",
-                response_id=f"rc_pre_to_t1_{mode_idx}",
+                request_id="",
+                response_id="",
                 ert_response=cast(Any, _AcceptERTResp()),
                 credential_id=fake_cred_a.credential_id,
                 access_token="tok_cred_a",
@@ -17941,14 +17941,15 @@ def test_robin_protocol_alignment_contract() -> None:
         491,
         451,
         506,
-        558,
         524,
         609,
         453,
     )
-    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 213
-    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 213
+    assert 558 not in GEMINI_ROBIN_REGISTER_CAPABILITIES
+    assert len(GEMINI_ROBIN_CLIENT_CAPABILITIES) == 212
+    assert len(set(GEMINI_ROBIN_CLIENT_CAPABILITIES)) == 212
     assert 726 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
+    assert 963 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
     assert 999 not in GEMINI_ROBIN_CLIENT_CAPABILITIES
     for cap in (
         123,
@@ -17985,7 +17986,6 @@ def test_robin_protocol_alignment_contract() -> None:
         868,
         940,
         795,
-        963,
         1042,
         841,
         781,
@@ -18187,9 +18187,10 @@ def test_robin_protocol_alignment_contract() -> None:
     pq_loc, pq_caps = _extract_meta_locale_and_caps(bytes(pq_init_f[1]))
     assert pq_loc == "en"
     assert (
-        len(pq_caps) == 213
-        and len(set(pq_caps)) == 213
+        len(pq_caps) == 212
+        and len(set(pq_caps)) == 212
         and 726 not in pq_caps
+        and 963 not in pq_caps
         and 999 not in pq_caps
     )
     cgr_f = {
@@ -26543,6 +26544,12 @@ def test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401() -> None
             self.keep_open: bool = True
             self.released: bool = False
             self._write_guard: object = None
+
+        def set_write_guard(self, guard: object) -> None:
+            self._write_guard = guard
+
+        def preserve_for_handover(self, enable: bool = True) -> None:
+            self.keep_open = bool(enable)
 
         async def arelease(self, *, reset: bool = True) -> None:
             self.keep_open = False

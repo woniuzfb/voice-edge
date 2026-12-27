@@ -256,6 +256,7 @@ class _CaseRuntimeState:
     relay_payload_bytes: int = 0
     f1_sent: str = ""
     f2_sent: str = ""
+    f2_sent_present: bool = False
     f3_desc: str = ""
     error_category: str = ""
     error_detail: str = ""
@@ -1782,7 +1783,9 @@ class _ProcessHooks:
                 decoded = decoded_list[0]
                 orig_f1 = decoded.f1_name
                 pending_cid = decoded.f2_call_id
-                if not decoded.f2_present or not pending_cid.strip():
+                if not decoded.f2_present or (
+                    orig_f1 != "execute_mcp" and not pending_cid.strip()
+                ):
                     continue
                 orig_f3 = dict(decoded.f3_dict)
                 blobs: list[dict[str, str]] = []
@@ -1878,6 +1881,7 @@ class _ProcessHooks:
                 if not st.pending_ert_mutated:
                     st.f1_sent = orig_f1
                     st.f2_sent = pending_cid
+                    st.f2_sent_present = True
                     st.f3_desc = _format_f3_desc(st.case_spec, f3_dict)
                     st.g11_orig_f3 = dict(orig_f3)
                     st.g11_expected_f4_count = len(blobs)
@@ -1977,10 +1981,14 @@ def _verify_g11_outbound_wire(
     """Verify exact outbound ExecuteRemoteTools FunctionResponse wire invariants for G11."""
     if st.error_category:
         return st.error_category, st.error_detail
-    if not st.pending_ert_mutated or not st.f2_sent:
+    if not st.pending_ert_mutated or (
+        (st.f1_sent != "execute_mcp" and not st.f2_sent)
+        or (st.f1_sent == "execute_mcp" and not st.f2_sent_present)
+    ):
         return (
             "g11_mutation_not_triggered",
-            f"G11 frame mutation did not trigger (mutated={st.pending_ert_mutated}, f2={st.f2_sent!r})",
+            f"G11 frame mutation did not trigger (mutated={st.pending_ert_mutated}, "
+            f"f1={st.f1_sent!r}, f2={st.f2_sent!r}, f2_present={st.f2_sent_present})",
         )
     f4_frames = [f for f in st.decoded_outbound_frames if f.f4_attachments]
     if len(f4_frames) != 1:
@@ -1996,7 +2004,9 @@ def _verify_g11_outbound_wire(
     matching_cid_frames = [
         f
         for f in st.decoded_outbound_frames
-        if f.f2_present and f.f2_call_id == st.f2_sent
+        if f.f2_present
+        and f.f2_call_id == st.f2_sent
+        and (bool(st.f2_sent) or (f.f1_name == st.f1_sent and bool(f.f4_attachments)))
     ]
     if len(matching_cid_frames) != 1:
         return (
@@ -2017,10 +2027,11 @@ def _verify_g11_outbound_wire(
     if case_spec.f1_mode == "read_image" and decoded.f1_name not in {
         "view_file",
         "read_image",
+        "execute_mcp",
     }:
         return (
             "g11_wire_mismatch",
-            f"G11 read_image case expected wire f1_name in {{view_file, read_image}}, got {decoded.f1_name!r}",
+            f"G11 read_image case expected wire f1_name in {{view_file, read_image, execute_mcp}}, got {decoded.f1_name!r}",
         )
     if not decoded.f2_present or decoded.f2_call_id != st.f2_sent:
         return (
@@ -3081,7 +3092,11 @@ async def _run_live_case(
             process_file_func_calls=st.process_file_func_calls,
             process_file_rpc_calls=st.process_file_rpc_calls,
             f1_sent=st.f1_sent or case_spec.f1_mode,
-            f2_sent=st.f2_sent or case_spec.f2_mode,
+            f2_sent=(
+                st.f2_sent
+                if st.f2_sent
+                else ("(empty)" if st.f2_sent_present else case_spec.f2_mode)
+            ),
             f3_desc=st.f3_desc or _format_f3_desc(case_spec, None),
             relay_payload_mode=case_spec.relay_payload_mode,
             relay_payload_bytes=st.relay_payload_bytes,
@@ -3106,7 +3121,11 @@ async def _run_live_case(
             process_file_func_calls=st.process_file_func_calls,
             process_file_rpc_calls=st.process_file_rpc_calls,
             f1_sent=st.f1_sent or case_spec.f1_mode,
-            f2_sent=st.f2_sent or case_spec.f2_mode,
+            f2_sent=(
+                st.f2_sent
+                if st.f2_sent
+                else ("(empty)" if st.f2_sent_present else case_spec.f2_mode)
+            ),
             f3_desc=st.f3_desc or _format_f3_desc(case_spec, None),
             relay_payload_mode=case_spec.relay_payload_mode,
             relay_payload_bytes=st.relay_payload_bytes,
@@ -3640,6 +3659,101 @@ async def _run_dry_run_checks(
                     "beta.txt",
                 ]
                 assert "content" not in decoded_frames[0].f3_dict
+        finally:
+            hooks.set_active_case(None, None)
+
+    # Positive-path G11-1 / G11-8 / G11-10 regression for client:execute_mcp with
+    # explicit empty wire_call_id="" (f2_present=True) preceded by list_mcp (f2="")
+    # and a prior image-free execute_mcp (f2="", no f4_attachments) frame.
+    list_mcp_pre_frame = _build_experiment_ert_frame(
+        ve_mods,
+        name="list_mcp",
+        call_id="",
+        response_dict={"servers": []},
+        attachments=[],
+        omit_f2=False,
+    )
+    list_mcp_pre_dec = _decode_ert_function_responses(
+        ve_mods.protobuf, list_mcp_pre_frame
+    )[0]
+    assert list_mcp_pre_dec.f1_name == "list_mcp"
+    assert list_mcp_pre_dec.f2_present and list_mcp_pre_dec.f2_call_id == ""
+    exec_mcp_no_img_pre_frame = _build_experiment_ert_frame(
+        ve_mods,
+        name="execute_mcp",
+        call_id="",
+        response_dict={"result": "ok"},
+        attachments=[],
+        omit_f2=False,
+    )
+    exec_mcp_no_img_pre_dec = _decode_ert_function_responses(
+        ve_mods.protobuf, exec_mcp_no_img_pre_frame
+    )[0]
+    assert exec_mcp_no_img_pre_dec.f1_name == "execute_mcp"
+    assert (
+        exec_mcp_no_img_pre_dec.f2_present
+        and exec_mcp_no_img_pre_dec.f2_call_id == ""
+        and not exec_mcp_no_img_pre_dec.f4_attachments
+    )
+    for mcp_case_id in ("G11-1", "G11-8", "G11-10"):
+        mcp_spec = next(c for c in g11_specs if c.case_id == mcp_case_id)
+        if mcp_spec.f4_mode == "dual_png_same_frame":
+            mcp_paths = [png_path, png_path_b]
+            mcp_atts = [
+                {
+                    "blob_id": "/contrib_service/ttl_1d/selftest_blob_0011",
+                    "mime_type": "image/png",
+                    "file_name": str(png_path),
+                },
+                {
+                    "blob_id": "/contrib_service/ttl_1d/selftest_blob_0012",
+                    "mime_type": "image/png",
+                    "file_name": str(png_path),
+                },
+            ]
+        else:
+            mcp_paths = [png_path]
+            mcp_atts = [
+                {
+                    "blob_id": f"/contrib_service/ttl_1d/selftest_blob_{mcp_case_id}",
+                    "mime_type": "image/png",
+                    "file_name": str(png_path),
+                }
+            ]
+        mcp_st = _CaseRuntimeState(
+            case_spec=mcp_spec,
+            peer_run_id="",
+            case_image_paths=mcp_paths,
+            decoded_outbound_frames=[list_mcp_pre_dec, exec_mcp_no_img_pre_dec],
+        )
+        hooks.set_active_case(mcp_st, None)
+        try:
+            mcp_out_item: dict[str, object] = {
+                "id": f"cid_mcp_{mcp_case_id}",
+                "wire_call_id": "",
+                "wire_call_id_present": True,
+                "name": "read_image",
+                "_orig_call_name": "client:execute_mcp",
+                "_mcp_tool": "read_image",
+                "output": f"<path>{mcp_paths[0]}</path>\n<type>image</type>\n<content>\nimage\n</content>",
+                "_robin_ert_attachments": mcp_atts,
+            }
+            mcp_built = tapped_build_ert([mcp_out_item])
+            assert isinstance(mcp_built, list) and len(mcp_built) == 1
+            assert isinstance(mcp_built[0], bytes)
+            mcp_decoded = _decode_ert_function_responses(ve_mods.protobuf, mcp_built[0])
+            assert len(mcp_decoded) == 1
+            assert mcp_decoded[0].f1_name == "execute_mcp"
+            assert mcp_decoded[0].f2_present and mcp_decoded[0].f2_call_id == ""
+            assert mcp_st.pending_ert_mutated is True
+            assert mcp_st.f1_sent == "execute_mcp"
+            assert mcp_st.f2_sent == ""
+            assert mcp_st.f2_sent_present is True
+            mcp_st.decoded_outbound_frames.append(mcp_decoded[0])
+            mcp_err_cat, mcp_err_det = _verify_g11_outbound_wire(mcp_spec, mcp_st)
+            assert (mcp_err_cat, mcp_err_det) == ("", ""), (
+                f"{mcp_case_id} execute_mcp empty-f2 dry-run failed: {mcp_err_cat}: {mcp_err_det}"
+            )
         finally:
             hooks.set_active_case(None, None)
 

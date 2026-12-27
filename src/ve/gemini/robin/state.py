@@ -22,6 +22,7 @@ from typing import (
 )
 import asyncio
 from dataclasses import dataclass, field
+import inspect
 import threading
 import time
 
@@ -341,6 +342,42 @@ def _robin_unregister_active_run(
     return removed
 
 
+def _robin_find_active_steer_run_for_keys(
+    lookup_keys: Sequence[str],
+) -> RobinRunStateProtocol | None:
+    """Find the newest non-terminal, non-superseded active run with `(conversation_id, request_id)` matching `lookup_keys`."""
+    key_set = {str(k).strip() for k in lookup_keys if str(k).strip()}
+    if not key_set:
+        return None
+    for run_obj in reversed(list(_ROBIN_ACTIVE_RUNS.values())):
+        if run_obj.execution_state == "TERMINAL" or getattr(
+            run_obj, "superseded_by_steer", False
+        ):
+            continue
+        conv_id = str(run_obj.conversation_id or "").strip()
+        req_id = str(run_obj.request_id or "").strip()
+        if not (conv_id and req_id):
+            continue
+        is_fork = "::fork::" in str(run_obj.session_key or "")
+        run_keys = {
+            str(k).strip()
+            for k in (
+                (run_obj.client_session_id, run_obj.session_key)
+                if is_fork
+                else (
+                    run_obj.client_session_id,
+                    run_obj.session_key,
+                    run_obj.boot_key,
+                    run_obj.full_key,
+                )
+            )
+            if str(k).strip()
+        }
+        if run_keys & key_set:
+            return run_obj
+    return None
+
+
 def _robin_extract_completed_turns_before_compaction(
     messages: Sequence[Any],
 ) -> list[tuple[str, str]]:
@@ -606,6 +643,8 @@ def _robin_park_stream(
     *,
     is_auxiliary: bool = False,
 ) -> None:
+    if getattr(parked.run, "superseded_by_steer", False):
+        return
     is_fork_actor = "::fork::" in str(parked.session_key or session_id or "")
     run_slot = f"run::{parked.run.run_id}" if parked.run.run_id else ""
     keys = [
@@ -1111,6 +1150,52 @@ def _robin_resolve_parked_actor_for_turn(
                 and (bool(tail_tool_outputs) or bool(last_asst_tc_ids))
             )
         )
+
+    is_crash_or_chained_recovery = bool(
+        transcript.tail_has_crashed_tool
+        or transcript.tail_seen_turn_boundary
+        or actor.run.pending_chained_followup_texts
+        or actor.run.pending_chained_followup_attachments
+    )
+    has_img_steer = bool(transcript.tail_human_attachments)
+    has_text_steer = bool(
+        transcript.tail_steer_user_texts or transcript.tail_human_user_texts
+    )
+    if (
+        not actor_finished_remotely
+        and not is_crash_or_chained_recovery
+        and (has_img_steer or has_text_steer)
+    ):
+        is_case15d_spliced_text = (
+            not has_img_steer
+            and step_open
+            and (has_deliverable_tail or has_owned_reported_tail)
+            and not bool(transcript.tail_human_user_texts)
+        )
+        if not is_case15d_spliced_text:
+            active_conv_id = str(
+                actor.run.conversation_id
+                or actor.decoder.conversation_id
+                or actor.conversation_id
+                or ""
+            ).strip()
+            active_req_id = str(
+                actor.run.request_id
+                or actor.decoder.request_id
+                or actor.request_id
+                or ""
+            ).strip()
+            if (
+                active_conv_id
+                and active_req_id
+                and not getattr(actor.run, "superseded_by_steer", False)
+            ):
+                if pop_matched:
+                    actor = _robin_evict_specific_parked_actor(
+                        actor, *lookup_actor_keys
+                    )
+                return actor, "CONCURRENT_MID_TURN_STEER", lookup_actor_keys
+
     if not step_open:
         if pop_matched:
             actor = _robin_evict_specific_parked_actor(actor, *lookup_actor_keys)
@@ -1159,7 +1244,12 @@ def _robin_peek_in_flight_actor_for_messages(
     )
     return (
         actor
-        if kind in ("IN_FLIGHT_TOOL_CONTINUATION", "CRASH_RECOVERY_DEFERRED_CHAIN")
+        if kind
+        in (
+            "IN_FLIGHT_TOOL_CONTINUATION",
+            "CRASH_RECOVERY_DEFERRED_CHAIN",
+            "CONCURRENT_MID_TURN_STEER",
+        )
         else None
     )
 
@@ -1180,6 +1270,8 @@ def _robin_rollback_uncommitted_run_continuation(
     interrupted_turn_anchors: Sequence[tuple[str, str]] | None = None,
 ) -> None:
     """CAS-rollback any uncommitted `provisional` continuation owned by `(run, req_id, owner_epoch)`."""
+    if run is not None and getattr(run, "superseded_by_steer", False):
+        return
     eff_msgs = list(messages or (run.initial_messages if run is not None else ()))
     eff_cred = (
         credential_id or (run.principal_id if run is not None else "") or "default"
@@ -1608,6 +1700,7 @@ def _robin_release_parked_stream_sync(
         and item.run.execution_state != "TERMINAL"
         and not item.decoder.is_completed
         and not getattr(item.decoder, "ert_session_complete", False)
+        and not getattr(item.run, "superseded_by_steer", False)
     )
     if should_abort_remote:
         item.run.cancellation_state = "REQUESTED"
@@ -1761,6 +1854,7 @@ async def _robin_shutdown_close_all_async() -> None:
                 seen_ids.add(id(actor))
                 parked_actors.append(actor)
         _ROBIN_PARKED_STREAMS.clear()
+    cancelled = False
     for actor in parked_actors:
         try:
             actor._relay_cancel_pending("cancelled because the server is shutting down")
@@ -1768,21 +1862,69 @@ async def _robin_shutdown_close_all_async() -> None:
             pass
         _m_ve_gemini_robin_relay_client._relay_clear_active_run(actor.run)
         _robin_unregister_active_run(actor.run.run_id, record_ended=True)
+        cancelled_tasks: list[asyncio.Task[object]] = []
         for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
             t = getattr(actor, task_attr, None)
-            if t is not None and not t.done() and t is not cur_task:
+            if (
+                t is not None
+                and isinstance(t, asyncio.Task)
+                and not t.done()
+                and t is not cur_task
+            ):
                 t.cancel()
+                cancelled_tasks.append(t)
+        if cancelled_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*cancelled_tasks, return_exceptions=True),
+                    timeout=_m_ve_gemini_common_models._ROBIN_PUMP_CANCEL_TIMEOUT_S,
+                )
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                pass
         for resp_attr in ("ert_response", "response"):
             r = getattr(actor, resp_attr, None)
             if r is not None:
                 try:
-                    r.keep_open = False
-                    r.release()
+                    preserve_fn = getattr(r, "preserve_for_handover", None)
+                    if callable(preserve_fn):
+                        preserve_fn(False)
+                    else:
+                        r.keep_open = False
+                    arelease_fn = getattr(r, "arelease", None)
+                    if callable(arelease_fn):
+                        rel_res = arelease_fn(reset=True)
+                        if inspect.isawaitable(rel_res):
+                            await asyncio.wait_for(
+                                rel_res,
+                                timeout=_m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+                            )
+                    else:
+                        r.release()
+                except asyncio.CancelledError:
+                    cancelled = True
+                    try:
+                        r.release()
+                    except Exception:
+                        pass
                 except Exception:
-                    pass
-        await _close_aiohttp_session_shielded(actor.http_session)
-    await _ROBIN_USAGE_GUARD.aclose()
-    await _robin_flush_deferred_aborts()
+                    try:
+                        r.release()
+                    except Exception:
+                        pass
+        try:
+            await _close_aiohttp_session_shielded(actor.http_session)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        await _ROBIN_USAGE_GUARD.aclose()
+    except asyncio.CancelledError:
+        cancelled = True
+    try:
+        await _robin_flush_deferred_aborts()
+    except asyncio.CancelledError:
+        cancelled = True
 
     # Stage 1: bounded graceful wait for in-flight cleanup, release, and abort tasks
     stage1_tasks: list[asyncio.Task[None]] = []
@@ -1800,11 +1942,16 @@ async def _robin_shutdown_close_all_async() -> None:
                 asyncio.gather(*stage1_tasks, return_exceptions=True),
                 timeout=2.0,
             )
-        except BaseException:
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:
             pass
 
-    # Stage 2: close all live (ACTIVE & DRAINING) muxes, then resample & cancel remaining tasks
-    _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.close_all_live_nowait()
+    # Stage 2: close all live (ACTIVE & DRAINING) muxes asynchronously, then resample & cancel remaining tasks
+    try:
+        await _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.aclose_all_live()
+    except asyncio.CancelledError:
+        cancelled = True
     stage2_tasks: list[asyncio.Task[None]] = []
     seen_task_ids.clear()
     for t in (
@@ -1821,16 +1968,27 @@ async def _robin_shutdown_close_all_async() -> None:
         try:
             await asyncio.wait_for(
                 asyncio.gather(*stage2_tasks, return_exceptions=True),
-                timeout=1.0,
+                timeout=_m_ve_gemini_common_models._ROBIN_PUMP_CANCEL_TIMEOUT_S,
             )
-        except BaseException:
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:
             pass
 
     # Stage 3: final sweep for any mux created during stages 1-2 and clear tracking sets
-    _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.close_all_live_nowait()
+    try:
+        await _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.aclose_all_live()
+    except asyncio.CancelledError:
+        cancelled = True
+    try:
+        await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        cancelled = True
     _ROBIN_BG_TASKS.clear()
     _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_READER_TASKS.clear()
     _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux._LIVE_RELEASE_TASKS.clear()
+    if cancelled:
+        raise asyncio.CancelledError()
 
 
 @dataclass
@@ -1877,6 +2035,10 @@ class _RobinAttemptContext(Generic[_RobinActorT]):
     cleanup_done: bool = False
     cleanup_task: asyncio.Task[None] | None = None
     unhandled_exc_summary: str = ""
+    steer_done_event: asyncio.Event | None = None
+    steer_drain_task: asyncio.Task[None] | None = None
+    superseded_actor: RobinRunActorProtocol | None = None
+    superseded_conv_id: str = ""
 
 
 def _robin_rollback_attempt_continuation(
@@ -1891,7 +2053,12 @@ def _robin_rollback_attempt_continuation(
     mid_turn_compacted: bool = False,
 ) -> bool:
     """Atomically CAS-restore `attempt.prior_committed_snapshot` or CAS-rollback `attempt`'s uncommitted `provisional` cursor."""
-    if attempt.is_auxiliary_req or mid_turn_compacted or attempt.run.mid_turn_compacted:
+    if (
+        attempt.is_auxiliary_req
+        or mid_turn_compacted
+        or attempt.run.mid_turn_compacted
+        or getattr(attempt.run, "superseded_by_steer", False)
+    ):
         return False
     if attempt.prior_committed_snapshot is not None:
         if not attempt.needs_snapshot_restore:

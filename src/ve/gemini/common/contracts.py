@@ -9,7 +9,7 @@ implementations without introducing strongly connected components (0-SCC).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol, TypeVar
 
 import aiohttp
@@ -89,6 +89,7 @@ class RobinToolInvocationProtocol(Protocol):
     dsh_tool_name: str
     mcp_server: str
     mcp_tool: str
+    carrier_call_id: str
     status: str
     result_str: str
 
@@ -160,6 +161,12 @@ class RobinRunStateProtocol(Protocol):
     usage_account_key: str
     usage_abort_event: asyncio.Event | None
     usage_abort_reason: str
+    relay_enabled: bool
+    superseded_by_steer: bool
+    veh_mention_steer_count: int
+    superseded_wire_call_ids: set[str]
+    veh_mcp_tools_hash: str
+    last_pq_data_monotonic: float
 
     @property
     def dsh_tools(self) -> Sequence[object]: ...
@@ -195,6 +202,7 @@ class RobinStreamDecoderProtocol(Protocol):
     is_completed: bool
     ert_session_complete: bool
     announced_client_tool_ids: set[str]
+    ert_seen_wire_call_ids: set[str]
     pending_tool_calls: list[dict[str, object]]
 
     def _relay_pending_tool_calls(self) -> list[dict[str, object]]: ...
@@ -208,6 +216,41 @@ class RobinMuxQueueProtocol(Protocol):
     def get_nowait(self) -> tuple[str, object]: ...
 
     def put_nowait(self, item: tuple[str, object]) -> None: ...
+
+
+class _RobinErtByteIteratorProtocol(Protocol):
+    """Structural contract for an ERT response byte-chunk async iterator."""
+
+    def __aiter__(self) -> _RobinErtByteIteratorProtocol: ...
+
+    async def __anext__(self) -> bytes: ...
+
+
+class _RobinErtContentProtocol(Protocol):
+    """Structural contract for an ERT response `.content` provider."""
+
+    def iter_any(self) -> _RobinErtByteIteratorProtocol: ...
+
+
+class _RobinErtResponseProtocol(Protocol):
+    """Structural contract for an active Robin ERT HTTP/2 or mux response."""
+
+    @property
+    def content(self) -> _RobinErtContentProtocol: ...
+
+    @property
+    def is_closed_or_ended(self) -> bool: ...
+
+    @property
+    def last_data_monotonic(self) -> float: ...
+
+    def set_write_guard(self, guard: Callable[[], bool] | None) -> None: ...
+
+    def preserve_for_handover(self, enable: bool = ...) -> None: ...
+
+    async def arelease(self, *, reset: bool | None = ...) -> None: ...
+
+    def release(self) -> None: ...
 
 
 class RobinRunActorProtocol(Protocol):
@@ -227,10 +270,17 @@ class RobinRunActorProtocol(Protocol):
     unplanned_no_progress_failed: bool
     resume_turn_already_finished: bool
     pq_recovery_exhausted: bool
+    pending_internal_veh_steer: bool
     _relay_tool_wait_max_seconds: float | None
     pending_tool_calls: list[dict[str, object]]
 
     def _is_ert_closing(self) -> bool: ...
+
+    def mark_ert_closing(self) -> None: ...
+
+    def is_pq_pump_active(self) -> bool: ...
+
+    def get_pq_last_activity_monotonic(self) -> float: ...
 
     @property
     def run(self) -> RobinRunStateProtocol: ...
@@ -284,6 +334,19 @@ class RobinRunActorProtocol(Protocol):
 
     async def _relay_try_background(self, inv: Any) -> dict[str, object] | None: ...
 
+    async def detach_ert_channel_for_handover(
+        self,
+    ) -> (
+        tuple[_RobinErtResponseProtocol, _RobinErtByteIteratorProtocol, bytes, float]
+        | None
+    ): ...
+
+    async def aclose_ert_resources(self, *, timeout_s: float = ...) -> bool: ...
+
+    async def _release_pq_response_async(
+        self, resp: object | None, *, reset: bool = ...
+    ) -> None: ...
+
 
 _RobinActorT = TypeVar("_RobinActorT", bound=RobinRunActorProtocol)
 
@@ -302,4 +365,7 @@ __all__ = [
     "RobinToolInvocationProtocol",
     "RobinToolLedgerProtocol",
     "_RobinActorT",
+    "_RobinErtByteIteratorProtocol",
+    "_RobinErtContentProtocol",
+    "_RobinErtResponseProtocol",
 ]

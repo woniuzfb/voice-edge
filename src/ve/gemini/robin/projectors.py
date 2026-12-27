@@ -1481,6 +1481,10 @@ class _RobinRunState:
     # Set once a Relay invocation appears on this run: PQ tool announcements can no
     # longer be attributed to ERT, so the ERT tool-deficit wakeup is disabled.
     relay_mode: bool = False
+    relay_enabled: bool = False
+    superseded_by_steer: bool = False
+    veh_mention_steer_count: int = 0
+    superseded_wire_call_ids: set[str] = field(default_factory=set)
     veh_mcp_tools_hash: str = ""
     # Single-ProcessQuery Robin step budget governance state (in-memory only).
     robin_step_count: int = 0
@@ -1491,6 +1495,7 @@ class _RobinRunState:
     step_had_other_tool: bool = False
     step_had_upstream_delivery: bool = False
     opened_mono: float = 0.0
+    last_pq_data_monotonic: float = 0.0
     usage_account_key: str = ""
     usage_abort_event: asyncio.Event | None = None
     usage_abort_reason: str = ""
@@ -1530,6 +1535,7 @@ class _RobinRunState:
             connected_folders=self.connected_folders,
             dsh_sandbox_mode=self.dsh_sandbox_mode,
             dsh_approval_policy=self.dsh_approval_policy,
+            relay_enabled=self.relay_enabled,
         )
         if self.parent_conv_id and not self.conversation_id:
             self.conversation_id = self.parent_conv_id
