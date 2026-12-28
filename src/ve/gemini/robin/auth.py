@@ -3,6 +3,7 @@ from Crypto.Cipher import AES
 import struct
 from ve.core.config import GEMINI_ARGO_KEYSTORE_MAGIC
 
+from collections.abc import Mapping
 from typing import (
     Any,
     Iterable,
@@ -19,6 +20,7 @@ import h2.events
 import hashlib
 import inspect
 import json
+import math
 import os
 import re
 from dataclasses import replace
@@ -29,6 +31,7 @@ import threading
 import time
 import urllib.parse
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
@@ -604,6 +607,50 @@ async def _robin_call_process_file(
     return cache_key
 
 
+def _robin_parse_retry_after(
+    hdrs: Mapping[str, str],
+    *,
+    max_seconds: float | None = None,
+) -> float | None:
+    """Parse an HTTP Retry-After header (numeric seconds or RFC HTTP-date) with UTC normalization and bounded cap."""
+    raw_max = (
+        float(_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS)
+        if max_seconds is None
+        else float(max_seconds)
+    )
+    if not math.isfinite(raw_max) or raw_max < 0.0:
+        return None
+    max_retry_after_s = raw_max
+    raw_ra = ""
+    for k, v in hdrs.items():
+        if str(k).lower() == "retry-after":
+            raw_ra = str(v).strip()
+            break
+    if not raw_ra:
+        return None
+    try:
+        sec = float(raw_ra)
+        if math.isfinite(sec) and sec >= 0.0:
+            return min(sec, max_retry_after_s)
+        return None
+    except ValueError:
+        pass
+    try:
+        from datetime import timezone
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(raw_ra)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = dt.timestamp() - time.time()
+            if math.isfinite(delta) and delta >= 0.0:
+                return min(delta, max_retry_after_s)
+    except Exception:
+        pass
+    return None
+
+
 async def _robin_upload_and_process_single_file(
     session: aiohttp.ClientSession,
     access_token: str,
@@ -682,11 +729,18 @@ async def _robin_upload_and_process_single_file(
             "User-Agent": ua,
             "Accept-Language": "en-US;q=0.9",
         }
+        upload_timeout = aiohttp.ClientTimeout(
+            total=_m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
+            connect=_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS,
+            sock_connect=_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS,
+            sock_read=_m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
+        )
         async with session.post(
             _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_URL,
             data=b"",
             headers=start_headers,
             skip_auto_headers={"Content-Type"},
+            timeout=upload_timeout,
         ) as start_resp:
             start_body = await start_resp.read()
             start_status = int(getattr(start_resp, "status", 200) or 0)
@@ -695,31 +749,8 @@ async def _robin_upload_and_process_single_file(
                 str(k).lower(): str(v).strip() for k, v in resp_headers.items()
             }
 
-        def _parse_retry_after(hdrs: dict[str, str]) -> float | None:
-            raw_ra = hdrs.get("retry-after", "").strip()
-            if not raw_ra:
-                return None
-            try:
-                sec = float(raw_ra)
-                if sec >= 0.0 and sec < 1e9:
-                    return sec
-                return None
-            except ValueError:
-                pass
-            try:
-                from email.utils import parsedate_to_datetime
-
-                dt = parsedate_to_datetime(raw_ra)
-                if dt is not None:
-                    delta = dt.timestamp() - time.time()
-                    if delta >= 0.0 and delta < 1e9:
-                        return delta
-            except Exception:
-                pass
-            return None
-
         if start_status >= 400:
-            ra_start = _parse_retry_after(lower_hdrs)
+            ra_start = _robin_parse_retry_after(lower_hdrs)
             if start_status == 401:
                 raise _m_ve_gemini_common_models._RobinUploadHttpError(
                     "Resumable upload start failed with HTTP status=401",
@@ -770,6 +801,7 @@ async def _robin_upload_and_process_single_file(
                 data=raw_bytes,
                 headers={**put_headers, "X-Http-Method-Override": "PUT"},
                 skip_auto_headers={"Content-Type"},
+                timeout=upload_timeout,
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
@@ -783,6 +815,7 @@ async def _robin_upload_and_process_single_file(
                 data=raw_bytes,
                 headers=put_headers,
                 skip_auto_headers={"Content-Type"},
+                timeout=upload_timeout,
             ) as put_resp:
                 put_body = await put_resp.read()
                 put_status = int(getattr(put_resp, "status", 200) or 0)
@@ -792,7 +825,7 @@ async def _robin_upload_and_process_single_file(
                 }
 
         if put_status >= 400:
-            ra_put = _parse_retry_after(put_lower_hdrs)
+            ra_put = _robin_parse_retry_after(put_lower_hdrs)
             if put_status == 401:
                 raise _m_ve_gemini_common_models._RobinUploadHttpError(
                     "Resumable upload finalize failed with HTTP status=401",

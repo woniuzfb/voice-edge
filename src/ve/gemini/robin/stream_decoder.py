@@ -97,6 +97,7 @@ class _RobinStreamDecoder:
         self.fallback_attribution = ""
         self._prior_stream_reasoning = bool(prior_stream_reasoning)
         self.pending_veh_mention_steer: bool = False
+        self.pending_veh_mention_steer_call: tuple[str, bool] | None = None
 
     def _resolve_server_model_banner(self) -> str:
         """Return the standalone authoritative server model attribution text from `f30` (never guessed from `model_id`)."""
@@ -728,32 +729,37 @@ class _RobinStreamDecoder:
                     self.step_unmatched_pq_tool_monotonic = 0.0
                 else:
                     self.step_unmatched_pq_tool_monotonic = time.monotonic()
+                wire_id_present = bool(raw_call.get("id_present", True))
                 if not self.run.relay_enabled:
                     steer_resp_payload: dict[str, object] = {
                         "status": _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_DISABLED,
                         "message": "MCP relay is disabled.",
                     }
+                    steer_frame = _m_ve_gemini_robin_tool_ledger._RobinToolLedger.build_veh_mcp_steer_response_frame(
+                        wire_id,
+                        steer_resp_payload,
+                        wire_call_id_present=wire_id_present,
+                    )
+                    self.pending_ert_outbound_frames.append(steer_frame)
                 elif (
                     self.run.veh_mention_steer_count >= 1
                     or self.run.superseded_by_steer
+                    or self.run.steer_pending
                 ):
                     steer_resp_payload = {
                         "status": _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_ALREADY_INJECTED,
                         "message": "@VEH MCP Server steer injection already performed in this run.",
                     }
+                    steer_frame = _m_ve_gemini_robin_tool_ledger._RobinToolLedger.build_veh_mcp_steer_response_frame(
+                        wire_id,
+                        steer_resp_payload,
+                        wire_call_id_present=wire_id_present,
+                    )
+                    self.pending_ert_outbound_frames.append(steer_frame)
                 else:
                     self.run.veh_mention_steer_count += 1
                     self.pending_veh_mention_steer = True
-                    steer_resp_payload = {
-                        "status": _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_OK,
-                        "message": "@VEH MCP Server steer message scheduled.",
-                    }
-                steer_frame = _m_ve_gemini_robin_tool_ledger._RobinToolLedger.build_veh_mcp_steer_response_frame(
-                    wire_id,
-                    steer_resp_payload,
-                    wire_call_id_present=bool(raw_call.get("id_present", True)),
-                )
-                self.pending_ert_outbound_frames.append(steer_frame)
+                    self.pending_veh_mention_steer_call = (wire_id, wire_id_present)
                 continue
             was_seen_wire = bool(wire_id and wire_id in self.ert_seen_wire_call_ids)
             inv, immediate_frame = self.run.tool_ledger.register_ert_call(

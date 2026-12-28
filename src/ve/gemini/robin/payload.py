@@ -1964,6 +1964,250 @@ def _gemini_parse_transcript(
     )
 
 
+def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]:
+    """Return indices of effective human user messages, excluding `tool_injected_media` messages."""
+    norm_msgs: list[tuple[int, dict[str, object]]] = []
+    for orig_idx, raw_m in enumerate(msg_list):
+        if isinstance(raw_m, Mapping):
+            norm_msgs.append(
+                (orig_idx, raw_m if isinstance(raw_m, dict) else dict(raw_m))
+            )
+
+    human_indices: list[int] = []
+    last_asst_msg: dict[str, object] | None = None
+    injected_media_rem = 0
+    seen_turn_boundary = False
+    has_prior_turn = False
+    for pos, (orig_idx, m) in enumerate(norm_msgs):
+        role = str(m.get("role") or "")
+        if role == "assistant":
+            if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
+                m
+            ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(m):
+                continue
+            last_asst_msg = m
+            has_prior_turn = True
+            seen_turn_boundary = False
+            seg_tool_outputs: list[dict[str, object]] = []
+            for _, next_m in norm_msgs[pos + 1 :]:
+                next_role = str(next_m.get("role") or "")
+                if next_role == "assistant":
+                    if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
+                        next_m
+                    ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(next_m):
+                        continue
+                    break
+                if next_role != "tool":
+                    continue
+                if _m_ve_gemini_common_store._dsh_extract_ve_fork_choice_from_tool_msg(
+                    next_m
+                )[0]:
+                    continue
+                seg_tool_outputs.append(next_m)
+            injected_media_rem = (
+                _m_ve_gemini_common_models._dsh_count_tool_injected_media_quota(
+                    last_asst_msg, seg_tool_outputs
+                )
+            )
+            continue
+        if role != "user":
+            continue
+        raw_u = _m_ve_gemini_common_store._dsh_extract_message_plain_text(m)
+        u_clean, u_ctx = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
+            raw_u
+        )
+        u_clean = u_clean.strip()
+        has_media = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(m)
+        if any(
+            _m_ve_gemini_common_store._dsh_is_turn_boundary_context_block(
+                c, allow_turn1_step1=has_prior_turn
+            )
+            for c in u_ctx
+        ):
+            seen_turn_boundary = True
+        if not u_clean and not has_media:
+            continue
+        if _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean) and not has_media:
+            continue
+        if (
+            injected_media_rem > 0
+            and not seen_turn_boundary
+            and _m_ve_gemini_common_store._dsh_is_tool_injected_media_user_msg(
+                m, last_asst_msg
+            )
+        ):
+            injected_media_rem -= 1
+            continue
+        human_indices.append(orig_idx)
+    return human_indices
+
+
+def _robin_extract_concurrent_steer_delta(
+    messages: Sequence[object],
+    transcript: GeminiTranscriptView,
+    steer_src_run: RobinRunStateProtocol | None,
+) -> tuple[str, list[_RobinAttachmentSpec]]:
+    """Extract only newly appended steer user text and attachments relative to `steer_src_run.initial_messages`."""
+    cur_msgs = [
+        m if isinstance(m, dict) else dict(m)
+        for m in messages
+        if isinstance(m, Mapping)
+    ]
+    src_msgs_raw = steer_src_run.initial_messages if steer_src_run is not None else ()
+    src_msgs = [
+        m if isinstance(m, dict) else dict(m)
+        for m in src_msgs_raw
+        if isinstance(m, Mapping)
+    ]
+
+    last_asst_idx = -1
+    for rev_idx in range(len(cur_msgs) - 1, -1, -1):
+        rev_m = cur_msgs[rev_idx]
+        if str(rev_m.get("role") or "") != "assistant":
+            continue
+        if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
+            rev_m
+        ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(rev_m):
+            continue
+        last_asst_idx = rev_idx
+        break
+
+    delta_start: int | None = None
+    if src_msgs:
+        src_human_indices = _robin_effective_human_user_indices(src_msgs)
+        cur_human_indices = _robin_effective_human_user_indices(cur_msgs)
+        src_human_set = set(src_human_indices)
+        cur_human_set = set(cur_human_indices)
+        prefix_end: int | None = None
+        if len(cur_msgs) > len(src_msgs) and [
+            (str(m.get("role") or ""), i in src_human_set)
+            for i, m in enumerate(src_msgs)
+        ] == [
+            (str(m.get("role") or ""), i in cur_human_set)
+            for i, m in enumerate(cur_msgs[: len(src_msgs)])
+        ]:
+            prefix_end = len(src_msgs)
+        else:
+            src_human_user_count = len(src_human_indices)
+            if src_human_user_count > 0:
+                if len(cur_human_indices) > src_human_user_count:
+                    prefix_end = cur_human_indices[src_human_user_count - 1] + 1
+        if prefix_end is not None:
+            delta_start = max(prefix_end, last_asst_idx + 1)
+
+    if delta_start is not None:
+        last_asst_msg = cur_msgs[last_asst_idx] if last_asst_idx >= 0 else None
+        if last_asst_idx >= 0:
+            tail_tool_outputs = []
+            for tm in cur_msgs[last_asst_idx + 1 :]:
+                if str(tm.get("role") or "") != "tool":
+                    continue
+                if _m_ve_gemini_common_store._dsh_extract_ve_fork_choice_from_tool_msg(
+                    tm
+                )[0]:
+                    continue
+                tail_tool_outputs.append(tm)
+            injected_media_rem = (
+                _m_ve_gemini_common_models._dsh_count_tool_injected_media_quota(
+                    last_asst_msg, tail_tool_outputs
+                )
+            )
+            scan_start = last_asst_idx + 1
+        else:
+            injected_media_rem = 0
+            scan_start = delta_start
+
+        delta_texts: list[str] = []
+        delta_attachments: list[_RobinAttachmentSpec] = []
+        seen_att_keys: set[tuple[str, str]] = set()
+        seen_turn_boundary = False
+        allow_turn1_step1 = bool(
+            transcript.has_prior_turn or bool(transcript.last_asst_tc_ids)
+        )
+        for idx in range(scan_start, len(cur_msgs)):
+            um = cur_msgs[idx]
+            if str(um.get("role") or "") != "user":
+                continue
+            raw_u_m = _m_ve_gemini_common_store._dsh_extract_message_plain_text(um)
+            u_clean_m, u_ctx_m = (
+                _m_ve_gemini_common_store._dsh_split_user_text_and_context(raw_u_m)
+            )
+            u_clean_m = u_clean_m.strip()
+            has_u_media_m = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(
+                um
+            )
+            if any(
+                _m_ve_gemini_common_store._dsh_is_turn_boundary_context_block(
+                    c, allow_turn1_step1=allow_turn1_step1
+                )
+                for c in u_ctx_m
+            ):
+                seen_turn_boundary = True
+            if not u_clean_m and not has_u_media_m:
+                continue
+            if (
+                _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean_m)
+                and not has_u_media_m
+            ):
+                continue
+            if (
+                injected_media_rem > 0
+                and not seen_turn_boundary
+                and _m_ve_gemini_common_store._dsh_is_tool_injected_media_user_msg(
+                    um, last_asst_msg
+                )
+            ):
+                injected_media_rem -= 1
+                continue
+            if idx < delta_start:
+                continue
+            u_after_notice = _m_ve_gemini_common_store._dsh_strip_job_notice_prefix(
+                u_clean_m
+            )
+            msg_specs = _m_ve_gemini_common_store._robin_extract_message_attachments(um)
+            for sp in msg_specs:
+                dk = (sp.sha256 or sp.blob_id, sp.file_name)
+                if dk not in seen_att_keys:
+                    seen_att_keys.add(dk)
+                    delta_attachments.append(sp)
+            if u_after_notice:
+                delta_texts.append(u_after_notice)
+            elif not msg_specs and has_u_media_m:
+                delta_texts.append("[attachment]")
+
+        if delta_texts or delta_attachments:
+            steer_query_text = "\n\n".join(delta_texts)
+            if delta_attachments:
+                if steer_query_text:
+                    steer_query_text = _m_ve_gemini_common_store._robin_strip_resolvable_dsh_file_handles(
+                        steer_query_text
+                    )
+                if not steer_query_text:
+                    steer_query_text = str(delta_attachments[0].file_name or "").strip()
+            return steer_query_text, delta_attachments
+
+    fallback_parts: list[str] = []
+    for txt_item in (
+        *transcript.tail_steer_user_texts,
+        *transcript.tail_human_user_texts,
+    ):
+        cleaned_txt = str(txt_item or "").strip()
+        if cleaned_txt and cleaned_txt not in fallback_parts:
+            fallback_parts.append(cleaned_txt)
+    fallback_text = "\n\n".join(fallback_parts)
+    fallback_attachments = list(transcript.tail_human_attachments)
+    if fallback_attachments:
+        if fallback_text:
+            fallback_text = (
+                _m_ve_gemini_common_store._robin_strip_resolvable_dsh_file_handles(
+                    fallback_text
+                )
+            )
+        if not fallback_text:
+            fallback_text = str(fallback_attachments[0].file_name or "").strip()
+    return fallback_text, fallback_attachments
+
+
 def _robin_bind_session_in_cache(
     state: _m_ve_gemini_common_models._RobinSessionState,
 ) -> None:

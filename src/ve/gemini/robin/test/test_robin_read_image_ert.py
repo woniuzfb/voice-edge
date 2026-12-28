@@ -10,6 +10,7 @@ from typing import cast
 
 import aiohttp
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
@@ -1362,6 +1363,8 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
             async def read(self) -> bytes:
                 return self._body
 
+        recorded_timeouts: list[aiohttp.ClientTimeout | None] = []
+
         class _WireSession:
             def post(
                 self,
@@ -1370,11 +1373,13 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
                 data: bytes = b"",
                 headers: dict[str, str] | None = None,
                 skip_auto_headers: Iterable[str] | None = None,
+                timeout: aiohttp.ClientTimeout | None = None,
             ) -> _WireResp:
                 _ = (url, data)
                 recorded_calls.append(
                     ("POST", dict(headers or {}), set(skip_auto_headers or ()))
                 )
+                recorded_timeouts.append(timeout)
                 return _WireResp(
                     b"", {"x-goog-upload-url": "https://upload.example.invalid/?u=1"}
                 )
@@ -1386,11 +1391,13 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
                 data: bytes = b"",
                 headers: dict[str, str] | None = None,
                 skip_auto_headers: Iterable[str] | None = None,
+                timeout: aiohttp.ClientTimeout | None = None,
             ) -> _WireResp:
                 _ = (url, data)
                 recorded_calls.append(
                     ("PUT", dict(headers or {}), set(skip_auto_headers or ()))
                 )
+                recorded_timeouts.append(timeout)
                 return _WireResp(b"/contrib_service/ttl_1d/selftest_wire_01", {})
 
         spec_wire = _m_ve_gemini_common_models._RobinAttachmentSpec(
@@ -1415,12 +1422,23 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
         assert "Content-Type" not in recorded_calls[1][1]
         assert "X-Goog-Upload-Content-Length" not in recorded_calls[1][1]
         assert "Content-Type" in recorded_calls[1][2]
+        for rec_to in recorded_timeouts:
+            assert isinstance(rec_to, aiohttp.ClientTimeout)
+            assert rec_to.total == _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+            assert rec_to.connect == _m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS
+            assert (
+                rec_to.sock_connect == _m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS
+            )
+            assert (
+                rec_to.sock_read == _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+            )
         # file_uploaded debug log uses basename only (desensitized)
         fu_evts = [ev[2] for ev in fr_events if ev[1] == "file_uploaded"]
         assert fu_evts and fu_evts[-1]["file_name"] == "wire_test.png"
 
         # (d) X-Http-Method-Override: PUT fallback branch (custom post, non-custom put)
         override_calls: list[tuple[dict[str, str], set[str]]] = []
+        override_timeouts: list[aiohttp.ClientTimeout | None] = []
 
         class _WirePostOnlySession:
             def post(
@@ -1430,10 +1448,12 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
                 data: bytes = b"",
                 headers: dict[str, str] | None = None,
                 skip_auto_headers: Iterable[str] | None = None,
+                timeout: aiohttp.ClientTimeout | None = None,
             ) -> _WireResp:
                 _ = (url, data)
                 hdrs = dict(headers or {})
                 override_calls.append((hdrs, set(skip_auto_headers or ())))
+                override_timeouts.append(timeout)
                 if hdrs.get("X-Http-Method-Override") == "PUT":
                     return _WireResp(
                         b"/contrib_service/ttl_1d/selftest_override_01", {}
@@ -1462,6 +1482,16 @@ def test_robin_ert_view_file_f3_f4_path_alignment_and_upload_wire_headers() -> N
         assert "Content-Type" not in override_calls[1][0]
         assert "X-Goog-Upload-Content-Length" not in override_calls[1][0]
         assert "Content-Type" in override_calls[1][1]
+        for ov_to in override_timeouts:
+            assert isinstance(ov_to, aiohttp.ClientTimeout)
+            assert ov_to.total == _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+            assert ov_to.connect == _m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS
+            assert (
+                ov_to.sock_connect == _m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS
+            )
+            assert (
+                ov_to.sock_read == _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+            )
 
     try:
         asyncio.run(_run_actor_checks())

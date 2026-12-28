@@ -9,8 +9,8 @@ implementations without introducing strongly connected components (0-SCC).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, TypeVar
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, Protocol, TypeVar, runtime_checkable
 
 import aiohttp
 
@@ -162,6 +162,8 @@ class RobinRunStateProtocol(Protocol):
     usage_abort_event: asyncio.Event | None
     usage_abort_reason: str
     relay_enabled: bool
+    steer_pending: bool
+    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None
     superseded_by_steer: bool
     veh_mention_steer_count: int
     superseded_wire_call_ids: set[str]
@@ -232,8 +234,62 @@ class _RobinErtContentProtocol(Protocol):
     def iter_any(self) -> _RobinErtByteIteratorProtocol: ...
 
 
+@runtime_checkable
+class _RobinKeepOpenProtocol(Protocol):
+    """Structural contract for a response exposing a mutable `keep_open` flag."""
+
+    keep_open: bool
+
+
+@runtime_checkable
+class _RobinReleasableResponseProtocol(Protocol):
+    """Structural contract for a response supporting synchronous `release()`."""
+
+    def release(self) -> object: ...
+
+
+@runtime_checkable
+class _RobinHandoverPreservableProtocol(Protocol):
+    """Structural contract for a response supporting `preserve_for_handover()`."""
+
+    def preserve_for_handover(self, enable: bool = ...) -> None: ...
+
+
+@runtime_checkable
+class _RobinAsyncReleasableResponseProtocol(Protocol):
+    """Structural contract for a response supporting async `arelease()`."""
+
+    async def arelease(self, *, reset: bool | None = ...) -> None: ...
+
+
+@runtime_checkable
+class _RobinCleanlyFinishableProtocol(Protocol):
+    """Structural contract for a response supporting async `finish_cleanly()`."""
+
+    async def finish_cleanly(self, *, timeout_seconds: float = ...) -> object: ...
+
+
+@runtime_checkable
+class _RobinGrpcFrameWritableProtocol(Protocol):
+    """Structural contract for an ERT response capable of writing outbound gRPC frames."""
+
+    async def send_grpc_frames(
+        self, frames: list[bytes], *, end_stream: bool = ...
+    ) -> None: ...
+
+
+@runtime_checkable
+class _RobinErtClosableStateProtocol(Protocol):
+    """Structural contract for a response exposing an `is_closed_or_ended` property."""
+
+    @property
+    def is_closed_or_ended(self) -> bool: ...
+
+
 class _RobinErtResponseProtocol(Protocol):
     """Structural contract for an active Robin ERT HTTP/2 or mux response."""
+
+    keep_open: bool
 
     @property
     def content(self) -> _RobinErtContentProtocol: ...
@@ -273,8 +329,18 @@ class RobinRunActorProtocol(Protocol):
     pending_internal_veh_steer: bool
     _relay_tool_wait_max_seconds: float | None
     pending_tool_calls: list[dict[str, object]]
+    response: _RobinErtResponseProtocol | _RobinReleasableResponseProtocol | None
+    ert_response: _RobinErtResponseProtocol | _RobinReleasableResponseProtocol | None
+    pq_pump_task: object | None
+    ert_pump_task: object | None
+    presence_task: object | None
+    recovery_event: asyncio.Event | None
+    _ert_inflight_tasks: set[object]
+    ert_flush_lock: asyncio.Lock | None
 
     def _is_ert_closing(self) -> bool: ...
+
+    def _effective_ert_io_timeout(self) -> float: ...
 
     def mark_ert_closing(self) -> None: ...
 
@@ -344,7 +410,10 @@ class RobinRunActorProtocol(Protocol):
     async def aclose_ert_resources(self, *, timeout_s: float = ...) -> bool: ...
 
     async def _release_pq_response_async(
-        self, resp: object | None, *, reset: bool = ...
+        self,
+        resp: _RobinErtResponseProtocol | _RobinReleasableResponseProtocol | None,
+        *,
+        reset: bool = ...,
     ) -> None: ...
 
 
@@ -365,7 +434,14 @@ __all__ = [
     "RobinToolInvocationProtocol",
     "RobinToolLedgerProtocol",
     "_RobinActorT",
+    "_RobinAsyncReleasableResponseProtocol",
+    "_RobinCleanlyFinishableProtocol",
     "_RobinErtByteIteratorProtocol",
+    "_RobinErtClosableStateProtocol",
     "_RobinErtContentProtocol",
     "_RobinErtResponseProtocol",
+    "_RobinGrpcFrameWritableProtocol",
+    "_RobinHandoverPreservableProtocol",
+    "_RobinKeepOpenProtocol",
+    "_RobinReleasableResponseProtocol",
 ]

@@ -742,8 +742,9 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             data: bytes = b"",
             headers: dict[str, str] | None = None,
             skip_auto_headers: Iterable[str] | None = None,
+            timeout: aiohttp.ClientTimeout | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers, skip_auto_headers)
+            _ = (url, data, headers, skip_auto_headers, timeout)
             self.post_count += 1
             return _FakeRespCtx(
                 200,
@@ -758,8 +759,9 @@ def test_robin_dual_path_upload_cache_orthogonality() -> None:
             data: bytes = b"",
             headers: dict[str, str] | None = None,
             skip_auto_headers: Iterable[str] | None = None,
+            timeout: aiohttp.ClientTimeout | None = None,
         ) -> _FakeRespCtx:
-            _ = (url, data, headers, skip_auto_headers)
+            _ = (url, data, headers, skip_auto_headers, timeout)
             self.put_count += 1
             on_aenter = self.next_put_entered
             wait_gate = self.next_put_gate

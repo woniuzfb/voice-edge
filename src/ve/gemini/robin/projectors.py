@@ -11,6 +11,7 @@ from ve.gemini.common.models import GEMINI_ROBIN_ACTION_CARD_MARKERS
 import ve.gemini.common.store as _m_ve_gemini_common_store
 from ve.gemini.common.models import _robin_strip_action_card_markers
 
+from collections.abc import Awaitable, Callable
 from typing import (
     Any,
     Iterable,
@@ -1482,6 +1483,8 @@ class _RobinRunState:
     # longer be attributed to ERT, so the ERT tool-deficit wakeup is disabled.
     relay_mode: bool = False
     relay_enabled: bool = False
+    steer_pending: bool = False
+    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None = None
     superseded_by_steer: bool = False
     veh_mention_steer_count: int = 0
     superseded_wire_call_ids: set[str] = field(default_factory=set)

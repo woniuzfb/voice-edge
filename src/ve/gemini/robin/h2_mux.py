@@ -222,7 +222,7 @@ class _RobinHTTP2Response:
             try:
                 await asyncio.wait_for(
                     writer.wait_closed(),
-                    timeout=_m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+                    timeout=_m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
                 )
             except (asyncio.TimeoutError, OSError, RuntimeError):
                 pass
@@ -831,9 +831,9 @@ class _RobinHTTP2Mux:
     @classmethod
     async def aclose_all_live(
         cls,
-        timeout_s: float = _m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+        timeout_s: float | None = None,
     ) -> int:
-        """Close all live muxes and await reader tasks and transport closure within bounded timeout."""
+        """Close all live muxes and await reader tasks and transport closure within a shared deadline."""
         unique: dict[int, _RobinHTTP2Mux] = {}
         for mux in list(cls._LIVE_MUXES):
             unique[id(mux)] = mux
@@ -859,38 +859,54 @@ class _RobinHTTP2Mux:
                 pass
         cls._LIVE_MUXES.clear()
         _ROBIN_HTTP2_MUXES.clear()
-        bound = max(0.02, float(timeout_s))
+        effective_timeout = (
+            _m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S
+            if timeout_s is None
+            else timeout_s
+        )
+        total_budget = max(0.0, float(effective_timeout))
+        deadline = time.monotonic() + total_budget
         cancelled = False
         if reader_tasks:
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*reader_tasks, return_exceptions=True),
-                    timeout=bound,
-                )
-            except asyncio.CancelledError:
-                cancelled = True
-            except Exception:
-                pass
-        wait_coros = []
-        for w in writers:
-            wait_closed = getattr(w, "wait_closed", None)
-            if callable(wait_closed):
+            rem_readers = deadline - time.monotonic()
+            if rem_readers > 0.0:
                 try:
-                    res = wait_closed()
-                    if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
-                        wait_coros.append(res)
+                    await asyncio.wait_for(
+                        asyncio.gather(*reader_tasks, return_exceptions=True),
+                        timeout=rem_readers,
+                    )
+                except asyncio.CancelledError:
+                    cancelled = True
                 except Exception:
                     pass
-        if wait_coros:
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*wait_coros, return_exceptions=True),
-                    timeout=bound,
-                )
-            except asyncio.CancelledError:
-                cancelled = True
-            except Exception:
-                pass
+        rem_writers = deadline - time.monotonic()
+        if not cancelled and rem_writers > 0.0:
+            wait_coros = []
+            for w in writers:
+                wait_closed = getattr(w, "wait_closed", None)
+                if callable(wait_closed):
+                    try:
+                        res = wait_closed()
+                        if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
+                            wait_coros.append(res)
+                    except Exception:
+                        pass
+            if wait_coros:
+                rem_after_collect = deadline - time.monotonic()
+                if rem_after_collect > 0.0:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(*wait_coros, return_exceptions=True),
+                            timeout=rem_after_collect,
+                        )
+                    except asyncio.CancelledError:
+                        cancelled = True
+                    except Exception:
+                        pass
+                else:
+                    for coro in wait_coros:
+                        if asyncio.iscoroutine(coro):
+                            coro.close()
         if cancelled:
             raise asyncio.CancelledError()
         return closed_cnt

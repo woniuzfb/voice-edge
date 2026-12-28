@@ -6,8 +6,11 @@ from ve.providers.opencode import _opencode_google_payload
 from ve.providers.opencode import OpenCodeModelSpec
 from ve.gemini.common.contracts import (
     RobinRunStateProtocol,
+    _RobinAsyncReleasableResponseProtocol,
     _RobinErtByteIteratorProtocol,
     _RobinErtResponseProtocol,
+    _RobinKeepOpenProtocol,
+    _RobinReleasableResponseProtocol,
 )
 from ve.gemini.common.models import TurnRequestKind
 from ve.gemini.common.models import GeminiModelSpec
@@ -239,12 +242,12 @@ class _RobinRunActor:
                 if ert_resp.is_closed_or_ended:
                     return None
                 opened_mono = float(self.ert_opened_monotonic or time.monotonic())
+                ert_resp.preserve_for_handover(True)
                 old_iter = self.ert_iterator
                 self.ert_response = None
                 self.ert_iterator = None
                 ert_pump = self.ert_pump_task
                 self.ert_pump_task = None
-                ert_resp.preserve_for_handover(True)
                 if (
                     ert_pump is not None
                     and isinstance(ert_pump, asyncio.Task)
@@ -255,7 +258,7 @@ class _RobinRunActor:
                     try:
                         await asyncio.wait_for(
                             asyncio.gather(ert_pump, return_exceptions=True),
-                            timeout=_m_ve_gemini_common_models._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
+                            timeout=_m_ve_core_config._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
                         )
                     except asyncio.CancelledError:
                         if not ert_pump.done():
@@ -500,39 +503,41 @@ class _RobinRunActor:
             await self.mux_queue.put(("pq_err", exc))
 
     async def _release_pq_response_async(
-        self, resp: object | None, *, reset: bool = True
+        self,
+        resp: _RobinErtResponseProtocol | _RobinReleasableResponseProtocol | None,
+        *,
+        reset: bool = True,
     ) -> None:
         """Release a PQ HTTP/2 response asynchronously via bounded `arelease`, with sync fallback."""
         if resp is None:
             return
-        keep_open_attr = "keep_open"
-        try:
-            setattr(resp, keep_open_attr, False)
-        except Exception:
-            pass
-        arelease_fn = getattr(resp, "arelease", None)
-        release_fn = getattr(resp, "release", None)
-        if callable(arelease_fn):
+        if isinstance(resp, _RobinKeepOpenProtocol):
             try:
-                rel_res = arelease_fn(reset=reset)
-                if inspect.isawaitable(rel_res):
-                    await asyncio.wait_for(rel_res, timeout=0.15)
+                resp.keep_open = False
+            except Exception:
+                pass
+        if isinstance(resp, _RobinAsyncReleasableResponseProtocol):
+            try:
+                await asyncio.wait_for(
+                    resp.arelease(reset=reset),
+                    timeout=_m_ve_core_config._ROBIN_PQ_ARELEASE_TIMEOUT_S,
+                )
             except asyncio.CancelledError:
-                if callable(release_fn):
+                if isinstance(resp, _RobinReleasableResponseProtocol):
                     try:
-                        release_fn()
+                        resp.release()
                     except Exception:
                         pass
                 raise
             except Exception:
-                if callable(release_fn):
+                if isinstance(resp, _RobinReleasableResponseProtocol):
                     try:
-                        release_fn()
+                        resp.release()
                     except Exception:
                         pass
-        elif callable(release_fn):
+        elif isinstance(resp, _RobinReleasableResponseProtocol):
             try:
-                release_fn()
+                resp.release()
             except Exception:
                 pass
 
@@ -2791,9 +2796,15 @@ class _RobinRunActor:
             or _m_ve_gemini_common_models.GEMINI_ROBIN_UPLOAD_MAX_BYTES
         )
         eff_timeout_s = (
-            max(0.5, float(timeout_s))
+            max(
+                _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_MIN_TIMEOUT_S,
+                float(timeout_s),
+            )
             if timeout_s is not None
-            else max(30.0, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS))
+            else max(
+                _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_DEFAULT_MIN_TIMEOUT_S,
+                float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS),
+            )
         )
 
         frame_items_by_idx: dict[int, dict[str, object]] = {}
@@ -2868,9 +2879,13 @@ class _RobinRunActor:
 
         refresh_lock = asyncio.Lock()
         refreshed_once = False
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(
+            _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_MAX_CONCURRENCY
+        )
         upload_errors: list[dict[str, object]] = []
-        _TRANSIENT_BACKOFFS: tuple[float, ...] = (0.3, 0.8)
+        transient_backoffs = (
+            _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_TRANSIENT_BACKOFFS_S
+        )
 
         def _extract_http_status(exc: Exception) -> int | None:
             if isinstance(exc, _m_ve_gemini_common_models._RobinUploadHttpError):
@@ -2922,10 +2937,18 @@ class _RobinRunActor:
                             "attempts": 0,
                         },
                     )
-                caller_timeout = max(0.5, float(eff_timeout_s))
-                overall_budget = caller_timeout * 1.5
+                min_timeout_s = _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_MIN_TIMEOUT_S
+                caller_timeout = max(min_timeout_s, float(eff_timeout_s))
+                overall_budget = (
+                    caller_timeout
+                    * _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_BUDGET_MULTIPLIER
+                )
                 overall_deadline = time.monotonic() + overall_budget
-                min_attempt_window = min(0.5, caller_timeout * 0.25)
+                min_attempt_window = min(
+                    min_timeout_s,
+                    caller_timeout
+                    * _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_MIN_ATTEMPT_WINDOW_RATIO,
+                )
                 transient_retries = 0
                 auth_401_retries = 0
                 attempts = 0
@@ -3037,14 +3060,20 @@ class _RobinRunActor:
                                 },
                             )
                         if _is_transient_upload_error(exc) and transient_retries < len(
-                            _TRANSIENT_BACKOFFS
+                            transient_backoffs
                         ):
-                            base_delay = _TRANSIENT_BACKOFFS[transient_retries]
+                            base_delay = transient_backoffs[transient_retries]
                             ra_s = _extract_retry_after(exc)
                             delay_s = (
                                 ra_s
                                 if (ra_s is not None and ra_s >= 0.0)
-                                else (base_delay * random.uniform(0.8, 1.2))
+                                else (
+                                    base_delay
+                                    * random.uniform(
+                                        _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_JITTER_MIN,
+                                        _m_ve_core_config._ROBIN_ERT_IMAGE_UPLOAD_JITTER_MAX,
+                                    )
+                                )
                             )
                             transient_retries += 1
                             rem_for_sleep = overall_deadline - time.monotonic()
@@ -4218,6 +4247,7 @@ class _RobinRunActor:
                 and not self.decoder.is_completed
                 and not self.resume_turn_already_finished
                 and not self.run.superseded_by_steer
+                and not self.run.steer_pending
             )
 
         try:
@@ -6235,6 +6265,14 @@ class _RobinRunActor:
             await self.flush_pending_ert_outbound()
         if self.decoder.pending_veh_mention_steer:
             self.decoder.pending_veh_mention_steer = False
+            steer_call_meta = self.decoder.pending_veh_mention_steer_call
+            self.decoder.pending_veh_mention_steer_call = None
+            steer_wire_call_id = (
+                steer_call_meta[0] if steer_call_meta is not None else ""
+            )
+            steer_wire_call_id_present = (
+                steer_call_meta[1] if steer_call_meta is not None else True
+            )
             self.pending_internal_veh_steer = True
             steer_conv_id = str(
                 self.decoder.conversation_id
@@ -6252,6 +6290,8 @@ class _RobinRunActor:
                         "conv_id": steer_conv_id,
                         "active_req_id": steer_req_id,
                         "fallback_ert_chunks": ert_chunks,
+                        "wire_call_id": steer_wire_call_id,
+                        "wire_call_id_present": steer_wire_call_id_present,
                     },
                 )
             )
@@ -7778,44 +7818,30 @@ def _gemini_classify_robin_turn_kind(
     return TurnRequestKind.NEW_CONVERSATION_TURN
 
 
-def _gemini_refresh_robin_turn_plan(
-    base_payload: dict[str, Any],
+def _gemini_resolve_turn_steer_match(
     transcript: _m_ve_gemini_robin_payload.GeminiTranscriptView,
     *,
-    session_id: str,
-    session_key: str,
+    matched_actor: _RobinRunActor | None,
+    actor_kind: str,
+    lookup_keys: Sequence[str],
     boot_key: str,
     full_key: str,
-) -> GeminiTurnPlan:
-    """Resolve and bind the authoritative `GeminiTurnPlan` (including popping any active parked actor) for `chat_stream`."""
-    fork_cancelled = bool(base_payload.get("_ve_fork_cancelled"))
-    fork_prompt_needed = bool(base_payload.get("_ve_fork_prompt_needed"))
-    post_notice_only = bool(
-        base_payload.get("_ve_post_turn_job_notice_only")
-        or transcript.is_post_turn_notice_only
-    )
-    _matched_proto, actor_kind, lookup_keys = (
-        _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
-            transcript,
-            session_id=session_id,
-            session_key=session_key,
-            boot_key=boot_key,
-            full_key=full_key,
-            fork_prompt_needed=fork_prompt_needed,
-            fork_cancelled=fork_cancelled,
-            post_notice_only=post_notice_only,
-            pop_matched=True,
-        )
-    )
-    matched_actor = (
-        _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
-    )
+    fork_prompt_needed: bool,
+    fork_cancelled: bool,
+    post_notice_only: bool,
+    messages: Sequence[object] | None = None,
+) -> tuple[_RobinRunActor | None, str, RobinRunStateProtocol | None]:
+    """Resolve concurrent mid-turn steer target/conflict consistently across build and refresh."""
     superseded_run: RobinRunStateProtocol | None = None
     if (
         matched_actor is not None
         and actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
     ):
         superseded_run = matched_actor.run
+        if matched_actor.run.steer_pending:
+            # Conflict-only match: do not transfer parked actor ownership to the
+            # rejected 409 request; leave the actor intact for the in-flight steer.
+            matched_actor = None
     elif (
         matched_actor is None
         and not actor_kind
@@ -7836,11 +7862,64 @@ def _gemini_refresh_robin_turn_plan(
             or bool(transcript.tail_human_user_texts)
         )
     ):
+        distinct_caller_full_key = (
+            full_key if (full_key and full_key != boot_key) else ""
+        )
         superseded_run = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
-            lookup_keys
+            lookup_keys,
+            messages=messages,
+            caller_full_key=distinct_caller_full_key,
         )
         if superseded_run is not None:
             actor_kind = TurnRequestKind.CONCURRENT_MID_TURN_STEER
+    return matched_actor, actor_kind, superseded_run
+
+
+def _gemini_refresh_robin_turn_plan(
+    base_payload: dict[str, Any],
+    transcript: _m_ve_gemini_robin_payload.GeminiTranscriptView,
+    *,
+    session_id: str,
+    session_key: str,
+    boot_key: str,
+    full_key: str,
+    messages: Sequence[object] | None = None,
+) -> GeminiTurnPlan:
+    """Resolve and bind the authoritative `GeminiTurnPlan` (including popping any active parked actor) for `chat_stream`."""
+    fork_cancelled = bool(base_payload.get("_ve_fork_cancelled"))
+    fork_prompt_needed = bool(base_payload.get("_ve_fork_prompt_needed"))
+    post_notice_only = bool(
+        base_payload.get("_ve_post_turn_job_notice_only")
+        or transcript.is_post_turn_notice_only
+    )
+    _matched_proto, actor_kind, lookup_keys = (
+        _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+            transcript,
+            session_id=session_id,
+            session_key=session_key,
+            boot_key=boot_key,
+            full_key=full_key,
+            fork_prompt_needed=fork_prompt_needed,
+            fork_cancelled=fork_cancelled,
+            post_notice_only=post_notice_only,
+            pop_matched=True,
+            messages=messages,
+        )
+    )
+    matched_actor, actor_kind, superseded_run = _gemini_resolve_turn_steer_match(
+        transcript,
+        matched_actor=(
+            _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
+        ),
+        actor_kind=actor_kind,
+        lookup_keys=lookup_keys,
+        boot_key=boot_key,
+        full_key=full_key,
+        fork_prompt_needed=fork_prompt_needed,
+        fork_cancelled=fork_cancelled,
+        post_notice_only=post_notice_only,
+        messages=messages,
+    )
     req_kind = _gemini_classify_robin_turn_kind(
         transcript,
         matched_actor=matched_actor,
@@ -8013,40 +8092,26 @@ def _gemini_base_payload(
             fork_cancelled=bool(base.get("_ve_fork_cancelled")),
             post_notice_only=transcript.is_post_turn_notice_only,
             pop_matched=False,
+            messages=messages,
         )
     )
-    matched_actor = (
-        _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
-    )
-    superseded_run: RobinRunStateProtocol | None = None
-    if (
-        matched_actor is not None
-        and actor_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
-    ):
-        superseded_run = matched_actor.run
-    elif (
-        matched_actor is None
-        and not actor_kind
-        and not (
-            transcript.is_auxiliary_req
-            or transcript.is_ve_fork_tool_reply
+    matched_actor, actor_kind, superseded_run = _gemini_resolve_turn_steer_match(
+        transcript,
+        matched_actor=(
+            _matched_proto if isinstance(_matched_proto, _RobinRunActor) else None
+        ),
+        actor_kind=actor_kind,
+        lookup_keys=lookup_actor_keys,
+        boot_key=boot_key,
+        full_key=full_key,
+        fork_prompt_needed=bool(base.get("_ve_fork_prompt_needed")),
+        fork_cancelled=bool(base.get("_ve_fork_cancelled")),
+        post_notice_only=bool(
+            base.get("_ve_post_turn_job_notice_only")
             or transcript.is_post_turn_notice_only
-            or bool(base.get("_ve_fork_cancelled"))
-            or transcript.tail_has_crashed_tool
-            or transcript.tail_seen_turn_boundary
-            or transcript.tail_has_aborted_tool
-        )
-        and (
-            bool(transcript.tail_human_attachments)
-            or bool(transcript.tail_steer_user_texts)
-            or bool(transcript.tail_human_user_texts)
-        )
-    ):
-        superseded_run = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
-            lookup_actor_keys
-        )
-        if superseded_run is not None:
-            actor_kind = TurnRequestKind.CONCURRENT_MID_TURN_STEER
+        ),
+        messages=messages,
+    )
     in_flight_actor = (
         matched_actor
         if actor_kind
@@ -8164,17 +8229,16 @@ def _gemini_base_payload(
         else:
             folders = extracted_folders
         base["_ve_robin_connected_folders"] = folders
-        steer_text_parts: list[str] = []
-        for txt_item in (
-            *transcript.tail_steer_user_texts,
-            *transcript.tail_human_user_texts,
-        ):
-            cleaned_txt = str(txt_item or "").strip()
-            if cleaned_txt and cleaned_txt not in steer_text_parts:
-                steer_text_parts.append(cleaned_txt)
-        base["_ve_query_text"] = "\n\n".join(steer_text_parts)
-        if transcript.tail_human_attachments:
-            base["_ve_robin_attachments"] = list(transcript.tail_human_attachments)
+        steer_query_text, steer_attachments = (
+            _m_ve_gemini_robin_payload._robin_extract_concurrent_steer_delta(
+                messages, transcript, steer_src_run
+            )
+        )
+        base["_ve_query_text"] = steer_query_text
+        if steer_attachments:
+            base["_ve_robin_attachments"] = list(steer_attachments)
+        else:
+            base.pop("_ve_robin_attachments", None)
         has_remote_parent = bool(st_conv_id and st_active_req_id)
     elif in_flight_actor is not None:
         (

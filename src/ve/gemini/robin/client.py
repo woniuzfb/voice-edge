@@ -3,8 +3,15 @@ from __future__ import annotations
 from ve.gemini.common.contracts import (
     RobinRunActorProtocol,
     RobinRunStateProtocol,
+    _RobinAsyncReleasableResponseProtocol,
+    _RobinCleanlyFinishableProtocol,
     _RobinErtByteIteratorProtocol,
+    _RobinErtClosableStateProtocol,
     _RobinErtResponseProtocol,
+    _RobinGrpcFrameWritableProtocol,
+    _RobinHandoverPreservableProtocol,
+    _RobinKeepOpenProtocol,
+    _RobinReleasableResponseProtocol,
 )
 import ve.gemini.robin.client_stream as _m_ve_gemini_robin_client_stream
 import ve.core.http_utils as _m_ve_core_http_utils
@@ -38,6 +45,7 @@ import inspect
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -49,6 +57,7 @@ import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.state as _m_ve_gemini_robin_state
+import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
 from ve.core.config import (
     GEMINI_AICODE_BASE_URL,
     GEMINI_AISTUDIO_ENDPOINT,
@@ -76,6 +85,7 @@ from ve.core.config import (
     GEMINI_USER_AGENT,
     GEMINI_VALID_BACKENDS,
     GEMINI_WEB_ERT_COALESCE_WINDOW_MS,
+    _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S as _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S,
     _llm_log,
 )
 from ve.core.http_utils import (
@@ -134,6 +144,7 @@ from ve.gemini.common.store import (
     _robin_estimate_session_usage,
     _robin_estimate_tokens,
     _robin_extract_aligned_user_query,
+    _robin_extract_turn_attachments,
     _robin_strip_resolvable_dsh_file_handles,
 )
 from ve.gemini.robin.actor import _RobinRunActor
@@ -163,6 +174,7 @@ from ve.gemini.robin.payload import (
     GeminiTranscriptView,
     _gemini_parse_transcript,
     _robin_build_process_query_frames,
+    _robin_extract_concurrent_steer_delta,
     _robin_find_session_by_boot_key,
     _robin_lookup_continuation,
     _robin_parse_usage_info_response,
@@ -325,14 +337,11 @@ def _robin_query_has_active_veh_mention(query_text: str) -> bool:
     )
 
 
-_ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S: float = 25.0
-
-
 async def _drain_and_close_superseded_actor(
     superseded_actor: RobinRunActorProtocol,
     steer_done_event: asyncio.Event,
     *,
-    grace_seconds: float = _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S,
+    grace_seconds: float | None = None,
 ) -> None:
     """Gracefully drain and release an active actor superseded by concurrent mid-turn steer without AbortGeneration."""
     cancelled = False
@@ -352,12 +361,22 @@ async def _drain_and_close_superseded_actor(
         superseded_actor.run.pending_chained_pre_user_messages.clear()
         superseded_actor.run.pending_chained_prompt_context = ""
 
-        inactivity_grace = max(0.05, float(grace_seconds))
+        effective_grace = (
+            _m_ve_core_config._ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S
+            if grace_seconds is None
+            else grace_seconds
+        )
+        inactivity_grace = max(
+            _m_ve_core_config._ROBIN_STEER_DRAIN_MIN_GRACE_S, float(effective_grace)
+        )
         max_drain_seconds = max(
             inactivity_grace,
-            float(_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS or 600.0),
+            float(
+                _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS
+                or _m_ve_core_config._ROBIN_TOTAL_TIMEOUT_FALLBACK_S
+            ),
         )
-        pq_t = getattr(superseded_actor, "pq_pump_task", None)
+        pq_t = superseded_actor.pq_pump_task
         if pq_t is not None and isinstance(pq_t, asyncio.Task) and not pq_t.done():
             drain_started_mono = time.monotonic()
             last_seen_activity_mono = superseded_actor.get_pq_last_activity_monotonic()
@@ -392,9 +411,19 @@ async def _drain_and_close_superseded_actor(
                         or total_elapsed >= max_drain_seconds
                     ):
                         break
-                    remaining_idle = max(0.01, inactivity_grace - idle_elapsed)
-                    remaining_total = max(0.01, max_drain_seconds - total_elapsed)
-                    poll_slice = min(1.0, remaining_idle, remaining_total)
+                    remaining_idle = max(
+                        _m_ve_core_config._ROBIN_STEER_DRAIN_POLL_MIN_SLICE_S,
+                        inactivity_grace - idle_elapsed,
+                    )
+                    remaining_total = max(
+                        _m_ve_core_config._ROBIN_STEER_DRAIN_POLL_MIN_SLICE_S,
+                        max_drain_seconds - total_elapsed,
+                    )
+                    poll_slice = min(
+                        _m_ve_core_config._ROBIN_STEER_DRAIN_POLL_MAX_SLICE_S,
+                        remaining_idle,
+                        remaining_total,
+                    )
                     await asyncio.wait(
                         wait_tasks,
                         timeout=poll_slice,
@@ -415,7 +444,7 @@ async def _drain_and_close_superseded_actor(
         pass
     finally:
         superseded_actor.mark_ert_closing()
-        recovery_ev = getattr(superseded_actor, "recovery_event", None)
+        recovery_ev = superseded_actor.recovery_event
         if recovery_ev is not None:
             try:
                 recovery_ev.set()
@@ -424,10 +453,10 @@ async def _drain_and_close_superseded_actor(
         cur_t = asyncio.current_task()
         bg_tasks: list[asyncio.Task[object]] = []
         for t in (
-            getattr(superseded_actor, "pq_pump_task", None),
-            getattr(superseded_actor, "ert_pump_task", None),
-            getattr(superseded_actor, "presence_task", None),
-            *list(getattr(superseded_actor, "_ert_inflight_tasks", ())),
+            superseded_actor.pq_pump_task,
+            superseded_actor.ert_pump_task,
+            superseded_actor.presence_task,
+            *list(superseded_actor._ert_inflight_tasks),
         ):
             if (
                 t is not None
@@ -441,7 +470,7 @@ async def _drain_and_close_superseded_actor(
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*bg_tasks, return_exceptions=True),
-                    timeout=_m_ve_gemini_common_models._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
+                    timeout=_m_ve_core_config._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
                 )
             except asyncio.CancelledError:
                 cancelled = True
@@ -452,14 +481,16 @@ async def _drain_and_close_superseded_actor(
         except asyncio.CancelledError:
             cancelled = True
         except Exception:
-            ert_obj = getattr(superseded_actor, "ert_response", None)
+            ert_obj = superseded_actor.ert_response
             if ert_obj is not None:
                 try:
-                    ert_obj.keep_open = False
-                    ert_obj.release()
+                    if isinstance(ert_obj, _RobinKeepOpenProtocol):
+                        ert_obj.keep_open = False
+                    if isinstance(ert_obj, _RobinReleasableResponseProtocol):
+                        ert_obj.release()
                 except Exception:
                     pass
-        resp_obj = getattr(superseded_actor, "response", None)
+        resp_obj = superseded_actor.response
         if resp_obj is not None:
             try:
                 await superseded_actor._release_pq_response_async(resp_obj, reset=True)
@@ -467,8 +498,10 @@ async def _drain_and_close_superseded_actor(
                 cancelled = True
             except Exception:
                 try:
-                    resp_obj.keep_open = False
-                    resp_obj.release()
+                    if isinstance(resp_obj, _RobinKeepOpenProtocol):
+                        resp_obj.keep_open = False
+                    if isinstance(resp_obj, _RobinReleasableResponseProtocol):
+                        resp_obj.release()
                 except Exception:
                     pass
         try:
@@ -570,45 +603,104 @@ class GeminiHTTPClient:
         return h_resp, h_iter, h_buf, h_mono, (new_conv or old_conv)
 
     @staticmethod
-    async def _release_handover_ert_resp(resp: object | None) -> None:
+    async def _release_handover_ert_resp(
+        resp: _RobinErtResponseProtocol | _RobinReleasableResponseProtocol | None,
+    ) -> None:
         """Best-effort async release for a detached ERT or PQ response on early exception."""
         if resp is None:
             return
+        if isinstance(resp, _RobinHandoverPreservableProtocol):
+            try:
+                resp.preserve_for_handover(False)
+            except Exception as exc:
+                _llm_log.debug(
+                    "Robin handover response preserve_for_handover(False) failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+        elif isinstance(resp, _RobinKeepOpenProtocol):
+            try:
+                resp.keep_open = False
+            except Exception as exc:
+                _llm_log.debug(
+                    "Robin handover response keep_open=False failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+        if isinstance(resp, _RobinAsyncReleasableResponseProtocol):
+            try:
+                await asyncio.wait_for(
+                    resp.arelease(reset=True),
+                    timeout=_m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+                )
+                return
+            except asyncio.CancelledError:
+                if isinstance(resp, _RobinReleasableResponseProtocol):
+                    try:
+                        resp.release()
+                    except Exception as rel_exc:
+                        _llm_log.debug(
+                            "Robin handover response cancel sync fallback release failed: %s: %s",
+                            type(rel_exc).__name__,
+                            rel_exc,
+                        )
+                raise
+            except Exception as exc:
+                _llm_log.debug(
+                    "Robin handover response async release failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+                if isinstance(resp, _RobinReleasableResponseProtocol):
+                    try:
+                        resp.release()
+                    except Exception as rel_exc:
+                        _llm_log.debug(
+                            "Robin handover response sync fallback release failed: %s: %s",
+                            type(rel_exc).__name__,
+                            rel_exc,
+                        )
+                return
+        if isinstance(resp, _RobinReleasableResponseProtocol):
+            try:
+                resp.release()
+            except Exception as exc:
+                _llm_log.debug(
+                    "Robin handover response sync release failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+
+    @staticmethod
+    async def _aclose_opened_stream(
+        opened: _GeminiOpenedStream | None,
+        *,
+        skip_ert_resp: object | None = None,
+    ) -> None:
+        """Release ERT/PQ responses and close the HTTP session of an opened stream safely."""
+        if opened is None:
+            return
+        ert_r = opened.ert_response
         try:
-            preserve_fn = getattr(resp, "preserve_for_handover", None)
-            if callable(preserve_fn):
-                preserve_fn(False)
-        except Exception:
-            pass
-        try:
-            arelease_h = getattr(resp, "arelease", None)
-            if callable(arelease_h):
-                rel_res = arelease_h(reset=True)
-                if inspect.isawaitable(rel_res):
-                    await asyncio.wait_for(
-                        rel_res,
-                        timeout=_m_ve_gemini_common_models._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
-                    )
-            else:
-                release_h = getattr(resp, "release", None)
-                if callable(release_h):
-                    release_h()
-        except Exception:
-            pass
+            if ert_r is not None and ert_r is not skip_ert_resp:
+                await GeminiHTTPClient._release_handover_ert_resp(ert_r)
+        finally:
+            try:
+                await GeminiHTTPClient._release_handover_ert_resp(opened.response)
+            finally:
+                await _close_aiohttp_session_shielded(opened.session)
 
     @staticmethod
     def _is_superseded_stream_actively_outputting(
         attempt: _RobinAttemptContext, now: float
     ) -> bool:
         """Return True while a superseded old turn is still actively producing PQ frames."""
+        drain_grace_s = _m_ve_core_config._ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S
         sup_actor = attempt.superseded_actor
         if sup_actor is not None:
             if sup_actor.is_pq_pump_active() and not sup_actor.decoder.is_completed:
                 last_mono = sup_actor.get_pq_last_activity_monotonic()
-                if (
-                    last_mono > 0.0
-                    and (now - last_mono) < _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S
-                ):
+                if last_mono > 0.0 and (now - last_mono) < drain_grace_s:
                     return True
         target_conv = str(
             attempt.superseded_conv_id
@@ -628,10 +720,7 @@ class GeminiHTTPClient:
                     str(other.parent_conv_id or "").strip(),
                 ):
                     last_pq_mono = float(other.last_pq_data_monotonic or 0.0)
-                    if (
-                        last_pq_mono > 0.0
-                        and (now - last_pq_mono) < _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S
-                    ):
+                    if last_pq_mono > 0.0 and (now - last_pq_mono) < drain_grace_s:
                         return True
         return False
 
@@ -652,7 +741,10 @@ class GeminiHTTPClient:
             anchor = now
         total_cap = max(
             state.pre_identity_timeout,
-            float(_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS or 600.0),
+            float(
+                _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS
+                or _m_ve_core_config._ROBIN_TOTAL_TIMEOUT_FALLBACK_S
+            ),
         )
         rem_from_anchor = (anchor + state.pre_identity_timeout) - now
         rem_from_total = (state.attempt_started_monotonic + total_cap) - now
@@ -1759,7 +1851,17 @@ class GeminiHTTPClient:
     async def _open_stream(
         self, spec: GeminiModelSpec, base_payload: dict[str, Any]
     ) -> tuple[_GeminiOpenedStream | None, Response | None]:
+        sid_dbg = str(base_payload.get("_ve_session_id") or "default")
         if not self.credentials:
+            _gemini_debug_log_event(
+                sid_dbg,
+                "open_stream_error",
+                {
+                    "open_stage": "no_credentials",
+                    "status_code": 503,
+                    "error": "No Gemini credentials configured",
+                },
+            )
             return (
                 None,
                 JSONResponse(
@@ -1777,11 +1879,14 @@ class GeminiHTTPClient:
         timeout = aiohttp.ClientTimeout(
             total=_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS,
             connect=GEMINI_CONNECT_TIMEOUT_SECONDS,
+            sock_connect=GEMINI_CONNECT_TIMEOUT_SECONDS,
             sock_read=GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
         )
         session = aiohttp.ClientSession(timeout=timeout)
         active_resp: aiohttp.ClientResponse | _RobinHTTP2Response | None = None
+        open_stage = "init"
         try:
+            open_stage = "ensure_access_token"
             access_token = await self.ensure_access_token(session, active_cred)
             is_robin_target = self.backend == GEMINI_BACKEND_ROBIN or (
                 self.backend == GEMINI_BACKEND_AUTO
@@ -1794,9 +1899,22 @@ class GeminiHTTPClient:
                 or GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK
             )
             if is_robin_target:
+                open_stage = "desktop_identity"
                 missing_id_fields = _robin_desktop_identity().missing_fields()
                 if missing_id_fields:
-                    await session.close()
+                    _gemini_debug_log_event(
+                        sid_dbg,
+                        "open_stream_error",
+                        {
+                            "open_stage": open_stage,
+                            "status_code": 503,
+                            "error": (
+                                "Gemini desktop identity is incomplete "
+                                f"({', '.join(missing_id_fields)})"
+                            ),
+                        },
+                    )
+                    await _close_aiohttp_session_shielded(session)
                     return (
                         None,
                         JSONResponse(
@@ -1815,12 +1933,13 @@ class GeminiHTTPClient:
                 device_id_pre = str(
                     base_payload.get("_ve_robin_device_id") or ""
                 ).strip() or _robin_get_device_id(active_cred.credential_id)
-                sid_dbg_pre = str(base_payload.get("_ve_session_id") or "default")
+                sid_dbg_pre = sid_dbg
                 server_tok_pre = str(base_payload.get("_ve_robin_server_token") or "")
                 resolved_mode = ""
                 if device_id_pre:
                     # Resolve the account's mode id for the requested model category before building
                     # ProcessQuery frames so even the very first request carries `RequestMetadata.bard_mode_id`.
+                    open_stage = "resolve_bard_mode_id"
                     resolved_mode = await _robin_resolve_bard_mode_id(
                         session,
                         access_token,
@@ -1840,6 +1959,7 @@ class GeminiHTTPClient:
                             access_token, category=mode_cat_req
                         )
                     )
+                    open_stage = "upload_attachments"
                     try:
                         uploaded_attachments = (
                             await _robin_upload_and_process_attachments(
@@ -1854,11 +1974,13 @@ class GeminiHTTPClient:
                         )
                     except RuntimeError as up_exc:
                         if "status=401" in str(up_exc) and not active_cred.is_api_key:
+                            open_stage = "upload_attachments_refresh_401"
                             refreshed_tok = await self.ensure_access_token(
                                 session, active_cred, force_refresh=True
                             )
                             if refreshed_tok:
                                 access_token = refreshed_tok
+                                open_stage = "upload_attachments_401_retry"
                                 uploaded_attachments = (
                                     await _robin_upload_and_process_attachments(
                                         session,
@@ -1878,6 +2000,7 @@ class GeminiHTTPClient:
                         uploaded_attachments
                     )
             elif not active_cred.is_api_key and self.backend != GEMINI_BACKEND_GENAI:
+                open_stage = "ensure_project_id"
                 project_id = await self.ensure_project_id(
                     session, active_cred, access_token
                 )
@@ -1887,8 +2010,13 @@ class GeminiHTTPClient:
             )
             last_status = 502
             last_msg = "Gemini upstream request failed"
+            refresh_error = ""
 
+            targets_tried = 0
+            last_backend = ""
             for backend_name, url, headers, payload in targets:
+                targets_tried += 1
+                last_backend = backend_name
                 if backend_name == GEMINI_BACKEND_ROBIN:
                     device_id = str(
                         base_payload.get("_ve_robin_device_id") or ""
@@ -1897,7 +2025,6 @@ class GeminiHTTPClient:
                         os.getcwd()
                     ]
                     robin_tools = base_payload.get("_ve_robin_tools")
-                    sid_dbg = str(base_payload.get("_ve_session_id") or "default")
                     dsh_sandbox_mode = str(
                         base_payload.get("_ve_dsh_sandbox_mode") or "workspace-write"
                     )
@@ -1907,6 +2034,7 @@ class GeminiHTTPClient:
                         access_token, category=mode_cat_req
                     )
                     if device_id and robin_tools:
+                        open_stage = "ensure_device_registered"
                         await _robin_ensure_device_registered(
                             session,
                             access_token,
@@ -1954,6 +2082,7 @@ class GeminiHTTPClient:
                             else 0,
                         },
                     )
+                    open_stage = "post_stream"
                     if _robin_session_post_is_custom(session):
                         resp = await session.post(
                             url,
@@ -1971,6 +2100,7 @@ class GeminiHTTPClient:
                             end_stream=True,
                         )
                 else:
+                    open_stage = "post_stream"
                     resp = await session.post(
                         url,
                         json=payload if isinstance(payload, dict) else None,
@@ -1986,18 +2116,21 @@ class GeminiHTTPClient:
                     and "Authorization" in headers
                 ):
                     raw_401 = await resp.read()
-                    resp.release()
                     active_resp = None
+                    await self._release_handover_ert_resp(resp)
+                    open_stage = "refresh_401"
                     try:
                         refreshed_tok = await self.ensure_access_token(
                             session, active_cred, force_refresh=True
                         )
-                    except Exception:
+                    except Exception as ref_exc:
+                        refresh_error = f"{type(ref_exc).__name__}: {ref_exc}"[:200]
                         refreshed_tok = ""
                     if refreshed_tok:
                         access_token = refreshed_tok
                         headers = dict(headers)
                         headers["Authorization"] = f"Bearer {access_token}"
+                        open_stage = "post_stream_401_retry"
                         if backend_name == GEMINI_BACKEND_ROBIN:
                             if _robin_session_post_is_custom(session):
                                 resp = await session.post(
@@ -2037,8 +2170,8 @@ class GeminiHTTPClient:
 
                 if resp.status >= 400:
                     raw_err = await resp.read()
-                    resp.release()
                     active_resp = None
+                    await self._release_handover_ert_resp(resp)
                     last_status = resp.status
                     _, last_msg = _m_ve_core_http_utils._parse_http_error_fields(
                         raw_err,
@@ -2065,6 +2198,21 @@ class GeminiHTTPClient:
                 active_resp = None
                 return opened_stream, None
 
+            err_status = last_status if last_status >= 400 else 502
+            err_dbg_payload: dict[str, object] = {
+                "open_stage": open_stage,
+                "status_code": err_status,
+                "backend": last_backend or self.backend,
+                "targets_tried": targets_tried,
+                "error": str(last_msg or "")[:300],
+            }
+            if refresh_error:
+                err_dbg_payload["refresh_error"] = refresh_error
+            _gemini_debug_log_event(
+                sid_dbg,
+                "open_stream_error",
+                err_dbg_payload,
+            )
             await _close_aiohttp_session_shielded(session)
             return (
                 None,
@@ -2075,18 +2223,38 @@ class GeminiHTTPClient:
                             "type": "gemini_upstream_error",
                         }
                     },
-                    status_code=last_status if last_status >= 400 else 502,
+                    status_code=err_status,
                 ),
             )
         except BaseException as exc:
+            deferred_cancel: asyncio.CancelledError | None = None
             if active_resp is not None:
+                resp_to_release = active_resp
+                active_resp = None
                 try:
-                    if hasattr(active_resp, "release"):
-                        active_resp.release()
+                    await self._release_handover_ert_resp(resp_to_release)
+                except asyncio.CancelledError as cancel_exc:
+                    deferred_cancel = cancel_exc
                 except Exception:
                     pass
-                active_resp = None
-            await _close_aiohttp_session_shielded(session)
+            try:
+                await _close_aiohttp_session_shielded(session)
+            except asyncio.CancelledError as cancel_exc:
+                if deferred_cancel is None:
+                    deferred_cancel = cancel_exc
+            _gemini_debug_log_event(
+                sid_dbg,
+                "open_stream_error",
+                {
+                    "open_stage": open_stage,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:300],
+                    "cancelled": isinstance(exc, asyncio.CancelledError)
+                    or deferred_cancel is not None,
+                },
+            )
+            if deferred_cancel is not None and isinstance(exc, Exception):
+                raise deferred_cancel from exc
             if not isinstance(exc, Exception):
                 raise
             return (
@@ -2518,6 +2686,7 @@ class GeminiHTTPClient:
             session_key=session_key,
             boot_key=boot_key,
             full_key=full_key,
+            messages=messages,
         )
         if prior_lookup_keys:
             dead_prior_actors: list[RobinRunActorProtocol] = []
@@ -2535,6 +2704,37 @@ class GeminiHTTPClient:
             st_actor = plan.matched_actor
             st_run = st_actor.run if st_actor is not None else plan.superseded_run
             if st_run is not None:
+                session_id = (
+                    (st_actor.session_id if st_actor is not None else "")
+                    or st_run.client_session_id
+                    or session_id
+                )
+                session_key = (
+                    (st_actor.session_key if st_actor is not None else "")
+                    or st_run.session_key
+                    or session_key
+                )
+                boot_key = (
+                    (st_actor.boot_key if st_actor is not None else "")
+                    or st_run.boot_key
+                    or boot_key
+                )
+                full_key = (
+                    (st_actor.full_key if st_actor is not None else "")
+                    or st_run.full_key
+                    or full_key
+                )
+                base_payload["_ve_session_id"] = session_id
+                base_payload["_ve_session_key"] = session_key
+                base_payload["_ve_boot_key"] = boot_key
+                base_payload["_ve_full_key"] = full_key
+                if not transcript.has_explicit_policy:
+                    if st_run.dsh_sandbox_mode:
+                        dsh_sandbox_mode = st_run.dsh_sandbox_mode
+                        base_payload["_ve_dsh_sandbox_mode"] = dsh_sandbox_mode
+                    if st_run.dsh_approval_policy:
+                        dsh_approval_policy = st_run.dsh_approval_policy
+                        base_payload["_ve_dsh_approval_policy"] = dsh_approval_policy
                 st_conv = str(
                     st_run.conversation_id
                     or (
@@ -2555,21 +2755,31 @@ class GeminiHTTPClient:
                     base_payload["_ve_robin_steer_active_req_id"] = st_req
                 base_payload.pop("_ve_robin_parent_req_id", None)
                 base_payload.pop("_ve_robin_parent_resp_id", None)
-                steer_txt_parts: list[str] = []
-                for txt_item in (
-                    *transcript.tail_steer_user_texts,
-                    *transcript.tail_human_user_texts,
-                ):
-                    cleaned_txt = str(txt_item or "").strip()
-                    if cleaned_txt and cleaned_txt not in steer_txt_parts:
-                        steer_txt_parts.append(cleaned_txt)
-                base_payload["_ve_query_text"] = "\n\n".join(steer_txt_parts)
-                if transcript.tail_human_attachments:
-                    base_payload["_ve_robin_attachments"] = list(
-                        transcript.tail_human_attachments
+                base_payload["_ve_conv_base_msg_idx"] = st_run.conv_base_msg_idx
+                base_payload["_ve_synced_turn_count"] = st_run.synced_turn_count
+                base_payload["_ve_base_context_tokens"] = st_run.base_context_tokens
+                if st_run.connected_folders:
+                    raw_cf = base_payload.get("_ve_robin_connected_folders")
+                    merged_cf: list[str] = (
+                        [str(cf) for cf in raw_cf if isinstance(cf, str) and cf]
+                        if isinstance(raw_cf, list)
+                        else []
                     )
+                    for cf in st_run.connected_folders:
+                        if cf and cf not in merged_cf:
+                            merged_cf.append(cf)
+                    base_payload["_ve_robin_connected_folders"] = merged_cf
+                steer_query_text, steer_attachments = (
+                    _robin_extract_concurrent_steer_delta(messages, transcript, st_run)
+                )
+                base_payload["_ve_query_text"] = steer_query_text
+                plan.query_text = steer_query_text
+                base_payload.pop("_ve_robin_uploaded_attachments", None)
+                if steer_attachments:
+                    base_payload["_ve_robin_attachments"] = list(steer_attachments)
                 else:
                     base_payload.pop("_ve_robin_attachments", None)
+                plan.has_remote_parent = bool(st_conv and st_req)
         else:
             popped_steer = base_payload.pop("_ve_robin_steer_active_req_id", None)
             if popped_steer and req_kind == TurnRequestKind.NEW_CONVERSATION_TURN:
@@ -2579,18 +2789,82 @@ class GeminiHTTPClient:
                     credential_id=active_principal,
                     transcript=transcript,
                 )
+                has_restored_parent = bool(
+                    restored_st is not None
+                    and restored_st.conversation_id
+                    and restored_st.parent_request_id
+                    and restored_st.parent_response_id
+                )
                 if restored_st is not None and restored_st.conversation_id:
                     base_payload["_ve_robin_conv_id"] = restored_st.conversation_id
                     if restored_st.parent_request_id:
                         base_payload["_ve_robin_parent_req_id"] = (
                             restored_st.parent_request_id
                         )
+                    else:
+                        base_payload.pop("_ve_robin_parent_req_id", None)
                     if restored_st.parent_response_id:
                         base_payload["_ve_robin_parent_resp_id"] = (
                             restored_st.parent_response_id
                         )
+                    else:
+                        base_payload.pop("_ve_robin_parent_resp_id", None)
+                    base_payload["_ve_conv_base_msg_idx"] = (
+                        restored_st.conv_base_msg_idx
+                    )
+                    base_payload["_ve_synced_turn_count"] = (
+                        restored_st.synced_turn_count
+                    )
+                    base_payload["_ve_base_context_tokens"] = restored_st.context_tokens
                 else:
                     base_payload.pop("_ve_robin_conv_id", None)
+                    base_payload.pop("_ve_robin_parent_req_id", None)
+                    base_payload.pop("_ve_robin_parent_resp_id", None)
+                    base_payload["_ve_conv_base_msg_idx"] = (
+                        transcript.trailing_user_start_idx
+                    )
+                    base_payload["_ve_synced_turn_count"] = 0
+                    base_payload["_ve_base_context_tokens"] = 0
+                plan.has_remote_parent = has_restored_parent
+                raw_restored_query = _robin_extract_aligned_user_query(
+                    messages,
+                    has_remote_parent=has_restored_parent,
+                    synced_turn_count=(
+                        restored_st.synced_turn_count
+                        if restored_st is not None and restored_st.conversation_id
+                        else 0
+                    ),
+                    empty_on_post_turn_notice=True,
+                    transcript=transcript,
+                )
+                raw_conv_base_idx = base_payload.get("_ve_conv_base_msg_idx")
+                conv_base_idx = (
+                    raw_conv_base_idx if isinstance(raw_conv_base_idx, int) else 0
+                )
+                restored_attachments = (
+                    []
+                    if transcript.is_auxiliary_req
+                    else _robin_extract_turn_attachments(
+                        messages,
+                        has_remote_parent=has_restored_parent,
+                        trailing_user_start_idx=transcript.trailing_user_start_idx,
+                        conv_base_msg_idx=conv_base_idx,
+                    )
+                )
+                base_payload.pop("_ve_robin_uploaded_attachments", None)
+                if restored_attachments:
+                    base_payload["_ve_robin_attachments"] = restored_attachments
+                    stripped_restored_q = _robin_strip_resolvable_dsh_file_handles(
+                        raw_restored_query
+                    )
+                    recomputed_q = (
+                        stripped_restored_q or restored_attachments[0].file_name
+                    )
+                else:
+                    base_payload.pop("_ve_robin_attachments", None)
+                    recomputed_q = raw_restored_query
+                base_payload["_ve_query_text"] = recomputed_q
+                plan.query_text = recomputed_q
         is_uncompact_req = req_kind == TurnRequestKind.AUX_UNCOMPACT
         is_title_req = req_kind == TurnRequestKind.AUX_TITLE
         is_compaction_req = req_kind == TurnRequestKind.AUX_COMPACTION
@@ -2712,16 +2986,82 @@ class GeminiHTTPClient:
             superseded_run = actor.run if actor is not None else plan.superseded_run
             actor = None
 
-        def _release_unowned_superseded_actor() -> None:
+        owned_steer_pending = False
+        if superseded_run is not None:
+            if superseded_run.steer_pending or superseded_run.superseded_by_steer:
+                # Conflict-only rejection: never destroy the parked actor owned by the
+                # in-flight steer; detach local reference so outer finally does not release it.
+                superseded_actor = None
+                return (
+                    None,
+                    JSONResponse(
+                        {
+                            "error": {
+                                "message": "Concurrent steer already in progress for this run",
+                                "type": "gemini_steer_conflict",
+                            }
+                        },
+                        status_code=409,
+                    ),
+                )
+            superseded_run.steer_pending = True
+            owned_steer_pending = True
+
+        def _release_unowned_superseded_actor(
+            *, preserve_if_live: bool = False
+        ) -> None:
             nonlocal superseded_actor
             if superseded_actor is not None and not steer_taken_over:
                 _act_rel = superseded_actor
                 superseded_actor = None
+                if (
+                    preserve_if_live
+                    and (
+                        superseded_run is None or not superseded_run.superseded_by_steer
+                    )
+                    and not _robin_is_dead_parked_actor(_act_rel)
+                ):
+                    park_sid = str(
+                        _act_rel.session_id
+                        or _act_rel.session_key
+                        or _act_rel.boot_key
+                        or session_id
+                        or ""
+                    ).strip()
+                    if park_sid:
+                        _m_ve_gemini_robin_state._robin_park_stream(park_sid, _act_rel)
+                        return
                 _robin_release_parked_stream_sync(
                     _act_rel,
                     abort_remote=False,
                     restore_parent_continuation=False,
                 )
+
+        async def _release_owned_steer_pending() -> None:
+            nonlocal owned_steer_pending
+            if owned_steer_pending and superseded_run is not None:
+                superseded_run.steer_pending = False
+                owned_steer_pending = False
+                deferred_cb = superseded_run.deferred_cleanup_callback
+                superseded_run.deferred_cleanup_callback = None
+                if deferred_cb is not None and (
+                    not superseded_run.superseded_by_steer or superseded_actor is None
+                ):
+                    try:
+                        await deferred_cb()
+                    except Exception as def_exc:
+                        _llm_log.debug(
+                            "Robin deferred cleanup after steer failed (run=%s): %s: %s",
+                            superseded_run.run_id,
+                            type(def_exc).__name__,
+                            def_exc,
+                        )
+
+        async def _finalize_steer_exit(*, preserve_if_live: bool) -> None:
+            try:
+                await _release_owned_steer_pending()
+            finally:
+                _release_unowned_superseded_actor(preserve_if_live=preserve_if_live)
 
         try:
             mid_turn_compacted = False
@@ -3042,10 +3382,14 @@ class GeminiHTTPClient:
                 if not mid_turn_compacted and not flush_cached_actor_only:
                     actor.session_id = session_id
                     actor.session_key = session_key
+                    actor.run.client_session_id = session_id
+                    actor.run.session_key = session_key
                     if boot_key:
                         actor.boot_key = boot_key
+                        actor.run.boot_key = boot_key
                     if full_key:
                         actor.full_key = full_key
+                        actor.run.full_key = full_key
 
             if actor is not None:
                 opened = _GeminiOpenedStream(
@@ -3288,208 +3632,234 @@ class GeminiHTTPClient:
                     if resolved_sess.binding_state == "provisional":
                         init_prov_epoch = resolved_sess.owner_epoch
 
-                if _relay_enabled() and has_robin_tools and not is_auxiliary_req:
-                    # Only a new main user turn that carries tools depends on the relay: the
-                    # model reaches DSH tools through the public MCP endpoint, so a missing
-                    # tunnel would burn a turn that can never call a tool.
-                    ready = await asyncio.to_thread(
-                        _relay_wait_ready, VE_RELAY_READY_TIMEOUT_SECONDS
-                    )
-                    if not ready:
-                        _release_unowned_superseded_actor()
-                        _llm_log.warning(
-                            "VEH relay is not ready; refusing to start ProcessQuery "
-                            "(session=%s)",
-                            session_id,
-                        )
-                        return (
-                            None,
-                            JSONResponse(
-                                {
-                                    "error": {
-                                        "message": "relay unavailable",
-                                        "type": "gemini_upstream_error",
-                                        "code": "relay_unavailable",
-                                    }
-                                },
-                                status_code=503,
-                            ),
-                        )
-                    cur_conv_id = str(
-                        base_payload.get("_ve_robin_conv_id") or ""
-                    ).strip()
-                    is_new_remote_conversation = not bool(cur_conv_id)
-                    cur_tools_hash = _robin_tools_signature(
-                        robin_tools, prompt_context=prompt_context
-                    )
-                    prev_tools_hash = (
-                        resolved_sess.veh_mcp_tools_hash
-                        if (
-                            not is_new_remote_conversation
-                            and resolved_sess is not None
-                            and resolved_sess.conversation_id == cur_conv_id
-                        )
-                        else ""
-                    )
-                    if is_new_remote_conversation or (
-                        cur_tools_hash and cur_tools_hash != prev_tools_hash
-                    ):
-                        base_payload = dict(base_payload)
-                        base_payload["_ve_relay_inject_veh_mention"] = True
-                        base_payload["_ve_relay_veh_tools_hash"] = cur_tools_hash
-                elif not has_robin_tools and not is_auxiliary_req:
-                    # When a follow-up request carries no `tools`, drop any lingering Relay
-                    # bindings belonging to this session across all active runs so stale
-                    # tool calls cannot leak into a tool-less turn.
-                    cur_conv_id = str(
-                        base_payload.get("_ve_robin_conv_id") or ""
-                    ).strip()
-                    _relay_clear_session_runs(
-                        session_key=session_key,
-                        boot_key=boot_key,
-                        full_key=full_key,
-                        conv_id=cur_conv_id,
-                    )
-
-                if request is not None and hasattr(request, "is_disconnected"):
-                    try:
-                        if await request.is_disconnected():
-                            _release_unowned_superseded_actor()
-                            _gemini_debug_log_event(
-                                session_id,
-                                "robin_client_disconnected",
-                                {"stage": "pre_open_stream"},
-                            )
-                            return self._empty_sse_stream(), None
-                    except Exception:
-                        pass
-
-                pre_run: _RobinRunState | None = None
-                opened_local: _GeminiOpenedStream | None = None
                 try:
-                    if has_robin_tools and not is_auxiliary_req:
-                        # Prepare `run.tool_ledger` and publish the MCP tool catalog before
-                        # `ProcessQuery` opens so `tools/list` is ready immediately.
-                        pre_run = _RobinRunState(
-                            run_id=f"run_{uuid.uuid4().hex[:12]}",
+                    if _relay_enabled() and has_robin_tools and not is_auxiliary_req:
+                        # Only a new main user turn that carries tools depends on the relay: the
+                        # model reaches DSH tools through the public MCP endpoint, so a missing
+                        # tunnel would burn a turn that can never call a tool.
+                        ready = await asyncio.to_thread(
+                            _relay_wait_ready, VE_RELAY_READY_TIMEOUT_SECONDS
+                        )
+                        if not ready:
+                            _release_unowned_superseded_actor(preserve_if_live=True)
+                            _llm_log.warning(
+                                "VEH relay is not ready; refusing to start ProcessQuery "
+                                "(session=%s)",
+                                session_id,
+                            )
+                            return (
+                                None,
+                                JSONResponse(
+                                    {
+                                        "error": {
+                                            "message": "relay unavailable",
+                                            "type": "gemini_upstream_error",
+                                            "code": "relay_unavailable",
+                                        }
+                                    },
+                                    status_code=503,
+                                ),
+                            )
+                        cur_conv_id = str(
+                            base_payload.get("_ve_robin_conv_id") or ""
+                        ).strip()
+                        is_new_remote_conversation = not bool(cur_conv_id)
+                        cur_tools_hash = _robin_tools_signature(
+                            robin_tools, prompt_context=prompt_context
+                        )
+                        prev_tools_hash = (
+                            resolved_sess.veh_mcp_tools_hash
+                            if (
+                                not is_new_remote_conversation
+                                and resolved_sess is not None
+                                and resolved_sess.conversation_id == cur_conv_id
+                            )
+                            else ""
+                        )
+                        if is_new_remote_conversation or (
+                            cur_tools_hash and cur_tools_hash != prev_tools_hash
+                        ):
+                            base_payload = dict(base_payload)
+                            base_payload["_ve_relay_inject_veh_mention"] = True
+                            base_payload["_ve_relay_veh_tools_hash"] = cur_tools_hash
+                    elif not has_robin_tools and not is_auxiliary_req:
+                        # When a follow-up request carries no `tools`, drop any lingering Relay
+                        # bindings belonging to this session across all active runs so stale
+                        # tool calls cannot leak into a tool-less turn.
+                        cur_conv_id = str(
+                            base_payload.get("_ve_robin_conv_id") or ""
+                        ).strip()
+                        _relay_clear_session_runs(
                             session_key=session_key,
-                            client_session_id=session_id,
-                            principal_id=active_principal,
                             boot_key=boot_key,
                             full_key=full_key,
-                            parent_conv_id=str(
-                                base_payload.get("_ve_robin_conv_id") or ""
-                            ),
-                            parent_req_id=str(
-                                base_payload.get("_ve_robin_parent_req_id") or ""
-                            ),
-                            parent_resp_id=str(
-                                base_payload.get("_ve_robin_parent_resp_id") or ""
-                            ),
-                            connected_folders=list(
-                                base_payload.get("_ve_robin_connected_folders")
-                                or [os.getcwd()]
-                            ),
-                            dsh_sandbox_mode=dsh_sandbox_mode,
-                            dsh_approval_policy=dsh_approval_policy,
-                            dsh_tools=(
-                                list(robin_tools)
-                                if isinstance(robin_tools, list)
-                                else []
-                            ),
-                            prompt_context=prompt_context,
-                            query_text=str(base_payload.get("_ve_query_text") or ""),
-                            provisional_owner_epoch=init_prov_epoch,
-                            conv_base_msg_idx=int(
-                                base_payload.get("_ve_conv_base_msg_idx") or 0
-                            ),
-                            synced_turn_count=int(
-                                base_payload.get("_ve_synced_turn_count") or 0
-                            ),
-                            base_context_tokens=int(
-                                base_payload.get("_ve_base_context_tokens") or 0
-                            ),
-                            initial_messages=list(messages),
-                            veh_mcp_tools_hash=str(
-                                base_payload.get("_ve_relay_veh_tools_hash") or ""
-                            ),
-                            relay_enabled=_relay_enabled(),
-                            opened_mono=(
-                                turn_opened_mono if is_controlled_new_turn else 0.0
-                            ),
-                            usage_account_key=usage_acct_key,
-                            usage_abort_event=(
-                                asyncio.Event() if is_controlled_new_turn else None
-                            ),
-                            submission_state="PREPARED",
-                            execution_state="SUBMITTING",
-                            attachment_state="STREAMING",
-                            identity_ready_event=asyncio.Event(),
+                            conv_id=cur_conv_id,
                         )
-                        _m_ve_gemini_robin_state._robin_register_active_run(pre_run)
-                        if pre_run.dsh_tools:
-                            _relay_bind_active_run(pre_run, None)
 
-                    opened_cand, err_resp = await self._open_stream(spec, base_payload)
-                    if err_resp is not None or opened_cand is None:
-                        _release_unowned_superseded_actor()
-                        if pre_run is not None:
-                            _m_ve_gemini_robin_state._robin_unregister_active_run(
-                                pre_run.run_id, record_ended=False
+                    if request is not None and hasattr(request, "is_disconnected"):
+                        try:
+                            if await request.is_disconnected():
+                                _release_unowned_superseded_actor(preserve_if_live=True)
+                                _gemini_debug_log_event(
+                                    session_id,
+                                    "robin_client_disconnected",
+                                    {"stage": "pre_open_stream"},
+                                )
+                                return self._empty_sse_stream(), None
+                        except Exception:
+                            pass
+
+                    pre_run: _RobinRunState | None = None
+                    opened_local: _GeminiOpenedStream | None = None
+                    try:
+                        if has_robin_tools and not is_auxiliary_req:
+                            # Prepare `run.tool_ledger` and publish the MCP tool catalog before
+                            # `ProcessQuery` opens so `tools/list` is ready immediately.
+                            pre_run = _RobinRunState(
+                                run_id=f"run_{uuid.uuid4().hex[:12]}",
+                                session_key=session_key,
+                                client_session_id=session_id,
+                                principal_id=active_principal,
+                                boot_key=boot_key,
+                                full_key=full_key,
+                                parent_conv_id=str(
+                                    base_payload.get("_ve_robin_conv_id") or ""
+                                ),
+                                parent_req_id=str(
+                                    base_payload.get("_ve_robin_parent_req_id") or ""
+                                ),
+                                parent_resp_id=str(
+                                    base_payload.get("_ve_robin_parent_resp_id") or ""
+                                ),
+                                connected_folders=list(
+                                    base_payload.get("_ve_robin_connected_folders")
+                                    or [os.getcwd()]
+                                ),
+                                dsh_sandbox_mode=dsh_sandbox_mode,
+                                dsh_approval_policy=dsh_approval_policy,
+                                dsh_tools=(
+                                    list(robin_tools)
+                                    if isinstance(robin_tools, list)
+                                    else []
+                                ),
+                                prompt_context=prompt_context,
+                                query_text=str(
+                                    base_payload.get("_ve_query_text") or ""
+                                ),
+                                provisional_owner_epoch=init_prov_epoch,
+                                conv_base_msg_idx=int(
+                                    base_payload.get("_ve_conv_base_msg_idx") or 0
+                                ),
+                                synced_turn_count=int(
+                                    base_payload.get("_ve_synced_turn_count") or 0
+                                ),
+                                base_context_tokens=int(
+                                    base_payload.get("_ve_base_context_tokens") or 0
+                                ),
+                                initial_messages=list(messages),
+                                veh_mcp_tools_hash=str(
+                                    base_payload.get("_ve_relay_veh_tools_hash") or ""
+                                ),
+                                relay_enabled=_relay_enabled(),
+                                opened_mono=(
+                                    turn_opened_mono if is_controlled_new_turn else 0.0
+                                ),
+                                usage_account_key=usage_acct_key,
+                                usage_abort_event=(
+                                    asyncio.Event() if is_controlled_new_turn else None
+                                ),
+                                submission_state="PREPARED",
+                                execution_state="SUBMITTING",
+                                attachment_state="STREAMING",
+                                identity_ready_event=asyncio.Event(),
                             )
-                            _relay_clear_active_run(pre_run)
-                        return None, err_resp
-                    opened_local = opened_cand
-                    opened = opened_cand
-                    if (
-                        opened.backend == GEMINI_BACKEND_ROBIN
-                        and superseded_run is not None
-                    ):
-                        superseded_run.superseded_by_steer = True
-                        _relay_clear_active_run(superseded_run)
-                    if pre_run is not None:
+                            _m_ve_gemini_robin_state._robin_register_active_run(pre_run)
+                            if pre_run.dsh_tools:
+                                _relay_bind_active_run(pre_run, None)
+
+                        opened_cand, err_resp = await self._open_stream(
+                            spec, base_payload
+                        )
+                        if err_resp is not None or opened_cand is None:
+                            _release_unowned_superseded_actor(preserve_if_live=True)
+                            if pre_run is not None:
+                                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                                    pre_run.run_id, record_ended=False
+                                )
+                                _relay_clear_active_run(pre_run)
+                            return None, err_resp
+                        opened_local = opened_cand
+                        opened = opened_cand
                         if (
                             opened.backend == GEMINI_BACKEND_ROBIN
-                            and opened.run is None
+                            and superseded_run is not None
                         ):
-                            final_usage_acct = (
-                                _m_ve_gemini_robin_state._robin_usage_account_key(
+                            superseded_run.superseded_by_steer = True
+                            _relay_clear_active_run(superseded_run)
+                        if pre_run is not None:
+                            if (
+                                opened.backend == GEMINI_BACKEND_ROBIN
+                                and opened.run is None
+                            ):
+                                final_usage_acct = (
+                                    _m_ve_gemini_robin_state._robin_usage_account_key(
+                                        opened.credential_id or active_principal
+                                    )
+                                )
+                                pre_run.principal_id = (
                                     opened.credential_id or active_principal
                                 )
-                            )
-                            pre_run.principal_id = (
-                                opened.credential_id or active_principal
-                            )
-                            pre_run.submission_state = "SENT"
-                            pre_run.execution_state = "RUNNING"
-                            opened.run = pre_run
-                            self._reconcile_post_open_usage_guard(
-                                pre_run,
-                                initial_account_key=usage_acct_key,
-                                final_account_key=final_usage_acct,
-                                opened_mono=turn_opened_mono,
-                                is_controlled_turn=is_controlled_new_turn,
-                            )
-                            _m_ve_gemini_common_store.get_dsh_store().save_run(pre_run)
-                        else:
-                            _m_ve_gemini_robin_state._robin_unregister_active_run(
-                                pre_run.run_id, record_ended=False
-                            )
-                            _relay_clear_active_run(pre_run)
-                except BaseException:
-                    _release_unowned_superseded_actor()
-                    active_run = (
-                        opened_local.run if opened_local is not None else None
-                    ) or pre_run
-                    if active_run is not None:
-                        _m_ve_gemini_robin_state._robin_unregister_active_run(
-                            active_run.run_id, record_ended=False
+                                pre_run.submission_state = "SENT"
+                                pre_run.execution_state = "RUNNING"
+                                opened.run = pre_run
+                                self._reconcile_post_open_usage_guard(
+                                    pre_run,
+                                    initial_account_key=usage_acct_key,
+                                    final_account_key=final_usage_acct,
+                                    opened_mono=turn_opened_mono,
+                                    is_controlled_turn=is_controlled_new_turn,
+                                )
+                                _m_ve_gemini_common_store.get_dsh_store().save_run(
+                                    pre_run
+                                )
+                            else:
+                                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                                    pre_run.run_id, record_ended=False
+                                )
+                                _relay_clear_active_run(pre_run)
+                    except BaseException as open_exc:
+                        _release_unowned_superseded_actor(
+                            preserve_if_live=isinstance(open_exc, Exception)
                         )
-                        _relay_clear_active_run(active_run)
-                    if opened_local is not None:
-                        await self._release_handover_ert_resp(opened_local.response)
-                        await _close_aiohttp_session_shielded(opened_local.session)
-                    raise
+                        active_run = (
+                            opened_local.run if opened_local is not None else None
+                        ) or pre_run
+                        if active_run is not None:
+                            _m_ve_gemini_robin_state._robin_unregister_active_run(
+                                active_run.run_id, record_ended=False
+                            )
+                            _relay_clear_active_run(active_run)
+                        opened_to_close = opened_local
+                        opened_local = None
+                        opened = None
+                        await self._aclose_opened_stream(opened_to_close)
+                        raise
+                finally:
+                    try:
+                        await _release_owned_steer_pending()
+                    except BaseException:
+                        if opened_local is not None:
+                            active_run_rel = opened_local.run or pre_run
+                            if active_run_rel is not None:
+                                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                                    active_run_rel.run_id, record_ended=False
+                                )
+                                _relay_clear_active_run(active_run_rel)
+                            opened_to_close = opened_local
+                            opened_local = None
+                            opened = None
+                            await self._aclose_opened_stream(opened_to_close)
+                        raise
 
             completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
             created_ts = int(time.time())
@@ -3691,12 +4061,20 @@ class GeminiHTTPClient:
                                 if cand is None or id(cand) in seen_cleanup_ids:
                                     continue
                                 seen_cleanup_ids.add(id(cand))
+                                if (
+                                    cand.run is not superseded_run
+                                    and cand.run.steer_pending
+                                ):
+                                    continue
                                 if _robin_is_independent_live_tool_actor(
                                     cand,
                                     session_id=session_id,
                                     session_key=session_key,
+                                    boot_key=boot_key,
+                                    full_key=full_key,
                                     conv_id=cur_conv_for_cleanup,
                                     exclude_run_id=run.run_id,
+                                    messages=messages,
                                 ):
                                     cand_run_slot = (
                                         f"run::{cand.run.run_id}"
@@ -3710,10 +4088,13 @@ class GeminiHTTPClient:
                                     continue
                                 stale_actors_to_release.append(cand)
                         for stale_actor in stale_actors_to_release:
-                            _robin_evict_specific_parked_actor(stale_actor, *pop_keys)
-                            if stale_actor.run is superseded_run or getattr(
-                                stale_actor.run, "superseded_by_steer", False
+                            if (
+                                stale_actor.run is not superseded_run
+                                and stale_actor.run.steer_pending
                             ):
+                                continue
+                            _robin_evict_specific_parked_actor(stale_actor, *pop_keys)
+                            if stale_actor.run is superseded_run:
                                 if superseded_actor is None:
                                     superseded_actor = stale_actor
                                 elif stale_actor is not superseded_actor:
@@ -3722,6 +4103,12 @@ class GeminiHTTPClient:
                                         abort_remote=False,
                                         restore_parent_continuation=False,
                                     )
+                            elif stale_actor.run.superseded_by_steer:
+                                _robin_release_parked_stream_sync(
+                                    stale_actor,
+                                    abort_remote=False,
+                                    restore_parent_continuation=False,
+                                )
                             else:
                                 _robin_release_parked_stream_sync(
                                     stale_actor, abort_remote=True
@@ -3787,8 +4174,10 @@ class GeminiHTTPClient:
                         credential=self.credentials[0] if self.credentials else None,
                         token_refresher=self.ensure_access_token,
                     )
-                    if handover_ert_resp is not None:
-                        actor._attach_ert_write_guard(handover_ert_resp)
+                    attached_handover_ert = handover_ert_resp
+                    handover_ert_resp = None
+                    if attached_handover_ert is not None:
+                        actor._attach_ert_write_guard(attached_handover_ert)
                         actor.ert_opened_monotonic = handover_ert_opened_mono
                         run.ert_transport_state = "OPEN"
                         if handover_conv_id:
@@ -3895,7 +4284,6 @@ class GeminiHTTPClient:
                     superseded_actor=superseded_actor,
                     superseded_conv_id=superseded_conv_id,
                 )
-                handover_ert_resp = None
                 if (
                     is_new_stream
                     and request is not None
@@ -3929,37 +4317,99 @@ class GeminiHTTPClient:
                     initial_attempt.client_disconnected = True
                     await self._cleanup_robin_attempt(loop_state, initial_attempt)
                 else:
-                    await self._release_handover_ert_resp(handover_ert_resp)
-                    handover_ert_resp = None
-                    if steer_done_event is not None:
-                        try:
-                            steer_done_event.set()
-                        except Exception:
-                            pass
-                    if steer_drain_task is not None and not steer_drain_task.done():
-                        try:
-                            await asyncio.wait_for(
-                                asyncio.shield(steer_drain_task),
-                                timeout=_m_ve_gemini_common_models._ROBIN_STEER_DRAIN_QUICK_CHECK_S,
-                            )
-                        except (asyncio.TimeoutError, Exception):
-                            pass
-                    if actor is not None:
-                        _robin_release_parked_stream_sync(actor, abort_remote=True)
-                    else:
-                        active_run_handoff = opened.run
-                        if active_run_handoff is not None:
-                            _m_ve_gemini_robin_state._robin_unregister_active_run(
-                                active_run_handoff.run_id, record_ended=False
-                            )
-                            _relay_clear_active_run(active_run_handoff)
-                        await self._release_handover_ert_resp(opened.response)
-                        await _close_aiohttp_session_shielded(opened.session)
+                    handover_ert_resp = await self._cleanup_failed_post_open_stream(
+                        opened=opened,
+                        actor=actor,
+                        handover_ert_resp=handover_ert_resp,
+                        steer_done_event=steer_done_event,
+                        steer_drain_task=steer_drain_task,
+                    )
                 raise
             finally:
                 _release_unowned_superseded_actor()
         finally:
-            _release_unowned_superseded_actor()
+            await _finalize_steer_exit(
+                preserve_if_live=isinstance(sys.exc_info()[1], Exception)
+            )
+
+    async def _cleanup_failed_post_open_stream(
+        self,
+        *,
+        opened: _GeminiOpenedStream,
+        actor: _RobinRunActor | None,
+        handover_ert_resp: _RobinErtResponseProtocol
+        | _RobinReleasableResponseProtocol
+        | None,
+        steer_done_event: asyncio.Event | None,
+        steer_drain_task: asyncio.Task[None] | None,
+    ) -> None:
+        """Cancel-safe cleanup when `chat_stream` aborts after `_open_stream` before attempt handoff."""
+        deferred_cancel: asyncio.CancelledError | None = None
+        try:
+            if handover_ert_resp is not None and not (
+                actor is not None and handover_ert_resp is actor.ert_response
+            ):
+                try:
+                    await self._release_handover_ert_resp(handover_ert_resp)
+                except asyncio.CancelledError as cancel_exc:
+                    deferred_cancel = cancel_exc
+            if steer_done_event is not None:
+                try:
+                    steer_done_event.set()
+                except Exception:
+                    pass
+            if steer_drain_task is not None and not steer_drain_task.done():
+                if deferred_cancel is not None:
+                    steer_drain_task.cancel()
+                else:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.shield(steer_drain_task),
+                            timeout=_m_ve_core_config._ROBIN_STEER_DRAIN_QUICK_CHECK_S,
+                        )
+                    except asyncio.TimeoutError:
+                        steer_drain_task.cancel()
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.shield(steer_drain_task),
+                                timeout=max(
+                                    _m_ve_core_config._ROBIN_PUMP_CANCEL_TIMEOUT_S,
+                                    _m_ve_core_config._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
+                                ),
+                            )
+                        except asyncio.CancelledError as cancel_exc:
+                            if not steer_drain_task.done():
+                                deferred_cancel = cancel_exc
+                        except (asyncio.TimeoutError, Exception):
+                            pass
+                    except asyncio.CancelledError as cancel_exc:
+                        deferred_cancel = cancel_exc
+                        steer_drain_task.cancel()
+                    except Exception:
+                        pass
+        finally:
+            if steer_done_event is not None:
+                try:
+                    steer_done_event.set()
+                except Exception:
+                    pass
+            if actor is not None:
+                _robin_release_parked_stream_sync(actor, abort_remote=True)
+            else:
+                active_run_handoff = opened.run
+                if active_run_handoff is not None:
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        active_run_handoff.run_id, record_ended=False
+                    )
+                    _relay_clear_active_run(active_run_handoff)
+                try:
+                    await self._aclose_opened_stream(opened)
+                except asyncio.CancelledError as cancel_exc:
+                    if deferred_cancel is None:
+                        deferred_cancel = cancel_exc
+        if deferred_cancel is not None:
+            raise deferred_cancel from None
+        return None
 
     def _record_delivered(
         self,
@@ -5653,14 +6103,97 @@ class GeminiHTTPClient:
                 actor.pending_internal_veh_steer = False
                 steer_info = item if isinstance(item, dict) else {}
                 raw_fallback_ert = steer_info.get("fallback_ert_chunks")
-                fallback_ert_chunks: list[object] = (
-                    list(raw_fallback_ert) if isinstance(raw_fallback_ert, list) else []
+                fallback_ert_chunks: list[dict[str, object]] = (
+                    [c for c in raw_fallback_ert if isinstance(c, dict)]
+                    if isinstance(raw_fallback_ert, list)
+                    else []
                 )
+                steer_wire_call_id = str(steer_info.get("wire_call_id") or "").strip()
+                steer_wire_call_id_present = bool(
+                    steer_info.get("wire_call_id_present", True)
+                )
+                has_wire_call_meta = ("wire_call_id" in steer_info) or (
+                    "wire_call_id_present" in steer_info
+                )
+                steer_ack_sent = False
+                owned_steer_pending = False
 
                 def _rollback_veh_steer_count() -> None:
                     run.veh_mention_steer_count = max(
                         0, run.veh_mention_steer_count - 1
                     )
+
+                async def _send_veh_steer_ack(
+                    status: str,
+                    message: str,
+                    *,
+                    target_actor: _RobinRunActor | None = None,
+                    ert_resp_override: _RobinErtResponseProtocol
+                    | _RobinReleasableResponseProtocol
+                    | None = None,
+                    _wire_id: str = steer_wire_call_id,
+                    _wire_id_present: bool = steer_wire_call_id_present,
+                    _has_wire_meta: bool = has_wire_call_meta,
+                ) -> None:
+                    nonlocal steer_ack_sent
+                    if steer_ack_sent or not _has_wire_meta:
+                        return
+                    ack_actor = target_actor if target_actor is not None else actor
+                    if ack_actor.ert_flush_lock is None:
+                        ack_actor.ert_flush_lock = asyncio.Lock()
+                    ert_lock = ack_actor.ert_flush_lock
+                    async with ert_lock:
+                        if steer_ack_sent:
+                            return
+                        ert_resp = (
+                            ert_resp_override
+                            if ert_resp_override is not None
+                            else ack_actor.ert_response
+                        )
+                        is_ert_closing = (
+                            bool(
+                                ack_actor._ert_closing
+                                or ack_actor.pq_recovery_exhausted
+                                or ack_actor.run.execution_state == "TERMINAL"
+                                or ack_actor.run.cancellation_state != "NONE"
+                            )
+                            if ert_resp_override is not None
+                            else ack_actor._is_ert_closing()
+                        )
+                        if (
+                            ert_resp is None
+                            or is_ert_closing
+                            or (
+                                isinstance(ert_resp, _RobinErtClosableStateProtocol)
+                                and ert_resp.is_closed_or_ended
+                            )
+                            or not isinstance(ert_resp, _RobinGrpcFrameWritableProtocol)
+                        ):
+                            return
+                        ack_frame = _m_ve_gemini_robin_tool_ledger._RobinToolLedger.build_veh_mcp_steer_response_frame(
+                            _wire_id,
+                            {"status": status, "message": message},
+                            wire_call_id_present=_wire_id_present,
+                        )
+                        try:
+                            await asyncio.wait_for(
+                                ert_resp.send_grpc_frames([ack_frame]),
+                                timeout=ack_actor._effective_ert_io_timeout(),
+                            )
+                            steer_ack_sent = True
+                        except Exception as ack_exc:
+                            _gemini_debug_log_event(
+                                attempt.session_id,
+                                "robin_internal_veh_steer_ack_failed",
+                                {
+                                    "run_id": ack_actor.run.run_id,
+                                    "wire_call_id": _wire_id,
+                                    "status": status,
+                                    "error": f"{type(ack_exc).__name__}: {ack_exc}"[
+                                        :200
+                                    ],
+                                },
+                            )
 
                 steer_conv_id = str(
                     steer_info.get("conv_id")
@@ -5678,323 +6211,475 @@ class GeminiHTTPClient:
                 ).strip()
                 pre_open_failed = False
                 deliver_fallback_on_fail = False
+                pre_open_err_msg = ""
                 steer_query_text = (
                     _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_PROMPT
                 )
                 next_opened = None
                 next_err = None
-                if not (
-                    steer_conv_id
-                    and steer_active_req_id
-                    and not run.superseded_by_steer
-                ):
-                    _gemini_debug_log_event(
-                        attempt.session_id,
-                        "robin_internal_veh_steer_skipped",
-                        {
-                            "run_id": run.run_id,
-                            "conv_id": steer_conv_id,
-                            "active_req_id": steer_active_req_id,
-                            "superseded_by_steer": bool(run.superseded_by_steer),
-                        },
-                    )
-                    _rollback_veh_steer_count()
-                    pre_open_failed = True
-                    deliver_fallback_on_fail = not run.superseded_by_steer
-                elif not _robin_query_has_active_veh_mention(steer_query_text):
-                    _gemini_debug_log_event(
-                        attempt.session_id,
-                        "robin_internal_veh_steer_mention_missing",
-                        {
-                            "run_id": run.run_id,
-                            "conv_id": steer_conv_id,
-                            "active_req_id": steer_active_req_id,
-                        },
-                    )
-                    _rollback_veh_steer_count()
-                    pre_open_failed = True
-                    deliver_fallback_on_fail = True
-                else:
-                    next_payload = dict(state.base_payload)
-                    for stale_key in (
-                        _m_ve_gemini_common_models.GEMINI_ROBIN_STEER_STALE_PAYLOAD_KEYS
+                try:
+                    if not (
+                        steer_conv_id
+                        and steer_active_req_id
+                        and not run.superseded_by_steer
+                        and not run.steer_pending
                     ):
-                        next_payload.pop(stale_key, None)
-                    next_payload["_ve_robin_conv_id"] = steer_conv_id
-                    next_payload["_ve_robin_steer_active_req_id"] = steer_active_req_id
-                    next_payload["_ve_query_text"] = steer_query_text
-                    next_payload["_ve_relay_inject_veh_mention"] = False
-                    try:
-                        next_opened, next_err = await self._open_stream(
-                            state.spec, next_payload
-                        )
-                    except Exception as open_exc:
                         _gemini_debug_log_event(
                             attempt.session_id,
-                            "robin_internal_veh_steer_open_failed",
+                            "robin_internal_veh_steer_skipped",
                             {
                                 "run_id": run.run_id,
                                 "conv_id": steer_conv_id,
                                 "active_req_id": steer_active_req_id,
-                                "error": f"{type(open_exc).__name__}: {open_exc}"[:200],
+                                "superseded_by_steer": bool(run.superseded_by_steer),
+                                "steer_pending": bool(run.steer_pending),
+                            },
+                        )
+                        _rollback_veh_steer_count()
+                        pre_open_failed = True
+                        deliver_fallback_on_fail = not (
+                            run.superseded_by_steer or run.steer_pending
+                        )
+                        pre_open_err_msg = "Steer skipped: missing conversation/request identity or run already steering."
+                    elif not _robin_query_has_active_veh_mention(steer_query_text):
+                        _gemini_debug_log_event(
+                            attempt.session_id,
+                            "robin_internal_veh_steer_mention_missing",
+                            {
+                                "run_id": run.run_id,
+                                "conv_id": steer_conv_id,
+                                "active_req_id": steer_active_req_id,
                             },
                         )
                         _rollback_veh_steer_count()
                         pre_open_failed = True
                         deliver_fallback_on_fail = True
-                    if not pre_open_failed and (
-                        next_err is not None or next_opened is None
-                    ):
-                        _gemini_debug_log_event(
-                            attempt.session_id,
-                            "robin_internal_veh_steer_open_failed",
-                            {
-                                "run_id": run.run_id,
-                                "conv_id": steer_conv_id,
-                                "active_req_id": steer_active_req_id,
-                            },
+                        pre_open_err_msg = (
+                            "@VEH MCP Server mention missing from steer prompt."
                         )
-                        if next_opened is not None:
+                    else:
+                        next_payload = dict(state.base_payload)
+                        for stale_key in _m_ve_gemini_common_models.GEMINI_ROBIN_STEER_STALE_PAYLOAD_KEYS:
+                            next_payload.pop(stale_key, None)
+                        next_payload["_ve_robin_conv_id"] = steer_conv_id
+                        next_payload["_ve_robin_steer_active_req_id"] = (
+                            steer_active_req_id
+                        )
+                        next_payload["_ve_query_text"] = steer_query_text
+                        next_payload["_ve_relay_inject_veh_mention"] = False
+                        run.steer_pending = True
+                        owned_steer_pending = True
+                        try:
+                            next_opened, next_err = await self._open_stream(
+                                state.spec, next_payload
+                            )
+                        except Exception as open_exc:
+                            _gemini_debug_log_event(
+                                attempt.session_id,
+                                "robin_internal_veh_steer_open_failed",
+                                {
+                                    "run_id": run.run_id,
+                                    "conv_id": steer_conv_id,
+                                    "active_req_id": steer_active_req_id,
+                                    "error": f"{type(open_exc).__name__}: {open_exc}"[
+                                        :200
+                                    ],
+                                },
+                            )
+                            _rollback_veh_steer_count()
+                            pre_open_failed = True
+                            deliver_fallback_on_fail = True
+                            pre_open_err_msg = (
+                                "Failed to open @VEH MCP Server steer stream: "
+                                f"{type(open_exc).__name__}: {open_exc}"[:200]
+                            )
+                        if not pre_open_failed and (
+                            next_err is not None
+                            or next_opened is None
+                            or next_opened.backend != GEMINI_BACKEND_ROBIN
+                        ):
+                            _gemini_debug_log_event(
+                                attempt.session_id,
+                                "robin_internal_veh_steer_open_failed",
+                                {
+                                    "run_id": run.run_id,
+                                    "conv_id": steer_conv_id,
+                                    "active_req_id": steer_active_req_id,
+                                    "status_code": (
+                                        next_err.status_code
+                                        if next_err is not None
+                                        else None
+                                    ),
+                                    "backend": (
+                                        next_opened.backend
+                                        if next_opened is not None
+                                        else ""
+                                    ),
+                                },
+                            )
+                            await self._aclose_opened_stream(next_opened)
+                            _rollback_veh_steer_count()
+                            pre_open_failed = True
+                            deliver_fallback_on_fail = True
+                            pre_open_err_msg = (
+                                "Failed to open @VEH MCP Server steer stream."
+                            )
+
+                    if pre_open_failed:
+                        if not run.superseded_by_steer:
+                            await _send_veh_steer_ack(
+                                _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_ERROR,
+                                pre_open_err_msg
+                                or "Failed to open @VEH MCP Server steer stream.",
+                            )
+                        if owned_steer_pending:
+                            run.steer_pending = False
+                            owned_steer_pending = False
+                            deferred_cb_pre = run.deferred_cleanup_callback
+                            run.deferred_cleanup_callback = None
+                            if (
+                                deferred_cb_pre is not None
+                                and not run.superseded_by_steer
+                            ):
+                                try:
+                                    await deferred_cb_pre()
+                                except Exception as def_exc:
+                                    _llm_log.debug(
+                                        "Robin deferred cleanup after internal steer pre_open_failed (run=%s): %s: %s",
+                                        run.run_id,
+                                        type(def_exc).__name__,
+                                        def_exc,
+                                    )
+                        if attempt.actor_closed:
+                            state.event_loop_break = True
+                            break
+                        if deliver_fallback_on_fail:
+                            if fallback_ert_chunks:
+                                async for out_bytes in self._handle_mux_ert_chunks(
+                                    state, attempt, fallback_ert_chunks
+                                ):
+                                    yield out_bytes
+                            elif self._handoff_ready(attempt):
+                                attempt.normal_completion_or_handoff = True
+                                state.event_loop_break = True
+                                break
+                        if state.event_loop_break:
+                            break
+                        continue
+
+                    assert next_opened is not None
+                    h_ert_resp: _RobinErtResponseProtocol | None = None
+                    registered_next_run: _RobinRunState | None = None
+                    relay_rebound_from_old = False
+                    next_steer_done_event: asyncio.Event | None = None
+                    next_steer_drain_task: asyncio.Task[None] | None = None
+                    committed_steer_handoff = False
+                    released_redundant_ert = False
+                    try:
+                        superseded_ids = self._collect_superseded_wire_call_ids(
+                            run, actor
+                        )
+                        next_usage_abort_event = asyncio.Event()
+                        if (
+                            run.usage_abort_event is not None
+                            and run.usage_abort_event.is_set()
+                        ):
+                            next_usage_abort_event.set()
+                        next_run = _RobinRunState(
+                            run_id=f"run_{uuid.uuid4().hex[:12]}",
+                            session_key=state.session_key,
+                            client_session_id=attempt.session_id,
+                            principal_id=(
+                                next_opened.credential_id or state.active_principal
+                            ),
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            parent_conv_id=steer_conv_id,
+                            conversation_id=steer_conv_id,
+                            connected_folders=self._extract_connected_folders(
+                                next_payload
+                            ),
+                            dsh_sandbox_mode=state.dsh_sandbox_mode,
+                            dsh_approval_policy=state.dsh_approval_policy,
+                            dsh_tools=(
+                                list(state.robin_tools)
+                                if isinstance(state.robin_tools, list)
+                                else []
+                            ),
+                            prompt_context=attempt.prompt_context,
+                            query_text=steer_query_text,
+                            provisional_owner_epoch=run.provisional_owner_epoch,
+                            conv_base_msg_idx=run.conv_base_msg_idx,
+                            synced_turn_count=run.synced_turn_count,
+                            base_context_tokens=run.base_context_tokens,
+                            initial_messages=list(run.initial_messages),
+                            relay_enabled=run.relay_enabled,
+                            veh_mention_steer_count=run.veh_mention_steer_count,
+                            superseded_wire_call_ids=set(superseded_ids),
+                            veh_mcp_tools_hash=run.veh_mcp_tools_hash,
+                            opened_mono=run.opened_mono,
+                            usage_account_key=run.usage_account_key,
+                            usage_abort_event=next_usage_abort_event,
+                            usage_abort_reason=run.usage_abort_reason,
+                            submission_state="SENT",
+                            execution_state="RUNNING",
+                            attachment_state="STREAMING",
+                            identity_ready_event=asyncio.Event(),
+                        )
+                        _m_ve_gemini_robin_state._robin_register_active_run(next_run)
+                        registered_next_run = next_run
+                        if (
+                            state.has_robin_tools
+                            and next_run.dsh_tools
+                            and not state.is_auxiliary_req
+                        ):
+                            _relay_clear_active_run(run)
+                            _relay_bind_active_run(next_run, None)
+                            relay_rebound_from_old = True
+                        handover = await actor.detach_ert_channel_for_handover()
+                        next_run.superseded_wire_call_ids.update(
+                            self._collect_superseded_wire_call_ids(run, actor)
+                        )
+                        h_ert_iter: _RobinErtByteIteratorProtocol | None = None
+                        h_ert_buf = b""
+                        h_opened_mono = 0.0
+                        if handover is not None:
+                            (
+                                h_ert_resp,
+                                h_ert_iter,
+                                h_ert_buf,
+                                h_opened_mono,
+                            ) = handover
+                        if (
+                            h_ert_resp is not None
+                            and next_opened.ert_response is not None
+                            and next_opened.ert_response is not h_ert_resp
+                        ):
                             await self._release_handover_ert_resp(
                                 next_opened.ert_response
                             )
-                            await self._release_handover_ert_resp(next_opened.response)
-                            await _close_aiohttp_session_shielded(next_opened.session)
-                        _rollback_veh_steer_count()
-                        pre_open_failed = True
-                        deliver_fallback_on_fail = True
-
-                if pre_open_failed:
-                    if deliver_fallback_on_fail:
-                        if fallback_ert_chunks:
-                            async for out_bytes in self._handle_mux_ert_chunks(
-                                state, attempt, fallback_ert_chunks
+                            released_redundant_ert = True
+                        next_decoder = _RobinStreamDecoder(
+                            state.completion_id,
+                            state.created_ts,
+                            state.spec.public_id,
+                            run=next_run,
+                            prompt_tokens=decoder.prompt_tokens,
+                            cached_tokens=decoder.cached_tokens,
+                            report_usage=decoder.report_usage,
+                            prior_stream_reasoning=state.stream_emitted_reasoning,
+                        )
+                        next_actor = _RobinRunActor(
+                            session_id=attempt.session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            http_session=next_opened.session,
+                            response=next_opened.response,
+                            iterator=next_opened.iterator,
+                            decoder=next_decoder,
+                            run=next_run,
+                            conversation_id=steer_conv_id,
+                            ert_response=(
+                                h_ert_resp
+                                if h_ert_resp is not None
+                                else next_opened.ert_response
+                            ),
+                            ert_iterator=(
+                                h_ert_iter
+                                if h_ert_iter is not None
+                                else next_opened.ert_iterator
+                            ),
+                            mux_queue=next_opened.mux_queue,
+                            pq_pump_task=next_opened.pq_pump_task,
+                            ert_pump_task=next_opened.ert_pump_task,
+                            presence_task=next_opened.presence_task,
+                            credential_id=next_opened.credential_id,
+                            access_token=next_opened.access_token,
+                            server_token=next_opened.server_token,
+                            device_id=next_opened.device_id,
+                            bard_mode_id=next_opened.bard_mode_id,
+                            mode_category=next_opened.mode_category,
+                            has_robin_tools=state.has_robin_tools,
+                            credential=(
+                                self.credentials[0] if self.credentials else None
+                            ),
+                            token_refresher=self.ensure_access_token,
+                        )
+                        if h_ert_resp is not None:
+                            next_actor._attach_ert_write_guard(h_ert_resp)
+                            next_actor.ert_opened_monotonic = h_opened_mono
+                            next_run.ert_transport_state = "OPEN"
+                            next_decoder.conversation_id = steer_conv_id
+                            if h_ert_buf:
+                                next_decoder._ert_buf.extend(h_ert_buf)
+                                now_h = time.monotonic()
+                                next_decoder.last_ert_inbound_monotonic = now_h
+                                next_decoder._ert_partial_since_monotonic = now_h
+                        next_attempt = _RobinAttemptContext(
+                            attempt_index=attempt.attempt_index + 1,
+                            actor=next_actor,
+                            decoder=next_decoder,
+                            run=next_run,
+                            session_id=attempt.session_id,
+                            session_key=state.session_key,
+                            boot_key=state.boot_key,
+                            full_key=state.full_key,
+                            messages=list(attempt.messages),
+                            prompt_context=attempt.prompt_context,
+                            is_auxiliary_req=state.is_auxiliary_req,
+                            is_compaction_req=state.is_compaction_req,
+                            prior_committed_snapshot=attempt.prior_committed_snapshot,
+                            snapshot_owner_epoch=attempt.snapshot_owner_epoch,
+                            needs_snapshot_restore=attempt.needs_snapshot_restore,
+                            provisional_owner_epoch=attempt.provisional_owner_epoch,
+                            provisional_stored=attempt.provisional_stored,
+                            provisional_req_id=attempt.provisional_req_id,
+                            provisional_conv_id=attempt.provisional_conv_id,
+                            superseded_actor=actor,
+                            superseded_conv_id=steer_conv_id,
+                        )
+                        final_usage_acct = (
+                            _m_ve_gemini_robin_state._robin_usage_account_key(
+                                next_opened.credential_id
+                            )
+                        )
+                        self._reconcile_post_open_usage_guard(
+                            next_run,
+                            initial_account_key=(
+                                run.usage_account_key or final_usage_acct
+                            ),
+                            final_account_key=final_usage_acct,
+                            opened_mono=next_run.opened_mono or time.monotonic(),
+                            is_controlled_turn=not state.is_auxiliary_req,
+                        )
+                        _m_ve_gemini_common_store.get_dsh_store().save_run(next_run)
+                        if (
+                            state.has_robin_tools
+                            and next_run.dsh_tools
+                            and not state.is_auxiliary_req
+                        ):
+                            _relay_bind_active_run(next_run, next_actor)
+                        run.superseded_by_steer = True
+                        attempt.actor_closed = True
+                        committed_steer_handoff = True
+                        if attempt.steer_done_event is not None:
+                            try:
+                                attempt.steer_done_event.set()
+                            except Exception:
+                                pass
+                        next_steer_done_event = asyncio.Event()
+                        next_steer_drain_task = asyncio.create_task(
+                            _drain_and_close_superseded_actor(
+                                actor, next_steer_done_event
+                            )
+                        )
+                        _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(
+                            next_steer_drain_task
+                        )
+                        next_steer_drain_task.add_done_callback(
+                            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard
+                        )
+                        next_attempt.steer_done_event = next_steer_done_event
+                        next_attempt.steer_drain_task = next_steer_drain_task
+                        attempt.needs_snapshot_restore = False
+                        attempt.provisional_stored = False
+                        attempt.incomplete_remote_turn = False
+                        attempt.upstream_failed = False
+                        state.next_attempt = next_attempt
+                        state.continue_loop = True
+                        state.event_loop_break = True
+                        await _send_veh_steer_ack(
+                            _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_OK,
+                            "@VEH MCP Server steer message scheduled.",
+                            target_actor=next_actor,
+                        )
+                    except BaseException as post_ack_exc:
+                        if not steer_ack_sent:
+                            _rollback_veh_steer_count()
+                        else:
+                            _gemini_debug_log_event(
+                                attempt.session_id,
+                                "robin_internal_veh_steer_post_ack_failed",
+                                {
+                                    "run_id": run.run_id,
+                                    "wire_call_id": steer_wire_call_id,
+                                    "error_type": type(post_ack_exc).__name__,
+                                    "error": str(post_ack_exc)[:200],
+                                },
+                            )
+                        if committed_steer_handoff:
+                            run.superseded_by_steer = False
+                            attempt.actor_closed = False
+                        state.next_attempt = None
+                        state.continue_loop = False
+                        state.event_loop_break = False
+                        if (
+                            next_steer_drain_task is not None
+                            and not next_steer_drain_task.done()
+                        ):
+                            next_steer_drain_task.cancel()
+                        if next_steer_done_event is not None:
+                            try:
+                                next_steer_done_event.set()
+                            except Exception:
+                                pass
+                        if registered_next_run is not None:
+                            _m_ve_gemini_robin_state._robin_unregister_active_run(
+                                registered_next_run.run_id, record_ended=False
+                            )
+                            _relay_clear_active_run(registered_next_run)
+                        if (
+                            relay_rebound_from_old
+                            and not run.superseded_by_steer
+                            and not attempt.actor_closed
+                            and run.execution_state != "TERMINAL"
+                        ):
+                            _relay_bind_active_run(run, actor)
+                        try:
+                            if not steer_ack_sent and isinstance(
+                                post_ack_exc, Exception
                             ):
-                                yield out_bytes
-                        elif self._handoff_ready(attempt):
-                            attempt.normal_completion_or_handoff = True
-                            state.event_loop_break = True
-                            break
-                    if state.event_loop_break:
-                        break
-                    continue
-
-                assert next_opened is not None
-                h_ert_resp: _RobinErtResponseProtocol | None = None
-                registered_next_run: _RobinRunState | None = None
-                next_steer_done_event: asyncio.Event | None = None
-                released_redundant_ert = False
-                try:
-                    handover = await actor.detach_ert_channel_for_handover()
-                    superseded_ids = self._collect_superseded_wire_call_ids(run, actor)
-                    h_ert_iter: _RobinErtByteIteratorProtocol | None = None
-                    h_ert_buf = b""
-                    h_opened_mono = 0.0
-                    if handover is not None:
-                        (
-                            h_ert_resp,
-                            h_ert_iter,
-                            h_ert_buf,
-                            h_opened_mono,
-                        ) = handover
-                    if (
-                        h_ert_resp is not None
-                        and next_opened.ert_response is not None
-                        and next_opened.ert_response is not h_ert_resp
-                    ):
-                        await self._release_handover_ert_resp(next_opened.ert_response)
-                        released_redundant_ert = True
-                    next_usage_abort_event = asyncio.Event()
-                    if (
-                        run.usage_abort_event is not None
-                        and run.usage_abort_event.is_set()
-                    ):
-                        next_usage_abort_event.set()
-                    next_run = _RobinRunState(
-                        run_id=f"run_{uuid.uuid4().hex[:12]}",
-                        session_key=state.session_key,
-                        client_session_id=attempt.session_id,
-                        principal_id=(
-                            next_opened.credential_id or state.active_principal
-                        ),
-                        boot_key=state.boot_key,
-                        full_key=state.full_key,
-                        parent_conv_id=steer_conv_id,
-                        conversation_id=steer_conv_id,
-                        connected_folders=self._extract_connected_folders(next_payload),
-                        dsh_sandbox_mode=state.dsh_sandbox_mode,
-                        dsh_approval_policy=state.dsh_approval_policy,
-                        dsh_tools=(
-                            list(state.robin_tools)
-                            if isinstance(state.robin_tools, list)
-                            else []
-                        ),
-                        prompt_context=attempt.prompt_context,
-                        query_text=steer_query_text,
-                        provisional_owner_epoch=run.provisional_owner_epoch,
-                        conv_base_msg_idx=run.conv_base_msg_idx,
-                        synced_turn_count=run.synced_turn_count,
-                        base_context_tokens=run.base_context_tokens,
-                        initial_messages=list(run.initial_messages),
-                        relay_enabled=run.relay_enabled,
-                        veh_mention_steer_count=run.veh_mention_steer_count,
-                        superseded_wire_call_ids=set(superseded_ids),
-                        veh_mcp_tools_hash=run.veh_mcp_tools_hash,
-                        opened_mono=run.opened_mono,
-                        usage_account_key=run.usage_account_key,
-                        usage_abort_event=next_usage_abort_event,
-                        usage_abort_reason=run.usage_abort_reason,
-                        submission_state="SENT",
-                        execution_state="RUNNING",
-                        attachment_state="STREAMING",
-                        identity_ready_event=asyncio.Event(),
-                    )
-                    next_decoder = _RobinStreamDecoder(
-                        state.completion_id,
-                        state.created_ts,
-                        state.spec.public_id,
-                        run=next_run,
-                        prompt_tokens=decoder.prompt_tokens,
-                        cached_tokens=decoder.cached_tokens,
-                        report_usage=decoder.report_usage,
-                        prior_stream_reasoning=state.stream_emitted_reasoning,
-                    )
-                    next_actor = _RobinRunActor(
-                        session_id=attempt.session_id,
-                        session_key=state.session_key,
-                        boot_key=state.boot_key,
-                        full_key=state.full_key,
-                        http_session=next_opened.session,
-                        response=next_opened.response,
-                        iterator=next_opened.iterator,
-                        decoder=next_decoder,
-                        run=next_run,
-                        conversation_id=steer_conv_id,
-                        ert_response=(
-                            h_ert_resp
-                            if h_ert_resp is not None
-                            else next_opened.ert_response
-                        ),
-                        ert_iterator=(
-                            h_ert_iter
-                            if h_ert_iter is not None
-                            else next_opened.ert_iterator
-                        ),
-                        mux_queue=next_opened.mux_queue,
-                        pq_pump_task=next_opened.pq_pump_task,
-                        ert_pump_task=next_opened.ert_pump_task,
-                        presence_task=next_opened.presence_task,
-                        credential_id=next_opened.credential_id,
-                        access_token=next_opened.access_token,
-                        server_token=next_opened.server_token,
-                        device_id=next_opened.device_id,
-                        bard_mode_id=next_opened.bard_mode_id,
-                        mode_category=next_opened.mode_category,
-                        has_robin_tools=state.has_robin_tools,
-                        credential=(self.credentials[0] if self.credentials else None),
-                        token_refresher=self.ensure_access_token,
-                    )
-                    if h_ert_resp is not None:
-                        next_actor._attach_ert_write_guard(h_ert_resp)
-                        next_actor.ert_opened_monotonic = h_opened_mono
-                        next_run.ert_transport_state = "OPEN"
-                        next_decoder.conversation_id = steer_conv_id
-                        if h_ert_buf:
-                            next_decoder._ert_buf.extend(h_ert_buf)
-                            now_h = time.monotonic()
-                            next_decoder.last_ert_inbound_monotonic = now_h
-                            next_decoder._ert_partial_since_monotonic = now_h
-                    next_attempt = _RobinAttemptContext(
-                        attempt_index=attempt.attempt_index + 1,
-                        actor=next_actor,
-                        decoder=next_decoder,
-                        run=next_run,
-                        session_id=attempt.session_id,
-                        session_key=state.session_key,
-                        boot_key=state.boot_key,
-                        full_key=state.full_key,
-                        messages=list(attempt.messages),
-                        prompt_context=attempt.prompt_context,
-                        is_auxiliary_req=state.is_auxiliary_req,
-                        is_compaction_req=state.is_compaction_req,
-                        prior_committed_snapshot=attempt.prior_committed_snapshot,
-                        snapshot_owner_epoch=attempt.snapshot_owner_epoch,
-                        needs_snapshot_restore=attempt.needs_snapshot_restore,
-                        provisional_owner_epoch=attempt.provisional_owner_epoch,
-                        provisional_stored=attempt.provisional_stored,
-                        provisional_req_id=attempt.provisional_req_id,
-                        provisional_conv_id=attempt.provisional_conv_id,
-                        superseded_actor=actor,
-                        superseded_conv_id=steer_conv_id,
-                    )
-                    _m_ve_gemini_robin_state._robin_register_active_run(next_run)
-                    registered_next_run = next_run
-                    final_usage_acct = (
-                        _m_ve_gemini_robin_state._robin_usage_account_key(
-                            next_opened.credential_id
-                        )
-                    )
-                    self._reconcile_post_open_usage_guard(
-                        next_run,
-                        initial_account_key=run.usage_account_key or final_usage_acct,
-                        final_account_key=final_usage_acct,
-                        opened_mono=next_run.opened_mono or time.monotonic(),
-                        is_controlled_turn=not state.is_auxiliary_req,
-                    )
-                    _m_ve_gemini_common_store.get_dsh_store().save_run(next_run)
-                    if (
-                        state.has_robin_tools
-                        and next_run.dsh_tools
-                        and not state.is_auxiliary_req
-                    ):
-                        _relay_bind_active_run(next_run, next_actor)
-                    run.superseded_by_steer = True
-                    attempt.actor_closed = True
-                    if attempt.steer_done_event is not None:
-                        try:
-                            attempt.steer_done_event.set()
-                        except Exception:
-                            pass
-                    next_steer_done_event = asyncio.Event()
-                    next_steer_drain_task = asyncio.create_task(
-                        _drain_and_close_superseded_actor(actor, next_steer_done_event)
-                    )
-                    _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(next_steer_drain_task)
-                    next_steer_drain_task.add_done_callback(
-                        _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard
-                    )
-                    next_attempt.steer_done_event = next_steer_done_event
-                    next_attempt.steer_drain_task = next_steer_drain_task
-                    attempt.needs_snapshot_restore = False
-                    attempt.provisional_stored = False
-                    attempt.incomplete_remote_turn = False
-                    attempt.upstream_failed = False
-                    state.next_attempt = next_attempt
-                    state.continue_loop = True
-                    state.event_loop_break = True
-                except BaseException:
-                    _rollback_veh_steer_count()
-                    if next_steer_done_event is not None:
-                        try:
-                            next_steer_done_event.set()
-                        except Exception:
-                            pass
-                    if registered_next_run is not None:
-                        _m_ve_gemini_robin_state._robin_unregister_active_run(
-                            registered_next_run.run_id, record_ended=False
-                        )
-                        _relay_clear_active_run(registered_next_run)
-                    await self._release_handover_ert_resp(h_ert_resp)
-                    if (
-                        not released_redundant_ert
-                        and next_opened.ert_response is not None
-                        and next_opened.ert_response is not h_ert_resp
-                    ):
-                        await self._release_handover_ert_resp(next_opened.ert_response)
-                    await self._release_handover_ert_resp(next_opened.response)
-                    await _close_aiohttp_session_shielded(next_opened.session)
-                    raise
-                break
+                                if h_ert_resp is not None:
+                                    actor._ert_handing_over = False
+                                await _send_veh_steer_ack(
+                                    _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_ERROR,
+                                    (
+                                        "@VEH MCP Server steer handover failed: "
+                                        f"{type(post_ack_exc).__name__}: {post_ack_exc}"
+                                    )[:200],
+                                    ert_resp_override=h_ert_resp,
+                                )
+                        finally:
+                            try:
+                                await self._release_handover_ert_resp(h_ert_resp)
+                            finally:
+                                await self._aclose_opened_stream(
+                                    next_opened,
+                                    skip_ert_resp=(
+                                        next_opened.ert_response
+                                        if released_redundant_ert
+                                        else h_ert_resp
+                                    ),
+                                )
+                        raise
+                    break
+                finally:
+                    if owned_steer_pending:
+                        run.steer_pending = False
+                        owned_steer_pending = False
+                        deferred_cb_int = run.deferred_cleanup_callback
+                        run.deferred_cleanup_callback = None
+                        if deferred_cb_int is not None and not run.superseded_by_steer:
+                            try:
+                                await deferred_cb_int()
+                            except Exception as def_exc:
+                                _llm_log.debug(
+                                    "Robin deferred cleanup after internal steer failed (run=%s): %s: %s",
+                                    run.run_id,
+                                    type(def_exc).__name__,
+                                    def_exc,
+                                )
             elif kind == "pq_err":
                 async for out_bytes in self._handle_mux_pq_err(state, attempt, item):
                     yield out_bytes
@@ -7571,6 +8256,7 @@ class GeminiHTTPClient:
                     not attempt.normal_completion_or_handoff
                     and not decoder.is_completed
                     and not run.superseded_by_steer
+                    and not run.steer_pending
                 ):
                     if (
                         run.pending_chained_followup_texts
@@ -7607,30 +8293,37 @@ class GeminiHTTPClient:
                         and not attempt.pre_identity_timed_out
                         and run.execution_state != "TERMINAL"
                         and not run.superseded_by_steer
+                        and not run.steer_pending
                     )
                     if need_remote_abort:
                         (
                             abort_conv_id,
                             abort_req_id,
                         ) = await _robin_ensure_attempt_remote_identity(
-                            attempt, wait_seconds=1.5
+                            attempt,
+                            wait_seconds=_m_ve_core_config._ROBIN_ABORT_IDENTITY_WAIT_TIMEOUT_S,
                         )
-                    # Phase 1 local hemostasis: mark ERT closing and cancel active pumps/in-flight
-                    # tasks immediately after remote identity resolution and before slow abort RPCs.
-                    actor._ert_closing = True
-                    cur_pre_t = asyncio.current_task()
-                    for pre_t in (
-                        getattr(actor, "pq_pump_task", None),
-                        getattr(actor, "ert_pump_task", None),
-                        getattr(actor, "presence_task", None),
-                        *list(getattr(actor, "_ert_inflight_tasks", ())),
-                    ):
-                        if (
-                            pre_t is not None
-                            and not pre_t.done()
-                            and pre_t is not cur_pre_t
+                    # Re-check after awaiting remote identity: a concurrent steer may have
+                    # claimed `steer_pending` or `superseded_by_steer` during the await.
+                    if run.superseded_by_steer or run.steer_pending:
+                        need_remote_abort = False
+                    if not (run.steer_pending and not run.superseded_by_steer):
+                        # Phase 1 local hemostasis: mark ERT closing and cancel active pumps/in-flight
+                        # tasks immediately after remote identity resolution and before slow abort RPCs.
+                        actor._ert_closing = True
+                        cur_pre_t = asyncio.current_task()
+                        for pre_t in (
+                            actor.pq_pump_task,
+                            actor.ert_pump_task,
+                            actor.presence_task,
+                            *list(actor._ert_inflight_tasks),
                         ):
-                            pre_t.cancel()
+                            if (
+                                pre_t is not None
+                                and not pre_t.done()
+                                and pre_t is not cur_pre_t
+                            ):
+                                pre_t.cancel()
                     if need_remote_abort:
                         run.cancellation_state = "REQUESTED"
                         run.outcome_state = "CANCELLED"
@@ -7681,6 +8374,7 @@ class GeminiHTTPClient:
                     not attempt.normal_completion_or_handoff
                     and not decoder.is_completed
                     and not run.superseded_by_steer
+                    and not run.steer_pending
                 ):
                     _gemini_debug_log_event(
                         session_id,
@@ -7699,115 +8393,158 @@ class GeminiHTTPClient:
                         },
                     )
             finally:
-                if not attempt.actor_closed and not (
-                    attempt.normal_completion_or_handoff
-                    and attempt.handed_off_to_parked
-                ):
-                    attempt.actor_closed = True
-                    _m_ve_gemini_robin_state._robin_unregister_active_run(
-                        run.run_id, record_ended=True
-                    )
-                    _relay_clear_active_run(run)
-                    actor._ert_closing = True
-                    cur_t = asyncio.current_task()
-                    pq_t = getattr(actor, "pq_pump_task", None)
-                    if pq_t is not None and not pq_t.done() and pq_t is not cur_t:
-                        pq_t.cancel()
-                    aclose_fn = getattr(actor, "aclose_ert_resources", None)
-                    if callable(aclose_fn):
-                        try:
-                            import inspect as _inspect_mod
+                try:
+                    deferred_pq_cancel: asyncio.CancelledError | None = None
+                    if (
+                        run.steer_pending
+                        and not run.superseded_by_steer
+                        and not attempt.actor_closed
+                        and not (
+                            attempt.normal_completion_or_handoff
+                            and attempt.handed_off_to_parked
+                        )
+                    ):
+                        # Defer destructive local teardown while an external steer is opening:
+                        # if steer fails, callback runs full abort/rollback/teardown; if steer
+                        # succeeds on a non-parked run (superseded_actor is None), callback skips
+                        # remote abort/rollback while still releasing local resources & active run.
+                        async def _deferred_cleanup_after_steer() -> None:
+                            if attempt.actor_closed:
+                                return
+                            attempt.cleanup_done = False
+                            attempt.cleanup_task = None
+                            await self._cleanup_robin_attempt(state, attempt)
 
-                            res = aclose_fn()
-                            if _inspect_mod.isawaitable(res):
-                                await res
+                        run.deferred_cleanup_callback = _deferred_cleanup_after_steer
+                    elif not attempt.actor_closed and not (
+                        attempt.normal_completion_or_handoff
+                        and attempt.handed_off_to_parked
+                    ):
+                        attempt.actor_closed = True
+                        _m_ve_gemini_robin_state._robin_unregister_active_run(
+                            run.run_id, record_ended=True
+                        )
+                        _relay_clear_active_run(run)
+                        actor._ert_closing = True
+                        cur_t = asyncio.current_task()
+                        pq_t = actor.pq_pump_task
+                        if pq_t is not None and not pq_t.done() and pq_t is not cur_t:
+                            pq_t.cancel()
+                        try:
+                            await actor.aclose_ert_resources()
                         except Exception:
                             pass
-                    else:
-                        pending_ert = [
-                            t
-                            for t in (
-                                *list(getattr(actor, "_ert_inflight_tasks", ())),
-                                getattr(actor, "ert_pump_task", None),
-                                getattr(actor, "presence_task", None),
-                            )
-                            if t is not None and not t.done() and t is not cur_t
-                        ]
-                        for pt in pending_ert:
-                            pt.cancel()
-                        if pending_ert:
+                        if pq_t is not None and not pq_t.done() and pq_t is not cur_t:
                             try:
                                 await asyncio.wait_for(
-                                    asyncio.gather(
-                                        *pending_ert, return_exceptions=True
-                                    ),
-                                    timeout=1.5,
+                                    asyncio.gather(pq_t, return_exceptions=True),
+                                    timeout=_m_ve_core_config._ROBIN_CLEANUP_STEP_TIMEOUT_S,
                                 )
                             except Exception:
                                 pass
-                        if actor.ert_response is not None:
+                        recovery_ev = actor.recovery_event
+                        if recovery_ev is not None:
                             try:
-                                actor.ert_response.keep_open = False
-                                actor.ert_response.release()
+                                recovery_ev.set()
                             except Exception:
                                 pass
-                    if pq_t is not None and not pq_t.done() and pq_t is not cur_t:
+                            await asyncio.sleep(0)
+                        pq_resp: object = actor.response
+                        if pq_resp is not None:
+                            try:
+                                if isinstance(
+                                    pq_resp, _RobinHandoverPreservableProtocol
+                                ):
+                                    pq_resp.preserve_for_handover(False)
+                                elif isinstance(pq_resp, _RobinKeepOpenProtocol):
+                                    pq_resp.keep_open = False
+                                if decoder.is_completed and isinstance(
+                                    pq_resp, _RobinCleanlyFinishableProtocol
+                                ):
+                                    await pq_resp.finish_cleanly(
+                                        timeout_seconds=_m_ve_core_config._ROBIN_PQ_FINISH_CLEANLY_TIMEOUT_S
+                                    )
+                                elif isinstance(
+                                    pq_resp, _RobinAsyncReleasableResponseProtocol
+                                ):
+                                    await asyncio.wait_for(
+                                        pq_resp.arelease(reset=True),
+                                        timeout=_m_ve_core_config._ROBIN_CLEANUP_STEP_TIMEOUT_S,
+                                    )
+                                elif isinstance(
+                                    pq_resp, _RobinReleasableResponseProtocol
+                                ):
+                                    pq_resp.release()
+                            except asyncio.CancelledError as pq_cancel_exc:
+                                deferred_pq_cancel = pq_cancel_exc
+                                if isinstance(
+                                    pq_resp, _RobinReleasableResponseProtocol
+                                ):
+                                    try:
+                                        pq_resp.release()
+                                    except Exception:
+                                        pass
+                            except Exception:
+                                if isinstance(
+                                    pq_resp, _RobinReleasableResponseProtocol
+                                ):
+                                    try:
+                                        pq_resp.release()
+                                    except Exception:
+                                        pass
+                        await _close_aiohttp_session_shielded(actor.http_session)
+                    steer_done_ev = attempt.steer_done_event
+                    if steer_done_ev is not None:
                         try:
-                            await asyncio.wait_for(
-                                asyncio.gather(pq_t, return_exceptions=True),
-                                timeout=1.5,
+                            steer_done_ev.set()
+                        except Exception:
+                            pass
+                    steer_drain_t = attempt.steer_drain_task
+                    if steer_drain_t is not None:
+                        attempt.steer_drain_task = None
+                        if not steer_drain_t.done():
+                            force_cancel_steer_drain = not (
+                                attempt.normal_completion_or_handoff
+                                or decoder.is_completed
                             )
-                        except Exception:
-                            pass
-                    recovery_ev = getattr(actor, "recovery_event", None)
-                    if recovery_ev is not None:
-                        try:
-                            recovery_ev.set()
-                        except Exception:
-                            pass
-                        await asyncio.sleep(0)
-                    try:
-                        actor.response.keep_open = False
-                        if decoder.is_completed and hasattr(
-                            actor.response, "finish_cleanly"
-                        ):
-                            await actor.response.finish_cleanly(timeout_seconds=1.0)
-                        else:
-                            arelease_fn = getattr(actor.response, "arelease", None)
-                            if callable(arelease_fn):
-                                import inspect as _inspect_mod
-
-                                res_ar = arelease_fn(reset=True)
-                                if _inspect_mod.isawaitable(res_ar):
-                                    await asyncio.wait_for(res_ar, timeout=1.5)
-                                else:
-                                    actor.response.release()
+                            if deferred_pq_cancel is not None:
+                                if force_cancel_steer_drain:
+                                    steer_drain_t.cancel()
                             else:
-                                actor.response.release()
-                    except BaseException:
-                        try:
-                            actor.response.release()
-                        except Exception:
-                            pass
-                    await _close_aiohttp_session_shielded(actor.http_session)
-                steer_done_ev = attempt.steer_done_event
-                if steer_done_ev is not None:
-                    try:
-                        steer_done_ev.set()
-                    except Exception:
-                        pass
-                steer_drain_t = attempt.steer_drain_task
-                if steer_drain_t is not None:
-                    attempt.steer_drain_task = None
-                    if not steer_drain_t.done():
-                        try:
-                            await asyncio.wait_for(
-                                asyncio.shield(steer_drain_t),
-                                timeout=_m_ve_gemini_common_models._ROBIN_STEER_DRAIN_QUICK_CHECK_S,
-                            )
-                        except (asyncio.TimeoutError, Exception):
-                            pass
-                attempt.cleanup_done = True
+                                try:
+                                    await asyncio.wait_for(
+                                        asyncio.shield(steer_drain_t),
+                                        timeout=_m_ve_core_config._ROBIN_STEER_DRAIN_QUICK_CHECK_S,
+                                    )
+                                except asyncio.TimeoutError:
+                                    if force_cancel_steer_drain:
+                                        steer_drain_t.cancel()
+                                        try:
+                                            await asyncio.wait_for(
+                                                asyncio.shield(steer_drain_t),
+                                                timeout=max(
+                                                    _m_ve_core_config._ROBIN_PUMP_CANCEL_TIMEOUT_S,
+                                                    _m_ve_core_config._ROBIN_ERT_HANDOVER_PUMP_CANCEL_TIMEOUT_S,
+                                                ),
+                                            )
+                                        except asyncio.CancelledError:
+                                            if not steer_drain_t.done():
+                                                raise
+                                        except (asyncio.TimeoutError, Exception):
+                                            pass
+                                except asyncio.CancelledError:
+                                    if (
+                                        force_cancel_steer_drain
+                                        and not steer_drain_t.done()
+                                    ):
+                                        steer_drain_t.cancel()
+                                    raise
+                                except Exception:
+                                    pass
+                    if deferred_pq_cancel is not None:
+                        raise deferred_pq_cancel
+                finally:
+                    attempt.cleanup_done = True
 
         cleanup_task = attempt.cleanup_task
         if cleanup_task is None:
@@ -7818,7 +8555,7 @@ class GeminiHTTPClient:
                 _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard
             )
 
-        cleanup_budget_s = 30.0
+        cleanup_budget_s = _m_ve_core_config._ROBIN_CLEANUP_TOTAL_BUDGET_S
         deadline = time.monotonic() + cleanup_budget_s
         outer_cancelled = False
         try:

@@ -36,7 +36,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 import gzip
 import importlib
 import inspect
@@ -61,11 +61,6 @@ MATRIX_HARNESS_PATH = REPO_ROOT / "test" / "gemini_read_image_matrix_harness.py"
 _TOKEN_ALPHABET = "34679ACDEFGHJKMNPQRTWXY"
 _TOKEN_LENGTH = 6
 _DEFAULT_MODEL = "gemini:gemini-4-neon"
-_DEFAULT_BUDGET_S = 120.0
-_DEFAULT_ACTIVE_RUN_WAIT_S = 25.0
-_DEFAULT_ACTIVITY_IDLE_TIMEOUT_S = 30.0
-_DEFAULT_HARD_CAP_S = 600.0
-_CHAT_TURN_POLL_SLICE_S = 0.05
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _BORDER_PALETTE: tuple[tuple[int, int, int], ...] = (
@@ -114,10 +109,6 @@ class _AsyncCloseableGen(AsyncIterator[object], Protocol):
     async def aclose(self) -> None: ...
 
 
-class _DoneCheckProtocol(Protocol):
-    def done(self) -> bool: ...
-
-
 class _FakeOAuthStore:
     def __init__(self, expected_token: str) -> None:
         self._expected_token = expected_token
@@ -159,6 +150,7 @@ class _SteerFrameObservation:
     conv_id: str
     steer_active_req_id: str
     attachment_count: int
+    query_text: str = ""
 
 
 @dataclass
@@ -503,12 +495,16 @@ def _decode_process_query_frame0(
     cgr_fields = _parse_pb_fields(protobuf_mod, cgr_bytes)
     has_continuation_f4 = any(num == 4 and wt == 2 for num, wt, _ in cgr_fields)
     attachment_count = 0
+    query_parts: list[str] = []
     for num, wt, val in cgr_fields:
         if num == 1 and wt == 2 and isinstance(val, bytes):
             uq_fields = _parse_pb_fields(protobuf_mod, val)
-            attachment_count += sum(
-                1 for u_num, u_wt, _ in uq_fields if u_num == 3 and u_wt == 2
-            )
+            for u_num, u_wt, u_val in uq_fields:
+                if u_num == 1 and u_wt == 2 and isinstance(u_val, bytes):
+                    query_parts.append(u_val.decode("utf-8", errors="replace"))
+                elif u_num == 3 and u_wt == 2:
+                    attachment_count += 1
+    query_text = "\n".join(query_parts)
 
     f46_bytes = next(
         (
@@ -527,6 +523,7 @@ def _decode_process_query_frame0(
             conv_id="",
             steer_active_req_id="",
             attachment_count=attachment_count,
+            query_text=query_text,
         )
 
     f46_fields = _parse_pb_fields(protobuf_mod, f46_bytes)
@@ -556,6 +553,7 @@ def _decode_process_query_frame0(
         conv_id=conv_id,
         steer_active_req_id=steer_active_req_id,
         attachment_count=attachment_count,
+        query_text=query_text,
     )
 
 
@@ -819,11 +817,8 @@ async def _run_chat_turn(
     messages: list[dict[str, object]],
     *,
     label: str,
-    budget_s: float,
+    timeout_s: float | None = None,
     metrics: _WireMetrics | None = None,
-    activity_idle_timeout_s: float | None = None,
-    wait_for_before_budget: _DoneCheckProtocol | None = None,
-    hard_cap_s: float | None = None,
 ) -> dict[str, object]:
     content_parts: list[str] = []
     calls: dict[int, dict[str, str]] = {}
@@ -834,55 +829,36 @@ async def _run_chat_turn(
     chat_stream = _get_attr(http_client, "chat_stream")
     assert callable(chat_stream)
 
-    started_mono = time.monotonic()
-    effective_hard_cap_s = (
-        float(hard_cap_s)
-        if hard_cap_s is not None
-        else max(float(budget_s) * 4.0, _DEFAULT_HARD_CAP_S)
+    deadline: float | None = (
+        time.monotonic() + float(timeout_s) if timeout_s is not None else None
     )
-    hard_deadline = started_mono + effective_hard_cap_s
-    budget_started_mono: float | None = (
-        started_mono
-        if (wait_for_before_budget is None or wait_for_before_budget.done())
-        else None
-    )
-    last_activity_mono = started_mono
 
-    def _compute_poll_slice() -> float:
-        nonlocal budget_started_mono
-        now = time.monotonic()
-        rem_hard = hard_deadline - now
-        if rem_hard <= 0.0:
-            raise TimeoutError(
-                f"[{label}] exceeded hard cap ({effective_hard_cap_s:.2f}s)"
-            )
-        if budget_started_mono is None and (
-            wait_for_before_budget is None or wait_for_before_budget.done()
-        ):
-            budget_started_mono = now
-        if activity_idle_timeout_s is not None:
-            rem_idle = (last_activity_mono + activity_idle_timeout_s) - now
-            if rem_idle <= 0.0:
-                raise TimeoutError(
-                    f"[{label}] exceeded activity idle timeout ({activity_idle_timeout_s:.2f}s)"
-                )
-            return min(_CHAT_TURN_POLL_SLICE_S, rem_hard, rem_idle)
-        if budget_started_mono is not None:
-            rem_budget = (budget_started_mono + budget_s) - now
-            if rem_budget <= 0.0:
-                raise TimeoutError(f"[{label}] exceeded budget ({budget_s:.2f}s)")
-            return min(_CHAT_TURN_POLL_SLICE_S, rem_hard, rem_budget)
-        return min(_CHAT_TURN_POLL_SLICE_S, rem_hard)
+    def _remaining_timeout() -> float:
+        assert deadline is not None and timeout_s is not None
+        rem = deadline - time.monotonic()
+        if rem <= 0.0:
+            raise TimeoutError(f"[{label}] exceeded timeout ({timeout_s:.2f}s)")
+        return rem
 
     try:
-        coro = chat_stream(spec_obj, base_payload, messages)
-        assert isinstance(coro, Awaitable)
-        open_task = asyncio.create_task(_await_open_stream(coro))
-        while not open_task.done():
-            slice_s = _compute_poll_slice()
-            await asyncio.wait({open_task}, timeout=slice_s)
-        pair = open_task.result()
-        open_task = None
+        if deadline is not None:
+            rem = _remaining_timeout()
+            coro = chat_stream(spec_obj, base_payload, messages)
+            assert isinstance(coro, Awaitable)
+            open_task = asyncio.create_task(_await_open_stream(coro))
+            try:
+                pair = await asyncio.wait_for(asyncio.shield(open_task), timeout=rem)
+            except asyncio.TimeoutError as exc:
+                assert timeout_s is not None
+                raise TimeoutError(
+                    f"[{label}] exceeded timeout ({timeout_s:.2f}s)"
+                ) from exc
+            open_task = None
+        else:
+            coro = chat_stream(spec_obj, base_payload, messages)
+            assert isinstance(coro, Awaitable)
+            pair = await _await_open_stream(coro)
+
         assert isinstance(pair, tuple) and len(pair) == 2
         gen_raw, err = pair
         if err is not None or gen_raw is None:
@@ -898,19 +874,28 @@ async def _run_chat_turn(
                 f"[{label}] chat_stream failed: status_code={status_code!r} body={body_text!r}"
             )
         gen = cast(_AsyncCloseableGen, gen_raw)
-        last_activity_mono = time.monotonic()
         while True:
-            next_chunk_task = asyncio.create_task(_anext_stream_chunk(gen))
-            while not next_chunk_task.done():
-                slice_s = _compute_poll_slice()
-                await asyncio.wait({next_chunk_task}, timeout=slice_s)
-            try:
-                raw = next_chunk_task.result()
-            except StopAsyncIteration:
+            if deadline is not None:
+                rem = _remaining_timeout()
+                next_chunk_task = asyncio.create_task(_anext_stream_chunk(gen))
+                try:
+                    raw = await asyncio.wait_for(
+                        asyncio.shield(next_chunk_task), timeout=rem
+                    )
+                except asyncio.TimeoutError as exc:
+                    assert timeout_s is not None
+                    raise TimeoutError(
+                        f"[{label}] exceeded timeout ({timeout_s:.2f}s)"
+                    ) from exc
+                except StopAsyncIteration:
+                    next_chunk_task = None
+                    break
                 next_chunk_task = None
-                break
-            next_chunk_task = None
-            last_activity_mono = time.monotonic()
+            else:
+                try:
+                    raw = await _anext_stream_chunk(gen)
+                except StopAsyncIteration:
+                    break
             raw_bytes = (
                 bytes(raw)
                 if isinstance(raw, (bytes, bytearray))
@@ -1286,7 +1271,7 @@ async def _run_scenario_1(
     *,
     tmp_dir: Path,
     model_id: str,
-    budget_s: float,
+    timeout_s: float | None = None,
 ) -> tuple[dict[str, object], _SteeredSessionCarryover | None]:
     """Scenario 1: In-flight tool hop concurrent `f46.f4` Steer with 2 random-token PNGs."""
     started = time.monotonic()
@@ -1336,7 +1321,7 @@ async def _run_scenario_1(
             bp1,
             messages,
             label="scenario_1:turn1_tool_hop",
-            budget_s=budget_s,
+            timeout_s=timeout_s,
             metrics=metrics,
         )
         calls_raw = res1["calls"]
@@ -1410,7 +1395,7 @@ async def _run_scenario_1(
                 bp2,
                 messages,
                 label="scenario_1:steer_2img",
-                budget_s=budget_s,
+                timeout_s=timeout_s,
                 metrics=metrics,
             )
         finally:
@@ -1431,7 +1416,10 @@ async def _run_scenario_1(
             and metrics.http_409_count == 0
             and len(hits) == len(expected_tokens)
             and any(
-                f.attachment_count >= 2 and not f.has_continuation_f4
+                f.attachment_count == 2
+                and not f.has_continuation_f4
+                and "list_dir" not in f.query_text
+                and "在收到工具返回前不要结束回答" not in f.query_text
                 for f in f46_f4_frames
             )
         )
@@ -1496,8 +1484,9 @@ async def _wait_for_active_run_anchor(
     *,
     candidate_keys: Sequence[object] = (),
     session_id: str = "",
-    timeout_s: float,
-) -> tuple[str, str]:
+    timeout_s: float | None = None,
+    turn1_task: asyncio.Task[dict[str, object]] | None = None,
+) -> tuple[str, str] | None:
     """Wait until `_ROBIN_ACTIVE_RUNS` exposes a non-empty `(conversation_id, request_id)`."""
     expected_keys = {
         str(v).strip() for v in (*candidate_keys, session_id) if str(v or "").strip()
@@ -1508,8 +1497,10 @@ async def _wait_for_active_run_anchor(
         )
     active_runs = _get_attr(ve_mods.models, "_ROBIN_ACTIVE_RUNS")
     assert isinstance(active_runs, dict)
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
+    deadline = time.monotonic() + timeout_s if timeout_s is not None else None
+    while True:
+        if turn1_task is not None and turn1_task.done():
+            return None
         for run_obj in list(active_runs.values()):
             exec_state = str(getattr(run_obj, "execution_state", "") or "").upper()
             if exec_state == "TERMINAL" or bool(
@@ -1531,8 +1522,27 @@ async def _wait_for_active_run_anchor(
             req_id = str(getattr(run_obj, "request_id", "") or "")
             if conv_id and req_id:
                 return conv_id, req_id
-        await asyncio.sleep(0.1)
-    return "", ""
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            await asyncio.sleep(min(0.1, remaining))
+        else:
+            await asyncio.sleep(0.1)
+
+
+def _extract_task_outcome(
+    task: asyncio.Task[dict[str, object]] | None,
+) -> tuple[str, str]:
+    """Extract `(status, error)` from a completed or cancelled background turn task."""
+    if task is None or not task.done():
+        return "PENDING", ""
+    if task.cancelled():
+        return "CANCELLED", ""
+    exc = task.exception()
+    if exc is not None:
+        return "ERROR", f"{type(exc).__name__}: {exc}"
+    return "OK", ""
 
 
 async def _run_scenario_2(
@@ -1541,7 +1551,7 @@ async def _run_scenario_2(
     *,
     tmp_dir: Path,
     model_id: str,
-    budget_s: float,
+    timeout_s: float | None = None,
 ) -> dict[str, object]:
     """Scenario 2: No-pending-ERT concurrent `f46.f4` Steer with 2 random-token PNGs."""
     started = time.monotonic()
@@ -1551,6 +1561,7 @@ async def _run_scenario_2(
     case_dir.mkdir(parents=True, exist_ok=True)
     probe_pngs = _generate_distinct_token_pngs(case_dir, count=2, prefix="s2_img")
     expected_tokens = [tok for tok, _ in probe_pngs]
+    turn1_task: asyncio.Task[dict[str, object]] | None = None
 
     try:
         http_client, spec_obj, public_id, cred_id = _discover_live_client(
@@ -1576,25 +1587,30 @@ async def _run_scenario_2(
                 ),
             },
         ]
+        expected_turn2_text = (
+            "停止上面的综述写作。请直接读取这两张图片中的 6 位字母数字验证码，"
+            "原样输出这两个验证码即可。"
+        )
         bp1 = base_payload_fn(spec_obj, body, turn1_messages, credential_id=cred_id)
         assert isinstance(bp1, dict)
 
-        turn1_idle_timeout_s = min(budget_s, _DEFAULT_ACTIVITY_IDLE_TIMEOUT_S)
-        turn1_task: asyncio.Task[dict[str, object]] = asyncio.create_task(
+        turn1_task = asyncio.create_task(
             _run_chat_turn(
                 http_client,
                 spec_obj,
                 bp1,
                 turn1_messages,
                 label="scenario_2:turn1_inflight",
-                budget_s=budget_s,
+                timeout_s=timeout_s,
                 metrics=metrics,
-                activity_idle_timeout_s=turn1_idle_timeout_s,
             )
         )
 
+        early_result: dict[str, object] | None = None
+        res2: dict[str, object] | None = None
         try:
-            anchor_conv, anchor_req = await _wait_for_active_run_anchor(
+            anchor_timeout = timeout_s
+            anchor = await _wait_for_active_run_anchor(
                 ve_mods,
                 candidate_keys=(
                     bp1.get("_ve_session_key"),
@@ -1602,64 +1618,71 @@ async def _run_scenario_2(
                     bp1.get("_ve_session_id"),
                     session_id,
                 ),
-                timeout_s=min(_DEFAULT_ACTIVE_RUN_WAIT_S, budget_s * 0.5),
+                timeout_s=anchor_timeout,
+                turn1_task=turn1_task,
             )
-            if not (anchor_conv and anchor_req):
-                return {
+            if anchor is None or not (anchor[0] and anchor[1]):
+                early_result = {
                     "scenario": "2_no_pending_ert_steer_2img",
                     "status": "FAIL",
-                    "error": "Turn 1 did not expose an active (conversation_id, request_id) anchor before timeout.",
+                    "error": "Turn 1 did not expose an active (conversation_id, request_id) anchor before ending or timing out.",
                     "expected_tokens": expected_tokens,
                     "matched_tokens": [],
                     "wire": metrics.to_summary(),
                     "elapsed_s": round(time.monotonic() - started, 3),
                 }
-
-            steer_messages = list(turn1_messages)
-            steer_messages.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "停止上面的综述写作。请直接读取这两张图片中的 6 位字母数字验证码，"
-                                "原样输出这两个验证码即可。"
-                            ),
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": _png_to_data_url(probe_pngs[0][1])},
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": _png_to_data_url(probe_pngs[1][1])},
-                        },
-                    ],
-                }
-            )
-            bp2 = base_payload_fn(spec_obj, body, steer_messages, credential_id=cred_id)
-            assert isinstance(bp2, dict)
-            res2 = await _run_chat_turn(
-                http_client,
-                spec_obj,
-                bp2,
-                steer_messages,
-                label="scenario_2:steer_2img",
-                budget_s=budget_s,
-                metrics=metrics,
-                wait_for_before_budget=turn1_task,
-            )
-            if not turn1_task.done():
-                try:
-                    await turn1_task
-                except Exception:
-                    pass
+            else:
+                steer_messages = list(turn1_messages)
+                steer_messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": expected_turn2_text,
+                            },
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": _png_to_data_url(probe_pngs[0][1])
+                                },
+                            },
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": _png_to_data_url(probe_pngs[1][1])
+                                },
+                            },
+                        ],
+                    }
+                )
+                bp2 = base_payload_fn(
+                    spec_obj, body, steer_messages, credential_id=cred_id
+                )
+                assert isinstance(bp2, dict)
+                res2 = await _run_chat_turn(
+                    http_client,
+                    spec_obj,
+                    bp2,
+                    steer_messages,
+                    label="scenario_2:steer_2img",
+                    timeout_s=timeout_s,
+                    metrics=metrics,
+                )
+                if not turn1_task.done():
+                    await asyncio.gather(turn1_task, return_exceptions=True)
         finally:
             if not turn1_task.done():
                 turn1_task.cancel()
             await asyncio.gather(turn1_task, return_exceptions=True)
 
+        turn1_status, turn1_error = _extract_task_outcome(turn1_task)
+        if early_result is not None:
+            early_result["turn1_status"] = turn1_status
+            early_result["turn1_error"] = turn1_error
+            return early_result
+
+        assert res2 is not None
         reply = str(res2["content"])
         hits = _matched_tokens(reply, expected_tokens)
         f46_f4_frames = [f for f in metrics.steer_frames if f.has_f46_f4]
@@ -1668,7 +1691,10 @@ async def _run_scenario_2(
             and metrics.http_409_count == 0
             and len(hits) == len(expected_tokens)
             and any(
-                f.attachment_count >= 2 and not f.has_continuation_f4
+                f.attachment_count == 2
+                and not f.has_continuation_f4
+                and "分布式系统一致性算法综述" not in f.query_text
+                and f.query_text.strip() == expected_turn2_text
                 for f in f46_f4_frames
             )
         )
@@ -1680,10 +1706,13 @@ async def _run_scenario_2(
             "token_hit_ratio": f"{len(hits)}/{len(expected_tokens)}",
             "steer_f46_f4_observed": bool(f46_f4_frames),
             "reply_excerpt": reply[:240],
+            "turn1_status": turn1_status,
+            "turn1_error": turn1_error,
             "wire": metrics.to_summary(),
             "elapsed_s": round(time.monotonic() - started, 3),
         }
     except Exception as exc:
+        turn1_status, turn1_error = _extract_task_outcome(turn1_task)
         return {
             "scenario": "2_no_pending_ert_steer_2img",
             "status": "ERROR",
@@ -1691,6 +1720,8 @@ async def _run_scenario_2(
             "traceback": traceback.format_exc(limit=4),
             "expected_tokens": expected_tokens,
             "matched_tokens": [],
+            "turn1_status": turn1_status,
+            "turn1_error": turn1_error,
             "wire": metrics.to_summary(),
             "elapsed_s": round(time.monotonic() - started, 3),
         }
@@ -1704,7 +1735,7 @@ async def _run_scenario_3(
     *,
     tmp_dir: Path,
     model_id: str,
-    budget_s: float,
+    timeout_s: float | None = None,
     carryover: _SteeredSessionCarryover | None,
     prereq_failed_result: dict[str, object] | None = None,
 ) -> dict[str, object]:
@@ -1726,7 +1757,7 @@ async def _run_scenario_3(
             tap,
             tmp_dir=tmp_dir,
             model_id=model_id,
-            budget_s=budget_s,
+            timeout_s=timeout_s,
         )
         if active_carryover is None or s1_res.get("status") != "PASS":
             return {
@@ -1770,7 +1801,7 @@ async def _run_scenario_3(
             bp,
             messages,
             label="scenario_3:followup",
-            budget_s=budget_s,
+            timeout_s=timeout_s,
             metrics=metrics,
         )
         reply = str(res["content"])
@@ -1820,7 +1851,7 @@ async def _run_scenario_4c_live_routing(
     *,
     tmp_dir: Path,
     model_id: str,
-    budget_s: float,
+    timeout_s: float | None = None,
 ) -> dict[str, object]:
     """Opt-in live probe (`4c`) confirming `read_image` routes through ERT."""
     started = time.monotonic()
@@ -1873,7 +1904,7 @@ async def _run_scenario_4c_live_routing(
                 bp,
                 messages,
                 label=f"scenario_4c:hop{hop}",
-                budget_s=budget_s,
+                timeout_s=timeout_s,
                 metrics=metrics,
             )
             if res["finish"] != "tool_calls":
@@ -1951,7 +1982,7 @@ async def _run_scenario_4(
     *,
     tmp_dir: Path,
     model_id: str,
-    budget_s: float,
+    timeout_s: float | None = None,
     enable_live_relay_routing: bool,
 ) -> dict[str, object]:
     """Scenario 4: `read_image` regression (`4a` matrix ERT, `4b` tools/list, `4c` opt-in)."""
@@ -1982,7 +2013,7 @@ async def _run_scenario_4(
             tap,
             tmp_dir=tmp_dir,
             model_id=model_id,
-            budget_s=budget_s,
+            timeout_s=timeout_s,
         )
     else:
         sub_4c = {
@@ -2108,6 +2139,7 @@ async def _dry_run_check_live_wire_tap(
         assert obs_steer.conv_id == "c_dry_steer_01"
         assert obs_steer.steer_active_req_id == "r_dry_active_01"
         assert obs_steer.attachment_count == 2
+        assert obs_steer.query_text == "Read both synthetic probe images."
 
         # 2. ExecuteRemoteTools open count (window isolation: outside vs inside steer window)
         next_sid[0] = 9
@@ -2307,12 +2339,12 @@ async def _dry_run_check_active_run_anchor(
             conversation_id="c_dry_anchor",
             request_id="r_dry_anchor",
         )
-        conv_id, req_id = await _wait_for_active_run_anchor(
+        anchor = await _wait_for_active_run_anchor(
             ve_mods,
             candidate_keys=(skey, bkey, csid),
             timeout_s=0.5,
         )
-        assert conv_id == "c_dry_anchor" and req_id == "r_dry_anchor"
+        assert anchor == ("c_dry_anchor", "r_dry_anchor")
 
         empty_guard_raised = False
         try:
@@ -2326,11 +2358,77 @@ async def _dry_run_check_active_run_anchor(
             empty_guard_raised = True
         assert empty_guard_raised, "Expected ValueError on empty candidate key set"
 
+        missing_key = f"dry_missing_{secrets.token_hex(4)}"
+
+        async def _finish_early() -> dict[str, object]:
+            await asyncio.sleep(0.02)
+            return {"content": "done"}
+
+        early_done_task = asyncio.create_task(_finish_early())
+        early_done_anchor = await asyncio.wait_for(
+            _wait_for_active_run_anchor(
+                ve_mods,
+                candidate_keys=(missing_key,),
+                timeout_s=None,
+                turn1_task=early_done_task,
+            ),
+            timeout=1.0,
+        )
+        assert early_done_anchor is None
+        assert early_done_task.done()
+
+        async def _fail_early() -> dict[str, object]:
+            await asyncio.sleep(0.02)
+            raise RuntimeError("turn1_anchor_abort")
+
+        early_fail_task = asyncio.create_task(_fail_early())
+        try:
+            early_fail_anchor = await asyncio.wait_for(
+                _wait_for_active_run_anchor(
+                    ve_mods,
+                    candidate_keys=(missing_key,),
+                    timeout_s=None,
+                    turn1_task=early_fail_task,
+                ),
+                timeout=1.0,
+            )
+            assert early_fail_anchor is None
+            assert early_fail_task.done()
+        finally:
+            await asyncio.gather(early_fail_task, return_exceptions=True)
+
+        async def _hang_forever() -> dict[str, object]:
+            await asyncio.sleep(10.0)
+            return {"content": "never"}
+
+        hanging_task = asyncio.create_task(_hang_forever())
+        try:
+            t0 = time.monotonic()
+            timed_out_anchor = await asyncio.wait_for(
+                _wait_for_active_run_anchor(
+                    ve_mods,
+                    candidate_keys=(missing_key,),
+                    timeout_s=0.05,
+                    turn1_task=hanging_task,
+                ),
+                timeout=1.0,
+            )
+            elapsed_timeout = time.monotonic() - t0
+            assert timed_out_anchor is None
+            assert 0.04 <= elapsed_timeout < 0.8
+            assert not hanging_task.done()
+        finally:
+            hanging_task.cancel()
+            await asyncio.gather(hanging_task, return_exceptions=True)
+
         return {
             "status": "PASS",
             "matched_hashed_keys": True,
             "skipped_terminal_and_superseded": True,
             "empty_key_guard_raised": empty_guard_raised,
+            "turn1_early_done_exits_without_deadlock": True,
+            "turn1_early_error_exits_without_deadlock": True,
+            "explicit_timeout_returns_none": True,
         }
     finally:
         active_runs.pop(term_id, None)
@@ -2449,10 +2547,10 @@ async def _dry_run_check_scenario_1_to_3_isolation(
         messages: list[dict[str, object]],
         *,
         label: str,
-        budget_s: float,
+        timeout_s: float | None = None,
         metrics: _WireMetrics | None = None,
     ) -> dict[str, object]:
-        _ = budget_s, metrics
+        _ = timeout_s, metrics
         if label == "scenario_1:turn1_tool_hop":
             return {
                 "finish": "tool_calls",
@@ -2491,7 +2589,7 @@ async def _dry_run_check_scenario_1_to_3_isolation(
             tap,
             tmp_dir=tmp_dir / "dry_s1_isolation",
             model_id=model_id,
-            budget_s=10.0,
+            timeout_s=None,
         )
         assert s1_res["status"] == "FAIL"
         assert s1_res.get("finish") == "tool_calls"
@@ -2516,7 +2614,7 @@ async def _dry_run_check_scenario_1_to_3_isolation(
             tap,
             tmp_dir=tmp_dir / "dry_s3_isolation",
             model_id=model_id,
-            budget_s=10.0,
+            timeout_s=None,
             carryover=carryover,
             prereq_failed_result=s1_res,
         )
@@ -2537,8 +2635,31 @@ async def _dry_run_check_scenario_1_to_3_isolation(
         mod_globals["_run_scenario_1"] = orig_s1
 
 
-async def _dry_run_check_budget_waits_for_old_stream() -> dict[str, object]:
-    """Verify `_run_chat_turn` activity-idle timeout, wait_for_before_budget, and cleanup."""
+async def _dry_run_check_turn_runner_and_turn1_reporting(
+    ve_mods: _VeModules,
+    tap: _LiveWireTap,
+    tmp_dir: Path,
+    model_id: str,
+) -> dict[str, object]:
+    """Verify timeout_s=None delegation, explicit timeout aclose, and Scenario 2 turn1 reporting."""
+    mod_globals = globals()
+    for removed_const in (
+        "_DEFAULT_BUDGET_S",
+        "_DEFAULT_ACTIVITY_IDLE_TIMEOUT_S",
+        "_DEFAULT_HARD_CAP_S",
+        "_DEFAULT_ACTIVE_RUN_WAIT_S",
+    ):
+        assert removed_const not in mod_globals, (
+            f"Legacy timeout constant must be removed: {removed_const}"
+        )
+
+    default_args = _parse_args([])
+    assert default_args.timeout is None, (
+        f"Expected default --timeout to be None, got {default_args.timeout!r}"
+    )
+    assert not hasattr(default_args, "budget"), "Legacy --budget option must be removed"
+    custom_args = _parse_args(["--timeout", "42.5"])
+    assert custom_args.timeout == 42.5
 
     def _make_sse_chunk(text: str, *, finish: str = "") -> bytes:
         payload: dict[str, object] = {
@@ -2569,204 +2690,63 @@ async def _dry_run_check_budget_waits_for_old_stream() -> dict[str, object]:
         ) -> tuple[object, object]:
             return await self._handler(spec_obj, base_payload, messages)
 
-    class _NeverDoneStub:
-        def done(self) -> bool:
-            return False
-
-    # Case 1: Old stream streams beyond budget_s then ends naturally; new stream completes across slices
-    turn1_done_ev = asyncio.Event()
-
-    async def _c1_handler(
-        _spec: object,
-        bp: dict[str, object],
-        _msgs: list[dict[str, object]],
-    ) -> tuple[object, object]:
-        role = str(bp.get("role_tag", ""))
-        if role == "turn1":
-
-            async def _gen1() -> AsyncIterator[bytes]:
-                for idx in range(6):
-                    await asyncio.sleep(0.04)
-                    yield _make_sse_chunk(f"A{idx}", finish="stop" if idx == 5 else "")
-                turn1_done_ev.set()
-
-            return (_gen1(), None)
-
-        async def _gen2() -> AsyncIterator[bytes]:
-            await turn1_done_ev.wait()
-            for idx in range(3):
-                await asyncio.sleep(0.03)
-                yield _make_sse_chunk(f"B{idx}", finish="stop" if idx == 2 else "")
-
-        return (_gen2(), None)
-
-    c1_client = _FakeChatClient(_c1_handler)
-    c1_turn1 = asyncio.create_task(
-        _run_chat_turn(
-            c1_client,
-            object(),
-            {"role_tag": "turn1"},
-            [],
-            label="dry_c1:turn1",
-            budget_s=0.14,
-            activity_idle_timeout_s=0.12,
-            hard_cap_s=2.0,
-        )
-    )
-    c1_res2 = await _run_chat_turn(
-        c1_client,
-        object(),
-        {"role_tag": "res2"},
-        [],
-        label="dry_c1:res2",
-        budget_s=0.18,
-        wait_for_before_budget=c1_turn1,
-        hard_cap_s=2.0,
-    )
-    c1_res1 = await c1_turn1
-    assert c1_res1["content"] == "A0A1A2A3A4A5", f"Case 1 turn1 mismatch: {c1_res1!r}"
-    assert c1_res2["content"] == "B0B1B2", f"Case 1 res2 mismatch: {c1_res2!r}"
-
-    # Case 2: res2 finishes before turn1_task; normal path awaits turn1_task natural drain without cancel
-    c2_turn1_natural = False
-    c2_turn1_cancelled = False
-
-    async def _c2_handler(
-        _spec: object,
-        bp: dict[str, object],
-        _msgs: list[dict[str, object]],
-    ) -> tuple[object, object]:
-        role = str(bp.get("role_tag", ""))
-        if role == "turn1":
-
-            async def _gen1() -> AsyncIterator[bytes]:
-                nonlocal c2_turn1_natural, c2_turn1_cancelled
-                try:
-                    for idx in range(5):
-                        await asyncio.sleep(0.035)
-                        yield _make_sse_chunk(
-                            f"T{idx}", finish="stop" if idx == 4 else ""
-                        )
-                    c2_turn1_natural = True
-                except asyncio.CancelledError:
-                    c2_turn1_cancelled = True
-                    raise
-
-            return (_gen1(), None)
-
-        async def _gen2() -> AsyncIterator[bytes]:
-            await asyncio.sleep(0.01)
-            yield _make_sse_chunk("FAST", finish="stop")
-
-        return (_gen2(), None)
-
-    c2_client = _FakeChatClient(_c2_handler)
-    c2_turn1 = asyncio.create_task(
-        _run_chat_turn(
-            c2_client,
-            object(),
-            {"role_tag": "turn1"},
-            [],
-            label="dry_c2:turn1",
-            budget_s=0.10,
-            activity_idle_timeout_s=0.12,
-            hard_cap_s=2.0,
-        )
-    )
-    c2_res2 = await _run_chat_turn(
-        c2_client,
-        object(),
-        {"role_tag": "res2"},
-        [],
-        label="dry_c2:res2",
-        budget_s=0.15,
-        wait_for_before_budget=c2_turn1,
-        hard_cap_s=2.0,
-    )
-    c2_res2_finished_before_turn1 = not c2_turn1.done()
-    assert c2_res2_finished_before_turn1, "Case 2 expected res2 to finish before turn1"
-    c2_res1 = await c2_turn1
-    assert c2_turn1_natural and not c2_turn1_cancelled
-    assert c2_res1["content"] == "T0T1T2T3T4"
-    assert c2_res2["content"] == "FAST"
-
-    # Case 3: Stalled old stream exits on activity_idle_timeout_s with clean aclose
-    c3_closed = False
-
-    async def _c3_handler(
+    # 1. timeout_s=None does not truncate slow multi-chunk streams
+    async def _slow_complete_handler(
         _spec: object,
         _bp: dict[str, object],
         _msgs: list[dict[str, object]],
     ) -> tuple[object, object]:
         async def _gen() -> AsyncIterator[bytes]:
-            nonlocal c3_closed
+            for idx in range(5):
+                await asyncio.sleep(0.03)
+                yield _make_sse_chunk(f"P{idx}", finish="stop" if idx == 4 else "")
+
+        return (_gen(), None)
+
+    res_none = await _run_chat_turn(
+        _FakeChatClient(_slow_complete_handler),
+        object(),
+        {},
+        [],
+        label="dry:timeout_none",
+        timeout_s=None,
+    )
+    assert res_none["content"] == "P0P1P2P3P4" and res_none["finish"] == "stop"
+
+    # 2. Explicit timeout_s raises TimeoutError and triggers aclose() on stream read & open
+    stream_closed = False
+
+    async def _stalled_stream_handler(
+        _spec: object,
+        _bp: dict[str, object],
+        _msgs: list[dict[str, object]],
+    ) -> tuple[object, object]:
+        async def _gen() -> AsyncIterator[bytes]:
+            nonlocal stream_closed
             try:
-                yield _make_sse_chunk("ONE")
+                yield _make_sse_chunk("PARTIAL")
                 await asyncio.sleep(5.0)
             finally:
-                c3_closed = True
+                stream_closed = True
 
         return (_gen(), None)
 
-    c3_t0 = time.monotonic()
-    c3_timed_out = False
+    t0 = time.monotonic()
+    read_timed_out = False
     try:
         await _run_chat_turn(
-            _FakeChatClient(_c3_handler),
+            _FakeChatClient(_stalled_stream_handler),
             object(),
             {},
             [],
-            label="dry_c3:stalled",
-            budget_s=2.0,
-            activity_idle_timeout_s=0.12,
-            hard_cap_s=3.0,
+            label="dry:explicit_timeout_read",
+            timeout_s=0.10,
         )
     except TimeoutError:
-        c3_timed_out = True
-    c3_elapsed = time.monotonic() - c3_t0
-    assert c3_timed_out and c3_closed and c3_elapsed < 1.0
+        read_timed_out = True
+    assert read_timed_out and stream_closed and (time.monotonic() - t0) < 0.8
 
-    # Case 4: Infinite old stream exits on defensive hard_cap_s with clean aclose
-    c4_closed = False
-
-    async def _c4_handler(
-        _spec: object,
-        _bp: dict[str, object],
-        _msgs: list[dict[str, object]],
-    ) -> tuple[object, object]:
-        async def _gen() -> AsyncIterator[bytes]:
-            nonlocal c4_closed
-            idx = 0
-            try:
-                while True:
-                    yield _make_sse_chunk(f"I{idx}")
-                    idx += 1
-                    await asyncio.sleep(0.03)
-            finally:
-                c4_closed = True
-
-        return (_gen(), None)
-
-    c4_t0 = time.monotonic()
-    c4_timed_out = False
-    try:
-        await _run_chat_turn(
-            _FakeChatClient(_c4_handler),
-            object(),
-            {},
-            [],
-            label="dry_c4:infinite",
-            budget_s=0.08,
-            activity_idle_timeout_s=0.15,
-            hard_cap_s=0.22,
-        )
-    except TimeoutError:
-        c4_timed_out = True
-    c4_elapsed = time.monotonic() - c4_t0
-    assert c4_timed_out and c4_closed and 0.18 <= c4_elapsed < 1.0
-
-    # Case 5: Stalled chat_stream(...) open respects budget_s and defensive hard_cap_s
-    async def _c5_stalled_open(
+    async def _stalled_open_handler(
         _spec: object,
         _bp: dict[str, object],
         _msgs: list[dict[str, object]],
@@ -2774,111 +2754,507 @@ async def _dry_run_check_budget_waits_for_old_stream() -> dict[str, object]:
         await asyncio.sleep(5.0)
         return (None, None)
 
-    c5a_timed_out = False
-    c5a_t0 = time.monotonic()
+    t1 = time.monotonic()
+    open_timed_out = False
     try:
         await _run_chat_turn(
-            _FakeChatClient(_c5_stalled_open),
+            _FakeChatClient(_stalled_open_handler),
             object(),
             {},
             [],
-            label="dry_c5a:open_budget",
-            budget_s=0.10,
-            hard_cap_s=2.0,
+            label="dry:explicit_timeout_open",
+            timeout_s=0.08,
         )
     except TimeoutError:
-        c5a_timed_out = True
-    c5a_elapsed = time.monotonic() - c5a_t0
-    assert c5a_timed_out and c5a_elapsed < 0.8
+        open_timed_out = True
+    assert open_timed_out and (time.monotonic() - t1) < 0.8
 
-    c5b_timed_out = False
-    c5b_t0 = time.monotonic()
+    # 3. Scenario 2 real execution paths for timeout_s=None and turn1_status/turn1_error
+    spec_cls = _get_attr(ve_mods.models, "GeminiModelSpec")
+    from_pub = _get_attr(spec_cls, "from_public_id")
+    assert callable(from_pub)
+    spec_obj = from_pub(model_id)
+    public_id = str(_get_attr(spec_obj, "public_id"))
+
+    orig_discover = mod_globals["_discover_live_client"]
+    orig_wait_anchor = mod_globals["_wait_for_active_run_anchor"]
     try:
-        await _run_chat_turn(
-            _FakeChatClient(_c5_stalled_open),
-            object(),
-            {},
-            [],
-            label="dry_c5b:open_hard_cap",
-            budget_s=0.08,
-            wait_for_before_budget=_NeverDoneStub(),
-            hard_cap_s=0.20,
+        # 3a. Anchor miss with timeout_s=None passes anchor_timeout=None and turn1_task, cancels turn1 cleanly
+        s2a_turn1_closed = False
+        s2a_anchor_timeouts: list[float | None] = []
+        s2a_anchor_tasks: list[asyncio.Task[dict[str, object]] | None] = []
+
+        async def _s2a_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            _msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            async def _gen() -> AsyncIterator[bytes]:
+                nonlocal s2a_turn1_closed
+                try:
+                    yield _make_sse_chunk("WAIT")
+                    await asyncio.sleep(5.0)
+                finally:
+                    s2a_turn1_closed = True
+
+            return (_gen(), None)
+
+        s2a_client = _FakeChatClient(_s2a_handler)
+
+        def _s2a_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2a_client, spec_obj, public_id, "cred_dry_s2a"
+
+        async def _s2a_wait_anchor(
+            _ve_mods: _VeModules,
+            *,
+            candidate_keys: Sequence[object] = (),
+            session_id: str = "",
+            timeout_s: float | None = None,
+            turn1_task: asyncio.Task[dict[str, object]] | None = None,
+        ) -> tuple[str, str] | None:
+            _ = candidate_keys, session_id
+            s2a_anchor_timeouts.append(timeout_s)
+            s2a_anchor_tasks.append(turn1_task)
+            await asyncio.sleep(0.02)
+            return None
+
+        mod_globals["_discover_live_client"] = _s2a_discover
+        mod_globals["_wait_for_active_run_anchor"] = _s2a_wait_anchor
+        res_s2a = await _run_scenario_2(
+            ve_mods,
+            tap,
+            tmp_dir=tmp_dir / "dry_s2_anchor_timeout",
+            model_id=model_id,
+            timeout_s=None,
         )
-    except TimeoutError:
-        c5b_timed_out = True
-    c5b_elapsed = time.monotonic() - c5b_t0
-    assert c5b_timed_out and 0.16 <= c5b_elapsed < 1.0
+        assert s2a_anchor_timeouts == [None]
+        assert len(s2a_anchor_tasks) == 1 and s2a_anchor_tasks[0] is not None
+        assert res_s2a["status"] == "FAIL"
+        assert res_s2a["turn1_status"] == "CANCELLED"
+        assert res_s2a["turn1_error"] == ""
+        assert s2a_turn1_closed
 
-    # Case 6: res2 exceeds budget_s AFTER old stream finishes
-    c6_res2_closed = False
+        # 3b. turn1_task fails early before res2 completes
+        s2b_failed_ev = asyncio.Event()
 
-    async def _c6_handler(
-        _spec: object,
-        bp: dict[str, object],
-        _msgs: list[dict[str, object]],
-    ) -> tuple[object, object]:
-        role = str(bp.get("role_tag", ""))
-        if role == "turn1":
+        async def _s2b_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            if len(msgs) <= 2:
+                s2b_failed_ev.set()
+                raise RuntimeError("turn1_early_boom")
 
-            async def _gen1() -> AsyncIterator[bytes]:
-                await asyncio.sleep(0.14)
-                yield _make_sse_chunk("OLD", finish="stop")
+            async def _gen2() -> AsyncIterator[bytes]:
+                yield _make_sse_chunk("STEER_OK", finish="stop")
 
-            return (_gen1(), None)
+            return (_gen2(), None)
 
-        async def _gen2() -> AsyncIterator[bytes]:
-            nonlocal c6_res2_closed
-            try:
-                yield _make_sse_chunk("PARTIAL")
-                await asyncio.sleep(5.0)
-            finally:
-                c6_res2_closed = True
+        s2b_client = _FakeChatClient(_s2b_handler)
 
-        return (_gen2(), None)
+        def _s2b_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2b_client, spec_obj, public_id, "cred_dry_s2b"
 
-    c6_client = _FakeChatClient(_c6_handler)
-    c6_turn1 = asyncio.create_task(
-        _run_chat_turn(
-            c6_client,
-            object(),
-            {"role_tag": "turn1"},
-            [],
-            label="dry_c6:turn1",
-            budget_s=0.5,
-            activity_idle_timeout_s=0.4,
-            hard_cap_s=2.0,
+        async def _s2b_wait_anchor(
+            _ve_mods: _VeModules,
+            *,
+            candidate_keys: Sequence[object] = (),
+            session_id: str = "",
+            timeout_s: float | None = None,
+            turn1_task: asyncio.Task[dict[str, object]] | None = None,
+        ) -> tuple[str, str] | None:
+            _ = candidate_keys, session_id, timeout_s, turn1_task
+            await s2b_failed_ev.wait()
+            return "c_dry_s2b", "r_dry_s2b"
+
+        mod_globals["_discover_live_client"] = _s2b_discover
+        mod_globals["_wait_for_active_run_anchor"] = _s2b_wait_anchor
+        res_s2b = await _run_scenario_2(
+            ve_mods,
+            tap,
+            tmp_dir=tmp_dir / "dry_s2_turn1_early_fail",
+            model_id=model_id,
+            timeout_s=None,
         )
-    )
-    c6_t0 = time.monotonic()
-    c6_timed_out = False
-    try:
-        await _run_chat_turn(
-            c6_client,
-            object(),
-            {"role_tag": "res2"},
-            [],
-            label="dry_c6:res2_timeout",
-            budget_s=0.12,
-            wait_for_before_budget=c6_turn1,
-            hard_cap_s=2.0,
+        assert res_s2b["turn1_status"] == "ERROR"
+        assert "RuntimeError: turn1_early_boom" in str(res_s2b["turn1_error"])
+
+        # 3c. turn1_task fails while awaited after res2 completes
+        s2c_res2_done_ev = asyncio.Event()
+
+        async def _s2c_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            if len(msgs) <= 2:
+
+                async def _gen1() -> AsyncIterator[bytes]:
+                    yield _make_sse_chunk("T1_PART")
+                    await s2c_res2_done_ev.wait()
+                    raise RuntimeError("turn1_wait_boom")
+
+                return (_gen1(), None)
+
+            async def _gen2() -> AsyncIterator[bytes]:
+                yield _make_sse_chunk("STEER_DONE", finish="stop")
+                s2c_res2_done_ev.set()
+
+            return (_gen2(), None)
+
+        s2c_client = _FakeChatClient(_s2c_handler)
+
+        def _s2c_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2c_client, spec_obj, public_id, "cred_dry_s2c"
+
+        async def _s2c_wait_anchor(
+            _ve_mods: _VeModules,
+            *,
+            candidate_keys: Sequence[object] = (),
+            session_id: str = "",
+            timeout_s: float | None = None,
+            turn1_task: asyncio.Task[dict[str, object]] | None = None,
+        ) -> tuple[str, str] | None:
+            _ = candidate_keys, session_id, timeout_s, turn1_task
+            return "c_dry_s2c", "r_dry_s2c"
+
+        mod_globals["_discover_live_client"] = _s2c_discover
+        mod_globals["_wait_for_active_run_anchor"] = _s2c_wait_anchor
+        res_s2c = await _run_scenario_2(
+            ve_mods,
+            tap,
+            tmp_dir=tmp_dir / "dry_s2_turn1_wait_fail",
+            model_id=model_id,
+            timeout_s=None,
         )
-    except TimeoutError:
-        c6_timed_out = True
-    c6_elapsed = time.monotonic() - c6_t0
-    await c6_turn1
-    assert c6_timed_out and c6_res2_closed and 0.22 <= c6_elapsed < 1.2
+        assert res_s2c["turn1_status"] == "ERROR"
+        assert "RuntimeError: turn1_wait_boom" in str(res_s2c["turn1_error"])
+
+        # 3d. res2 raises exception caught by outer except; turn1_task cancelled and reported
+        s2d_turn1_started_ev = asyncio.Event()
+        s2d_turn1_closed = False
+
+        async def _s2d_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            if len(msgs) <= 2:
+
+                async def _gen1() -> AsyncIterator[bytes]:
+                    nonlocal s2d_turn1_closed
+                    try:
+                        s2d_turn1_started_ev.set()
+                        yield _make_sse_chunk("T1_RUN")
+                        await asyncio.sleep(5.0)
+                    finally:
+                        s2d_turn1_closed = True
+
+                return (_gen1(), None)
+
+            await s2d_turn1_started_ev.wait()
+            raise RuntimeError("res2_outer_boom")
+
+        s2d_client = _FakeChatClient(_s2d_handler)
+
+        def _s2d_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2d_client, spec_obj, public_id, "cred_dry_s2d"
+
+        mod_globals["_discover_live_client"] = _s2d_discover
+        mod_globals["_wait_for_active_run_anchor"] = _s2c_wait_anchor
+        res_s2d = await _run_scenario_2(
+            ve_mods,
+            tap,
+            tmp_dir=tmp_dir / "dry_s2_res2_outer_exc",
+            model_id=model_id,
+            timeout_s=None,
+        )
+        assert res_s2d["status"] == "ERROR"
+        assert "res2_outer_boom" in str(res_s2d["error"])
+        assert res_s2d["turn1_status"] == "CANCELLED"
+        assert res_s2d["turn1_error"] == ""
+        assert s2d_turn1_closed
+
+        # 3e. Normal completion reports turn1_status=OK and empty turn1_error
+        async def _s2e_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            if len(msgs) <= 2:
+
+                async def _gen1() -> AsyncIterator[bytes]:
+                    await asyncio.sleep(0.02)
+                    yield _make_sse_chunk("T1_OK", finish="stop")
+
+                return (_gen1(), None)
+
+            async def _gen2() -> AsyncIterator[bytes]:
+                yield _make_sse_chunk("T2_OK", finish="stop")
+
+            return (_gen2(), None)
+
+        s2e_client = _FakeChatClient(_s2e_handler)
+
+        def _s2e_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2e_client, spec_obj, public_id, "cred_dry_s2e"
+
+        mod_globals["_discover_live_client"] = _s2e_discover
+        mod_globals["_wait_for_active_run_anchor"] = _s2c_wait_anchor
+        res_s2e = await _run_scenario_2(
+            ve_mods,
+            tap,
+            tmp_dir=tmp_dir / "dry_s2_normal_ok",
+            model_id=model_id,
+            timeout_s=None,
+        )
+        assert res_s2e["turn1_status"] == "OK"
+        assert res_s2e["turn1_error"] == ""
+
+        # 3f. Real _wait_for_active_run_anchor with timeout_s=None exits promptly when turn1 fails without anchor
+        async def _s2f_handler(
+            _spec: object,
+            _bp: dict[str, object],
+            _msgs: list[dict[str, object]],
+        ) -> tuple[object, object]:
+            await asyncio.sleep(0.02)
+            raise RuntimeError("turn1_no_anchor_boom")
+
+        s2f_client = _FakeChatClient(_s2f_handler)
+
+        def _s2f_discover(
+            _ve_mods: _VeModules, _model_id: str
+        ) -> tuple[object, object, str, str]:
+            return s2f_client, spec_obj, public_id, "cred_dry_s2f"
+
+        mod_globals["_discover_live_client"] = _s2f_discover
+        mod_globals["_wait_for_active_run_anchor"] = orig_wait_anchor
+        res_s2f = await asyncio.wait_for(
+            _run_scenario_2(
+                ve_mods,
+                tap,
+                tmp_dir=tmp_dir / "dry_s2_real_anchor_turn1_fail",
+                model_id=model_id,
+                timeout_s=None,
+            ),
+            timeout=1.0,
+        )
+        assert res_s2f["status"] == "FAIL"
+        assert res_s2f["turn1_status"] == "ERROR"
+        assert "RuntimeError: turn1_no_anchor_boom" in str(res_s2f["turn1_error"])
+    finally:
+        mod_globals["_discover_live_client"] = orig_discover
+        mod_globals["_wait_for_active_run_anchor"] = orig_wait_anchor
 
     return {
         "status": "PASS",
         "cases": {
-            "1_old_stream_exceeds_budget_new_stream_completes": True,
-            "2_res2_before_turn1_waits_natural_drain": True,
-            "3_stalled_old_stream_activity_idle_timeout": True,
-            "4_infinite_old_stream_hard_cap": True,
-            "5_stalled_open_budget_and_hard_cap": True,
-            "6_res2_budget_after_old_stream_done": True,
+            "legacy_timeout_constants_removed": True,
+            "cli_timeout_default_none": True,
+            "timeout_none_no_truncation": True,
+            "explicit_timeout_raises_and_acloses": True,
+            "scenario_2_anchor_timeout_cancel_with_none": True,
+            "scenario_2_turn1_early_failure": True,
+            "scenario_2_turn1_wait_failure": True,
+            "scenario_2_res2_outer_exception": True,
+            "scenario_2_turn1_normal_ok": True,
+            "scenario_2_real_anchor_exits_on_turn1_failure": True,
         },
     }
+
+
+async def _dry_run_check_scenario_2_steer_delta(
+    ve_mods: _VeModules,
+    tap: _LiveWireTap,
+    tmp_dir: Path,
+    model_id: str,
+) -> dict[str, object]:
+    """Verify no-assistant Scenario 2 delta extraction and f46.f4 wire decode."""
+    spec_cls = _get_attr(ve_mods.models, "GeminiModelSpec")
+    from_pub = _get_attr(spec_cls, "from_public_id")
+    base_payload_fn = _get_attr(ve_mods.actor, "_gemini_base_payload")
+    active_runs = _get_attr(ve_mods.models, "_ROBIN_ACTIVE_RUNS")
+    run_cls = _get_attr(ve_mods.projectors, "_RobinRunState")
+    mux_cls = _get_attr(ve_mods.h2_mux, "_RobinHTTP2Mux")
+    resp_cls = _get_attr(ve_mods.h2_mux, "_RobinHTTP2Response")
+    build_pq_frames = _get_attr(ve_mods.payload, "_robin_build_process_query_frames")
+    assert (
+        callable(from_pub)
+        and callable(base_payload_fn)
+        and callable(run_cls)
+        and callable(resp_cls)
+        and callable(build_pq_frames)
+    )
+    assert isinstance(active_runs, dict)
+
+    case_dir = tmp_dir / "dry_s2_steer_delta"
+    probe_pngs = _generate_distinct_token_pngs(case_dir, count=2, prefix="dry_s2")
+    spec_obj = from_pub(model_id)
+    public_id = str(_get_attr(spec_obj, "public_id"))
+    sid = f"dry_s2_delta_{secrets.token_hex(4)}"
+    cred_id = "cred_dry_s2_delta"
+    body: dict[str, object] = {
+        "model": public_id,
+        "stream": True,
+        "session_id": sid,
+        "user": sid,
+    }
+    turn1_prompt = (
+        "请详细撰写一篇不少于 12 个章节的分布式系统一致性算法综述，"
+        "逐章展开每个协议的推导细节与工程实现权衡。"
+    )
+    expected_turn2_text = (
+        "停止上面的综述写作。请直接读取这两张图片中的 6 位字母数字验证码，"
+        "原样输出这两个验证码即可。"
+    )
+    turn1_messages: list[dict[str, object]] = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": turn1_prompt},
+    ]
+    bp1 = base_payload_fn(spec_obj, body, turn1_messages, credential_id=cred_id)
+    assert isinstance(bp1, dict)
+    skey = str(bp1.get("_ve_session_key") or "")
+    bkey = str(bp1.get("_ve_boot_key") or "")
+    csid = str(bp1.get("_ve_session_id") or "")
+    assert skey or bkey or csid
+
+    run_id = f"dry_s2_run_{secrets.token_hex(4)}"
+    active_run = run_cls(
+        run_id=run_id,
+        session_key=skey,
+        client_session_id=csid,
+        principal_id=cred_id,
+        boot_key=bkey,
+        conversation_id="c_dry_s2_delta_01",
+        request_id="r_dry_s2_delta_01",
+        initial_messages=list(turn1_messages),
+    )
+
+    async def _fake_open_stream(
+        _mux_self: object,
+        _path: str,
+        _headers: object,
+        _payload: bytes = b"",
+        **_kwargs: object,
+    ) -> object:
+        return resp_cls(200, {}, None, None, None, 21)
+
+    class _DummyMux:
+        def __init__(self) -> None:
+            self.streams: dict[int, object] = {}
+
+    tap.restore()
+    orig_open_stream = _get_attr(mux_cls, "open_stream")
+    probe_tap: _LiveWireTap | None = None
+    try:
+        active_runs[run_id] = active_run
+        steer_messages = list(turn1_messages)
+        steer_messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": expected_turn2_text},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": _png_to_data_url(probe_pngs[0][1])},
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": _png_to_data_url(probe_pngs[1][1])},
+                    },
+                ],
+            }
+        )
+        bp2 = base_payload_fn(spec_obj, body, steer_messages, credential_id=cred_id)
+        assert isinstance(bp2, dict)
+        req_kind = bp2.get("_ve_request_kind")
+        req_kind_name = str(getattr(req_kind, "name", req_kind) or "")
+        assert req_kind_name == "CONCURRENT_MID_TURN_STEER", (
+            f"Expected CONCURRENT_MID_TURN_STEER, got {req_kind!r}"
+        )
+        query_text_bp2 = str(bp2.get("_ve_query_text") or "")
+        assert query_text_bp2.strip() == expected_turn2_text, (
+            f"Unexpected bp2 query_text: {query_text_bp2!r}"
+        )
+        raw_atts = bp2.get("_ve_robin_attachments")
+        assert isinstance(raw_atts, list) and len(raw_atts) == 2, (
+            f"Expected 2 attachments in bp2, got {raw_atts!r}"
+        )
+
+        uploaded_atts: list[object] = []
+        for idx, sp in enumerate(raw_atts, start=1):
+            assert is_dataclass(sp) and not isinstance(sp, type)
+            uploaded_atts.append(
+                replace(
+                    sp,
+                    blob_id=f"/contrib_service/ttl_1d/selftest_blob_{idx:04d}",
+                )
+            )
+
+        steer_frames_raw = build_pq_frames(
+            query_text_bp2,
+            conversation_id=str(bp2.get("_ve_robin_conv_id") or "c_dry_s2_delta_01"),
+            device_id="dev_dry_s2_delta",
+            steer_active_request_id=str(
+                bp2.get("_ve_robin_steer_active_req_id") or "r_dry_s2_delta_01"
+            ),
+            attachments=uploaded_atts,
+        )
+        assert isinstance(steer_frames_raw, list) and len(steer_frames_raw) == 4
+        steer_wire_gzip = b"".join(
+            _pack_grpc_frame(bytes(f), compressed=True) for f in steer_frames_raw
+        )
+
+        _set_attr(mux_cls, "open_stream", _fake_open_stream)
+        probe_tap = _LiveWireTap(ve_mods, tap.debug_dir)
+        probe_tap.install()
+        metrics = _WireMetrics()
+        probe_tap.set_metrics(metrics)
+
+        open_fn = _get_attr(mux_cls, "open_stream")
+        assert callable(open_fn)
+        coro_open = open_fn(
+            _DummyMux(),
+            "/robin.RobinService/ProcessQuery",
+            {},
+            steer_wire_gzip,
+        )
+        assert isinstance(coro_open, Awaitable)
+        await coro_open
+
+        assert len(metrics.steer_frames) == 1
+        obs = metrics.steer_frames[0]
+        assert obs.has_f46 and obs.has_f46_f4 and not obs.has_continuation_f4
+        assert obs.query_text.strip() == expected_turn2_text
+        assert "分布式系统一致性算法综述" not in obs.query_text
+        assert obs.attachment_count == 2
+
+        return {
+            "status": "PASS",
+            "request_kind": req_kind_name,
+            "bp2_attachment_count": len(raw_atts),
+            "wire_attachment_count": obs.attachment_count,
+            "wire_query_matches_turn2_only": True,
+            "turn1_excluded_from_wire_query": True,
+        }
+    finally:
+        active_runs.pop(run_id, None)
+        if probe_tap is not None:
+            probe_tap.set_metrics(None)
+            probe_tap.restore()
+        _set_attr(mux_cls, "open_stream", orig_open_stream)
+        tap.install()
 
 
 async def _run_dry_run(
@@ -2938,8 +3314,18 @@ async def _run_dry_run(
     s1_to_s3_check = await _dry_run_check_scenario_1_to_3_isolation(
         ve_mods, tap, tmp_dir, model_id
     )
-    budget_check = await _dry_run_check_budget_waits_for_old_stream()
-    assert budget_check["status"] == "PASS", f"Budget check failed: {budget_check!r}"
+    turn_runner_check = await _dry_run_check_turn_runner_and_turn1_reporting(
+        ve_mods, tap, tmp_dir, model_id
+    )
+    assert turn_runner_check["status"] == "PASS", (
+        f"Turn runner & turn1 reporting check failed: {turn_runner_check!r}"
+    )
+    s2_delta_check = await _dry_run_check_scenario_2_steer_delta(
+        ve_mods, tap, tmp_dir, model_id
+    )
+    assert s2_delta_check["status"] == "PASS", (
+        f"Scenario 2 steer delta check failed: {s2_delta_check!r}"
+    )
 
     check_4b = await _check_4b_relay_tools_list(ve_mods, strict_require_filter=True)
     assert check_4b["status"] == "PASS", f"4b check failed in dry-run: {check_4b!r}"
@@ -2976,7 +3362,8 @@ async def _run_dry_run(
             "active_run_anchor": anchor_check,
             "continuation_lookup": continuation_check,
             "scenario_1_to_3_isolation": s1_to_s3_check,
-            "budget_waits_for_old_stream": budget_check,
+            "turn_runner_and_turn1_reporting": turn_runner_check,
+            "scenario_2_steer_delta": s2_delta_check,
         },
         "scenarios": {
             "1_inflight_tool_hop_steer_2img": {
@@ -3068,13 +3455,16 @@ async def _run_harness(args: argparse.Namespace) -> int:
                 carryover: _SteeredSessionCarryover | None = None
                 s1_failed_result: dict[str, object] | None = None
 
+                timeout_s: float | None = (
+                    float(args.timeout) if args.timeout is not None else None
+                )
                 if "1" in selected:
                     s1_res, carryover = await _run_scenario_1(
                         ve_mods,
                         tap,
                         tmp_dir=tmp_dir,
                         model_id=str(args.model),
-                        budget_s=float(args.budget),
+                        timeout_s=timeout_s,
                     )
                     scenarios_out["1_inflight_tool_hop_steer_2img"] = s1_res
                     if s1_res.get("status") != "PASS":
@@ -3088,7 +3478,7 @@ async def _run_harness(args: argparse.Namespace) -> int:
                         tap,
                         tmp_dir=tmp_dir,
                         model_id=str(args.model),
-                        budget_s=float(args.budget),
+                        timeout_s=timeout_s,
                     )
 
                 if "3" in selected:
@@ -3099,7 +3489,7 @@ async def _run_harness(args: argparse.Namespace) -> int:
                         tap,
                         tmp_dir=tmp_dir,
                         model_id=str(args.model),
-                        budget_s=float(args.budget),
+                        timeout_s=timeout_s,
                         carryover=carryover,
                         prereq_failed_result=s1_failed_result,
                     )
@@ -3110,7 +3500,7 @@ async def _run_harness(args: argparse.Namespace) -> int:
                         tap,
                         tmp_dir=tmp_dir,
                         model_id=str(args.model),
-                        budget_s=float(args.budget),
+                        timeout_s=timeout_s,
                         enable_live_relay_routing=bool(args.enable_live_relay_routing),
                     )
 
@@ -3210,10 +3600,13 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=f"Target Robin model ID (default: {_DEFAULT_MODEL}).",
     )
     parser.add_argument(
-        "--budget",
+        "--timeout",
         type=float,
-        default=_DEFAULT_BUDGET_S,
-        help=f"Per-turn timeout budget in seconds (default: {_DEFAULT_BUDGET_S}).",
+        default=None,
+        help=(
+            "Optional per-turn timeout override in seconds "
+            "(default: None, delegating timeouts to production)."
+        ),
     )
     parser.add_argument(
         "--keep-tmp",
