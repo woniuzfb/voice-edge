@@ -24,6 +24,9 @@ import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
 import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
+from ve.core.config import (
+    GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES as GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
+)
 
 
 # =============================================================================
@@ -504,8 +507,6 @@ class _RobinThoughtProjector:
 
 
 GEMINI_ROBIN_ACTION_CARD_MARKER = f"http://{_ROBIN_CARD_HOST}/action_card_content/"
-
-GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES = 2
 
 _ROBIN_ACTION_CARD_CLOSURE = (
     "[服务端返回了需要人工点击的授权卡片，本无头中继无法代为确认；"

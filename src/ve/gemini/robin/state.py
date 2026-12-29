@@ -115,7 +115,7 @@ class _RobinUsageGuard:
         st = self._get_state(account_key)
         t_end = time.monotonic() if ended_mono is None else float(ended_mono)
         st.ended_run_monos.append(t_end)
-        max_len = _m_ve_gemini_common_models._ROBIN_USAGE_RUN_END_HISTORY_MAX
+        max_len = _m_ve_core_config._ROBIN_USAGE_RUN_END_HISTORY_MAX
         if len(st.ended_run_monos) > max_len:
             del st.ended_run_monos[: len(st.ended_run_monos) - max_len]
 
@@ -131,11 +131,11 @@ class _RobinUsageGuard:
         if st.snapshot is None:
             return 1
         u = st.snapshot.max_ratio
-        high_freq = _m_ve_gemini_common_models._ROBIN_USAGE_HIGH_FREQ_RATIO
-        eps = _m_ve_gemini_common_models._ROBIN_USAGE_RATIO_EPS
+        high_freq = _m_ve_core_config._ROBIN_USAGE_HIGH_FREQ_RATIO
+        eps = _m_ve_core_config._ROBIN_USAGE_RATIO_EPS
         if u >= high_freq - eps:
             return 1
-        step = _m_ve_gemini_common_models._ROBIN_USAGE_MAX_TURN_DELTA_RATIO
+        step = _m_ve_core_config._ROBIN_USAGE_MAX_TURN_DELTA_RATIO
         return max(1, int((high_freq - u + eps) // step))
 
     def check_new_turn_allowed(
@@ -209,7 +209,7 @@ class _RobinUsageGuard:
         if not snap.is_exhausted:
             st.last_exhausted_cutoff_mono = None
             return
-        grace = _m_ve_gemini_common_models._ROBIN_USAGE_SETTLE_GRACE_S
+        grace = _m_ve_core_config._ROBIN_USAGE_SETTLE_GRACE_S
         t_cutoff = query_anchor_mono
         win_lo = query_anchor_mono - grace
         for t_end in st.ended_run_monos:
@@ -258,8 +258,8 @@ class _RobinUsageGuard:
         query_anchor_turn_seq = st.opened_turn_seq
 
         async def _runner() -> None:
-            max_retries = _m_ve_gemini_common_models._ROBIN_USAGE_QUERY_MAX_RETRIES
-            base_delay = _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S
+            max_retries = _m_ve_core_config._ROBIN_USAGE_QUERY_MAX_RETRIES
+            base_delay = _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S
             try:
                 snap: _m_ve_gemini_common_models._RobinUsageSnapshot | None = None
                 for attempt in range(max_retries + 1):
@@ -1927,6 +1927,8 @@ def _robin_release_parked_stream_sync(
         _m_ve_gemini_common_store.get_dsh_store().save_run(item.run)
     _ert_closing_attr = "_ert_closing"
     setattr(item, _ert_closing_attr, True)
+    _ert_conn_inflight_attr = "_ert_connect_inflight"
+    setattr(item, _ert_conn_inflight_attr, None)
     recovery_ev = getattr(item, "recovery_event", None)
     if recovery_ev is not None:
         try:
@@ -2259,8 +2261,11 @@ class _RobinAttemptContext(Generic[_RobinActorT]):
     incomplete_remote_turn: bool = False
     upstream_failed: bool = False
     upstream_error_msg: str = ""
+    upstream_fault_kind: str = ""
+    upstream_error_code: str = ""
     pre_identity_timed_out: bool = False
     client_disconnected: bool = False
+    cancel_trigger: str = ""
     actor_closed: bool = False
     delivered_tool_ids: set[str] = field(default_factory=set)
     sse_tool_index_by_id: dict[str, int] = field(default_factory=dict)
@@ -2412,9 +2417,11 @@ def _robin_rollback_attempt_continuation(
 
 
 async def _robin_ensure_attempt_remote_identity(
-    attempt: _RobinAttemptContext, *, wait_seconds: float = 1.5
+    attempt: _RobinAttemptContext, *, wait_seconds: float | None = None
 ) -> tuple[str, str]:
     """Ensure `(conversation_id, request_id)` are resolved for `attempt` before sending `AbortGeneration`."""
+    if wait_seconds is None:
+        wait_seconds = _m_ve_core_config._ROBIN_ABORT_IDENTITY_WAIT_TIMEOUT_S
     att_run = attempt.run
     att_dec = attempt.decoder
     att_actor = attempt.actor

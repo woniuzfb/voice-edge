@@ -29,11 +29,25 @@ import time
 import urllib.parse
 import uuid
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.robin.relay_peer as _m_ve_gemini_robin_relay_peer
 import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
-from ve.core.config import _llm_log
+from ve.core.config import (
+    VE_RELAY_DEAD_AFTER_SECONDS as VE_RELAY_DEAD_AFTER_SECONDS,
+    VE_RELAY_PING_INTERVAL_SECONDS as VE_RELAY_PING_INTERVAL_SECONDS,
+    VE_RELAY_READY_TIMEOUT_SECONDS as VE_RELAY_READY_TIMEOUT_SECONDS,
+    VE_RELAY_RECONNECT_MAX_SECONDS as VE_RELAY_RECONNECT_MAX_SECONDS,
+    VE_RELAY_TOOL_WAIT_MAX_SECONDS as VE_RELAY_TOOL_WAIT_MAX_SECONDS,
+    _RELAY_ACTOR_CALL_TIMEOUT_SECONDS as _RELAY_ACTOR_CALL_TIMEOUT_SECONDS,
+    _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS as _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS,
+    _RELAY_PQ_ANNOUNCE_TTL_SECONDS as _RELAY_PQ_ANNOUNCE_TTL_SECONDS,
+    _RELAY_PQ_CONFLICT_BARRIER_SECONDS as _RELAY_PQ_CONFLICT_BARRIER_SECONDS,
+    _RELAY_PQ_WAIT_SECONDS as _RELAY_PQ_WAIT_SECONDS,
+    _VE_RELAY_RECONNECT_INITIAL_SECONDS as _VE_RELAY_RECONNECT_INITIAL_SECONDS,
+    _llm_log,
+)
 
 # -----------------------------------------------------------------------------
 # Relay HTTP response waiters
@@ -136,16 +150,6 @@ VE_RELAY_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = (
 # tool subset implemented here is stable across these revisions, and refusing a handshake
 # over a date string only turns every upstream revision bump into an outage.
 VE_RELAY_MCP_PROTOCOL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-VE_RELAY_READY_TIMEOUT_SECONDS = 10.0
-
-_VE_RELAY_RECONNECT_INITIAL_SECONDS: float = 1.0
-
-VE_RELAY_RECONNECT_MAX_SECONDS = 30.0
-
-VE_RELAY_PING_INTERVAL_SECONDS = 20.0
-
-VE_RELAY_DEAD_AFTER_SECONDS = 60.0
 
 # DSH needs the tool catalog before `ProcessQuery` starts, and the catalog is served from
 # the tool ledger, so long polling windows must never be confused with a dead edge.
@@ -284,7 +288,11 @@ class _RelayOAuthStore:
         if self._conn is not None:
             return self._conn
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
+        conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            timeout=_m_ve_core_config._ROBIN_SQLITE_CONNECT_TIMEOUT_SECONDS,
+        )
         conn.row_factory = sqlite3.Row
         conn.executescript(
             """
@@ -614,7 +622,8 @@ class _RelayPqAnnouncement:
     def __post_init__(self) -> None:
         if self.expires_monotonic <= 0.0:
             self.expires_monotonic = (
-                self.created_monotonic + _RELAY_PQ_ANNOUNCE_TTL_SECONDS
+                self.created_monotonic
+                + _m_ve_core_config._RELAY_PQ_ANNOUNCE_TTL_SECONDS
             )
 
 
@@ -639,20 +648,6 @@ class _RelayRouteResolution:
     peer_run: _RelayPeerRunState | None
     reason: str
 
-
-_RELAY_PQ_ANNOUNCE_TTL_SECONDS = 15.0
-
-_RELAY_PQ_CONFLICT_BARRIER_SECONDS = 2.5
-
-_RELAY_PQ_WAIT_SECONDS = max(0.05, float(os.getenv("VE_RELAY_PQ_WAIT_SECONDS", "1.5")))
-
-VE_RELAY_TOOL_WAIT_MAX_SECONDS = max(
-    1.0, float(os.getenv("VE_RELAY_TOOL_WAIT_MAX_SECONDS", "180.0"))
-)
-
-_RELAY_ACTOR_CALL_TIMEOUT_SECONDS = 15.0
-
-_RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 _RELAY_TL_ID_PARAM: str = "_ve_tl_id"
 
@@ -1037,7 +1032,8 @@ def _relay_record_pq_announcement(
                 tool_name=str(tool_name or "").strip(),
                 call_id=str(call_id or "").strip(),
                 created_monotonic=now,
-                expires_monotonic=now + _RELAY_PQ_ANNOUNCE_TTL_SECONDS,
+                expires_monotonic=now
+                + _m_ve_core_config._RELAY_PQ_ANNOUNCE_TTL_SECONDS,
             )
         )
         waiters_snapshot = list(_RELAY_PQ_NOTIFY_WAITERS)
@@ -1129,7 +1125,7 @@ def _relay_claim_pq_announcement(
                 ):
                     return "", "ambiguous"
         if len(distinct_runs) > 1:
-            barrier_cap = now + _RELAY_PQ_CONFLICT_BARRIER_SECONDS
+            barrier_cap = now + _m_ve_core_config._RELAY_PQ_CONFLICT_BARRIER_SECONDS
             for ann in (*matching_named, *matching_generic):
                 ann.conflict_barrier = True
                 ann.expires_monotonic = min(ann.expires_monotonic, barrier_cap)
@@ -1316,7 +1312,7 @@ async def _relay_resolve_target_unified(
                 source="relay",
                 wait_owner="LOCAL_RELAY_ROUTING",
                 elapsed_ms=elapsed,
-                timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+                timeout_budget_ms=_m_ve_core_config._RELAY_PQ_WAIT_SECONDS * 1000.0,
                 outcome=reason,
             )
             return _RelayRouteResolution("local", r_obj, a_obj, None, reason)
@@ -1330,7 +1326,7 @@ async def _relay_resolve_target_unified(
                 source="relay",
                 wait_owner="LOCAL_RELAY_ROUTING",
                 elapsed_ms=elapsed,
-                timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+                timeout_budget_ms=_m_ve_core_config._RELAY_PQ_WAIT_SECONDS * 1000.0,
                 outcome=reason,
                 extra={"peer_id": p_obj.peer_id, "peer_run_id": p_obj.run_id},
             )
@@ -1358,7 +1354,7 @@ async def _relay_resolve_target_unified(
                 else "LOCAL_RELAY_ROUTING"
             ),
             elapsed_ms=elapsed,
-            timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+            timeout_budget_ms=_m_ve_core_config._RELAY_PQ_WAIT_SECONDS * 1000.0,
             outcome=reason,
             error_class=reason,
             extra={
@@ -1660,7 +1656,7 @@ async def _relay_resolve_target_unified(
         tool_name=tool_name,
         source="relay",
         wait_owner="LOCAL_RELAY_ROUTING",
-        timeout_budget_ms=_RELAY_PQ_WAIT_SECONDS * 1000.0,
+        timeout_budget_ms=_m_ve_core_config._RELAY_PQ_WAIT_SECONDS * 1000.0,
     )
     if abort_evt is not None and abort_evt.is_set():
         return _emit_route_done(None, "aborted")
@@ -1825,7 +1821,7 @@ async def _relay_resolve_target_unified(
         with _RELAY_REGISTRY_LOCK:
             _RELAY_PQ_NOTIFY_WAITERS.append(entry)
         try:
-            deadline = time.monotonic() + _RELAY_PQ_WAIT_SECONDS
+            deadline = time.monotonic() + _m_ve_core_config._RELAY_PQ_WAIT_SECONDS
             while True:
                 notify_evt.clear()
                 if abort_evt is not None and abort_evt.is_set():
@@ -2202,7 +2198,7 @@ async def _relay_resolve_target_unified(
     with _RELAY_REGISTRY_LOCK:
         _RELAY_PQ_NOTIFY_WAITERS.append(entry)
     try:
-        deadline = time.monotonic() + _RELAY_PQ_WAIT_SECONDS
+        deadline = time.monotonic() + _m_ve_core_config._RELAY_PQ_WAIT_SECONDS
         while True:
             notify_evt.clear()
             if abort_evt is not None and abort_evt.is_set():
@@ -2794,13 +2790,13 @@ async def _relay_call_on_actor(
     actor: RobinRunActorProtocol,
     coro: Any,
     *,
-    timeout_s: float | None = _RELAY_ACTOR_CALL_TIMEOUT_SECONDS,
+    timeout_s: float | None = None,
 ) -> Any:
     """Run one coroutine on the actor's loop with a bounded timeout, canceling on expiry."""
     eff_timeout = (
         max(0.01, float(timeout_s))
         if timeout_s is not None
-        else _RELAY_ACTOR_CALL_TIMEOUT_SECONDS
+        else _m_ve_core_config._RELAY_ACTOR_CALL_TIMEOUT_SECONDS
     )
     loop = getattr(actor, "loop", None)
     try:
@@ -3003,9 +2999,13 @@ async def _relay_mcp_tools_call(
             return _relay_jsonrpc_error(
                 rpc_id, -32603, "relay waiter registration failed"
             )
-        peer_max_wait = float(VE_RELAY_TOOL_WAIT_MAX_SECONDS)
+        peer_max_wait = float(_m_ve_core_config.VE_RELAY_TOOL_WAIT_MAX_SECONDS)
         dispatch_timeout = max(
-            0.05, min(float(_RELAY_ACTOR_CALL_TIMEOUT_SECONDS), peer_max_wait)
+            0.05,
+            min(
+                float(_m_ve_core_config._RELAY_ACTOR_CALL_TIMEOUT_SECONDS),
+                peer_max_wait,
+            ),
         )
         try:
             try:
@@ -3062,7 +3062,7 @@ async def _relay_mcp_tools_call(
                         try:
                             await asyncio.wait_for(
                                 peer_run.cancel_cb(call_token, dispatch_cancel_reason),
-                                timeout=0.5,
+                                timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
                             )
                         except Exception:
                             pass
@@ -3127,7 +3127,7 @@ async def _relay_mcp_tools_call(
                 try:
                     await asyncio.wait_for(
                         peer_run.cancel_cb(call_token, "task_cancelled"),
-                        timeout=0.5,
+                        timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
                     )
                 except BaseException:
                     pass
@@ -3140,7 +3140,7 @@ async def _relay_mcp_tools_call(
             try:
                 await asyncio.wait_for(
                     peer_run.cancel_cb(call_token, cancel_reason),
-                    timeout=0.5,
+                    timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
                 )
             except Exception:
                 pass
@@ -3236,15 +3236,15 @@ async def _relay_mcp_tools_call(
 
     actor_dispatch_timeout = float(
         getattr(actor, "_relay_actor_call_timeout_seconds", None)
-        or _RELAY_ACTOR_CALL_TIMEOUT_SECONDS
+        or _m_ve_core_config._RELAY_ACTOR_CALL_TIMEOUT_SECONDS
     )
     actor_cleanup_timeout = float(
         getattr(actor, "_relay_actor_cleanup_timeout_seconds", None)
-        or _RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS
+        or _m_ve_core_config._RELAY_ACTOR_CLEANUP_TIMEOUT_SECONDS
     )
     max_tool_wait = float(
         getattr(actor, "_relay_tool_wait_max_seconds", None)
-        or VE_RELAY_TOOL_WAIT_MAX_SECONDS
+        or _m_ve_core_config.VE_RELAY_TOOL_WAIT_MAX_SECONDS
     )
 
     if tool_name == "command_status":
@@ -3448,14 +3448,13 @@ async def _relay_mcp_tools_call(
         ledger_r is not None and ledger_r._client_supports_native_bg_jobs()
     )
     if (
-        _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS > 0
+        _m_ve_core_config.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS > 0
         and not client_native_bg
     ):
         elapsed = time.monotonic() - inv.dispatched_monotonic
         handoff_rem = max(
             0.0,
-            _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
-            - elapsed,
+            _m_ve_core_config.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS - elapsed,
         )
         first_wait = min(handoff_rem, max(0.0, overall_deadline - time.monotonic()))
         state, payload = await _relay_wait_with_abort(fut, abort_evt, first_wait)
@@ -4061,8 +4060,13 @@ class _VoiceEdgeRelayClient:
     def is_ready(self) -> bool:
         return self._ready.is_set()
 
-    def wait_ready(self, timeout: float = VE_RELAY_READY_TIMEOUT_SECONDS) -> bool:
-        return self._ready.wait(timeout=max(0.0, float(timeout)))
+    def wait_ready(self, timeout: float | None = None) -> bool:
+        eff_to = (
+            _m_ve_core_config.VE_RELAY_READY_TIMEOUT_SECONDS
+            if timeout is None
+            else float(timeout)
+        )
+        return self._ready.wait(timeout=max(0.0, eff_to))
 
     @property
     def auth_failed(self) -> bool:
@@ -4070,7 +4074,7 @@ class _VoiceEdgeRelayClient:
 
     # -- connection --------------------------------------------------------
     async def _run_forever(self) -> None:
-        backoff = _VE_RELAY_RECONNECT_INITIAL_SECONDS
+        backoff = _m_ve_core_config._VE_RELAY_RECONNECT_INITIAL_SECONDS
         conn_failed_logged = False
         url = _relay_url()
         if not url or not _relay_transport_token():
@@ -4107,7 +4111,7 @@ class _VoiceEdgeRelayClient:
                     session_task.cancel()
                 try:
                     await session_task
-                    backoff = _VE_RELAY_RECONNECT_INITIAL_SECONDS
+                    backoff = _m_ve_core_config._VE_RELAY_RECONNECT_INITIAL_SECONDS
                     conn_failed_logged = False
                 except asyncio.CancelledError:
                     if self._stop.is_set():
@@ -4158,7 +4162,9 @@ class _VoiceEdgeRelayClient:
                     break
                 except asyncio.TimeoutError:
                     pass
-                backoff = min(backoff * 2.0, VE_RELAY_RECONNECT_MAX_SECONDS)
+                backoff = min(
+                    backoff * 2.0, _m_ve_core_config.VE_RELAY_RECONNECT_MAX_SECONDS
+                )
         finally:
             pending_tasks = [t for t in list(self._tasks) if not t.done()]
             for pending_t in pending_tasks:
@@ -4167,7 +4173,7 @@ class _VoiceEdgeRelayClient:
                 try:
                     await asyncio.wait_for(
                         asyncio.gather(*pending_tasks, return_exceptions=True),
-                        timeout=0.5,
+                        timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
                     )
                 except Exception:
                     pass
@@ -4185,13 +4191,16 @@ class _VoiceEdgeRelayClient:
         """Ping every 20s and close the socket only after 60s of total silence."""
         try:
             while not self._stop.is_set() and self._ws is ws and not ws.closed:
-                await asyncio.sleep(VE_RELAY_PING_INTERVAL_SECONDS)
+                await asyncio.sleep(_m_ve_core_config.VE_RELAY_PING_INTERVAL_SECONDS)
                 if self._ws is not ws or ws.closed:
                     break
-                if time.monotonic() - self._last_seen > VE_RELAY_DEAD_AFTER_SECONDS:
+                if (
+                    time.monotonic() - self._last_seen
+                    > _m_ve_core_config.VE_RELAY_DEAD_AFTER_SECONDS
+                ):
                     _llm_log.warning(
                         "VEH relay tunnel silent for %.0fs; closing connection",
-                        VE_RELAY_DEAD_AFTER_SECONDS,
+                        _m_ve_core_config.VE_RELAY_DEAD_AFTER_SECONDS,
                     )
                     await ws.close()
                     break
@@ -4424,15 +4433,20 @@ def _relay_start_client() -> None:
         _RELAY_CLIENT.start()
 
 
-def _relay_stop_client(timeout: float = 2.0) -> None:
+def _relay_stop_client(timeout: float | None = None) -> None:
     """Stop the Relay client (and any local peer broker) and wait boundedly for exit."""
+    eff_to = (
+        _m_ve_core_config._ROBIN_SHUTDOWN_STAGE1_TIMEOUT_S
+        if timeout is None
+        else float(timeout)
+    )
     _RELAY_CLIENT.stop()
     thread = _RELAY_CLIENT._thread
     if thread is not None and thread.is_alive():
-        thread.join(timeout=max(0.0, float(timeout)))
+        thread.join(timeout=max(0.0, eff_to))
 
 
-def _relay_wait_ready(timeout: float = VE_RELAY_READY_TIMEOUT_SECONDS) -> bool:
+def _relay_wait_ready(timeout: float | None = None) -> bool:
     """Block until the tunnel is ready; `False` means the turn must not start."""
     if not _relay_enabled():
         return False

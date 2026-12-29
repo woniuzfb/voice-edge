@@ -8,6 +8,7 @@ import json
 import time
 import uuid
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
@@ -565,8 +566,8 @@ class _RobinStreamDecoder:
         self,
         now_mono: float | None = None,
         *,
-        idle_grace_s: float = 2.0,
-        max_partial_s: float = 10.0,
+        idle_grace_s: float | None = None,
+        max_partial_s: float | None = None,
     ) -> bool:
         """Return True while `_ert_buf` holds an incomplete frame with recent byte activity within bounded grace."""
         if not self._ert_buf:
@@ -574,11 +575,21 @@ class _RobinStreamDecoder:
         now = time.monotonic() if now_mono is None else now_mono
         if self.last_ert_inbound_monotonic <= 0.0:
             return False
-        if (now - self.last_ert_inbound_monotonic) >= idle_grace_s:
+        eff_idle_grace = (
+            _m_ve_core_config._ROBIN_ERT_PARTIAL_FRAME_IDLE_GRACE_SECONDS
+            if idle_grace_s is None
+            else float(idle_grace_s)
+        )
+        eff_max_partial = (
+            _m_ve_core_config._ROBIN_ERT_PARTIAL_FRAME_MAX_SECONDS
+            if max_partial_s is None
+            else float(max_partial_s)
+        )
+        if (now - self.last_ert_inbound_monotonic) >= eff_idle_grace:
             return False
         if (
             self._ert_partial_since_monotonic > 0.0
-            and (now - self._ert_partial_since_monotonic) >= max_partial_s
+            and (now - self._ert_partial_since_monotonic) >= eff_max_partial
         ):
             return False
         return True

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Awaitable, cast
 
@@ -642,7 +643,7 @@ def test_robin_abort_pre_first_chunk_unstarted_gen() -> None:
                     f"expected _open_stream not called when request already disconnected, got {open_calls}"
                 )
 
-                # (b) Stream opened, then gen.aclose() called BEFORE first __anext__().
+                # (b) Stream opened, then gen.aclose() called BEFORE first __anext__() with confirmed client disconnect.
                 conn_req = _ms_FakeRequest(disconnected=False)
                 msgs_b = [{"role": "user", "content": "unstarted close"}]
                 gen, err = await client.chat_stream(
@@ -655,6 +656,7 @@ def test_robin_abort_pre_first_chunk_unstarted_gen() -> None:
                 )
                 assert err is None and gen is not None
                 assert open_calls == 1
+                conn_req.set_disconnected(True)
                 await gen.aclose()
 
                 assert not _m_ve_gemini_common_models._ROBIN_ACTIVE_RUNS, (
@@ -930,6 +932,7 @@ def test_robin_abort_open_stream_and_parked_cancel_leak() -> None:
                                 "content": "ok",
                             },
                         ],
+                        request=_ms_FakeRequest(disconnected=True),
                     )
                 except asyncio.CancelledError:
                     got_cancel_b = True
@@ -2481,6 +2484,399 @@ def test_robin_pq_rollover_clears_buffer_and_handles_corrupt_gzip() -> None:
                 test_id="test_robin_pq_rollover_clears_buffer_and_handles_corrupt_gzip",
             )
         finally:
+            _m_ve_gemini_common_store.set_dsh_store(prev_store)
+            _ms_close_store(store)
+            _ms_restore_globals(snap)
+
+
+@selftest("gemini.robin", inline=True)
+def test_cancel_attribution_six_entries_server_shutdown_and_need_remote_abort_gating() -> (
+    None
+):
+    """Verify SERVER_SHUTTING_DOWN.is_set(), write-once cancel attribution, and strict need_remote_abort gating."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test_cancel_attr.db"
+        store = _m_ve_gemini_common_store._GeminiDshStore(db_path)
+        prev_store = _m_ve_gemini_common_store.get_dsh_store()
+        _m_ve_gemini_common_store.set_dsh_store(store)
+        snap = _ms_snapshot_and_clear_globals()
+        orig_abort = _ve_get_global("_robin_send_abort_generation")
+        orig_dbg = _ve_get_global("_gemini_debug_log_event")
+        orig_shutdown = _ve_get_global("SERVER_SHUTTING_DOWN")
+        abort_calls: list[tuple[str, str]] = []
+        debug_events: list[tuple[str, dict[str, object]]] = []
+
+        async def _fake_abort(
+            _sess: object,
+            _tok: str,
+            conv_id: str,
+            req_id: str,
+            **_kw: object,
+        ) -> tuple[bool, int, int | None, str]:
+            abort_calls.append((conv_id, req_id))
+            return True, 200, 0, ""
+
+        def _capture_dbg(
+            _sid: str, event_name: str, payload: dict[str, object]
+        ) -> None:
+            debug_events.append((event_name, dict(payload)))
+
+        def _make_attr_actor(
+            *, run_id: str, conv_id: str, req_id: str
+        ) -> tuple[
+            _m_ve_gemini_robin_actor._RobinRunActor,
+            _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder,
+            _m_ve_gemini_robin_projectors._RobinRunState,
+        ]:
+            run_obj = _m_ve_gemini_robin_projectors._RobinRunState(
+                run_id=run_id,
+                session_key="sess_ms_attr",
+                client_session_id="sess_ms_attr",
+                principal_id="cred_ms_attr",
+            )
+            run_obj.conversation_id = conv_id
+            run_obj.request_id = req_id
+            dec_obj = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                model_id="gemini-3-flash-preview",
+                completion_id="chatcmpl_ms_attr",
+                created=1700000000,
+                run=run_obj,
+            )
+            dec_obj.conversation_id = conv_id
+            dec_obj.request_id = req_id
+            actor_obj = _m_ve_gemini_robin_actor._RobinRunActor(
+                run=run_obj,
+                decoder=dec_obj,
+                http_session=cast(
+                    _m_ve_gemini_robin_client.aiohttp.ClientSession,
+                    _ms_FakeHttpSession(),
+                ),
+                response=_ms_FakeResponse(),
+                iterator=_ms_QueuedAsyncIter([]),
+                credential_id="cred_ms_attr",
+                access_token="tok_ms_attr",
+                device_id="dev_ms_attr",
+                session_id="sess_ms_attr",
+                session_key="sess_ms_attr",
+                boot_key="boot_ms_attr",
+                full_key="full_ms_attr",
+            )
+            return actor_obj, dec_obj, run_obj
+
+        _ve_patch_global("_robin_send_abort_generation", _fake_abort)
+        _ve_patch_global("_gemini_debug_log_event", _capture_dbg)
+
+        orig_reconcile = _ve_get_global("_robin_reconcile_via_list_turns")
+        orig_post_grpc = _ve_get_global("_robin_post_http2_grpc")
+
+        async def _fake_reconcile(*_a: object, **_kw: object) -> dict[str, object]:
+            return {"ok": True, "turns": []}
+
+        async def _fake_post_grpc(*_a: object, **_kw: object) -> object:
+            return _m_ve_gemini_robin_h2_mux._robin_synthetic_response(200, "")
+
+        _ve_patch_global("_robin_reconcile_via_list_turns", _fake_reconcile)
+        _ve_patch_global("_robin_post_http2_grpc", _fake_post_grpc)
+
+        try:
+
+            async def _scenario() -> None:
+                client, spec = _ms_make_client()
+
+                def _make_loop_state(
+                    *, session_key: str, req_obj: _ms_FakeRequest | None
+                ) -> _m_ve_gemini_robin_client.GeminiHTTPClient._StreamLoopState:
+                    return client._StreamLoopState(
+                        spec=spec,
+                        base_payload=_ms_make_base_payload(
+                            session_key, query_text="attr test"
+                        ),
+                        messages=[{"role": "user", "content": "attr test"}],
+                        request=req_obj,
+                        completion_id="chatcmpl_ms_attr",
+                        created_ts=1700000000,
+                        session_key=session_key,
+                        boot_key=session_key,
+                        full_key=session_key,
+                        robin_tools=[],
+                        has_robin_tools=False,
+                        prompt_context="",
+                        dsh_sandbox_mode="",
+                        dsh_approval_policy="",
+                        active_principal="cred_ms_attr",
+                        is_auxiliary_req=False,
+                        is_compaction_req=False,
+                        mid_turn_compacted=False,
+                        tail_human_user_texts=[],
+                        tail_human_attachments=[],
+                        idle_reminder_interval=60.0,
+                        pre_identity_timeout=10.0,
+                        poll_wait_timeout=1.0,
+                    )
+
+                # 1. _is_server_shutting_down() must inspect threading.Event.is_set(), not bool(Event).
+                ev_off = threading.Event()
+                _ve_patch_global("SERVER_SHUTTING_DOWN", ev_off)
+                assert client._is_server_shutting_down() is False, (
+                    "unset threading.Event must NOT evaluate as shutting down"
+                )
+                ev_off.set()
+                assert client._is_server_shutting_down() is True
+                ev_off.clear()
+                assert client._is_server_shutting_down() is False
+
+                # 2. Write-once cancel_trigger + disconnected=False must NOT trigger AbortGeneration
+                # and must persist FAILED/TERMINAL/CLOSED locally.
+                actor_a, dec_a, run_a = _make_attr_actor(
+                    run_id="run_ms_attr_internal",
+                    conv_id="c_ms_attr_internal",
+                    req_id="r_ms_attr_internal",
+                )
+                store.save_run(run_a)
+                att_a = _m_ve_gemini_robin_state._RobinAttemptContext(
+                    attempt_index=0,
+                    actor=actor_a,
+                    decoder=dec_a,
+                    run=run_a,
+                    session_id="sess_ms_attr_a",
+                    session_key="sess_ms_attr_a",
+                    boot_key="boot_ms_attr_a",
+                    full_key="full_ms_attr_a",
+                    messages=[{"role": "user", "content": "attr internal"}],
+                    flush_cached_actor_only=True,
+                )
+                req_a = _ms_FakeRequest(disconnected=False)
+                trigger_1, disc_1 = await client._attribute_stream_cancellation(
+                    stage="run_robin_stream_cancelled",
+                    request=req_a,
+                    session_id="sess_ms_attr_a",
+                    actor=actor_a,
+                    attempt=att_a,
+                )
+                assert trigger_1 == "internal_task_cancelled"
+                assert disc_1 is False
+                assert att_a.cancel_trigger == "internal_task_cancelled"
+                assert att_a.client_disconnected is False
+
+                # Subsequent call even after request becomes disconnected must respect write-once.
+                req_a.set_disconnected(True)
+                trigger_2, _disc_2 = await client._attribute_stream_cancellation(
+                    stage="managed_stream_aclose_unstarted",
+                    request=req_a,
+                    session_id="sess_ms_attr_a",
+                    actor=actor_a,
+                    attempt=att_a,
+                )
+                assert trigger_2 == "internal_task_cancelled", (
+                    f"write-once cancel_trigger must not be overwritten, got {trigger_2!r}"
+                )
+                assert att_a.client_disconnected is False
+                assert any(n == "robin_stream_cancelled" for n, _ in debug_events)
+
+                await client._cleanup_robin_attempt(
+                    _make_loop_state(session_key="sess_ms_attr_a", req_obj=req_a),
+                    att_a,
+                )
+                assert abort_calls == [], (
+                    f"internal_task_cancelled must NOT fire AbortGeneration, got {abort_calls}"
+                )
+                assert run_a.outcome_state == "FAILED"
+                assert run_a.execution_state == "TERMINAL"
+                assert run_a.attachment_state == "CLOSED"
+                assert run_a.finalization_state == "CLOSED"
+                assert run_a.cancellation_state == "NONE"
+                persisted_a = _ms_query_run_states(db_path, run_a.run_id)
+                assert persisted_a == ("FAILED", "NONE"), (
+                    f"expected persisted ('FAILED', 'NONE'), got {persisted_a!r}"
+                )
+
+                # 3. PRESERVATION: confirmed disconnected=True still fires AbortGeneration.
+                actor_b, dec_b, run_b = _make_attr_actor(
+                    run_id="run_ms_attr_real_disc",
+                    conv_id="c_ms_attr_real_disc",
+                    req_id="r_ms_attr_real_disc",
+                )
+                store.save_run(run_b)
+                att_b = _m_ve_gemini_robin_state._RobinAttemptContext(
+                    attempt_index=0,
+                    actor=actor_b,
+                    decoder=dec_b,
+                    run=run_b,
+                    session_id="sess_ms_attr_b",
+                    session_key="sess_ms_attr_b",
+                    boot_key="boot_ms_attr_b",
+                    full_key="full_ms_attr_b",
+                    messages=[{"role": "user", "content": "attr real disc"}],
+                    flush_cached_actor_only=True,
+                )
+                req_b = _ms_FakeRequest(disconnected=True)
+                trigger_b, disc_b = await client._attribute_stream_cancellation(
+                    stage="run_robin_stream_cancelled",
+                    request=req_b,
+                    session_id="sess_ms_attr_b",
+                    actor=actor_b,
+                    attempt=att_b,
+                )
+                assert trigger_b == "client_disconnected" and disc_b is True
+                assert att_b.client_disconnected is True
+                await client._cleanup_robin_attempt(
+                    _make_loop_state(session_key="sess_ms_attr_b", req_obj=req_b),
+                    att_b,
+                )
+                assert abort_calls == [
+                    ("c_ms_attr_real_disc", "r_ms_attr_real_disc")
+                ], (
+                    f"confirmed client_disconnected must fire AbortGeneration, got {abort_calls}"
+                )
+
+                # 4. _cleanup_failed_post_open_stream(abort_remote=False) skips AbortGeneration
+                # and persists local FAILED/TERMINAL/CLOSED.
+                abort_calls.clear()
+                actor_c, _dec_c, run_c = _make_attr_actor(
+                    run_id="run_ms_attr_post_open",
+                    conv_id="c_ms_attr_post_open",
+                    req_id="r_ms_attr_post_open",
+                )
+                store.save_run(run_c)
+                opened_c = _m_ve_gemini_robin_actor._GeminiOpenedStream(
+                    session=actor_c.http_session,
+                    response=actor_c.response,
+                    iterator=actor_c.iterator,
+                    prefetched_chunks=[],
+                    credential_id="cred_ms_attr",
+                    access_token="tok_ms_attr",
+                    backend=_m_ve_gemini_robin_client.GEMINI_BACKEND_ROBIN,
+                )
+                await client._cleanup_failed_post_open_stream(
+                    opened=opened_c,
+                    actor=actor_c,
+                    handover_ert_resp=None,
+                    steer_done_event=None,
+                    steer_drain_task=None,
+                    abort_remote=False,
+                )
+                assert abort_calls == []
+                assert run_c.outcome_state == "FAILED"
+                assert run_c.execution_state == "TERMINAL"
+                assert run_c.attachment_state == "CLOSED"
+                persisted_c = _ms_query_run_states(db_path, run_c.run_id)
+                assert persisted_c == ("FAILED", "NONE"), (
+                    f"expected persisted ('FAILED', 'NONE'), got {persisted_c!r}"
+                )
+
+                # 5. SERVER_SHUTTING_DOWN.set() -> _attribute_stream_cancellation -> _cleanup_robin_attempt
+                # produces trigger="server_shutdown", skips AbortGeneration, persists FAILED/TERMINAL.
+                abort_calls.clear()
+                ev_off.set()
+                try:
+                    actor_d, dec_d, run_d = _make_attr_actor(
+                        run_id="run_ms_attr_shutdown",
+                        conv_id="c_ms_attr_shutdown",
+                        req_id="r_ms_attr_shutdown",
+                    )
+                    store.save_run(run_d)
+                    att_d = _m_ve_gemini_robin_state._RobinAttemptContext(
+                        attempt_index=0,
+                        actor=actor_d,
+                        decoder=dec_d,
+                        run=run_d,
+                        session_id="sess_ms_attr_d",
+                        session_key="sess_ms_attr_d",
+                        boot_key="boot_ms_attr_d",
+                        full_key="full_ms_attr_d",
+                        messages=[{"role": "user", "content": "attr shutdown"}],
+                        flush_cached_actor_only=True,
+                    )
+                    req_d = _ms_FakeRequest(disconnected=True)
+                    trig_d, _disc_d = await client._attribute_stream_cancellation(
+                        stage="run_robin_stream_cancelled",
+                        request=req_d,
+                        session_id="sess_ms_attr_d",
+                        actor=actor_d,
+                        attempt=att_d,
+                    )
+                    assert trig_d == "server_shutdown"
+                    assert att_d.cancel_trigger == "server_shutdown"
+                    assert att_d.client_disconnected is False
+                    await client._cleanup_robin_attempt(
+                        _make_loop_state(session_key="sess_ms_attr_d", req_obj=req_d),
+                        att_d,
+                    )
+                    assert abort_calls == []
+                    assert run_d.outcome_state == "FAILED"
+                    assert run_d.execution_state == "TERMINAL"
+                    assert _ms_query_run_states(db_path, run_d.run_id) == (
+                        "FAILED",
+                        "NONE",
+                    )
+                finally:
+                    ev_off.clear()
+
+                # 6. Started stream closed via aclose() (GeneratorExit) when request.is_disconnected()==False
+                # must NOT set client_disconnected=True and must NOT fire AbortGeneration.
+                abort_calls.clear()
+                actor_e, dec_e, run_e = _make_attr_actor(
+                    run_id="run_ms_attr_genexit_connected",
+                    conv_id="c_ms_attr_genexit_connected",
+                    req_id="r_ms_attr_genexit_connected",
+                )
+                store.save_run(run_e)
+                req_e = _ms_FakeRequest(disconnected=False)
+                actor_e.mux_queue.put_nowait(
+                    (
+                        "pq",
+                        _ms_build_pq_frame(
+                            text="partial",
+                            conv_id="c_ms_attr_genexit_connected",
+                            req_id="r_ms_attr_genexit_connected",
+                            resp_id="resp_ms_attr_e",
+                        ),
+                    )
+                )
+                att_e = _m_ve_gemini_robin_state._RobinAttemptContext(
+                    attempt_index=0,
+                    actor=actor_e,
+                    decoder=dec_e,
+                    run=run_e,
+                    session_id="sess_ms_attr_e",
+                    session_key="sess_ms_attr_e",
+                    boot_key="boot_ms_attr_e",
+                    full_key="full_ms_attr_e",
+                    messages=[{"role": "user", "content": "genexit connected"}],
+                    flush_cached_actor_only=True,
+                )
+                loop_state_e = _make_loop_state(
+                    session_key="sess_ms_attr_e", req_obj=req_e
+                )
+                gen_e = client._run_robin_stream(loop_state_e, att_e)
+                first_chunk = await gen_e.__anext__()
+                assert first_chunk
+                await gen_e.aclose()
+                assert abort_calls == [], (
+                    f"GeneratorExit with is_disconnected()==False must NOT fire AbortGeneration, got {abort_calls}"
+                )
+                assert att_e.client_disconnected is False
+                assert run_e.outcome_state == "FAILED"
+                assert run_e.execution_state == "TERMINAL"
+
+                cur_t = asyncio.current_task()
+                bg_tasks = [t for t in asyncio.all_tasks() if t is not cur_t]
+                if bg_tasks:
+                    await asyncio.wait_for(
+                        asyncio.gather(*bg_tasks, return_exceptions=True),
+                        timeout=1.0,
+                    )
+
+            _ms_run_async_with_guards(
+                _scenario(),
+                test_id="test_cancel_attribution_six_entries_server_shutdown_and_need_remote_abort_gating",
+            )
+        finally:
+            _ve_patch_global("_robin_send_abort_generation", orig_abort)
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
+            _ve_patch_global("_robin_post_http2_grpc", orig_post_grpc)
+            _ve_patch_global("_gemini_debug_log_event", orig_dbg)
+            _ve_patch_global("SERVER_SHUTTING_DOWN", orig_shutdown)
             _m_ve_gemini_common_store.set_dsh_store(prev_store)
             _ms_close_store(store)
             _ms_restore_globals(snap)

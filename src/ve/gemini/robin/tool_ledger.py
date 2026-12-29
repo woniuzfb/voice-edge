@@ -16,9 +16,17 @@ import time
 import urllib.parse
 import uuid
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
+from ve.core.config import (
+    GEMINI_ROBIN_BG_JOB_MAX_POLLS as GEMINI_ROBIN_BG_JOB_MAX_POLLS,
+    GEMINI_ROBIN_DSH_BASH_DEFAULT_TIMEOUT_MS as GEMINI_ROBIN_DSH_BASH_DEFAULT_TIMEOUT_MS,
+    GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS as GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
+    GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS as GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS,
+    GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES as GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES,
+)
 
 _RASTER_IMAGE_PATH_EXT_RE = re.compile(
     r"\.(?:png|jpe?g|webp|gif|heic|heif|bmp|tiff?)\s*$",
@@ -274,23 +282,20 @@ def _robin_to_continue_filepath(raw_path: Any, workspace_root: str = "") -> str:
     return os.path.normpath(s).replace("\\", "/")
 
 
-GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS = 10000
-
-GEMINI_ROBIN_DSH_BASH_DEFAULT_TIMEOUT_MS = 10000
-
-GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS = 10000
-
-GEMINI_ROBIN_BG_JOB_MAX_POLLS = 2
-
 _DSH_JOB_WHITELIST_TOOLS: frozenset[str] = frozenset(
     {"job_output", "job_kill", "job_list"}
 )
 
 
 def _dsh_coerce_bash_timeout_ms(
-    args: dict[str, Any], default_min_ms: int = GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS
+    args: dict[str, Any], default_min_ms: int | None = None
 ) -> int:
     """Coerce DSH bash timeoutMs to <=10s so long commands move to a background job without blocking."""
+    eff_default_min = (
+        _m_ve_core_config.GEMINI_ROBIN_DSH_BASH_MIN_TIMEOUT_MS
+        if default_min_ms is None
+        else int(default_min_ms)
+    )
     raw_val = None
     for key in ("WaitMsBeforeAsync", "wait_ms_before_async", "timeoutMs", "timeout_ms"):
         if key in args and args[key] is not None:
@@ -306,8 +311,10 @@ def _dsh_coerce_bash_timeout_ms(
         if s_val.isdigit():
             parsed_ms = int(s_val)
     if parsed_ms <= 0:
-        return int(default_min_ms)
-    return min(max(500, parsed_ms), GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS)
+        return eff_default_min
+    return min(
+        max(500, parsed_ms), _m_ve_core_config.GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS
+    )
 
 
 def _robin_adapt_caller_tool(
@@ -460,7 +467,10 @@ def _robin_adapt_caller_tool(
                 parsed_to = int(float(raw_to)) if raw_to is not None else 10000
             except (TypeError, ValueError):
                 parsed_to = 10000
-            clamped_to = min(max(500, parsed_to), GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS)
+            clamped_to = min(
+                max(500, parsed_to),
+                _m_ve_core_config.GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
+            )
             if (
                 "run_terminal_command" in local_tool_names
                 and "bash" not in local_tool_names
@@ -1432,11 +1442,6 @@ def _robin_register_dsh_tool_call(
     return inv, None
 
 
-# 0 disables artificial default client-side byte truncation (live Robin ERT verified >= 1 MiB untruncated);
-# callers may still pass an explicit positive `max_frame_bytes` to enforce a custom frame budget.
-GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES = 0
-
-
 def _robin_detect_veh_preset_mode(
     local_tool_names: Iterable[str] | None, prompt_context: str = ""
 ) -> str:
@@ -1645,15 +1650,20 @@ class _RobinToolLedger:
         job_id: str,
         *,
         wait: bool = False,
-        timeout_ms: int = 500,
+        timeout_ms: int | None = None,
     ) -> dict[str, Any]:
         """Build `job_output` / `job_kill` arguments matching VEH (snake_case) or Continue (camelCase)."""
+        eff_timeout_ms = (
+            _m_ve_core_config._ROBIN_BG_JOB_DEFAULT_WAIT_TIMEOUT_MS
+            if timeout_ms is None
+            else int(timeout_ms)
+        )
         use_camel = "run_terminal_command" in self.local_tool_names
         if tool_name == "job_kill":
             return {"jobId": job_id} if use_camel else {"job_id": job_id}
         if use_camel:
-            return {"jobId": job_id, "wait": bool(wait), "timeoutMs": int(timeout_ms)}
-        return {"job_id": job_id, "wait": bool(wait), "timeout_ms": int(timeout_ms)}
+            return {"jobId": job_id, "wait": bool(wait), "timeoutMs": eff_timeout_ms}
+        return {"job_id": job_id, "wait": bool(wait), "timeout_ms": eff_timeout_ms}
 
     @property
     def workspace_root(self) -> str:
@@ -1682,10 +1692,16 @@ class _RobinToolLedger:
         *,
         wire_call_id_present: bool = True,
         max_context_chars: int | None = None,
-        max_frame_bytes: int = GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES,
+        max_frame_bytes: int | None = None,
         relay_enabled: bool | None = None,
     ) -> bytes:
         """Build the local ERT FunctionResponse frame for `list_mcp` (`id=""` encoded as `12 00`)."""
+        eff_max_frame_bytes = (
+            _m_ve_core_config.GEMINI_ROBIN_LIST_MCP_MAX_FRAME_BYTES
+            if max_frame_bytes is None
+            else int(max_frame_bytes)
+        )
+        max_frame_bytes = eff_max_frame_bytes
         effective_relay_enabled = (
             self.relay_enabled if relay_enabled is None else bool(relay_enabled)
         )
@@ -2048,10 +2064,9 @@ class _RobinToolLedger:
                 and inv.bg_parent_inv is None
                 and inv.status == "DISPATCHED"
                 and self._is_backgroundable_invocation(inv)
-                and _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
-                > 0
+                and _m_ve_core_config.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS > 0
                 and (now - inv.dispatched_monotonic)
-                >= _m_ve_gemini_common_models.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
+                >= _m_ve_core_config.GEMINI_ROBIN_TOOL_ASYNC_HANDOFF_SECONDS
             ):
                 inv.status = "BACKGROUNDED"
                 bg_frame = self._build_background_handoff_frame(inv)
@@ -2062,10 +2077,11 @@ class _RobinToolLedger:
                 and inv.status == "BACKGROUNDED"
                 and inv.carrier_call_name
                 and not inv.bg_job_id
-                and _m_ve_gemini_common_models.GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS
-                > 0
+                and _m_ve_core_config.GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS > 0
             ):
-                effective_hb_sec = _m_ve_gemini_common_models.GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS
+                effective_hb_sec = (
+                    _m_ve_core_config.GEMINI_ROBIN_COMMAND_STATUS_HEARTBEAT_SECONDS
+                )
                 if inv.carrier_wait_duration_seconds > 0.0:
                     effective_hb_sec = min(
                         effective_hb_sec,
@@ -2282,7 +2298,7 @@ class _RobinToolLedger:
                     wait_ms = (
                         min(
                             max(500, int(wait_sec * 1000.0)),
-                            GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
+                            _m_ve_core_config.GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
                         )
                         if wait_sec > 0.0
                         else 500

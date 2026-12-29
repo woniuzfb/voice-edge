@@ -4783,6 +4783,7 @@ def test_robin_steer_pending_window_and_open_stream_observability() -> None:
                     full_key="",
                     messages=[{"role": "user", "content": "hi"}],
                     provisional_stored=True,
+                    client_disconnected=True,
                 )
                 assert (
                     _m_ve_gemini_robin_state._robin_rollback_attempt_continuation(
@@ -5353,6 +5354,7 @@ def test_robin_steer_pending_window_and_open_stream_observability() -> None:
                 boot_key=sid_tc,
                 full_key="",
                 messages=[{"role": "user", "content": "turn 1 tc"}],
+                client_disconnected=True,
             )
             orig_ensure_id = _ve_get_global("_robin_ensure_attempt_remote_identity")
 

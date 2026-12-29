@@ -6,12 +6,13 @@ from typing import (
     Awaitable,
     Callable,
     ClassVar,
+    Literal,
 )
 from h2.exceptions import H2Error
 import aiohttp
 import asyncio
 import concurrent.futures
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import h2.connection
 import h2.events
 import inspect
@@ -26,10 +27,6 @@ import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
-from ve.core.config import (
-    GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
-    GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
-)
 
 
 class _RobinBufferedContent:
@@ -153,12 +150,17 @@ class _RobinHTTP2Response:
             self._write.write(outbound)
             await self._write.drain()
 
-    async def finish_cleanly(self, timeout_seconds: float = 2.0) -> None:
+    async def finish_cleanly(self, timeout_seconds: float | None = None) -> None:
         if self._done:
             return
         if self._read is None or self._write is None or self._conn is None:
             self._close(reset=False)
             return
+        eff_timeout = (
+            _m_ve_core_config._ROBIN_MUX_FINISH_CLEANLY_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
         try:
             if not self._client_ended:
                 await self.send_grpc_frames(
@@ -166,7 +168,7 @@ class _RobinHTTP2Response:
                     end_stream=True,
                 )
             loop = asyncio.get_running_loop()
-            deadline = loop.time() + max(0.1, timeout_seconds)
+            deadline = loop.time() + max(0.1, eff_timeout)
             while not self._ended:
                 remaining = deadline - loop.time()
                 if remaining <= 0:
@@ -272,7 +274,10 @@ class _RobinHTTP2StreamContent:
         try:
             while not response._ended:
                 remaining = deadline - asyncio.get_running_loop().time()
-                timeout = min(GEMINI_STREAM_IDLE_TIMEOUT_SECONDS, max(remaining, 0.0))
+                timeout = min(
+                    _m_ve_core_config.GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
+                    max(remaining, 0.0),
+                )
                 if timeout <= 0:
                     raise _m_ve_gemini_common_models.GeminiStreamError(
                         "RobinService stream timed out"
@@ -552,9 +557,14 @@ class _RobinMuxResponse(_RobinHTTP2Response):
             if end_stream:
                 self._state.client_ended = True
 
-    async def finish_cleanly(self, timeout_seconds: float = 2.0) -> None:
+    async def finish_cleanly(self, timeout_seconds: float | None = None) -> None:
         if self._done:
             return
+        eff_timeout = (
+            _m_ve_core_config._ROBIN_MUX_FINISH_CLEANLY_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
         try:
             if not self._state.client_ended and not self._state.ended:
                 await self.send_grpc_frames(
@@ -563,7 +573,7 @@ class _RobinMuxResponse(_RobinHTTP2Response):
                 )
             if self._state.ended_event is not None:
                 await asyncio.wait_for(
-                    self._state.ended_event.wait(), max(0.1, timeout_seconds)
+                    self._state.ended_event.wait(), max(0.1, eff_timeout)
                 )
         except (_m_ve_gemini_common_models.GeminiStreamError, H2Error, OSError):
             pass
@@ -575,17 +585,33 @@ class _RobinMuxResponse(_RobinHTTP2Response):
             return await self.content.read_all()
         return await super().read()
 
-    async def ping(self, *, timeout_s: float | None = None) -> bool:
-        """Send an HTTP/2 PING on the underlying mux to verify connection liveness."""
+    async def ping_status(
+        self, *, timeout_s: float | None = None
+    ) -> Literal["alive", "transient_timeout", "dead"]:
+        """Send an HTTP/2 PING on the underlying mux and return three-state liveness status."""
         if self._done or self._state.closed or self._state.ended:
-            return False
+            return "dead"
+        mux_ping_status = getattr(self._mux, "ping_status", None)
+        if callable(mux_ping_status):
+            res = mux_ping_status(timeout_s=timeout_s)
+            if isinstance(res, Awaitable):
+                status = await res
+            else:
+                status = res
+            if status in ("alive", "transient_timeout", "dead"):
+                return status
+            return "alive" if bool(status) else "dead"
         mux_ping = getattr(self._mux, "ping", None)
         if callable(mux_ping):
             res = mux_ping(timeout_s=timeout_s)
             if isinstance(res, Awaitable):
-                return bool(await res)
-            return bool(res)
-        return False
+                return "alive" if bool(await res) else "dead"
+            return "alive" if bool(res) else "dead"
+        return "dead"
+
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING on the underlying mux to verify connection liveness."""
+        return (await self.ping_status(timeout_s=timeout_s)) == "alive"
 
     def _sync_drop_fallback(self) -> None:
         try:
@@ -720,6 +746,40 @@ _ROBIN_HTTP2_MUX_LOCKS: weakref.WeakKeyDictionary[
 ] = weakref.WeakKeyDictionary()
 
 
+@dataclass
+class _RobinMuxDialAttempt:
+    """Per-round singleflight HTTP/2 dial state isolated from subsequent rounds."""
+
+    task: asyncio.Task[_RobinHTTP2Mux]
+    waiter_count: int = 0
+    timed_out_waiters: int = 0
+    round_settled: bool = False
+    dial_started_monotonic: float = 0.0
+    displaced_mux_ids: set[int] = field(default_factory=set)
+
+
+@dataclass
+class _RobinMuxDialState:
+    """Per-(host, auth) singleflight dial coordinator and failure backoff fence."""
+
+    inflight: _RobinMuxDialAttempt | None = None
+    consecutive_failures: int = 0
+    backoff_until_monotonic: float = 0.0
+
+
+_ROBIN_HTTP2_DIAL_COORDS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[str, str], _RobinMuxDialState]
+] = weakref.WeakKeyDictionary()
+
+
+@dataclass
+class _InflightPingAttempt:
+    """Per-round singleflight HTTP/2 PING probe state isolated from subsequent rounds."""
+
+    task: asyncio.Task[Literal["alive", "transient_timeout", "dead"]]
+    waiter_count: int = 0
+
+
 class _RobinHTTP2Mux:
     """Shared TLS/HTTP-2 connection multiplexing ProcessQuery and ExecuteRemoteTools."""
 
@@ -739,9 +799,20 @@ class _RobinHTTP2Mux:
     STATE_CLOSED: ClassVar[str] = "CLOSED"
     _LIVE_MUXES: ClassVar[set[_RobinHTTP2Mux]] = set()
     _LIVE_RELEASE_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
-    DEFAULT_WRITE_TIMEOUT_SECONDS: float = 5.0
-    _STREAM_CAPACITY_MAX_HEADROOM: ClassVar[int] = 4
-    _STREAM_CAPACITY_HEADROOM_DIVISOR: ClassVar[int] = 5
+    DEFAULT_WRITE_TIMEOUT_SECONDS: float = (
+        _m_ve_core_config._ROBIN_MUX_WRITE_TIMEOUT_SECONDS
+    )
+    _STREAM_CAPACITY_MAX_HEADROOM: ClassVar[int] = (
+        _m_ve_core_config._ROBIN_MUX_STREAM_CAPACITY_MAX_HEADROOM
+    )
+    _STREAM_CAPACITY_HEADROOM_DIVISOR: ClassVar[int] = (
+        _m_ve_core_config._ROBIN_MUX_STREAM_CAPACITY_HEADROOM_DIVISOR
+    )
+
+    def _effective_write_timeout_seconds(self) -> float:
+        if "DEFAULT_WRITE_TIMEOUT_SECONDS" in self.__dict__:
+            return float(self.DEFAULT_WRITE_TIMEOUT_SECONDS)
+        return float(_m_ve_core_config._ROBIN_MUX_WRITE_TIMEOUT_SECONDS)
 
     def __init__(
         self,
@@ -764,6 +835,8 @@ class _RobinHTTP2Mux:
         self._lock = asyncio.Lock()
         self._window_event = self._WindowEventProxy(self)
         self._pending_pings: dict[bytes, asyncio.Future[bool]] = {}
+        self._consecutive_ping_failures: int = 0
+        self._inflight_ping: _InflightPingAttempt | None = None
         self._release_tasks: set[asyncio.Task[None]] = set()
         self._LIVE_MUXES.add(self)
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -784,10 +857,14 @@ class _RobinHTTP2Mux:
         if isinstance(remote_max, int) and not isinstance(remote_max, bool):
             if remote_max <= 0:
                 return False
-            headroom = min(
-                self._STREAM_CAPACITY_MAX_HEADROOM,
-                remote_max // self._STREAM_CAPACITY_HEADROOM_DIVISOR,
+            max_headroom = int(
+                _m_ve_core_config._ROBIN_MUX_STREAM_CAPACITY_MAX_HEADROOM
             )
+            headroom_div = max(
+                1,
+                int(_m_ve_core_config._ROBIN_MUX_STREAM_CAPACITY_HEADROOM_DIVISOR),
+            )
+            headroom = min(max_headroom, remote_max // headroom_div)
             safe_limit = max(1, remote_max - headroom)
             raw_outbound = getattr(self.conn, "open_outbound_streams", 0)
             outbound_streams = (
@@ -826,6 +903,25 @@ class _RobinHTTP2Mux:
                 pass
         cls._LIVE_MUXES.clear()
         _ROBIN_HTTP2_MUXES.clear()
+        for loop_coords in list(_ROBIN_HTTP2_DIAL_COORDS.values()):
+            for coord in list(loop_coords.values()):
+                inflight = coord.inflight
+                coord.inflight = None
+                t = inflight.task if inflight is not None else None
+                if t is not None and not t.done():
+                    try:
+                        t_loop = t.get_loop()
+                        try:
+                            cur_loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            cur_loop = None
+                        if cur_loop is t_loop:
+                            t.cancel()
+                        elif not t_loop.is_closed():
+                            t_loop.call_soon_threadsafe(t.cancel)
+                    except Exception:
+                        pass
+        _ROBIN_HTTP2_DIAL_COORDS.clear()
         return closed_cnt
 
     @classmethod
@@ -859,6 +955,25 @@ class _RobinHTTP2Mux:
                 pass
         cls._LIVE_MUXES.clear()
         _ROBIN_HTTP2_MUXES.clear()
+        for loop_coords in list(_ROBIN_HTTP2_DIAL_COORDS.values()):
+            for coord in list(loop_coords.values()):
+                inflight = coord.inflight
+                coord.inflight = None
+                t = inflight.task if inflight is not None else None
+                if t is not None and not t.done():
+                    try:
+                        t_loop = t.get_loop()
+                        try:
+                            cur_loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            cur_loop = None
+                        if cur_loop is t_loop:
+                            t.cancel()
+                        elif not t_loop.is_closed():
+                            t_loop.call_soon_threadsafe(t.cancel)
+                    except Exception:
+                        pass
+        _ROBIN_HTTP2_DIAL_COORDS.clear()
         effective_timeout = (
             _m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S
             if timeout_s is None
@@ -973,6 +1088,23 @@ class _RobinHTTP2Mux:
         self._LIVE_MUXES.discard(self)
         self._window_event.set()
         self._fail_pending_pings()
+        ping_attempt = self._inflight_ping
+        self._inflight_ping = None
+        ping_task = ping_attempt.task if ping_attempt is not None else None
+        if ping_task is not None and not ping_task.done():
+            try:
+                cur_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                cur_loop = None
+            if cur_loop is self._loop:
+                cur_task = asyncio.current_task()
+                if ping_task is not cur_task:
+                    ping_task.cancel()
+            elif not self._loop.is_closed():
+                try:
+                    self._loop.call_soon_threadsafe(ping_task.cancel)
+                except RuntimeError:
+                    pass
         if self.pool_key and _ROBIN_HTTP2_MUXES.get(self.pool_key) is self:
             _ROBIN_HTTP2_MUXES.pop(self.pool_key, None)
         closed_loop_fallback = self._loop.is_closed()
@@ -1130,61 +1262,148 @@ class _RobinHTTP2Mux:
             self._window_event.set()
             self._fail_pending_pings()
 
-    async def ping(self, *, timeout_s: float | None = None) -> bool:
-        """Send an HTTP/2 PING frame and await the matching PING ACK within one deadline."""
+    async def _execute_ping_probe(
+        self, eff_timeout: float
+    ) -> Literal["alive", "transient_timeout", "dead"]:
+        """Execute one HTTP/2 PING round-trip and classify timeout/failure into three states."""
         if self.closed or self.conn is None:
-            return False
-        eff_timeout = (
-            self.DEFAULT_WRITE_TIMEOUT_SECONDS
-            if timeout_s is None
-            else max(0.05, float(timeout_s))
-        )
+            return "dead"
         deadline = time.monotonic() + eff_timeout
         loop = asyncio.get_running_loop()
         opaque = os.urandom(8)
         while opaque in self._pending_pings:
             opaque = os.urandom(8)
         fut: asyncio.Future[bool] = loop.create_future()
+        lock_min = max(0.01, float(_m_ve_core_config._ROBIN_MUX_LOCK_WAIT_MIN_SECONDS))
         try:
             rem_acq = deadline - time.monotonic()
-            await asyncio.wait_for(self._lock.acquire(), timeout=max(0.02, rem_acq))
+            try:
+                await asyncio.wait_for(
+                    self._lock.acquire(), timeout=max(lock_min, rem_acq)
+                )
+            except asyncio.TimeoutError:
+                # Stage 1: local write-lock contention before PING was even sent.
+                return "transient_timeout"
             try:
                 if self.closed or self.conn is None:
-                    return False
+                    return "dead"
                 self._pending_pings[opaque] = fut
                 self.conn.ping(opaque)
-                await self._flush_locked(
-                    timeout_s=max(0.02, deadline - time.monotonic())
-                )
+                try:
+                    await self._flush_locked(
+                        timeout_s=max(lock_min, deadline - time.monotonic())
+                    )
+                except (OSError, H2Error, asyncio.TimeoutError):
+                    return "dead"
             finally:
                 self._lock.release()
                 if self._write_failed and not self.closed:
                     self.close_nowait()
-            rem_wait = max(0.02, deadline - time.monotonic())
-            return bool(await asyncio.wait_for(fut, timeout=rem_wait))
-        except asyncio.TimeoutError:
-            if not self.closed:
+            if self.closed or self._write_failed:
+                return "dead"
+            rem_wait = max(lock_min, deadline - time.monotonic())
+            try:
+                ack_ok = bool(await asyncio.wait_for(fut, timeout=rem_wait))
+            except asyncio.TimeoutError:
+                if self.closed:
+                    return "dead"
                 if self.draining:
                     self.close_nowait()
-                else:
+                    return "dead"
+                self._consecutive_ping_failures += 1
+                max_fail = max(
+                    1, int(_m_ve_core_config._ROBIN_ERT_PING_MAX_CONSECUTIVE_FAILURES)
+                )
+                if self._consecutive_ping_failures >= max_fail:
                     self.enter_draining()
-            return False
+                    return "dead"
+                return "transient_timeout"
+            if ack_ok:
+                self._consecutive_ping_failures = 0
+                return "alive"
+            return "dead"
+        except asyncio.CancelledError:
+            raise
         except (OSError, H2Error, RuntimeError):
             if not self.closed:
                 self.close_nowait()
-            return False
+            return "dead"
         finally:
             self._pending_pings.pop(opaque, None)
+
+    async def ping_status(
+        self, *, timeout_s: float | None = None
+    ) -> Literal["alive", "transient_timeout", "dead"]:
+        """Send an HTTP/2 PING (singleflight-coalesced for default/long timeouts) and return three-state status."""
+        if self.closed or self.conn is None:
+            return "dead"
+        default_ping_timeout = max(
+            0.05, float(_m_ve_core_config._ROBIN_ERT_PING_TIMEOUT_SECONDS)
+        )
+        if timeout_s is not None and float(timeout_s) < default_ping_timeout:
+            return await self._execute_ping_probe(max(0.05, float(timeout_s)))
+
+        attempt = self._inflight_ping
+        if attempt is None or attempt.task.done():
+            ping_task = asyncio.create_task(
+                self._execute_ping_probe(default_ping_timeout)
+            )
+            attempt = _InflightPingAttempt(task=ping_task)
+            self._inflight_ping = attempt
+
+            def _consume_ping_task(
+                done_task: asyncio.Task[Literal["alive", "transient_timeout", "dead"]],
+                bound_attempt: _InflightPingAttempt = attempt,
+            ) -> None:
+                if self._inflight_ping is bound_attempt:
+                    self._inflight_ping = None
+                if done_task.cancelled():
+                    return
+                try:
+                    done_task.exception()
+                except asyncio.CancelledError:
+                    pass
+
+            ping_task.add_done_callback(_consume_ping_task)
+
+        attempt.waiter_count += 1
+        try:
+            if timeout_s is None:
+                return await asyncio.shield(attempt.task)
+            return await asyncio.wait_for(
+                asyncio.shield(attempt.task), timeout=max(0.05, float(timeout_s))
+            )
+        except asyncio.TimeoutError:
+            return "transient_timeout"
+        except asyncio.CancelledError:
+            cur_task = asyncio.current_task()
+            if (self.closed or self.conn is None) and (
+                cur_task is None or cur_task.cancelling() == 0
+            ):
+                return "dead"
+            raise
+        finally:
+            attempt.waiter_count = max(0, attempt.waiter_count - 1)
+            if attempt.waiter_count == 0:
+                if self._inflight_ping is attempt:
+                    self._inflight_ping = None
+                if not attempt.task.done():
+                    attempt.task.cancel()
+
+    async def ping(self, *, timeout_s: float | None = None) -> bool:
+        """Send an HTTP/2 PING frame and return True only when the matching PING ACK arrives."""
+        return (await self.ping_status(timeout_s=timeout_s)) == "alive"
 
     async def _flush_locked(self, *, timeout_s: float | None = None) -> None:
         outbound = self.conn.data_to_send()
         if outbound:
             self.writer.write(outbound)
+            write_timeout = self._effective_write_timeout_seconds()
             eff_timeout = (
-                self.DEFAULT_WRITE_TIMEOUT_SECONDS
+                write_timeout
                 if timeout_s is None
                 else min(
-                    self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                    write_timeout,
                     max(0.02, float(timeout_s)),
                 )
             )
@@ -1245,9 +1464,9 @@ class _RobinHTTP2Mux:
         )
         authority = f"{self.host}:443" if ":" not in self.host else self.host
         grpc_timeout = headers.get("grpc-timeout") or (
-            "300000m"
+            f"{_m_ve_core_config._ROBIN_MUX_GRPC_TIMEOUT_MS}m"
             if (not end_stream or path.endswith("/ProcessQuery"))
-            else "59999998u"
+            else f"{_m_ve_core_config._ROBIN_MUX_GRPC_STREAM_TIMEOUT_US}u"
         )
         request_headers = [
             (":method", "POST"),
@@ -1351,7 +1570,7 @@ class _RobinHTTP2Mux:
                                     await asyncio.wait_for(
                                         self._flush_locked(),
                                         timeout=min(
-                                            self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                                            self._effective_write_timeout_seconds(),
                                             flush_rem,
                                         ),
                                     )
@@ -1411,7 +1630,7 @@ class _RobinHTTP2Mux:
                         try:
                             await asyncio.wait_for(
                                 self.release_stream(state.stream_id, reset=True),
-                                timeout=0.05,
+                                timeout=_m_ve_core_config._ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS,
                             )
                         except (asyncio.TimeoutError, Exception):
                             self._write_failed = True
@@ -1438,13 +1657,14 @@ class _RobinHTTP2Mux:
                     )
             try:
                 assert state.headers_ready is not None
+                first_evt_to = _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
                 hdr_timeout = (
                     min(
-                        GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
+                        first_evt_to,
                         max(0.02, open_deadline - time.monotonic()),
                     )
                     if open_deadline is not None
-                    else GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+                    else first_evt_to
                 )
                 await asyncio.wait_for(state.headers_ready, hdr_timeout)
             except asyncio.TimeoutError:
@@ -1452,7 +1672,7 @@ class _RobinHTTP2Mux:
                     try:
                         await asyncio.wait_for(
                             self.release_stream(state.stream_id, reset=True),
-                            timeout=0.05,
+                            timeout=_m_ve_core_config._ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS,
                         )
                     except (asyncio.TimeoutError, Exception):
                         self._drop_state_and_maybe_close_sync(state.stream_id)
@@ -1474,7 +1694,7 @@ class _RobinHTTP2Mux:
                 )
             grpc_status = str(state.headers.get("grpc-status") or "")
             if state.status >= 400 or grpc_status not in ("", "0"):
-                body = await self.collect_body(state, timeout_seconds=2.0)
+                body = await self.collect_body(state)
                 mapped = state.status
                 if grpc_status == "8":
                     mapped = 429
@@ -1560,7 +1780,7 @@ class _RobinHTTP2Mux:
                 try:
                     await asyncio.wait_for(
                         wait_event.wait(),
-                        GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
+                        _m_ve_core_config.GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
                     )
                 except asyncio.TimeoutError as exc:
                     raise _m_ve_gemini_common_models.GeminiStreamError(
@@ -1587,10 +1807,17 @@ class _RobinHTTP2Mux:
                     self.close_nowait()
 
     async def collect_body(
-        self, state: _RobinHTTP2StreamState, timeout_seconds: float = 2.0
+        self,
+        state: _RobinHTTP2StreamState,
+        timeout_seconds: float | None = None,
     ) -> bytes:
+        eff_timeout = (
+            _m_ve_core_config._ROBIN_MUX_COLLECT_BODY_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
         out = bytearray()
-        deadline = asyncio.get_running_loop().time() + max(0.1, timeout_seconds)
+        deadline = asyncio.get_running_loop().time() + max(0.1, eff_timeout)
         while True:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -1624,7 +1851,7 @@ class _RobinHTTP2Mux:
                 try:
                     await asyncio.wait_for(
                         self._lock.acquire(),
-                        timeout=self.DEFAULT_WRITE_TIMEOUT_SECONDS,
+                        timeout=self._effective_write_timeout_seconds(),
                     )
                     acquired = True
                 except asyncio.TimeoutError:

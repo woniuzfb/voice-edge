@@ -11,6 +11,9 @@ from dataclasses import dataclass
 import re
 
 
+import ve.core.config as _m_ve_core_config
+
+
 @dataclass(frozen=True)
 class _RobinPqFault:
     """Structured ProcessQuery stream fault emitted by the classification layer."""
@@ -56,12 +59,12 @@ class _RobinPqRunContext:
     is_h2_resumable: bool
     attempt: int = 0
     elapsed_recovery_s: float = 0.0
-    max_attempts: int = 3
-    budget_s: float = 45.0
-    reconcile_timeout_s: float = 5.0
-    terminal_reconcile_timeout_s: float = 8.0
-    resume_timeout_s: float = 15.0
-    backoff_base_s: float = 0.5
+    max_attempts: int | None = None
+    budget_s: float | None = None
+    reconcile_timeout_s: float | None = None
+    terminal_reconcile_timeout_s: float | None = None
+    resume_timeout_s: float | None = None
+    backoff_base_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -233,7 +236,6 @@ def _robin_classify_pq_fault(
     # Priority 2: quota exhaustion or server-side model downgrade.
     if (
         "quota" in msg_low
-        or "exhausted" in msg_low
         or "downgraded by server" in msg_low
         or "resource_exhausted" in msg_low
     ):
@@ -283,11 +285,45 @@ def _robin_plan_pq_recovery(
     fault: _RobinPqFault, ctx: _RobinPqRunContext
 ) -> _RobinPqRecoveryPlan:
     """Compute a pure, bounded recovery plan from the classified PQ fault and run context."""
-    rec_t = max(0.05, float(ctx.reconcile_timeout_s))
-    term_rec_t = max(0.05, float(ctx.terminal_reconcile_timeout_s))
-    res_t = max(0.05, float(ctx.resume_timeout_s))
-    max_att = max(0, int(ctx.max_attempts))
-    backoff = max(0.0, float(ctx.backoff_base_s)) * (2 ** max(0, int(ctx.attempt)))
+    rec_raw = (
+        _m_ve_core_config._ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS
+        if ctx.reconcile_timeout_s is None
+        else ctx.reconcile_timeout_s
+    )
+    term_rec_raw = (
+        _m_ve_core_config._ROBIN_RECONCILE_TIMEOUT_SECONDS
+        if ctx.terminal_reconcile_timeout_s is None
+        else ctx.terminal_reconcile_timeout_s
+    )
+    res_raw = (
+        _m_ve_core_config._ROBIN_PQ_RESUME_TIMEOUT_SECONDS
+        if ctx.resume_timeout_s is None
+        else ctx.resume_timeout_s
+    )
+    max_att_raw = (
+        _m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS
+        if ctx.max_attempts is None
+        else ctx.max_attempts
+    )
+    backoff_base_raw = (
+        _m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_BASE_SECONDS
+        if ctx.backoff_base_s is None
+        else ctx.backoff_base_s
+    )
+    budget_raw = (
+        _m_ve_core_config.GEMINI_PQ_RECOVERY_BUDGET_SECONDS
+        if ctx.budget_s is None
+        else ctx.budget_s
+    )
+    rec_t = max(0.05, float(rec_raw))
+    term_rec_t = max(0.05, float(term_rec_raw))
+    res_t = max(0.05, float(res_raw))
+    max_att = max(0, int(max_att_raw))
+    backoff_max = max(
+        0.0, float(_m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_MAX_SECONDS)
+    )
+    raw_backoff = max(0.0, float(backoff_base_raw)) * (2 ** max(0, int(ctx.attempt)))
+    backoff = min(backoff_max, raw_backoff) if backoff_max > 0.0 else raw_backoff
 
     # Highest-priority invariant: never recover a locally cancelled run.
     if ctx.is_cancelled:
@@ -367,7 +403,7 @@ def _robin_plan_pq_recovery(
     if (
         not ctx.is_h2_resumable
         or ctx.attempt >= max_att
-        or ctx.elapsed_recovery_s >= float(ctx.budget_s)
+        or ctx.elapsed_recovery_s >= float(budget_raw)
     ):
         degrade_reason = (
             "not_h2_resumable"

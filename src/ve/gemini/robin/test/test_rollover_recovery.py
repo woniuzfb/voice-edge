@@ -16,6 +16,7 @@ import aiohttp
 import h2.connection
 import h2.events
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.store as _m_ve_gemini_common_store
@@ -2600,7 +2601,11 @@ def test_ert_driver_get_mux_timeout_preserves_shared_mux_and_skips_force_token_r
         async def _zero_backoff_sleep(
             delay: float, *args: object, **kwargs: object
         ) -> object:
-            if 0.0 < delay <= 0.6:
+            if (
+                0.0
+                < delay
+                <= _m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS + 0.1
+            ):
                 await _rr_yield_loop_tick()
                 return None
             return await orig_sleep(delay, *args, **kwargs)
@@ -3023,7 +3028,7 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
             assert m1.closed is False and getattr(m1, "draining", False) is False
             resp_b.release()
 
-            # Launch concurrent Session C also dialing with avoid_mux=m1 to verify re-lock convergence
+            # Launch concurrent Session C also dialing with avoid_mux=m1 to verify singleflight coalescing
             task_c = asyncio.create_task(
                 _m_ve_gemini_robin_auth._robin_post_http2_grpc(
                     f"https://{host}/ProcessQuery",
@@ -3033,7 +3038,10 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
                     timeout_s=1.0,
                 )
             )
-            await asyncio.wait_for(dial_entered_2.wait(), timeout=0.5)
+            await _rr_yield_loop_tick()
+            assert not dial_entered_2.is_set(), (
+                "singleflight must coalesce concurrent avoid_mux dial without opening a 2nd connection"
+            )
             dial_release.set()
 
             resp_a, resp_c = await asyncio.wait_for(
@@ -3043,8 +3051,11 @@ def test_get_http2_mux_does_not_block_concurrent_reuse_during_slow_dial() -> Non
             mux_a = getattr(resp_a, "_mux", None)
             mux_c = getattr(resp_c, "_mux", None)
             assert mux_a is not None and mux_a is mux_c and mux_a is not m1
-            assert sum(1 for w in dialed_writers if w.closed) == 1, (
-                "redundant dialed writer must be closed on re-lock convergence"
+            assert len(dialed_writers) == 1, (
+                f"expected single coalesced dial, got {len(dialed_writers)}"
+            )
+            assert sum(1 for w in dialed_writers if w.closed) == 0, (
+                "coalesced active writer must remain open"
             )
             assert getattr(m1, "draining", False) is True or m1.closed is True
             assert _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key) is mux_a
@@ -3375,7 +3386,7 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
 
     async def _run() -> None:
         fake_now = [100.0]
-        orig_ert_poll_timeout = _m_ve_gemini_robin_actor._ERT_POLL_TIMEOUT_SECONDS
+        orig_ert_poll_timeout = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
 
         class _ProxyTime:
             def __init__(self, wrapped: object) -> None:
@@ -3454,7 +3465,7 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
                 ping_state_a[0] = False
                 fake_now[0] = (
                     actor._ert_last_ping_alive_monotonic
-                    + float(_RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS)
+                    + float(_m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS)
                     + 0.1
                 )
                 ert_iter.gate.set()
@@ -3513,6 +3524,8 @@ def test_ert_wakeup_deficit_respects_recent_ert_outbound_activity() -> None:
             _rr_set_actor_time(real_time)
             _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_ert_poll_timeout)
             _rr_cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+            await _rr_yield_loop_tick()
 
     _rr_run_async_with_task_guard(
         _run(),
@@ -4163,7 +4176,7 @@ def test_presence_two_hop_timeout_and_pq_rollover_failure_debug_events_repro() -
         orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
         orig_warn = _m_ve_gemini_robin_actor._llm_log.warning
         orig_sleep = asyncio.sleep
-        orig_rollover_s = _m_ve_gemini_robin_actor.GEMINI_PQ_ROLLOVER_SECONDS
+        orig_rollover_s = _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS
 
         warnings_seen: list[str] = []
         debug_events: list[tuple[str, str, dict[str, object]]] = []
@@ -4501,7 +4514,7 @@ def test_pq_slow_rollover_non_blocking_old_stream_and_cancel_cleanup_repro() -> 
     async def _run() -> None:
         orig_post_h2 = _m_ve_gemini_robin_auth._robin_post_http2_grpc
         orig_debug_log = _m_ve_gemini_common_flight_recorder._gemini_debug_log_event
-        orig_rollover_s = _m_ve_gemini_robin_actor.GEMINI_PQ_ROLLOVER_SECONDS
+        orig_rollover_s = _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS
 
         class _QueueIter:
             def __init__(self) -> None:
@@ -9066,4 +9079,942 @@ def test_h2_mux_capacity_overflow_creates_new_mux() -> None:
     _rr_run_async_with_task_guard(
         _run(),
         test_id="test_h2_mux_capacity_overflow_creates_new_mux",
+    )
+
+
+# ---------------------------------------------------------------------------
+# BUG_REPRO + PRESERVATION: H2 Mux Per-Key Singleflight, Backoff Fence & Cooldown
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_h2_mux_singleflight_coalescing_backoff_fence_and_cooldown_reentry() -> None:
+    """Verify H2 mux singleflight coalescing, short-timeout isolation, backoff fence, and cooldown re-entry."""
+
+    async def _run() -> None:
+        host = "robin.sf.example.invalid"
+        headers = {"Authorization": "Bearer tok_sf_01"}
+        key = (host, headers["Authorization"])
+        orig_open_conn = asyncio.open_connection
+        orig_h2_cls = h2.connection.H2Connection
+        orig_mux_init = _RobinHTTP2Mux.__init__
+        orig_backoff_base = _m_ve_core_config._ROBIN_MUX_BACKOFF_BASE_SECONDS
+        orig_backoff_max = _m_ve_core_config._ROBIN_MUX_BACKOFF_MAX_SECONDS
+        orig_backoff_jitter = _m_ve_core_config._ROBIN_MUX_BACKOFF_JITTER_RATIO
+        orig_connect_timeout = _m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS
+
+        dial_calls = [0]
+        dial_entered = asyncio.Event()
+        dial_release = asyncio.Event()
+        dial_writers: list[_rr_FakeWriter] = []
+
+        async def _fake_open_conn(
+            h: str, port: int, **kwargs: object
+        ) -> tuple[object, object]:
+            _ = (h, port, kwargs)
+            dial_calls[0] += 1
+            dial_entered.set()
+            reader = _rr_BlockingReader()
+            writer = _rr_FakeWriter()
+            dial_writers.append(writer)
+            await dial_release.wait()
+            return reader, writer
+
+        def _fake_h2_factory() -> object:
+            return _rr_StubH2Conn(auto_status=200)
+
+        def _patched_mux_init(
+            self: _RobinHTTP2Mux,
+            h: str,
+            reader: asyncio.StreamReader,
+            writer: asyncio.StreamWriter,
+            conn: h2.connection.H2Connection,
+            pool_key: tuple[str, str] | None = None,
+        ) -> None:
+            orig_mux_init(self, h, reader, writer, conn, pool_key=pool_key)
+            if isinstance(conn, _rr_StubH2Conn):
+                conn._mux_ref = self
+
+        _ve_patch_global("_ROBIN_MUX_BACKOFF_BASE_SECONDS", 0.08)
+        _ve_patch_global("_ROBIN_MUX_BACKOFF_MAX_SECONDS", 0.16)
+        _ve_patch_global("_ROBIN_MUX_BACKOFF_JITTER_RATIO", 0.0)
+        _rr_setattr(asyncio, "open_connection", _fake_open_conn)
+        _rr_setattr(h2.connection, "H2Connection", _fake_h2_factory)
+        _rr_setattr(_RobinHTTP2Mux, "__init__", _patched_mux_init)
+        try:
+            # Part 1: 4 concurrent callers coalesce into 1 dial; short-timeout waiter
+            # does NOT poison the shared dial or trigger false backoff when others succeed.
+            t_short = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=0.04
+                )
+            )
+            t1 = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=1.0
+                )
+            )
+            t2 = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=1.0
+                )
+            )
+            t3 = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=1.0
+                )
+            )
+            await asyncio.wait_for(dial_entered.wait(), timeout=0.5)
+            short_timed_out = False
+            try:
+                await t_short
+            except asyncio.TimeoutError:
+                short_timed_out = True
+            assert short_timed_out is True
+            assert dial_calls[0] == 1, f"expected 1 coalesced dial, got {dial_calls[0]}"
+
+            dial_release.set()
+            m1, m2, m3 = await asyncio.wait_for(asyncio.gather(t1, t2, t3), timeout=1.0)
+            assert m1 is m2 and m2 is m3
+            assert dial_calls[0] == 1
+            assert (
+                _m_ve_gemini_robin_auth._robin_h2_mux_cooldown_remaining_s(
+                    host, headers
+                )
+                == 0.0
+            ), "successful coalesced dial must NOT enter backoff cooldown"
+            m1.close_nowait()
+            await asyncio.gather(m1._reader_task, return_exceptions=True)
+
+            # Part 2: When ALL waiters time out, waiter_count==0 unbinds inflight and enters backoff.
+            dial_entered.clear()
+            dial_release.clear()
+            _ve_patch_global("GEMINI_CONNECT_TIMEOUT_SECONDS", 0.06)
+            all_timeout = False
+            try:
+                await _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=0.04
+                )
+            except asyncio.TimeoutError:
+                all_timeout = True
+            finally:
+                _ve_patch_global("GEMINI_CONNECT_TIMEOUT_SECONDS", orig_connect_timeout)
+            assert all_timeout is True
+            await _rr_yield_loop_tick()
+            cool_rem = _m_ve_gemini_robin_auth._robin_h2_mux_cooldown_remaining_s(
+                host, headers
+            )
+            assert cool_rem > 0.0, f"expected positive backoff cooldown, got {cool_rem}"
+
+            # Short-budget caller during cooldown raises TimeoutError without dialing or bumping failures.
+            dials_before_cool = dial_calls[0]
+            loop_coords = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_DIAL_COORDS.get(
+                asyncio.get_running_loop(), {}
+            )
+            coord = loop_coords.get(key)
+            assert coord is not None
+            failures_before_cool = coord.consecutive_failures
+            cool_fast_fail = False
+            try:
+                await _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=0.02
+                )
+            except asyncio.TimeoutError:
+                cool_fast_fail = True
+            assert cool_fast_fail is True
+            assert dial_calls[0] == dials_before_cool
+            assert coord.consecutive_failures == failures_before_cool
+
+            # Cooldown re-entry: 3 concurrent sessions share 1 coalesced dial after cooldown expires.
+            dial_release.set()
+            dials_before_reentry = dial_calls[0]
+            rec_m1, rec_m2, rec_m3 = await asyncio.wait_for(
+                asyncio.gather(
+                    _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                        host, headers, timeout_s=0.5
+                    ),
+                    _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                        host, headers, timeout_s=0.5
+                    ),
+                    _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                        host, headers, timeout_s=0.5
+                    ),
+                ),
+                timeout=1.0,
+            )
+            assert rec_m1 is rec_m2 and rec_m2 is rec_m3 and not rec_m1.closed
+            assert dial_calls[0] == dials_before_reentry + 1, (
+                f"expected 1 coalesced dial across 3 concurrent sessions on cooldown recovery, got {dial_calls[0] - dials_before_reentry}"
+            )
+            assert (
+                _m_ve_gemini_robin_auth._robin_h2_mux_cooldown_remaining_s(
+                    host, headers
+                )
+                == 0.0
+            )
+            rec_m1.close_nowait()
+            await asyncio.gather(rec_m1._reader_task, return_exceptions=True)
+
+            # Cross-round waiter interleaving: round 1 finishes while w1 hasn't run finally,
+            # round 2 starts and is cancelled -> no orphan task2 and no backoff pollution.
+            dial_release.clear()
+            w1 = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=0.5
+                )
+            )
+            await asyncio.sleep(0.01)
+            attempt1 = coord.inflight
+            assert attempt1 is not None
+            dial_release.set()
+            r1_mux = await asyncio.wait_for(asyncio.shield(attempt1.task), timeout=0.5)
+            # Round 1 task is done while w1 has not yet resumed to run its finally block.
+            r1_mux.close_nowait()
+            dial_release.clear()
+            w2 = asyncio.create_task(
+                _m_ve_gemini_robin_auth._robin_get_http2_mux(
+                    host, headers, timeout_s=0.5
+                )
+            )
+            await asyncio.sleep(0.01)
+            attempt2 = coord.inflight
+            assert attempt2 is not None and attempt2 is not attempt1
+            w2.cancel()
+            await asyncio.gather(w1, w2, return_exceptions=True)
+            await asyncio.gather(
+                attempt2.task, r1_mux._reader_task, return_exceptions=True
+            )
+            assert attempt2.task.cancelled() or attempt2.task.done(), (
+                "Round 2 dial task must be cancelled with zero orphan leak"
+            )
+            assert coord.inflight is None
+            assert coord.consecutive_failures == 0, (
+                f"Cancelled round 2 must not pollute consecutive_failures: {coord.consecutive_failures}"
+            )
+        finally:
+            dial_release.set()
+            _ve_patch_global("_ROBIN_MUX_BACKOFF_BASE_SECONDS", orig_backoff_base)
+            _ve_patch_global("_ROBIN_MUX_BACKOFF_MAX_SECONDS", orig_backoff_max)
+            _ve_patch_global("_ROBIN_MUX_BACKOFF_JITTER_RATIO", orig_backoff_jitter)
+            _ve_patch_global("GEMINI_CONNECT_TIMEOUT_SECONDS", orig_connect_timeout)
+            _rr_setattr(_RobinHTTP2Mux, "__init__", orig_mux_init)
+            _rr_setattr(asyncio, "open_connection", orig_open_conn)
+            _rr_setattr(h2.connection, "H2Connection", orig_h2_cls)
+            _rr_cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_h2_mux_singleflight_coalescing_backoff_fence_and_cooldown_reentry",
+    )
+
+
+# ---------------------------------------------------------------------------
+# BUG_REPRO: PQ Unreachable Skips Reconcile & Refresh, Capped Backoff & step_resume_t
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_pq_recovery_unreachable_skips_reconcile_cooldown_and_capped_backoff() -> None:
+    """Verify PQ recovery skips reconcile/refresh on unreachable errors, caps backoff, and passes step_resume_t."""
+
+    async def _run() -> None:
+        orig_reconcile = _ve_get_global("_robin_reconcile_via_list_turns")
+        orig_dbg = _ve_get_global("_gemini_debug_log_event")
+        orig_max_backoff = _m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_MAX_SECONDS
+        orig_max_attempts = _m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS
+        orig_budget = _m_ve_core_config.GEMINI_PQ_RECOVERY_BUDGET_SECONDS
+
+        # Part 1: Deterministic backoff cap in pq_recovery.py
+        _ve_patch_global("_ROBIN_PQ_RECOVERY_BACKOFF_MAX_SECONDS", 12.0)
+        fault_net = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            RuntimeError("upstream unavailable"), grpc_status=14
+        )
+        ctx_high = _m_ve_gemini_robin_pq_recovery._RobinPqRunContext(
+            is_cancelled=False,
+            has_remote_identity=True,
+            run_phase="RUNNING_NO_ANSWER",
+            has_committed_answer=False,
+            has_pending_tools=False,
+            ert_session_complete=False,
+            is_h2_resumable=True,
+            attempt=6,
+            elapsed_recovery_s=5.0,
+            max_attempts=10,
+            budget_s=90.0,
+            backoff_base_s=2.0,
+        )
+        plan_high = _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
+            fault_net, ctx_high
+        )
+        assert plan_high.action == "RESUME_WITH_BACKOFF", (
+            f"unexpected recovery action: {plan_high.action!r}"
+        )
+        assert plan_high.backoff_s == 12.0, (
+            f"expected deterministic cap 12.0s, got {plan_high.backoff_s}"
+        )
+
+        # Part 2: Recovery loop skips reconcile & token refresh on get_mux_timeout,
+        # passes explicit step_resume_t without mutating actor._pq_resume_timeout_seconds,
+        # and succeeds on the 2nd attempt when network recovers.
+        reconcile_calls = [0]
+        refresh_calls = [0]
+        seen_rollover_timeouts: list[float | None] = []
+        dbg_events: list[tuple[str, dict[str, object]]] = []
+        rollover_attempt = [0]
+
+        async def _fake_reconcile(*_a: object, **_kw: object) -> dict[str, object]:
+            reconcile_calls[0] += 1
+            return {"ok": True, "turns": []}
+
+        def _capture_dbg(_sid: str, name: str, payload: dict[str, object]) -> None:
+            dbg_events.append((name, dict(payload)))
+
+        _ve_patch_global("_robin_reconcile_via_list_turns", _fake_reconcile)
+        _ve_patch_global("_gemini_debug_log_event", _capture_dbg)
+        _ve_patch_global("GEMINI_PQ_RECOVERY_MAX_ATTEMPTS", 4)
+        _ve_patch_global("GEMINI_PQ_RECOVERY_BUDGET_SECONDS", 10.0)
+        try:
+            actor = _rr_make_actor(
+                run_id="run_pq_skip_rec",
+                conv_id="c_pq_skip_rec",
+                req_id="r_pq_skip_rec",
+            )
+            actor._pq_resume_timeout_seconds = 15.0
+
+            async def _counting_refresh(*_a: object, **_kw: object) -> str:
+                refresh_calls[0] += 1
+                return "tok_refreshed"
+
+            _rr_setattr(actor, "_ensure_fresh_access_token", _counting_refresh)
+
+            async def _fake_rollover_pq(*, timeout_s: float | None = None) -> bool:
+                seen_rollover_timeouts.append(timeout_s)
+                rollover_attempt[0] += 1
+                if rollover_attempt[0] == 1:
+                    actor._last_pq_rollover_error_kind = "get_mux_timeout"
+                    return False
+                actor._last_pq_rollover_error_kind = ""
+                return True
+
+            _rr_setattr(actor, "_rollover_pq_stream", _fake_rollover_pq)
+            actor._pq_recovery_backoff_base_seconds = 0.01
+
+            recovered, _elapsed = await actor._pq_run_recovery_rollover_loop(fault_net)
+            assert recovered is True, "recovery loop must succeed once network recovers"
+            assert reconcile_calls[0] == 0, (
+                f"unreachable get_mux_timeout must skip reconcile, got {reconcile_calls[0]}"
+            )
+            assert refresh_calls[0] == 0, (
+                f"unreachable get_mux_timeout must skip redundant token refresh, got {refresh_calls[0]}"
+            )
+            assert any(n == "pq_recovery_reconcile_skipped" for n, _ in dbg_events)
+            assert len(seen_rollover_timeouts) == 2
+            assert all(t is not None and t > 0.0 for t in seen_rollover_timeouts)
+            assert actor._pq_resume_timeout_seconds == 15.0, (
+                "step_resume_t must NOT mutate actor._pq_resume_timeout_seconds"
+            )
+
+            # Host cooldown alignment: PQ recovery loop aligns pre-rollover sleep with host cooldown.
+            actor_cool = _rr_make_actor(
+                run_id="run_pq_cool_align",
+                conv_id="c_pq_cool_align",
+                req_id="r_pq_cool_align",
+            )
+            actor_cool._pq_recovery_backoff_base_seconds = 0.005
+            cool_calls = [0]
+            roll_elapsed: list[float] = []
+            cool_start = time.monotonic()
+
+            def _fake_host_cool() -> float:
+                cool_calls[0] += 1
+                return 0.06 if cool_calls[0] == 1 else 0.0
+
+            async def _cool_rollover(*, timeout_s: float | None = None) -> bool:
+                _ = timeout_s
+                roll_elapsed.append(time.monotonic() - cool_start)
+                return True
+
+            _rr_setattr(actor_cool, "_robin_host_cooldown_remaining_s", _fake_host_cool)
+            _rr_setattr(actor_cool, "_rollover_pq_stream", _cool_rollover)
+            rec_cool, _ = await actor_cool._pq_run_recovery_rollover_loop(fault_net)
+            assert rec_cool is True
+            assert len(roll_elapsed) == 1 and roll_elapsed[0] >= 0.045, (
+                f"PQ recovery must align sleep with host cooldown before rollover, elapsed={roll_elapsed}"
+            )
+        finally:
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
+            _ve_patch_global("_gemini_debug_log_event", orig_dbg)
+            _ve_patch_global("_ROBIN_PQ_RECOVERY_BACKOFF_MAX_SECONDS", orig_max_backoff)
+            _ve_patch_global("GEMINI_PQ_RECOVERY_MAX_ATTEMPTS", orig_max_attempts)
+            _ve_patch_global("GEMINI_PQ_RECOVERY_BUDGET_SECONDS", orig_budget)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_pq_recovery_unreachable_skips_reconcile_cooldown_and_capped_backoff",
+    )
+
+
+# ---------------------------------------------------------------------------
+# BUG_REPRO + PRESERVATION: unplanned_eof Exhaustion -> Sanitized FAILED (No Misclassification)
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_pq_unplanned_eof_exhaustion_sanitized_failed_and_real_cancel_preservation() -> (
+    None
+):
+    """Verify unplanned_eof exhaustion emits sanitized FAILED/pq_transport_recovery_exhausted, preserving real cancel."""
+
+    async def _run() -> None:
+        # Part 1: Bare "exhausted" must NOT be misclassified as MODEL_QUOTA_EXHAUSTED,
+        # while explicit "resource_exhausted" / "quota" still classifies as MODEL_QUOTA_EXHAUSTED.
+        fault_transport = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            RuntimeError("pq recovery exhausted after 8 attempts")
+        )
+        assert fault_transport.kind != "QUOTA_OR_DOWNGRADE", (
+            f"bare 'exhausted' must NOT classify as QUOTA_OR_DOWNGRADE, got {fault_transport.kind}"
+        )
+        fault_quota = _m_ve_gemini_robin_pq_recovery._robin_classify_pq_fault(
+            RuntimeError("upstream RESOURCE_EXHAUSTED quota limit")
+        )
+        assert fault_quota.kind == "QUOTA_OR_DOWNGRADE"
+
+        # Part 2: Sanitization helper strips raw network/eof tokens so outer client won't retry 5x.
+        raw_msg = "unplanned_eof after ECONNRESET / ETIMEDOUT / reset by peer / eof"
+        sanitized = GeminiHTTPClient._sanitize_terminal_sse_error_message(raw_msg)
+        low_san = sanitized.lower()
+        for banned in ("unplanned_eof", "econnreset", "etimedout", "reset by peer"):
+            assert banned not in low_san, (
+                f"sanitized message must not contain {banned!r}: {sanitized!r}"
+            )
+
+        # Part 3: unplanned_eof exhaustion in actor routes through pq_err (not bare pq_eof)
+        # and does NOT overwrite CANCELLED when cancellation_state != NONE.
+        actor_a = _rr_make_actor(
+            run_id="run_eof_exh_a", conv_id="c_eof_exh_a", req_id="r_eof_exh_a"
+        )
+        actor_a._pq_recovery_budget_seconds = 0.05
+        actor_a._pq_recovery_backoff_base_seconds = 0.01
+
+        async def _always_fail_rollover(*, timeout_s: float | None = None) -> bool:
+            _ = timeout_s
+            actor_a._last_pq_rollover_error_kind = "get_mux_timeout"
+            return False
+
+        _rr_setattr(actor_a, "_rollover_pq_stream", _always_fail_rollover)
+        orig_max_att = _m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS
+        orig_rec_fn = _ve_get_global("_robin_reconcile_via_list_turns")
+
+        async def _noop_rec(*_a: object, **_kw: object) -> dict[str, object]:
+            return {"ok": False, "turns": []}
+
+        _ve_patch_global("_robin_reconcile_via_list_turns", _noop_rec)
+        _ve_patch_global("GEMINI_PQ_RECOVERY_MAX_ATTEMPTS", 1)
+        try:
+            keep_a, *_rest_a = await actor_a._pq_handle_unplanned_eof(
+                use_rollover_watchdog=True,
+                active_recovery_fault=None,
+                next_rollover_deadline=time.monotonic() + 60.0,
+                no_progress_reconnects=0,
+                tool_wait_timeouts=0,
+                in_unplanned_reconnect=False,
+                progress_at_stream_open=(0, 0),
+                live_max_at_stream_open=0,
+            )
+            assert keep_a is False
+            assert actor_a.pq_recovery_exhausted is True
+            q_items: list[tuple[str, object]] = []
+            while not actor_a.mux_queue.empty():
+                q_items.append(actor_a.mux_queue.get_nowait())
+            assert any(k == "pq_err" for k, _ in q_items), (
+                f"unplanned_eof exhaustion must emit pq_err, got {q_items}"
+            )
+
+            # _finalize_robin_upstream_failed maps pq_recovery_exhausted -> FAILED / pq_transport_recovery_exhausted
+            client_eof = GeminiHTTPClient([])
+            spec_eof = _m_ve_gemini_common_models.GeminiModelSpec(
+                public_id="gemini-3-pro",
+                upstream_id="gemini-3-pro",
+                model_slug="gemini-3-pro",
+            )
+            att_a = _m_ve_gemini_robin_state._RobinAttemptContext(
+                attempt_index=0,
+                actor=actor_a,
+                decoder=actor_a.decoder,
+                run=actor_a.run,
+                session_id="sess_eof_exh",
+                session_key="sess_eof_exh",
+                boot_key="boot_eof_exh",
+                full_key="full_eof_exh",
+                messages=[{"role": "user", "content": "eof exhaustion"}],
+                upstream_failed=True,
+                upstream_error_msg="unplanned_eof after reset by peer",
+                upstream_fault_kind="TRANSPORT_OR_RPC_TRANSIENT",
+                upstream_error_code="pq_transport_recovery_exhausted",
+            )
+            st_a = client_eof._StreamLoopState(
+                spec=spec_eof,
+                base_payload={
+                    "messages": [{"role": "user", "content": "eof exhaustion"}]
+                },
+                messages=[{"role": "user", "content": "eof exhaustion"}],
+                request=None,
+                completion_id="chatcmpl_eof_exh",
+                created_ts=1700000000,
+                session_key="sess_eof_exh",
+                boot_key="boot_eof_exh",
+                full_key="full_eof_exh",
+                robin_tools=[],
+                has_robin_tools=False,
+                prompt_context="",
+                dsh_sandbox_mode="",
+                dsh_approval_policy="",
+                active_principal="cred_eof_exh",
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=10.0,
+                poll_wait_timeout=1.0,
+            )
+            sse_chunks: list[bytes] = []
+            async for chunk_b in client_eof._finalize_robin_upstream_failed(
+                st_a, att_a
+            ):
+                sse_chunks.append(chunk_b)
+            assert actor_a.run.outcome_state == "FAILED"
+            assert actor_a.run.cancellation_state == "NONE"
+            joined_sse = b"".join(sse_chunks).decode("utf-8", errors="replace")
+            assert "pq_transport_recovery_exhausted" in joined_sse
+            assert "quota_exhausted" not in joined_sse
+            assert "unplanned_eof" not in joined_sse.lower()
+            assert "reset by peer" not in joined_sse.lower()
+
+            # PRESERVATION: Cancelled run must NOT be overwritten to FAILED by unplanned_eof exhaustion.
+            actor_c = _rr_make_actor(
+                run_id="run_eof_cancel", conv_id="c_eof_cancel", req_id="r_eof_cancel"
+            )
+            actor_c.run.cancellation_state = "CANCELLED_BY_REMOTE"
+            actor_c.run.outcome_state = "CANCELLED"
+            _rr_setattr(actor_c, "_rollover_pq_stream", _always_fail_rollover)
+            keep_c, *_rest_c = await actor_c._pq_handle_unplanned_eof(
+                use_rollover_watchdog=True,
+                active_recovery_fault=None,
+                next_rollover_deadline=time.monotonic() + 60.0,
+                no_progress_reconnects=0,
+                tool_wait_timeouts=0,
+                in_unplanned_reconnect=False,
+                progress_at_stream_open=(0, 0),
+                live_max_at_stream_open=0,
+            )
+            assert keep_c is False
+            assert actor_c.run.outcome_state == "CANCELLED"
+            assert actor_c.run.cancellation_state == "CANCELLED_BY_REMOTE"
+        finally:
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_rec_fn)
+            _ve_patch_global("GEMINI_PQ_RECOVERY_MAX_ATTEMPTS", orig_max_att)
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_pq_unplanned_eof_exhaustion_sanitized_failed_and_real_cancel_preservation",
+    )
+
+
+# ---------------------------------------------------------------------------
+# BUG_REPRO: ERT 4-Entry Singleflight, Generation Rollover & Removal of >=5 Kill-Switch
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_ert_singleflight_off_lock_generation_rollover_and_no_killswitch() -> None:
+    """Verify ERT singleflight coalescing, generation rollover decoder reset, and removal of >=5 kill-switch."""
+
+    async def _run() -> None:
+        orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+        orig_backoff_base = _m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS
+        orig_backoff_max = _m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS
+        orig_backoff_jitter = _m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_JITTER_RATIO
+
+        open_calls = [0]
+        open_entered = asyncio.Event()
+        open_release = asyncio.Event()
+
+        class _SimpleErtIter:
+            def __init__(self) -> None:
+                self.gate = asyncio.Event()
+
+            def __aiter__(self) -> _SimpleErtIter:
+                return self
+
+            async def __anext__(self) -> bytes:
+                await self.gate.wait()
+                raise StopAsyncIteration
+
+        async def _slow_open_ert(*_a: object, **_kw: object) -> tuple[object, object]:
+            open_calls[0] += 1
+            open_entered.set()
+            await open_release.wait()
+            return _rr_StubResp(status=200), _SimpleErtIter()
+
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _slow_open_ert)
+        _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS", 0.005)
+        _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS", 0.01)
+        _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_JITTER_RATIO", 0.0)
+        try:
+            # Part 1: Concurrent ERT connect callers coalesce into 1 stream open
+            # and bump _ert_stream_gen atomically.
+            actor = _rr_make_actor(
+                run_id="run_ert_sf", conv_id="c_ert_sf", req_id="r_ert_sf"
+            )
+            t1 = asyncio.create_task(actor._ensure_ert_stream_connected(timeout_s=1.0))
+            await asyncio.wait_for(open_entered.wait(), timeout=0.5)
+            t2 = asyncio.create_task(actor._ensure_ert_stream_connected(timeout_s=1.0))
+            await _rr_yield_loop_tick()
+            assert open_calls[0] == 1, (
+                f"ERT singleflight must coalesce concurrent opens, got {open_calls[0]}"
+            )
+            open_release.set()
+            (r1, i1, _e1), (r2, i2, _e2) = await asyncio.wait_for(
+                asyncio.gather(t1, t2), timeout=1.0
+            )
+            assert r1 is not None and r1 is r2 and i1 is i2
+            gen_after_first = actor._ert_stream_gen
+            assert gen_after_first >= 1
+
+            # Part 2: Generation rollover skips tearing down the newer stream
+            # AND calls decoder.on_ert_stream_rollover() to clear stale partial buffer.
+            actor.decoder._ert_buf.extend(b"\x00\x00\x00\x00\x04half")
+            r3, i3, _e3 = await actor._ensure_ert_stream_connected(
+                timeout_s=1.0, force_reconnect=True
+            )
+            assert r3 is not None and r3 is not r1
+            assert actor._ert_stream_gen > gen_after_first
+            # Old iterator exits after generation moved on -> must keep new r3/i3 and clear _ert_buf.
+            next_it, should_stop = await actor._ert_handle_disconnect_or_rollover(
+                i1, False
+            )
+            assert next_it is i3 and should_stop is False
+            assert actor.ert_response is r3 and actor.ert_iterator is i3
+            assert len(actor.decoder._ert_buf) == 0, (
+                "generation rollover must invoke decoder.on_ert_stream_rollover() to clear _ert_buf"
+            )
+            actor._ert_closing = True
+            await actor.aclose_ert_resources()
+
+            # Part 3: Removal of >=5 permanent kill-switch: 5 consecutive open failures
+            # followed by 6th success still recovers ERT stream.
+            fail_count = [0]
+            recovered_ev = asyncio.Event()
+            success_iter = _SimpleErtIter()
+            success_resp = _rr_StubResp(status=200)
+
+            async def _fail_5_then_ok(
+                *_a: object, **_kw: object
+            ) -> tuple[object | None, object | None]:
+                fail_count[0] += 1
+                if fail_count[0] <= 5:
+                    return None, None
+                recovered_ev.set()
+                return success_resp, success_iter
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _fail_5_then_ok)
+            actor2 = _rr_make_actor(
+                run_id="run_ert_nokill", conv_id="c_ert_nokill", req_id="r_ert_nokill"
+            )
+            actor2._pq_resume_timeout_seconds = 0.2
+            drv_task = asyncio.create_task(actor2._ert_driver_loop(initial_iter=None))
+            try:
+                await asyncio.wait_for(recovered_ev.wait(), timeout=2.0)
+                await _rr_yield_loop_tick()
+                assert fail_count[0] >= 6, (
+                    f"expected >=6 connect attempts without >=5 kill-switch, got {fail_count[0]}"
+                )
+                assert actor2.ert_response is success_resp
+            finally:
+                actor2._ert_closing = True
+                success_iter.gate.set()
+                drv_task.cancel()
+                await asyncio.gather(drv_task, return_exceptions=True)
+                await actor2.aclose_ert_resources()
+
+            # Part 4: Cancel while waiting on _ert_open_lock after open_coro returns must release ert_resp (0 leak).
+            lock_resp = _rr_StubResp(status=200)
+            lock_iter = _SimpleErtIter()
+            lock_open_returned = asyncio.Event()
+
+            async def _instant_open_ert(
+                *_a: object, **_kw: object
+            ) -> tuple[object, object]:
+                lock_open_returned.set()
+                return lock_resp, lock_iter
+
+            _ve_patch_global(
+                "_robin_open_execute_remote_tools_stream", _instant_open_ert
+            )
+            actor3 = _rr_make_actor(
+                run_id="run_ert_lock_cancel",
+                conv_id="c_ert_lock_cancel",
+                req_id="r_ert_lock_cancel",
+            )
+            open_lock_3 = actor3._get_ert_open_lock()
+            t_lock_cancel = asyncio.create_task(
+                actor3._ensure_ert_stream_connected(timeout_s=1.0)
+            )
+            await asyncio.wait_for(lock_open_returned.wait(), timeout=0.5)
+            # Hold _ert_open_lock while open_coro returns, then cancel caller.
+            await open_lock_3.acquire()
+            try:
+                t_lock_cancel.cancel()
+                cancelled_lock = False
+                try:
+                    await t_lock_cancel
+                except asyncio.CancelledError:
+                    cancelled_lock = True
+                assert cancelled_lock is True
+            finally:
+                open_lock_3.release()
+            await _rr_yield_loop_tick()
+            await _rr_yield_loop_tick()
+            if actor3._LIVE_ERT_CLEANUP_TASKS:
+                await asyncio.gather(
+                    *list(actor3._LIVE_ERT_CLEANUP_TASKS), return_exceptions=True
+                )
+            assert actor3.ert_response is lock_resp or lock_resp.released is True, (
+                "uncommitted ert_resp cancelled during _ert_open_lock wait must be released"
+            )
+            actor3._ert_closing = True
+            await actor3.aclose_ert_resources()
+
+            # Part 5: Incompatible waiter is NOT killed when original inflight task is cancelled.
+            incompat_enter = asyncio.Event()
+            incompat_gate = asyncio.Event()
+            incompat_calls = [0]
+            incompat_resp_b = _rr_StubResp(status=200)
+            incompat_iter_b = _SimpleErtIter()
+
+            async def _incompat_open(
+                *_a: object, **_kw: object
+            ) -> tuple[object, object]:
+                incompat_calls[0] += 1
+                if incompat_calls[0] == 1:
+                    incompat_enter.set()
+                    await incompat_gate.wait()
+                    return _rr_StubResp(status=200), _SimpleErtIter()
+                return incompat_resp_b, incompat_iter_b
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _incompat_open)
+            actor4 = _rr_make_actor(
+                run_id="run_ert_incompat_cancel",
+                conv_id="c_ert_incompat_cancel",
+                req_id="r_ert_incompat_cancel",
+            )
+            sentinel_mux = object()
+            t_orig = asyncio.create_task(
+                actor4._ensure_ert_stream_connected(timeout_s=1.0)
+            )
+            await asyncio.wait_for(incompat_enter.wait(), timeout=0.5)
+            t_incompat = asyncio.create_task(
+                actor4._ensure_ert_stream_connected(
+                    timeout_s=1.0, force_reconnect=True, avoid_mux=sentinel_mux
+                )
+            )
+            await _rr_yield_loop_tick()
+            t_orig.cancel()
+            await asyncio.gather(t_orig, return_exceptions=True)
+            res_b_resp, res_b_iter, _res_b_err = await asyncio.wait_for(
+                t_incompat, timeout=1.0
+            )
+            assert res_b_resp is incompat_resp_b and res_b_iter is incompat_iter_b, (
+                "incompatible waiter must survive cancellation of original inflight and open its own ERT stream"
+            )
+            actor4._ert_closing = True
+            await actor4.aclose_ert_resources()
+        finally:
+            open_release.set()
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
+            _ve_patch_global(
+                "_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS", orig_backoff_base
+            )
+            _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS", orig_backoff_max)
+            _ve_patch_global(
+                "_ROBIN_ERT_CONNECT_BACKOFF_JITTER_RATIO", orig_backoff_jitter
+            )
+            _rr_cleanup_global_robin_state()
+            await _rr_yield_loop_tick()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_ert_singleflight_off_lock_generation_rollover_and_no_killswitch",
+    )
+
+
+# ---------------------------------------------------------------------------
+# BUG_REPRO + PRESERVATION: WAITING_TOOLS 0.0 Unlimited Default, Cooldown Skip & SSOT Dynamic Patch
+# ---------------------------------------------------------------------------
+@selftest("gemini.robin", inline=True)
+def test_waiting_tools_unlimited_default_cooldown_skip_and_ssot_dynamic_patch() -> None:
+    """Verify WAITING_TOOLS 0.0 default never wall-clock kills, cooldown skips probe/presence, and SSOT patches work."""
+
+    async def _run() -> None:
+        orig_wt_total = _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS
+        orig_probe_int = _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS
+        orig_reconcile = _ve_get_global("_robin_reconcile_via_list_turns")
+        orig_cool_fn = _ve_get_global("_robin_h2_mux_cooldown_remaining_s")
+        orig_ping_reprobe = _m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS
+
+        try:
+            # Part 1: Default GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS == 0.0 means unlimited.
+            assert _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS == 0.0
+            actor = _rr_make_actor(
+                run_id="run_wt_unlim", conv_id="c_wt_unlim", req_id="r_wt_unlim"
+            )
+            assert actor._effective_waiting_tools_total_budget() == 0.0
+
+            # Positive override clamps cleanly and takes effect dynamically via _ve_patch_global.
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS", 0.05)
+            assert actor._effective_waiting_tools_total_budget() == 0.05
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS", 0.0)
+            assert actor._effective_waiting_tools_total_budget() == 0.0
+
+            # Part 2: During WAITING_TOOLS with cooldown active, periodic probe skips
+            # token refresh & reconcile completely, and never kills when budget is 0.0.
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS", 0.01)
+            reconcile_calls = [0]
+            refresh_calls = [0]
+
+            async def _counting_reconcile(
+                *_a: object, **_kw: object
+            ) -> dict[str, object]:
+                reconcile_calls[0] += 1
+                return {"ok": True, "turns": []}
+
+            async def _counting_refresh(*_a: object, **_kw: object) -> str:
+                refresh_calls[0] += 1
+                return "tok_refreshed"
+
+            _ve_patch_global("_robin_reconcile_via_list_turns", _counting_reconcile)
+            _ve_patch_global("_robin_h2_mux_cooldown_remaining_s", lambda _h, _hdr: 5.0)
+            _rr_setattr(actor, "_ensure_fresh_access_token", _counting_refresh)
+            actor.run.execution_state = "WAITING_TOOLS"
+            actor.tools_resumed_event = asyncio.Event()
+
+            async def _resume_after_probes() -> None:
+                await asyncio.sleep(0.05)
+                assert actor.tools_resumed_event is not None
+                actor.run.execution_state = "RUNNING"
+                actor.tools_resumed_event.set()
+
+            resumer = asyncio.create_task(_resume_after_probes())
+            try:
+                wt_timeouts = await actor._pq_wait_for_tools_or_probe(0)
+            finally:
+                await resumer
+
+            assert wt_timeouts == 0, (
+                f"WAITING_TOOLS with 0.0 budget must wait until resumed without timeout, got {wt_timeouts}"
+            )
+            notices: list[tuple[str, object]] = []
+            while not actor.mux_queue.empty():
+                notices.append(actor.mux_queue.get_nowait())
+            assert any(k == "pq_progress_notice" for k, _ in notices), (
+                f"expected at least one WAITING_TOOLS probe slice to fire, got {notices}"
+            )
+            assert reconcile_calls[0] == 0, (
+                f"cooldown active must skip WAITING_TOOLS reconcile, got {reconcile_calls[0]}"
+            )
+            assert refresh_calls[0] == 0, (
+                f"cooldown active must skip WAITING_TOOLS token refresh, got {refresh_calls[0]}"
+            )
+
+            # Part 3: SSOT dynamic patch check in modular & singlefile mode for migrated constants.
+            _ve_patch_global("_ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS", 2.5)
+            assert _m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS == 2.5
+            assert _ve_get_global("_ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS") == 2.5
+
+            # Part 4: Explicit positive WAITING_TOOLS budget exhaustion persists FAILED and
+            # _finalize_robin_incomplete_turn must NOT overwrite FAILED to CANCELLED/remote_empty.
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS", 0.03)
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS", 0.01)
+            actor_fin = _rr_make_actor(
+                run_id="run_wt_fin", conv_id="c_wt_fin", req_id="r_wt_fin"
+            )
+            actor_fin.run.execution_state = "WAITING_TOOLS"
+            actor_fin.run.attachment_state = "TOOL_HANDOFF"
+            actor_fin.tools_resumed_event = asyncio.Event()
+            wt_fin = await actor_fin._pq_wait_for_tools_or_probe(0)
+            assert wt_fin > 0, (
+                f"expected WAITING_TOOLS budget exhaustion timeout > 0, got {wt_fin}"
+            )
+            assert actor_fin.run.outcome_state == "FAILED", (
+                f"expected driver to persist outcome_state='FAILED', got {actor_fin.run.outcome_state!r}"
+            )
+            client_wt = GeminiHTTPClient([])
+            spec_wt = _m_ve_gemini_common_models.GeminiModelSpec(
+                public_id="gemini-3-pro",
+                upstream_id="gemini-3-pro",
+                model_slug="gemini-3-pro",
+            )
+            att_wt = _m_ve_gemini_robin_state._RobinAttemptContext(
+                attempt_index=0,
+                actor=actor_fin,
+                decoder=actor_fin.decoder,
+                run=actor_fin.run,
+                session_id="sess_wt_fin",
+                session_key="sess_wt_fin",
+                boot_key="boot_wt_fin",
+                full_key="full_wt_fin",
+                messages=[{"role": "user", "content": "waiting tools timeout"}],
+            )
+            st_wt = client_wt._StreamLoopState(
+                spec=spec_wt,
+                base_payload={
+                    "messages": [{"role": "user", "content": "waiting tools timeout"}]
+                },
+                messages=[{"role": "user", "content": "waiting tools timeout"}],
+                request=None,
+                completion_id="chatcmpl_wt_fin",
+                created_ts=1700000001,
+                session_key="sess_wt_fin",
+                boot_key="boot_wt_fin",
+                full_key="full_wt_fin",
+                robin_tools=[],
+                has_robin_tools=False,
+                prompt_context="",
+                dsh_sandbox_mode="",
+                dsh_approval_policy="",
+                active_principal="cred_wt_fin",
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=10.0,
+                poll_wait_timeout=1.0,
+            )
+            wt_sse_chunks: list[bytes] = []
+            async for chunk_b in client_wt._finalize_robin_incomplete_turn(
+                st_wt, att_wt
+            ):
+                wt_sse_chunks.append(chunk_b)
+            assert actor_fin.run.outcome_state == "FAILED", (
+                f"_finalize_robin_incomplete_turn must preserve FAILED, got {actor_fin.run.outcome_state!r}"
+            )
+            joined_wt_sse = b"".join(wt_sse_chunks).decode("utf-8", errors="replace")
+            assert "remote_empty" not in joined_wt_sse, (
+                f"FAILED waiting-tools exhaustion must NOT emit remote_empty: {joined_wt_sse!r}"
+            )
+            assert "remote_incomplete" in joined_wt_sse, (
+                f"expected remote_incomplete error code in SSE payload: {joined_wt_sse!r}"
+            )
+        finally:
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS", orig_wt_total)
+            _ve_patch_global("GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS", orig_probe_int)
+            _ve_patch_global("_robin_reconcile_via_list_turns", orig_reconcile)
+            _ve_patch_global("_robin_h2_mux_cooldown_remaining_s", orig_cool_fn)
+            _ve_patch_global(
+                "_ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS", orig_ping_reprobe
+            )
+            _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_waiting_tools_unlimited_default_cooldown_skip_and_ssot_dynamic_patch",
     )

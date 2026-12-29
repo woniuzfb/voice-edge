@@ -3815,12 +3815,12 @@ def test_robin_long_running_tool_background_and_command_status():
 
         actor._rollover_pq_stream = _fake_rollover_pq_after_notice  # type: ignore[method-assign]
         pass
-        orig_total_to = _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS
-        _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS = 0.02
+        orig_wt_to = _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS
+        _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS = 0.02
         try:
             await actor._pq_driver_loop()
         finally:
-            _m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS = orig_total_to
+            _m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS = orig_wt_to
         assert actor.unplanned_no_progress_failed is False
         assert rollover_calls_after_notice == 1
         queued_notices: list[dict[str, Any]] = []

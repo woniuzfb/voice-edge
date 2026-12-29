@@ -21,8 +21,8 @@ import ve.gemini.robin.h2_mux as _m_ve_gemini_robin_h2_mux
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
 import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
 import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
+import ve.core.config as _m_ve_core_config
 from ve.core.config import (
-    _ROBIN_RECONCILE_TIMEOUT_SECONDS,
     _llm_log,
 )
 
@@ -36,12 +36,19 @@ async def _robin_reconcile_via_list_turns(
     *,
     device_id: str = "",
     server_token: str = "",
-    timeout_s: float = _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+    timeout_s: float | None = None,
 ) -> list[dict[str, Any]]:
     """Reconcile an abnormally interrupted PQ stream against bounded `ListConversationTurns`."""
     if not (access_token and conversation_id and request_id):
         return []
-    eff_timeout = max(0.02, float(timeout_s))
+    eff_timeout = max(
+        0.02,
+        float(
+            _m_ve_core_config._ROBIN_RECONCILE_TIMEOUT_SECONDS
+            if timeout_s is None
+            else timeout_s
+        ),
+    )
     deadline = time.monotonic() + eff_timeout
     account_mode_id = _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
     req_pb = _m_ve_gemini_robin_payload._robin_build_list_turns_frame(
@@ -218,12 +225,19 @@ async def _robin_resolve_response_id_via_list_turns(
     *,
     device_id: str = "",
     server_token: str = "",
-    timeout_s: float = _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+    timeout_s: float | None = None,
 ) -> str:
     """Resolve `response_id` (`rc_...`) via bounded `ListConversationTurns` when aborted before `rc_` arrived."""
     if not (access_token and conversation_id and request_id):
         return ""
-    eff_timeout = max(0.02, float(timeout_s))
+    eff_timeout = max(
+        0.02,
+        float(
+            _m_ve_core_config._ROBIN_RECONCILE_TIMEOUT_SECONDS
+            if timeout_s is None
+            else timeout_s
+        ),
+    )
     deadline = time.monotonic() + eff_timeout
     account_mode_id = _m_ve_gemini_robin_auth._robin_account_bard_mode_id(access_token)
     req_pb = _m_ve_gemini_robin_payload._robin_build_list_turns_frame(
@@ -344,7 +358,7 @@ async def _robin_open_execute_remote_tools_stream(
         )
         resp.keep_open = True
         return resp, resp.content.iter_any()
-    post_err_out: dict[str, object] = {}
+    post_err_out: dict[str, object] = err_out if err_out is not None else {}
     try:
         if timeout_s is not None:
             resp = await _m_ve_gemini_robin_auth._robin_post_http2_grpc(
@@ -580,7 +594,10 @@ async def _robin_send_report_presence(
                 try:
                     rel_res = arelease_fn(reset=True)
                     if inspect.isawaitable(rel_res):
-                        await asyncio.wait_for(rel_res, timeout=0.15)
+                        await asyncio.wait_for(
+                            rel_res,
+                            timeout=_m_ve_core_config._ROBIN_RECONCILE_STREAM_RELEASE_TIMEOUT_SECONDS,
+                        )
                 except asyncio.CancelledError:
                     if callable(release_fn):
                         try:
@@ -624,8 +641,12 @@ async def _robin_send_abort_generation(
     if not (conversation_id and request_id and access_token):
         return False
     if timeout_s is None:
-        base_to = float(_ROBIN_RECONCILE_TIMEOUT_SECONDS)
-        effective_timeout_s = base_to if base_to < 1.0 else max(base_to, 12.0)
+        base_to = float(_m_ve_core_config._ROBIN_RECONCILE_TIMEOUT_SECONDS)
+        effective_timeout_s = (
+            base_to
+            if base_to < 1.0
+            else max(base_to, _m_ve_core_config._ROBIN_ABORT_REQUEST_MIN_TIMEOUT_S)
+        )
     else:
         effective_timeout_s = float(timeout_s)
     deadline = time.monotonic() + max(0.05, effective_timeout_s)

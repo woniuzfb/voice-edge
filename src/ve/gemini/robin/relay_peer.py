@@ -12,12 +12,15 @@ import time
 from typing import Awaitable, Callable, Sequence
 import uuid
 
-from ve.core.config import _llm_log
+import ve.core.config as _m_ve_core_config
+from ve.core.config import (
+    _RELAY_PEER_ACK_TIMEOUT_SECONDS as _RELAY_PEER_ACK_TIMEOUT_SECONDS,
+    _RELAY_PEER_DEFAULT_MAX_LINE_BYTES as _RELAY_PEER_DEFAULT_MAX_LINE_BYTES,
+    _llm_log,
+)
 
 _RELAY_PEER_PROTOCOL_VERSION = 1
-_RELAY_PEER_DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024
 _RELAY_PEER_MAX_SUN_PATH_BYTES = 103
-_RELAY_PEER_ACK_TIMEOUT_SECONDS = 10.0
 
 _RelayPeerToolHandler = Callable[
     [str, dict[str, object], asyncio.Event],
@@ -231,7 +234,7 @@ async def _relay_peer_write_frame(
     write_lock: asyncio.Lock,
     frame: dict[str, object],
     max_line_bytes: int,
-    write_timeout_s: float = 5.0,
+    write_timeout_s: float | None = None,
 ) -> None:
     """Serialize and write one NDJSON frame under the per-connection lock with bounded timeout."""
     raw = (
@@ -242,7 +245,12 @@ async def _relay_peer_write_frame(
         raise ValueError(
             f"relay peer frame exceeds max_line_bytes ({len(raw)} > {max_line_bytes})"
         )
-    timeout = max(0.01, float(write_timeout_s))
+    eff_write_timeout = (
+        _m_ve_core_config._RELAY_PEER_WRITE_TIMEOUT_SECONDS
+        if write_timeout_s is None
+        else float(write_timeout_s)
+    )
+    timeout = max(0.01, eff_write_timeout)
     deadline = time.monotonic() + timeout
     try:
         await asyncio.wait_for(write_lock.acquire(), timeout=timeout)
@@ -301,7 +309,7 @@ class _RelayPeerBroker:
         self,
         *,
         socket_path: str = "",
-        max_line_bytes: int = _RELAY_PEER_DEFAULT_MAX_LINE_BYTES,
+        max_line_bytes: int | None = None,
         is_relay_ready: Callable[[], bool],
         on_register_run: Callable[
             [
@@ -327,8 +335,15 @@ class _RelayPeerBroker:
         ],
     ) -> None:
         self._configured_path = str(socket_path or "").strip()
-        self._max_line_bytes = max(65536, int(max_line_bytes))
-        self._write_timeout_s: float = 5.0
+        eff_max_line_bytes = (
+            _m_ve_core_config._RELAY_PEER_DEFAULT_MAX_LINE_BYTES
+            if max_line_bytes is None
+            else int(max_line_bytes)
+        )
+        self._max_line_bytes = max(65536, eff_max_line_bytes)
+        self._write_timeout_s: float = (
+            _m_ve_core_config._RELAY_PEER_WRITE_TIMEOUT_SECONDS
+        )
         self._is_relay_ready = is_relay_ready
         self._on_register_run = on_register_run
         self._on_update_tools = on_update_tools
@@ -455,7 +470,10 @@ class _RelayPeerBroker:
                 await asyncio.gather(*tasks, return_exceptions=True)
             for conn in conns:
                 try:
-                    await asyncio.wait_for(conn.writer.wait_closed(), timeout=0.5)
+                    await asyncio.wait_for(
+                        conn.writer.wait_closed(),
+                        timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
+                    )
                 except Exception:
                     try:
                         transport = getattr(conn.writer, "transport", None)
@@ -465,7 +483,10 @@ class _RelayPeerBroker:
                         pass
             if server is not None:
                 try:
-                    await asyncio.wait_for(server.wait_closed(), timeout=0.5)
+                    await asyncio.wait_for(
+                        server.wait_closed(),
+                        timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
+                    )
                 except Exception:
                     pass
         finally:
@@ -805,7 +826,10 @@ class _RelayPeerBroker:
             except Exception:
                 pass
             try:
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+                await asyncio.wait_for(
+                    writer.wait_closed(),
+                    timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
+                )
             except Exception:
                 try:
                     transport = getattr(writer, "transport", None)
@@ -825,12 +849,17 @@ class RelayPeerClient:
         socket_path: str = "",
         peer_name: str = "peer",
         *,
-        max_line_bytes: int = _RELAY_PEER_DEFAULT_MAX_LINE_BYTES,
+        max_line_bytes: int | None = None,
     ) -> None:
         self._configured_path = str(socket_path or "").strip()
         self._resolved_path = ""
         self._peer_name = str(peer_name or "peer").strip() or "peer"
-        self._max_line_bytes = max(65536, int(max_line_bytes))
+        eff_max_line_bytes = (
+            _m_ve_core_config._RELAY_PEER_DEFAULT_MAX_LINE_BYTES
+            if max_line_bytes is None
+            else int(max_line_bytes)
+        )
+        self._max_line_bytes = max(65536, eff_max_line_bytes)
         self._peer_id = ""
         self._relay_ready = False
         self._reader: asyncio.StreamReader | None = None
@@ -886,7 +915,8 @@ class RelayPeerClient:
                 self._max_line_bytes,
             )
             raw_line = await asyncio.wait_for(
-                reader.readline(), timeout=_RELAY_PEER_ACK_TIMEOUT_SECONDS
+                reader.readline(),
+                timeout=_m_ve_core_config._RELAY_PEER_ACK_TIMEOUT_SECONDS,
             )
             if not raw_line:
                 raise ConnectionError("relay peer broker closed before hello_ack")
@@ -939,7 +969,10 @@ class RelayPeerClient:
             await asyncio.gather(*tasks_to_wait, return_exceptions=True)
         if writer is not None:
             try:
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+                await asyncio.wait_for(
+                    writer.wait_closed(),
+                    timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
+                )
             except Exception:
                 try:
                     transport = getattr(writer, "transport", None)
@@ -961,8 +994,13 @@ class RelayPeerClient:
         self,
         frame: dict[str, object],
         *,
-        timeout_s: float = _RELAY_PEER_ACK_TIMEOUT_SECONDS,
+        timeout_s: float | None = None,
     ) -> None:
+        eff_timeout = (
+            _m_ve_core_config._RELAY_PEER_ACK_TIMEOUT_SECONDS
+            if timeout_s is None
+            else float(timeout_s)
+        )
         req_id = f"req_{uuid.uuid4().hex[:10]}"
         fut: asyncio.Future[tuple[bool, str]] = (
             asyncio.get_running_loop().create_future()
@@ -972,7 +1010,7 @@ class RelayPeerClient:
         payload["req_id"] = req_id
         try:
             await self._send_frame(payload)
-            ok, err = await asyncio.wait_for(fut, timeout=timeout_s)
+            ok, err = await asyncio.wait_for(fut, timeout=eff_timeout)
         finally:
             self._pending_acks.pop(req_id, None)
         if not ok:
@@ -1227,7 +1265,10 @@ class RelayPeerClient:
                 except Exception:
                     pass
                 try:
-                    await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+                    await asyncio.wait_for(
+                        writer.wait_closed(),
+                        timeout=_m_ve_core_config._ROBIN_RELAY_CLOSE_WAIT_TIMEOUT_SECONDS,
+                    )
                 except Exception:
                     try:
                         transport = getattr(writer, "transport", None)

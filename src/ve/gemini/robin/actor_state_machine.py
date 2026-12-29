@@ -16,55 +16,107 @@ from ve.core.ports import Clock, IdGenerator
 class RobinActorBudgetPolicy:
     """Pure timeout and budget derivation parameters for a Robin run actor."""
 
-    pq_recovery_budget_default: float = 30.0
-    waiting_tools_probe_interval_default: float = 15.0
-    waiting_tools_total_budget_default: float = 600.0
-    non_watchdog_idle_cap_default: float = 90.0
-    reconcile_timeout_default: float = 20.0
-    pq_resume_timeout_default: float = 30.0
-    ert_io_timeout_default: float = 15.0
+    pq_recovery_budget_default: float | None = None
+    waiting_tools_probe_interval_default: float | None = None
+    waiting_tools_total_budget_default: float | None = None
+    non_watchdog_idle_cap_default: float | None = None
+    reconcile_timeout_default: float | None = None
+    pq_resume_timeout_default: float | None = None
+    ert_io_timeout_default: float | None = None
 
-    def effective_pq_recovery_budget(self, override: float | None = None) -> float:
-        val = self.pq_recovery_budget_default if override is None else float(override)
+    @staticmethod
+    def _resolve_budget_value(
+        name: str,
+        override: float | None,
+        instance_default: float | None,
+        fallback: float | None,
+    ) -> float:
+        if override is not None:
+            return float(override)
+        if instance_default is not None:
+            return float(instance_default)
+        if fallback is not None:
+            return float(fallback)
+        raise ValueError(f"RobinActorBudgetPolicy.{name} requires a configured value")
+
+    def effective_pq_recovery_budget(
+        self, override: float | None = None, *, fallback: float | None = None
+    ) -> float:
+        val = self._resolve_budget_value(
+            "pq_recovery_budget_default",
+            override,
+            self.pq_recovery_budget_default,
+            fallback,
+        )
         return max(0.05, val)
 
     def effective_waiting_tools_probe_interval(
-        self, override: float | None = None
+        self, override: float | None = None, *, fallback: float | None = None
     ) -> float:
-        val = (
-            self.waiting_tools_probe_interval_default
-            if override is None
-            else float(override)
+        val = self._resolve_budget_value(
+            "waiting_tools_probe_interval_default",
+            override,
+            self.waiting_tools_probe_interval_default,
+            fallback,
+        )
+        return max(0.01, val)
+
+    def effective_waiting_tools_total_budget(
+        self, override: float | None = None, *, fallback: float | None = None
+    ) -> float:
+        val = self._resolve_budget_value(
+            "waiting_tools_total_budget_default",
+            override,
+            self.waiting_tools_total_budget_default,
+            fallback,
+        )
+        if val <= 0.0:
+            return 0.0
+        return max(0.02, val)
+
+    def effective_non_watchdog_idle_cap(
+        self, override: float | None = None, *, fallback: float | None = None
+    ) -> float:
+        val = self._resolve_budget_value(
+            "non_watchdog_idle_cap_default",
+            override,
+            self.non_watchdog_idle_cap_default,
+            fallback,
         )
         return max(0.02, val)
 
-    def effective_waiting_tools_total_budget(
-        self, override: float | None = None
+    def effective_reconcile_timeout(
+        self, override: float | None = None, *, fallback: float | None = None
     ) -> float:
-        val = (
-            self.waiting_tools_total_budget_default
-            if override is None
-            else float(override)
+        val = self._resolve_budget_value(
+            "reconcile_timeout_default",
+            override,
+            self.reconcile_timeout_default,
+            fallback,
         )
-        return max(0.05, val)
+        return max(0.02, val)
 
-    def effective_non_watchdog_idle_cap(self, override: float | None = None) -> float:
-        val = (
-            self.non_watchdog_idle_cap_default if override is None else float(override)
+    def effective_pq_resume_timeout(
+        self, override: float | None = None, *, fallback: float | None = None
+    ) -> float:
+        val = self._resolve_budget_value(
+            "pq_resume_timeout_default",
+            override,
+            self.pq_resume_timeout_default,
+            fallback,
         )
-        return max(0.05, val)
+        return max(0.02, val)
 
-    def effective_reconcile_timeout(self, override: float | None = None) -> float:
-        val = self.reconcile_timeout_default if override is None else float(override)
-        return max(0.05, val)
-
-    def effective_pq_resume_timeout(self, override: float | None = None) -> float:
-        val = self.pq_resume_timeout_default if override is None else float(override)
-        return max(0.05, val)
-
-    def effective_ert_io_timeout(self, override: float | None = None) -> float:
-        val = self.ert_io_timeout_default if override is None else float(override)
-        return max(0.05, val)
+    def effective_ert_io_timeout(
+        self, override: float | None = None, *, fallback: float | None = None
+    ) -> float:
+        val = self._resolve_budget_value(
+            "ert_io_timeout_default",
+            override,
+            self.ert_io_timeout_default,
+            fallback,
+        )
+        return max(0.02, val)
 
 
 @dataclass
@@ -80,7 +132,7 @@ class RobinActorStepState:
     pending_tool_calls: set[str] = field(default_factory=set)
     retired_tool_calls: set[str] = field(default_factory=set)
     recovery_attempts: int = 0
-    max_recovery_attempts: int = 3
+    max_recovery_attempts: int = 0
     started_at_monotonic: float = 0.0
     last_progress_monotonic: float = 0.0
     step_events: list[str] = field(default_factory=list)
@@ -103,7 +155,7 @@ def robin_sm_begin_run(
     *,
     clock: Clock | None = None,
     now_monotonic: float | None = None,
-    max_recovery_attempts: int = 3,
+    max_recovery_attempts: int = 0,
 ) -> RobinActorStepState:
     """Create an initial pure state snapshot for a Robin run."""
     now = (
@@ -214,6 +266,7 @@ def robin_sm_request_pq_recovery(
     *,
     reason: str = "",
     policy: RobinActorBudgetPolicy | None = None,
+    budget_fallback: float | None = None,
     clock: Clock | None = None,
     now_monotonic: float | None = None,
 ) -> RobinActorTransition:
@@ -236,7 +289,7 @@ def robin_sm_request_pq_recovery(
             next_execution_state=state.execution_state,
         )
     elapsed = max(0.0, now - state.last_progress_monotonic)
-    if elapsed > pol.effective_pq_recovery_budget():
+    if elapsed > pol.effective_pq_recovery_budget(fallback=budget_fallback):
         state.execution_state = "TERMINAL"
         state.pq_transport_state = "FAILED"
         state.step_events.append("recovery_budget_exhausted")

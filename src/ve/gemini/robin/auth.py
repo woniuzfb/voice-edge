@@ -22,6 +22,7 @@ import inspect
 import json
 import math
 import os
+import random
 import re
 from dataclasses import replace
 import ssl
@@ -51,15 +52,43 @@ from ve.core.config import (
     GEMINI_APP_KEYCHAIN_SERVICE,
     GEMINI_ARGO_CONTAINER_MAGIC,
     GEMINI_CLI_TOKEN_FILE_PATHS,
-    GEMINI_CONNECT_TIMEOUT_SECONDS,
-    GEMINI_CREDENTIAL_CACHE_TTL_SECONDS,
     GEMINI_HUB_TOKEN_FILE_PATHS,
     GEMINI_KEYRING_ACCOUNTS,
     GEMINI_KEYRING_SERVICES,
     GEMINI_TOKEN_FILE_PATHS,
-    _ROBIN_HTTP2_OPEN_TIMEOUT_SECONDS,
     _llm_log,
 )
+
+
+def _robin_h2_mux_cooldown_remaining_s(
+    host: str, headers: dict[str, str] | None = None
+) -> float:
+    """Return remaining failure-backoff cooldown seconds for `(host, Authorization)` on the running loop."""
+    try:
+        cur_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return 0.0
+    loop_coords = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_DIAL_COORDS.get(cur_loop)
+    if not loop_coords:
+        return 0.0
+    auth_val = (headers or {}).get("Authorization") or ""
+    coord = loop_coords.get((host, auth_val))
+    if coord is None:
+        return 0.0
+    return max(0.0, coord.backoff_until_monotonic - time.monotonic())
+
+
+def _robin_mux_compute_backoff_s(consecutive_failures: int) -> float:
+    """Compute bounded exponential backoff with jitter for shared H2 Mux dial failures."""
+    base_s = max(0.0, float(_m_ve_core_config._ROBIN_MUX_BACKOFF_BASE_SECONDS))
+    max_s = max(base_s, float(_m_ve_core_config._ROBIN_MUX_BACKOFF_MAX_SECONDS))
+    jitter = max(
+        0.0, min(0.95, float(_m_ve_core_config._ROBIN_MUX_BACKOFF_JITTER_RATIO))
+    )
+    raw = min(max_s, base_s * (2 ** max(0, int(consecutive_failures) - 1)))
+    if jitter > 0.0 and raw > 0.0:
+        raw *= 1.0 + random.uniform(-jitter, jitter)
+    return max(0.0, min(max_s, raw))
 
 
 async def _robin_get_http2_mux(
@@ -76,100 +105,340 @@ async def _robin_get_http2_mux(
     if mux_lock is None:
         mux_lock = asyncio.Lock()
         _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUX_LOCKS[cur_loop] = mux_lock
+    loop_coords = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_DIAL_COORDS.get(cur_loop)
+    if loop_coords is None:
+        loop_coords = {}
+        _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_DIAL_COORDS[cur_loop] = loop_coords
+    coord = loop_coords.get(key)
+    if coord is None:
+        coord = _m_ve_gemini_robin_h2_mux._RobinMuxDialState()
+        loop_coords[key] = coord
+
+    lock_min = max(0.01, float(_m_ve_core_config._ROBIN_MUX_LOCK_WAIT_MIN_SECONDS))
+    connect_budget = max(
+        lock_min, float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
+    )
     eff_dial_timeout = (
-        min(GEMINI_CONNECT_TIMEOUT_SECONDS, max(0.02, float(timeout_s)))
+        min(connect_budget, max(lock_min, float(timeout_s)))
         if timeout_s is not None
-        else GEMINI_CONNECT_TIMEOUT_SECONDS
+        else connect_budget
     )
     dial_deadline = time.monotonic() + eff_dial_timeout
-    async with mux_lock:
-        existing = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
-        if existing is not None:
-            existing_draining = bool(getattr(existing, "draining", False))
-            has_cap_fn = getattr(existing, "has_stream_capacity", None)
-            existing_has_cap = not callable(has_cap_fn) or bool(has_cap_fn())
-            if (
-                not force_overflow
-                and existing is not avoid_mux
-                and not existing.closed
-                and not existing_draining
-                and existing._loop is cur_loop
-                and not existing._reader_task.done()
-                and existing_has_cap
-            ):
-                return existing
-            if existing._loop is not cur_loop or (
-                (existing.closed or existing._reader_task.done())
-                and not existing.streams
-            ):
-                existing.close_nowait()
 
-    context = ssl.create_default_context()
-    context.set_alpn_protocols(["h2"])
-    rem = max(0.02, dial_deadline - time.monotonic())
-    reader, writer = await asyncio.wait_for(
-        asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
-        timeout=rem,
-    )
-    writer_owned = True
-    try:
-        ssl_object = writer.get_extra_info("ssl_object")
-        if ssl_object is None or ssl_object.selected_alpn_protocol() != "h2":
-            raise _m_ve_gemini_common_models.GeminiStreamError(
-                "RobinService requires HTTP/2 but ALPN negotiated something else"
-            )
-        conn = h2.connection.H2Connection()
-        conn.initiate_connection()
-        outbound = conn.data_to_send()
-        if outbound:
-            writer.write(outbound)
-            rem = max(0.02, dial_deadline - time.monotonic())
-            await asyncio.wait_for(writer.drain(), timeout=rem)
-        async with mux_lock:
-            prev = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
-            prev_healthy = (
-                prev is not None
-                and prev is not avoid_mux
-                and not prev.closed
-                and not bool(getattr(prev, "draining", False))
-                and prev._loop is cur_loop
-                and not prev._reader_task.done()
-            )
-            if prev_healthy:
-                assert prev is not None
-                prev_has_cap_fn = getattr(prev, "has_stream_capacity", None)
-                prev_has_cap = not callable(prev_has_cap_fn) or bool(prev_has_cap_fn())
-                if not force_overflow and prev_has_cap:
-                    if avoid_mux is not None and avoid_mux is not prev:
-                        enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
-                        if callable(enter_draining_fn):
-                            enter_draining_fn()
-                    return prev
-                # One-shot unpooled overflow mux: intentionally not registered in
-                # _ROBIN_HTTP2_MUXES; owned by the caller and closed once idle.
-                mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
-                    host, reader, writer, conn, pool_key=key
+    async def _dial_raw_h2_connection(
+        *, budget_s: float
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, h2.connection.H2Connection]:
+        dl = time.monotonic() + max(lock_min, float(budget_s))
+        context = ssl.create_default_context()
+        context.set_alpn_protocols(["h2"])
+        rem = max(lock_min, dl - time.monotonic())
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, 443, ssl=context, server_hostname=host),
+            timeout=rem,
+        )
+        writer_owned = True
+        try:
+            ssl_object = writer.get_extra_info("ssl_object")
+            if ssl_object is None or ssl_object.selected_alpn_protocol() != "h2":
+                raise _m_ve_gemini_common_models.GeminiStreamError(
+                    "RobinService requires HTTP/2 but ALPN negotiated something else"
                 )
-                writer_owned = False
-                if avoid_mux is not None and avoid_mux is not prev:
-                    enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
-                    if callable(enter_draining_fn):
-                        enter_draining_fn()
-                return mux
-            mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
-                host, reader, writer, conn, pool_key=key
-            )
+            conn = h2.connection.H2Connection()
+            conn.initiate_connection()
+            outbound = conn.data_to_send()
+            if outbound:
+                writer.write(outbound)
+                rem = max(lock_min, dl - time.monotonic())
+                await asyncio.wait_for(writer.drain(), timeout=rem)
             writer_owned = False
-            _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[key] = mux
-            for displaced in (prev, avoid_mux):
-                if displaced is not None and displaced is not mux:
-                    enter_draining_fn = getattr(displaced, "enter_draining", None)
-                    if callable(enter_draining_fn):
-                        enter_draining_fn()
+            return reader, writer, conn
+        finally:
+            if writer_owned:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+    async def _dial_overflow_mux() -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux:
+        rem_ov = max(lock_min, dial_deadline - time.monotonic())
+        reader, writer, conn = await _dial_raw_h2_connection(budget_s=rem_ov)
+        # One-shot unpooled overflow mux: intentionally not registered in
+        # _ROBIN_HTTP2_MUXES; keeping pool_key=key lets _release_stream
+        # auto-close it once its last stream finishes.
+        ov_mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
+            host, reader, writer, conn, pool_key=key
+        )
+        if avoid_mux is not None and avoid_mux is not ov_mux:
+            enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+            if callable(enter_draining_fn):
+                enter_draining_fn()
+        return ov_mux
+
+    if force_overflow:
+        return await _dial_overflow_mux()
+
+    while True:
+        sleep_cooldown_s = 0.0
+        overflow_needed = False
+        attempt: _m_ve_gemini_robin_h2_mux._RobinMuxDialAttempt | None = None
+        async with mux_lock:
+            existing = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
+            if existing is not None:
+                existing_draining = bool(getattr(existing, "draining", False))
+                has_cap_fn = getattr(existing, "has_stream_capacity", None)
+                existing_has_cap = not callable(has_cap_fn) or bool(has_cap_fn())
+                existing_healthy = (
+                    existing is not avoid_mux
+                    and not existing.closed
+                    and not existing_draining
+                    and existing._loop is cur_loop
+                    and not existing._reader_task.done()
+                )
+                if existing_healthy and existing_has_cap:
+                    return existing
+                if existing_healthy and not existing_has_cap:
+                    overflow_needed = True
+                elif existing._loop is not cur_loop or (
+                    (existing.closed or existing._reader_task.done())
+                    and not existing.streams
+                ):
+                    existing.close_nowait()
+                    existing = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(key)
+
+            if not overflow_needed:
+                inflight = coord.inflight
+                if inflight is None or inflight.task.done():
+                    cool_rem = coord.backoff_until_monotonic - time.monotonic()
+                    if cool_rem > 0.0:
+                        sleep_cooldown_s = cool_rem
+                    else:
+                        displaced_ids: set[int] = set()
+                        if existing is not None:
+                            displaced_ids.add(id(existing))
+                        if avoid_mux is not None:
+                            displaced_ids.add(id(avoid_mux))
+                        started_mono = time.monotonic()
+                        attempt_holder: list[
+                            _m_ve_gemini_robin_h2_mux._RobinMuxDialAttempt
+                        ] = []
+
+                        async def _do_shared_dial(
+                            bound_holder: list[
+                                _m_ve_gemini_robin_h2_mux._RobinMuxDialAttempt
+                            ] = attempt_holder,
+                            bound_displaced: set[int] = displaced_ids,
+                        ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux:
+                            writer_ref: asyncio.StreamWriter | None = None
+                            pooled = False
+                            try:
+                                reader, writer, conn = await _dial_raw_h2_connection(
+                                    budget_s=connect_budget
+                                )
+                                writer_ref = writer
+                                bound_attempt = (
+                                    bound_holder[0] if bound_holder else None
+                                )
+                                displaced_ref = (
+                                    bound_attempt.displaced_mux_ids
+                                    if bound_attempt is not None
+                                    else bound_displaced
+                                )
+                                async with mux_lock:
+                                    prev = _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(
+                                        key
+                                    )
+                                    prev_healthy = (
+                                        prev is not None
+                                        and id(prev) not in displaced_ref
+                                        and not prev.closed
+                                        and not bool(getattr(prev, "draining", False))
+                                        and prev._loop is cur_loop
+                                        and not prev._reader_task.done()
+                                    )
+                                    if prev_healthy:
+                                        assert prev is not None
+                                        prev_has_cap_fn = getattr(
+                                            prev, "has_stream_capacity", None
+                                        )
+                                        prev_has_cap = not callable(
+                                            prev_has_cap_fn
+                                        ) or bool(prev_has_cap_fn())
+                                        if prev_has_cap:
+                                            if (
+                                                bound_attempt is not None
+                                                and coord.inflight is bound_attempt
+                                            ):
+                                                bound_attempt.round_settled = True
+                                                coord.consecutive_failures = 0
+                                                coord.backoff_until_monotonic = 0.0
+                                                coord.inflight = None
+                                            return prev
+                                    new_mux = _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux(
+                                        host, reader, writer, conn, pool_key=key
+                                    )
+                                    pooled = True
+                                    _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES[
+                                        key
+                                    ] = new_mux
+                                    if prev is not None and prev is not new_mux:
+                                        enter_draining_fn = getattr(
+                                            prev, "enter_draining", None
+                                        )
+                                        if callable(enter_draining_fn):
+                                            enter_draining_fn()
+                                    if (
+                                        bound_attempt is not None
+                                        and coord.inflight is bound_attempt
+                                    ):
+                                        bound_attempt.round_settled = True
+                                        coord.consecutive_failures = 0
+                                        coord.backoff_until_monotonic = 0.0
+                                        coord.inflight = None
+                                    return new_mux
+                            except asyncio.CancelledError:
+                                bound_attempt = (
+                                    bound_holder[0] if bound_holder else None
+                                )
+                                if (
+                                    bound_attempt is not None
+                                    and coord.inflight is bound_attempt
+                                ):
+                                    coord.inflight = None
+                                raise
+                            except BaseException:
+                                bound_attempt = (
+                                    bound_holder[0] if bound_holder else None
+                                )
+                                if (
+                                    bound_attempt is not None
+                                    and coord.inflight is bound_attempt
+                                ):
+                                    if not bound_attempt.round_settled:
+                                        bound_attempt.round_settled = True
+                                        coord.consecutive_failures += 1
+                                        coord.backoff_until_monotonic = (
+                                            time.monotonic()
+                                            + _robin_mux_compute_backoff_s(
+                                                coord.consecutive_failures
+                                            )
+                                        )
+                                    coord.inflight = None
+                                raise
+                            finally:
+                                if writer_ref is not None and not pooled:
+                                    try:
+                                        writer_ref.close()
+                                    except Exception:
+                                        pass
+
+                        new_task = asyncio.create_task(_do_shared_dial())
+                        new_attempt = _m_ve_gemini_robin_h2_mux._RobinMuxDialAttempt(
+                            task=new_task,
+                            dial_started_monotonic=started_mono,
+                            displaced_mux_ids=displaced_ids,
+                        )
+                        attempt_holder.append(new_attempt)
+
+                        def _consume_dial_task(
+                            done_task: asyncio.Task[
+                                _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux
+                            ],
+                            bound_attempt: _m_ve_gemini_robin_h2_mux._RobinMuxDialAttempt = new_attempt,
+                        ) -> None:
+                            if coord.inflight is bound_attempt:
+                                coord.inflight = None
+                            if done_task.cancelled():
+                                return
+                            try:
+                                exc = done_task.exception()
+                            except asyncio.CancelledError:
+                                return
+                            if exc is not None:
+                                return
+                            res_mux = done_task.result()
+                            if (
+                                res_mux.pool_key is not None
+                                and not res_mux.closed
+                                and not res_mux.streams
+                                and _m_ve_gemini_robin_h2_mux._ROBIN_HTTP2_MUXES.get(
+                                    res_mux.pool_key
+                                )
+                                is not res_mux
+                            ):
+                                res_mux.close_nowait()
+
+                        new_task.add_done_callback(_consume_dial_task)
+                        coord.inflight = new_attempt
+                        attempt = new_attempt
+                else:
+                    if avoid_mux is not None:
+                        inflight.displaced_mux_ids.add(id(avoid_mux))
+                    attempt = inflight
+
+                if attempt is not None:
+                    attempt.waiter_count += 1
+
+        if overflow_needed:
+            return await _dial_overflow_mux()
+
+        if sleep_cooldown_s > 0.0:
+            rem_before_sleep = dial_deadline - time.monotonic()
+            if rem_before_sleep <= sleep_cooldown_s + lock_min:
+                raise asyncio.TimeoutError(
+                    "RobinService HTTP/2 dial in failure backoff"
+                )
+            await asyncio.sleep(sleep_cooldown_s)
+            continue
+
+        assert attempt is not None
+        try:
+            rem_wait = dial_deadline - time.monotonic()
+            if rem_wait <= 0.0:
+                raise asyncio.TimeoutError("RobinService HTTP/2 dial timed out")
+            mux = await asyncio.wait_for(asyncio.shield(attempt.task), timeout=rem_wait)
+        except asyncio.TimeoutError:
+            attempt.timed_out_waiters += 1
+            raise
+        finally:
+            attempt.waiter_count = max(0, attempt.waiter_count - 1)
+            if attempt.waiter_count == 0:
+                was_active_inflight = (
+                    coord.inflight is attempt
+                ) and not attempt.task.done()
+                if was_active_inflight:
+                    coord.inflight = None
+                    dial_elapsed_s = max(
+                        0.0, time.monotonic() - attempt.dial_started_monotonic
+                    )
+                    min_backoff_elapsed_s = max(lock_min, connect_budget * 0.5)
+                    if (
+                        attempt.timed_out_waiters > 0
+                        and not attempt.round_settled
+                        and dial_elapsed_s >= min_backoff_elapsed_s
+                    ):
+                        attempt.round_settled = True
+                        coord.consecutive_failures += 1
+                        coord.backoff_until_monotonic = (
+                            time.monotonic()
+                            + _robin_mux_compute_backoff_s(coord.consecutive_failures)
+                        )
+                    attempt.task.cancel()
+                elif not attempt.task.done():
+                    attempt.task.cancel()
+
+        if avoid_mux is not None and avoid_mux is not mux:
+            enter_draining_fn = getattr(avoid_mux, "enter_draining", None)
+            if callable(enter_draining_fn):
+                enter_draining_fn()
+
+        if (
+            mux is not avoid_mux
+            and not mux.closed
+            and not bool(getattr(mux, "draining", False))
+        ):
             return mux
-    finally:
-        if writer_owned:
-            writer.close()
+        if dial_deadline - time.monotonic() <= 0.0:
+            raise asyncio.TimeoutError("RobinService HTTP/2 dial timed out")
 
 
 async def _robin_post_http2_grpc(
@@ -179,7 +448,7 @@ async def _robin_post_http2_grpc(
     *,
     end_stream: bool = True,
     mux: _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux | None = None,
-    timeout_s: float = _ROBIN_HTTP2_OPEN_TIMEOUT_SECONDS,
+    timeout_s: float | None = None,
     avoid_mux: object | None = None,
     err_out: dict[str, object] | None = None,
 ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Response:
@@ -188,7 +457,13 @@ async def _robin_post_http2_grpc(
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
-    eff_timeout = max(0.02, float(timeout_s))
+    lock_min = max(0.01, float(_m_ve_core_config._ROBIN_MUX_LOCK_WAIT_MIN_SECONDS))
+    raw_timeout = (
+        _m_ve_core_config._ROBIN_HTTP2_OPEN_TIMEOUT_SECONDS
+        if timeout_s is None
+        else float(timeout_s)
+    )
+    eff_timeout = max(lock_min, raw_timeout)
     deadline = time.monotonic() + eff_timeout
     attempted_mux: object | None = None
     owned_muxes: list[object] = []
@@ -264,6 +539,7 @@ async def _robin_post_http2_grpc(
                     _close_if_unpooled_empty(done_task.result())
 
                 acq_task.add_done_callback(_reclaim_late_mux)
+                acq_task.cancel()
             raise
         owned_muxes.append(acquired)
         return acquired
@@ -283,7 +559,7 @@ async def _robin_post_http2_grpc(
         if mux_unusable:
             if err_out is not None:
                 err_out["phase"] = "get_mux"
-            rem = max(0.02, deadline - time.monotonic())
+            rem = max(lock_min, deadline - time.monotonic())
             mux = await _acquire_mux(rem_s=rem, use_force_overflow=False)
             if deadline - time.monotonic() <= 0.0:
                 if err_out is not None:
@@ -297,15 +573,26 @@ async def _robin_post_http2_grpc(
                     mux=None,
                 )
         assert mux is not None
-        for overflow_attempt in range(2):
+        overflow_max_tries = max(
+            1, int(_m_ve_core_config._ROBIN_MUX_OVERFLOW_MAX_TRIES)
+        )
+        for overflow_attempt in range(overflow_max_tries):
             attempted_mux = mux
             if err_out is not None:
                 err_out["phase"] = "open_stream"
                 err_out["attempted_mux"] = mux
-            rem = max(0.02, deadline - time.monotonic())
+            rem = max(lock_min, deadline - time.monotonic())
             supports_timeout_s = _supports_kwarg(mux.open_stream, "timeout_s")
             if supports_timeout_s:
-                inner_timeout = max(0.02, rem - min(0.15, rem * 0.15))
+                inner_timeout = max(
+                    lock_min,
+                    rem
+                    - min(
+                        _m_ve_core_config._ROBIN_MUX_OPEN_STREAM_INNER_RESERVE_S,
+                        rem
+                        * _m_ve_core_config._ROBIN_MUX_OPEN_STREAM_INNER_RESERVE_RATIO,
+                    ),
+                )
                 open_coro = mux.open_stream(
                     path,
                     headers,
@@ -322,7 +609,7 @@ async def _robin_post_http2_grpc(
                 resp._mux = mux
             synth_kind = str(getattr(resp, "_synthetic_error_kind", "") or "")
             if (
-                overflow_attempt == 0
+                overflow_attempt + 1 < overflow_max_tries
                 and resp.status >= 400
                 and synth_kind == "mux_capacity_exhausted"
             ):
@@ -505,7 +792,7 @@ def _robin_upload_user_agent() -> str:
     """Build the HTTP User-Agent string for resumable file uploads."""
     identity = _m_ve_gemini_common_models._robin_desktop_identity()
     app_ver = identity.app_version or "1.0"
-    macos_ver = identity.macos_version or "15.0"
+    macos_ver = identity.macos_version or _m_ve_core_config._ROBIN_DEFAULT_MACOS_VERSION
     return f"com.google.GeminiMacOS/{app_ver} MacOSX/{macos_ver} (GTMSUF/1)"
 
 
@@ -546,7 +833,11 @@ async def _robin_call_process_file(
 
     last_status = 0
     parsed: dict[str, Any] = {"processing_status": 0, "cache_key": ""}
-    for attempt in range(4):
+    max_retries = max(1, int(_m_ve_core_config._ROBIN_AUTH_PROCESS_FILE_MAX_RETRIES))
+    backoff_step = max(
+        0.0, float(_m_ve_core_config._ROBIN_AUTH_PROCESS_FILE_BACKOFF_STEP_SECONDS)
+    )
+    for attempt in range(max_retries):
         if (
             session is not None
             and _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session)
@@ -586,8 +877,8 @@ async def _robin_call_process_file(
         proc_status = int(parsed.get("processing_status") or 0)
         if cache_key and proc_status in (0, 1):
             break
-        if proc_status == 2 and attempt < 3:
-            await asyncio.sleep(0.3 * (attempt + 1))
+        if proc_status == 2 and attempt + 1 < max_retries:
+            await asyncio.sleep(backoff_step * (attempt + 1))
             continue
         break
 
@@ -992,7 +1283,7 @@ async def _robin_resolve_bard_mode_id(
         session is not None
         and _m_ve_gemini_robin_h2_mux._robin_session_post_is_custom(session)
     )
-    max_attempts = 2
+    max_attempts = max(1, int(_m_ve_core_config._ROBIN_AUTH_USER_STATUS_MAX_ATTEMPTS))
     last_status = 0
     raw_len = 0
     last_rpc_error: Exception | None = None
@@ -1085,7 +1376,9 @@ async def _robin_resolve_bard_mode_id(
             if not should_retry:
                 break
             if not is_custom_session:
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(
+                    _m_ve_core_config._ROBIN_AUTH_USER_STATUS_BACKOFF_SECONDS
+                )
 
     scope_keys = _robin_mode_store_scope_keys(access_token, device_id)
     used_store_fallback = False
@@ -1390,14 +1683,19 @@ async def _robin_fetch_conversation_title(
     *,
     device_id: str = "",
     server_token: str = "",
-    limit: int = 20,
+    limit: int | None = None,
 ) -> str:
     """Query `RobinService/ListConversations` for the server-generated title of `conversation_id`."""
     if not access_token or not conversation_id:
         return ""
+    eff_limit = (
+        _m_ve_core_config._ROBIN_LIST_CONVERSATIONS_DEFAULT_LIMIT
+        if limit is None
+        else limit
+    )
     account_mode_id = _robin_account_bard_mode_id(access_token)
     req_pb = _m_ve_gemini_robin_payload._robin_build_list_conversations_request(
-        limit=limit, device_id=device_id, bard_mode_id=account_mode_id
+        limit=eff_limit, device_id=device_id, bard_mode_id=account_mode_id
     )
     payload = _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([req_pb])
     headers = {
@@ -1776,7 +2074,8 @@ def _gemini_read_gemini_app_credentials(
             if (
                 cached_at > 0
                 and cached_creds
-                and (now - cached_at) < GEMINI_CREDENTIAL_CACHE_TTL_SECONDS
+                and (now - cached_at)
+                < _m_ve_core_config.GEMINI_CREDENTIAL_CACHE_TTL_SECONDS
                 and current_files_sig
                 == _m_ve_gemini_common_models._GEMINI_APP_CRED_FILES_SIG
             ):
@@ -1804,7 +2103,7 @@ def _gemini_read_gemini_app_credentials(
                     "-w",
                 ],
                 capture_output=True,
-                timeout=10.0,
+                timeout=_m_ve_core_config._ROBIN_KEYCHAIN_SUBPROCESS_TIMEOUT_SECONDS,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
@@ -2018,7 +2317,11 @@ def _gemini_read_keychain_credentials(
     now = time.monotonic()
     with _GEMINI_KEYCHAIN_LOCK:
         cached_at, cached_creds = _GEMINI_KEYCHAIN_CACHE
-        if cached_at > 0 and (now - cached_at) < GEMINI_CREDENTIAL_CACHE_TTL_SECONDS:
+        if (
+            cached_at > 0
+            and (now - cached_at)
+            < _m_ve_core_config.GEMINI_CREDENTIAL_CACHE_TTL_SECONDS
+        ):
             return [replace(c) for c in cached_creds]
     if not allow_subprocess or sys.platform != "darwin":
         return []
@@ -2038,7 +2341,7 @@ def _gemini_read_keychain_credentials(
                     cmd,
                     capture_output=True,
                     text=True,
-                    timeout=1.5,
+                    timeout=_m_ve_core_config._ROBIN_KEYCHAIN_CRED_SUBPROCESS_TIMEOUT_SECONDS,
                     check=False,
                 )
             except (OSError, subprocess.SubprocessError):

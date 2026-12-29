@@ -10,6 +10,7 @@ from typing import cast
 
 import aiohttp
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
@@ -204,8 +205,8 @@ def test_robin_usage_guard_throttle_single_flight_and_retries() -> None:
         # Bounded retries (1 + 2 = 3 attempts) do not block/abort and release inflight_task
         guard.reset()
         fail_attempts = 0
-        orig_delay = _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S
-        _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.001
+        orig_delay = _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S
+        _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.001
         try:
 
             async def _always_fail() -> (
@@ -224,7 +225,7 @@ def test_robin_usage_guard_throttle_single_flight_and_retries() -> None:
             assert st_fail.inflight_task is None
             assert st_fail.last_query_anchor_turn_seq == 0
         finally:
-            _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
+            _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
 
         # Missing access_token skips HTTP / task creation
         no_tok_client, _ = _rug_make_usage_client(access_token="")
@@ -869,8 +870,8 @@ def test_robin_usage_guard_retry_preserves_anchor_and_record_ended() -> None:
     """BUG_REPRO: retry 1-2 fail -> retry 3 100% keeps original query_anchor_mono; unregister(record_ended=True) writes ended_run_monos."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
     guard.reset()
-    orig_delay = _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S
-    _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.01
+    orig_delay = _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S
+    _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S = 0.01
 
     async def _scenario() -> None:
         attempts = 0
@@ -925,7 +926,7 @@ def test_robin_usage_guard_retry_preserves_anchor_and_record_ended() -> None:
     try:
         asyncio.run(_scenario())
     finally:
-        _m_ve_gemini_common_models._ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
+        _m_ve_core_config._ROBIN_USAGE_RETRY_BASE_DELAY_S = orig_delay
         guard.reset()
 
 

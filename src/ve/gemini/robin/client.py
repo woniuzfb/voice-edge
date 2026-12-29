@@ -70,21 +70,13 @@ from ve.core.config import (
     GEMINI_BACKEND_ROBIN,
     GEMINI_CCPA_DAILY_BASE_URL,
     GEMINI_CCPA_PROD_BASE_URL,
-    GEMINI_CONNECT_TIMEOUT_SECONDS,
     GEMINI_DEFAULT_MODEL,
-    GEMINI_FIRST_EVENT_TIMEOUT_SECONDS,
     GEMINI_GENAI_BASE_URL,
     GEMINI_MODEL_PREFIX,
     GEMINI_OAUTH_CLIENT_CONFIGS,
     GEMINI_OAUTH_TOKEN_URL,
-    GEMINI_STREAM_IDLE_REMINDER_SECONDS,
-    GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
-    GEMINI_TITLE_RECENT_WINDOW_SECONDS,
-    GEMINI_TITLE_SESSION_WAIT_SECONDS,
-    GEMINI_TITLE_WAIT_SECONDS,
     GEMINI_USER_AGENT,
     GEMINI_VALID_BACKENDS,
-    GEMINI_WEB_ERT_COALESCE_WINDOW_MS,
     _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S as _ROBIN_STEER_SUPERSEDED_DRAIN_GRACE_S,
     _llm_log,
 )
@@ -186,13 +178,11 @@ from ve.gemini.robin.pq_recovery import (
     _robin_plan_pq_recovery,
 )
 from ve.gemini.robin.projectors import (
-    GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
     _robin_build_action_card_retry_prompt,
     _robin_format_action_card_exhausted_text,
     _robin_parse_process_query_response,
 )
 from ve.gemini.robin.relay_client import (
-    VE_RELAY_READY_TIMEOUT_SECONDS,
     _relay_bind_active_run,
     _relay_clear_active_run,
     _relay_clear_session_runs,
@@ -229,7 +219,9 @@ from ve.providers.opencode import (
 )
 
 
-_GEMINI_TITLE_MIN_WAIT_SECONDS: float = 1.0
+from ve.core.config import (
+    _GEMINI_TITLE_MIN_WAIT_SECONDS as _GEMINI_TITLE_MIN_WAIT_SECONDS,
+)
 
 
 class _DisconnectCheckable(Protocol):
@@ -525,10 +517,18 @@ class GeminiHTTPClient:
     _ROBIN_TOKEN_REFRESH_GEN_SEQ: ClassVar[int] = 0
     _ROBIN_CRED_LATEST_GEN: ClassVar[dict[str, int]] = {}
     _ROBIN_CRED_FILE_IO_LOCK: ClassVar[threading.Lock] = threading.Lock()
-    _TOKEN_REFRESH_MIN_BUDGET_S: ClassVar[float] = 0.05
-    _TOKEN_REFRESH_RETRY_SPLIT_RATIO: ClassVar[float] = 0.65
-    _TOKEN_REFRESH_MAX_JOIN_RETRIES: ClassVar[int] = 2
-    _TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S: ClassVar[float] = 1.0
+    _TOKEN_REFRESH_MIN_BUDGET_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S
+    )
+    _TOKEN_REFRESH_RETRY_SPLIT_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_RETRY_SPLIT_RATIO
+    )
+    _TOKEN_REFRESH_MAX_JOIN_RETRIES: ClassVar[int] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_MAX_JOIN_RETRIES
+    )
+    _TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S
+    )
 
     @staticmethod
     def _collect_superseded_wire_call_ids(
@@ -750,7 +750,9 @@ class GeminiHTTPClient:
         rem_from_total = (state.attempt_started_monotonic + total_cap) - now
         return min(rem_from_anchor, rem_from_total)
 
-    _TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO: ClassVar[float] = 0.5
+    _TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO
+    )
 
     @classmethod
     def _next_token_refresh_gen(cls) -> int:
@@ -1084,11 +1086,11 @@ class GeminiHTTPClient:
 
         explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
         oauth_budget = (
-            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            max(_m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
             if explicit_timeout and timeout_s is not None
             else max(
-                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
-                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+                _m_ve_core_config._ROBIN_TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS),
             )
         )
         oauth_deadline = time.monotonic() + oauth_budget
@@ -1111,16 +1113,16 @@ class GeminiHTTPClient:
                 fresh_list: list[GeminiOAuthCredential] = []
             else:
                 kc_timeout = (
-                    max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc)
+                    max(_m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S, rem_kc)
                     if explicit_timeout
                     else max(
-                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                        _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
                         min(
                             rem_kc,
                             max(
-                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
                                 oauth_budget
-                                * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                                * _m_ve_core_config._ROBIN_TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
                             ),
                         ),
                     )
@@ -1175,16 +1177,19 @@ class GeminiHTTPClient:
                         fresh_list_retry: list[GeminiOAuthCredential] = []
                     else:
                         kc_timeout2 = (
-                            max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_kc2)
+                            max(
+                                _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
+                                rem_kc2,
+                            )
                             if explicit_timeout
                             else max(
-                                self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
                                 min(
                                     rem_kc2,
                                     max(
-                                        self._TOKEN_REFRESH_MIN_BUDGET_S,
+                                        _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
                                         oauth_budget
-                                        * self._TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
+                                        * _m_ve_core_config._ROBIN_TOKEN_REFRESH_KEYCHAIN_BUDGET_RATIO,
                                     ),
                                 ),
                             )
@@ -1288,11 +1293,15 @@ class GeminiHTTPClient:
                         has_more_attempts = attempt_idx + 1 < len(candidates)
                         per_attempt_total = (
                             max(
-                                self._TOKEN_REFRESH_MIN_BUDGET_S,
-                                rem_budget * self._TOKEN_REFRESH_RETRY_SPLIT_RATIO,
+                                _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
+                                rem_budget
+                                * _m_ve_core_config._ROBIN_TOKEN_REFRESH_RETRY_SPLIT_RATIO,
                             )
                             if has_more_attempts
-                            else max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_budget)
+                            else max(
+                                _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S,
+                                rem_budget,
+                            )
                         )
                         per_attempt_connect = per_attempt_total
                         post_cm = post_fn(
@@ -1373,11 +1382,11 @@ class GeminiHTTPClient:
 
         has_explicit_timeout = timeout_s is not None and float(timeout_s) > 0.0
         caller_budget = (
-            max(self._TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
+            max(_m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S, float(timeout_s))
             if has_explicit_timeout and timeout_s is not None
             else max(
-                self._TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
-                float(GEMINI_CONNECT_TIMEOUT_SECONDS),
+                _m_ve_core_config._ROBIN_TOKEN_REFRESH_DEFAULT_MIN_BUDGET_S,
+                float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS),
             )
         )
         caller_deadline: float | None = (
@@ -1502,8 +1511,10 @@ class GeminiHTTPClient:
                 return False
             rem_after = chase_deadline - time.monotonic()
             return (
-                rem_after > target_entry.budget_s + self._TOKEN_REFRESH_MIN_BUDGET_S
-                and rem_after > self._TOKEN_REFRESH_MIN_BUDGET_S
+                rem_after
+                > target_entry.budget_s
+                + _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S
+                and rem_after > _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S
             )
 
         joined_normal = False
@@ -1529,15 +1540,18 @@ class GeminiHTTPClient:
                 except asyncio.CancelledError:
                     cur_task = asyncio.current_task()
                     if (
-                        cur_task is not None and cur_task.cancelling() > 0
-                    ) or join_retries >= self._TOKEN_REFRESH_MAX_JOIN_RETRIES:
+                        (cur_task is not None and cur_task.cancelling() > 0)
+                        or join_retries
+                        >= _m_ve_core_config._ROBIN_TOKEN_REFRESH_MAX_JOIN_RETRIES
+                    ):
                         raise
                     join_retries += 1
                     _pop_if_same(entry)
                     continue
                 except Exception as exc:
                     if (
-                        join_retries < self._TOKEN_REFRESH_MAX_JOIN_RETRIES
+                        join_retries
+                        < _m_ve_core_config._ROBIN_TOKEN_REFRESH_MAX_JOIN_RETRIES
                         and _can_retry_after_short_leader(entry, exc)
                     ):
                         join_retries += 1
@@ -1582,7 +1596,9 @@ class GeminiHTTPClient:
                 if rem_lead is not None:
                     if rem_lead <= 0.0:
                         raise asyncio.TimeoutError()
-                    lead_timeout = max(self._TOKEN_REFRESH_MIN_BUDGET_S, rem_lead)
+                    lead_timeout = max(
+                        _m_ve_core_config._ROBIN_TOKEN_REFRESH_MIN_BUDGET_S, rem_lead
+                    )
                     lead_budget = lead_timeout
                 else:
                     lead_timeout = None
@@ -1878,9 +1894,9 @@ class GeminiHTTPClient:
 
         timeout = aiohttp.ClientTimeout(
             total=_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS,
-            connect=GEMINI_CONNECT_TIMEOUT_SECONDS,
-            sock_connect=GEMINI_CONNECT_TIMEOUT_SECONDS,
-            sock_read=GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
+            connect=_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS,
+            sock_connect=_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS,
+            sock_read=_m_ve_core_config.GEMINI_STREAM_IDLE_TIMEOUT_SECONDS,
         )
         session = aiohttp.ClientSession(timeout=timeout)
         active_resp: aiohttp.ClientResponse | _RobinHTTP2Response | None = None
@@ -2279,7 +2295,7 @@ class GeminiHTTPClient:
 
         The service first echoes the raw user query as the conversation title and only
         later replaces it with the generated title. DSH must receive the generated one,
-        so this waits (bounded by `GEMINI_TITLE_WAIT_SECONDS`) instead of falling back to
+        so this waits (bounded by `_m_ve_core_config.GEMINI_TITLE_WAIT_SECONDS`) instead of falling back to
         the prompt after the first empty poll.
         """
         title_boot_key, first_human_text = _dsh_extract_title_request_boot_key(
@@ -2318,23 +2334,29 @@ class GeminiHTTPClient:
             return clean
 
         deadline = time.monotonic() + max(
-            _GEMINI_TITLE_MIN_WAIT_SECONDS, GEMINI_TITLE_WAIT_SECONDS
+            _m_ve_core_config._GEMINI_TITLE_MIN_WAIT_SECONDS,
+            _m_ve_core_config.GEMINI_TITLE_WAIT_SECONDS,
         )
 
         # Case 1: the chat request already created its session (it may also race a few ms
         # behind the title request). Accept only a session created within the recent
         # window, so a repeated prompt never binds to an older conversation.
-        sess_state = lookup_session(arrived_at - GEMINI_TITLE_RECENT_WINDOW_SECONDS)
+        sess_state = lookup_session(
+            arrived_at - _m_ve_core_config.GEMINI_TITLE_RECENT_WINDOW_SECONDS
+        )
 
         # Case 2: the chat request has not arrived yet (measured 7ms later at 20:39:52).
         # Wait for it and accept only sessions created after this title request arrived.
         if sess_state is None:
             session_wait_deadline = min(
-                deadline, time.monotonic() + GEMINI_TITLE_SESSION_WAIT_SECONDS
+                deadline,
+                time.monotonic() + _m_ve_core_config.GEMINI_TITLE_SESSION_WAIT_SECONDS,
             )
             while sess_state is None and time.monotonic() < session_wait_deadline:
-                await asyncio.sleep(0.1)
-                sess_state = lookup_session(arrived_at - 0.5)
+                await asyncio.sleep(_m_ve_core_config._ROBIN_TITLE_POLL_INTERVAL_S)
+                sess_state = lookup_session(
+                    arrived_at - _m_ve_core_config._ROBIN_TITLE_FALLBACK_POLL_S
+                )
 
         if (
             sess_state is not None
@@ -2344,7 +2366,13 @@ class GeminiHTTPClient:
             try:
                 await asyncio.wait_for(
                     sess_state.conversation_ready_event.wait(),
-                    timeout=min(8.0, max(0.1, deadline - time.monotonic())),
+                    timeout=min(
+                        _m_ve_core_config._ROBIN_TITLE_FETCH_TIMEOUT_S,
+                        max(
+                            _m_ve_core_config._ROBIN_TITLE_POLL_INTERVAL_S,
+                            deadline - time.monotonic(),
+                        ),
+                    ),
                 )
             except (TimeoutError, asyncio.TimeoutError):
                 pass
@@ -2356,16 +2384,23 @@ class GeminiHTTPClient:
             self._last_title_source = "session_cache"
             return ready
 
-        poll_interval = 0.4
+        poll_interval = float(_m_ve_core_config._ROBIN_TITLE_SSE_POLL_INTERVAL_S)
         next_poll_at = time.monotonic()
         fetch_error = ""
         if self.credentials:
             active_cred = self.credentials[0]
-            timeout = aiohttp.ClientTimeout(total=8.0, connect=4.0)
+            title_fetch_timeout_s = float(
+                _m_ve_core_config._ROBIN_TITLE_FETCH_TIMEOUT_S
+            )
+            timeout = aiohttp.ClientTimeout(
+                total=title_fetch_timeout_s,
+                connect=max(0.5, title_fetch_timeout_s * 0.5),
+            )
             async with aiohttp.ClientSession(timeout=timeout) as t_sess:
                 while time.monotonic() < deadline:
                     latest_sess = lookup_session(
-                        arrived_at - GEMINI_TITLE_RECENT_WINDOW_SECONDS
+                        arrived_at
+                        - _m_ve_core_config.GEMINI_TITLE_RECENT_WINDOW_SECONDS
                     )
                     if latest_sess is not None:
                         sess_state = latest_sess
@@ -2386,7 +2421,10 @@ class GeminiHTTPClient:
                         next_poll_at = now + poll_interval
                         poll_interval = min(2.5, poll_interval * 1.7)
                         try:
-                            fetch_budget = max(0.5, deadline - time.monotonic())
+                            fetch_budget = max(
+                                _m_ve_core_config._ROBIN_TITLE_FALLBACK_POLL_S,
+                                deadline - time.monotonic(),
+                            )
                             access_token = await asyncio.wait_for(
                                 self.ensure_access_token(t_sess, active_cred),
                                 timeout=fetch_budget,
@@ -2394,7 +2432,10 @@ class GeminiHTTPClient:
                             device_id = _robin_get_device_id(active_cred.credential_id)
                             # Never let one fetch push the request past the client's
                             # timeout: the poll must stay inside the remaining budget.
-                            fetch_budget = max(0.5, deadline - time.monotonic())
+                            fetch_budget = max(
+                                _m_ve_core_config._ROBIN_TITLE_FALLBACK_POLL_S,
+                                deadline - time.monotonic(),
+                            )
                             fetched, source = await asyncio.wait_for(
                                 _robin_fetch_server_title(
                                     t_sess,
@@ -2402,7 +2443,7 @@ class GeminiHTTPClient:
                                     target_conv_id,
                                     device_id=device_id,
                                 ),
-                                timeout=min(8.0, fetch_budget),
+                                timeout=min(title_fetch_timeout_s, fetch_budget),
                             )
                             stream_ready = (
                                 final_title(sess_state.title)
@@ -2440,17 +2481,18 @@ class GeminiHTTPClient:
                     title_ev = (
                         sess_state.title_ready_event if sess_state is not None else None
                     )
+                    retry_delay_s = float(_m_ve_core_config._ROBIN_TITLE_RETRY_DELAY_S)
                     if title_ev is not None:
                         try:
                             await asyncio.wait_for(
-                                title_ev.wait(), timeout=min(0.25, remaining)
+                                title_ev.wait(), timeout=min(retry_delay_s, remaining)
                             )
                         except (TimeoutError, asyncio.TimeoutError):
                             pass
                         except Exception:
-                            await asyncio.sleep(min(0.25, remaining))
+                            await asyncio.sleep(min(retry_delay_s, remaining))
                     else:
-                        await asyncio.sleep(min(0.25, remaining))
+                        await asyncio.sleep(min(retry_delay_s, remaining))
         if fetch_error:
             _gemini_debug_log_event(
                 title_boot_key, "title_fetch_error", {"error": fetch_error}
@@ -2540,7 +2582,7 @@ class GeminiHTTPClient:
         if effective_server_token:
             headers["X-Server-Token"] = effective_server_token
         payload = _robin_pack_grpc_frames([b""], compress=True)
-        timeout_s = _m_ve_gemini_common_models._ROBIN_USAGE_QUERY_TIMEOUT_S
+        timeout_s = _m_ve_core_config._ROBIN_USAGE_QUERY_TIMEOUT_S
         url = _m_ve_gemini_common_models.GEMINI_ROBIN_GET_USAGE_INFO_URL
         resp = await asyncio.wait_for(
             _robin_post_http2_grpc(
@@ -2641,6 +2683,29 @@ class GeminiHTTPClient:
             run.usage_abort_reason = ""
             guard.record_turn_opened(final_account_key)
             self._maybe_trigger_usage_query(final_account_key, force=needs_refresh_b)
+
+    @staticmethod
+    def _compute_stream_poll_timeouts() -> tuple[float, float, float]:
+        idle_reminder_interval = max(
+            _m_ve_core_config._ROBIN_FIRST_EVENT_TIMEOUT_MIN_S,
+            float(
+                _m_ve_core_config.GEMINI_STREAM_IDLE_REMINDER_SECONDS
+                or _m_ve_core_config._ROBIN_STREAM_IDLE_REMINDER_FALLBACK_S
+            ),
+        )
+        pre_identity_timeout = max(
+            _m_ve_core_config._ROBIN_FIRST_EVENT_TIMEOUT_MIN_S,
+            float(
+                _m_ve_core_config.GEMINI_FIRST_EVENT_TIMEOUT_SECONDS
+                or _m_ve_core_config._ROBIN_FIRST_EVENT_TIMEOUT_FALLBACK_S
+            ),
+        )
+        poll_wait_timeout = min(
+            _m_ve_core_config._ROBIN_FIRST_EVENT_POLL_INTERVAL_S,
+            idle_reminder_interval,
+            pre_identity_timeout,
+        )
+        return idle_reminder_interval, pre_identity_timeout, poll_wait_timeout
 
     async def chat_stream(
         self,
@@ -3316,8 +3381,23 @@ class GeminiHTTPClient:
                     except Exception as exc:
                         _llm_log.warning("Robin submit_tool_results raised: %s", exc)
                         submit_status = "send_failed"
+                    except asyncio.CancelledError:
+                        _trig, req_disc = await self._attribute_stream_cancellation(
+                            stage="submit_tool_results",
+                            request=request,
+                            session_id=session_id,
+                            actor=actor,
+                        )
+                        should_abort_remote = bool(req_disc is True)
+                        _robin_release_parked_stream_sync(
+                            actor, abort_remote=should_abort_remote
+                        )
+                        if not should_abort_remote:
+                            self._finalize_local_failed_run(actor)
+                        raise
                     except BaseException:
-                        _robin_release_parked_stream_sync(actor, abort_remote=True)
+                        _robin_release_parked_stream_sync(actor, abort_remote=False)
+                        self._finalize_local_failed_run(actor)
                         raise
                 if submit_status == "unmatched":
                     # Nothing deliverable on the ERT stream. Keep the run parked and fail
@@ -3638,7 +3718,8 @@ class GeminiHTTPClient:
                         # model reaches DSH tools through the public MCP endpoint, so a missing
                         # tunnel would burn a turn that can never call a tool.
                         ready = await asyncio.to_thread(
-                            _relay_wait_ready, VE_RELAY_READY_TIMEOUT_SECONDS
+                            _relay_wait_ready,
+                            _m_ve_core_config.VE_RELAY_READY_TIMEOUT_SECONDS,
                         )
                         if not ready:
                             _release_unowned_superseded_actor(preserve_if_live=True)
@@ -4202,15 +4283,11 @@ class GeminiHTTPClient:
 
                 assert actor is not None
                 assert decoder is not None
-                idle_reminder_interval = max(
-                    0.05, float(GEMINI_STREAM_IDLE_REMINDER_SECONDS or 60.0)
-                )
-                pre_identity_timeout = max(
-                    0.05, float(GEMINI_FIRST_EVENT_TIMEOUT_SECONDS or 120.0)
-                )
-                poll_wait_timeout = min(
-                    1.0, idle_reminder_interval, pre_identity_timeout
-                )
+                (
+                    idle_reminder_interval,
+                    pre_identity_timeout,
+                    poll_wait_timeout,
+                ) = self._compute_stream_poll_timeouts()
                 loop_state = self._StreamLoopState(
                     spec=spec,
                     base_payload=base_payload,
@@ -4297,6 +4374,8 @@ class GeminiHTTPClient:
                                 {"stage": "post_open_pre_stream", "run_id": run.run_id},
                             )
                             initial_attempt.client_disconnected = True
+                            if not initial_attempt.cancel_trigger:
+                                initial_attempt.cancel_trigger = "client_disconnected"
                             await self._cleanup_robin_attempt(
                                 loop_state, initial_attempt
                             )
@@ -4312,17 +4391,38 @@ class GeminiHTTPClient:
                     ),
                     None,
                 )
-            except BaseException:
+            except BaseException as exc:
                 if initial_attempt is not None and loop_state is not None:
-                    initial_attempt.client_disconnected = True
+                    if isinstance(exc, asyncio.CancelledError):
+                        await self._attribute_stream_cancellation(
+                            stage="chat_stream_post_open",
+                            request=request,
+                            session_id=session_id,
+                            actor=actor,
+                            attempt=initial_attempt,
+                        )
+                    elif isinstance(exc, Exception):
+                        initial_attempt.unhandled_exc_summary = (
+                            f"{type(exc).__name__}: {exc}"[:240]
+                        )
                     await self._cleanup_robin_attempt(loop_state, initial_attempt)
                 else:
+                    should_abort_remote = False
+                    if isinstance(exc, asyncio.CancelledError):
+                        _trig, req_disc = await self._attribute_stream_cancellation(
+                            stage="chat_stream_pre_attempt",
+                            request=request,
+                            session_id=session_id,
+                            actor=actor,
+                        )
+                        should_abort_remote = bool(req_disc is True)
                     handover_ert_resp = await self._cleanup_failed_post_open_stream(
                         opened=opened,
                         actor=actor,
                         handover_ert_resp=handover_ert_resp,
                         steer_done_event=steer_done_event,
                         steer_drain_task=steer_drain_task,
+                        abort_remote=should_abort_remote,
                     )
                 raise
             finally:
@@ -4331,6 +4431,185 @@ class GeminiHTTPClient:
             await _finalize_steer_exit(
                 preserve_if_live=isinstance(sys.exc_info()[1], Exception)
             )
+
+    @staticmethod
+    def _is_server_shutting_down() -> bool:
+        ev = _m_ve_core_config.SERVER_SHUTTING_DOWN
+        return bool(ev.is_set()) if hasattr(ev, "is_set") else bool(ev)
+
+    @staticmethod
+    def _sanitize_terminal_sse_error_message(err_raw: str) -> str:
+        # Sanitize transient transport/timeout keywords so DSH's `classifyPiAiError`
+        # maps this terminal Robin failure to non-retryable `PI_AI_ERROR` instead of
+        # spinning through 5 automatic transport/timeout retries.
+        sse_msg = re.sub(
+            r"\btime(?:d)?\s*out\b|\btimeout\b",
+            "stalled",
+            err_raw,
+            flags=re.IGNORECASE,
+        )
+        return re.sub(
+            r"\b(?:network|connection|socket|fetch|terminated|premature close|unplanned_eof|eof|econnreset|etimedout|reset by peer)\b",
+            "channel",
+            sse_msg,
+            flags=re.IGNORECASE,
+        )
+
+    @staticmethod
+    def _finalize_local_failed_run(actor: _RobinRunActor | None) -> None:
+        if actor is None:
+            return
+        run = actor.run
+        if (
+            run.execution_state != "TERMINAL"
+            and not actor.decoder.is_completed
+            and not run.superseded_by_steer
+            and not run.steer_pending
+        ):
+            run.outcome_state = "FAILED"
+            run.execution_state = "TERMINAL"
+            run.attachment_state = "CLOSED"
+            run.finalization_state = "CLOSED"
+            _m_ve_gemini_common_store.get_dsh_store().save_run(run)
+
+    async def _attribute_stream_cancellation(
+        self,
+        *,
+        stage: str,
+        request: object | None,
+        session_id: str,
+        actor: _RobinRunActor | None = None,
+        attempt: _RobinAttemptContext | None = None,
+        last_event_mono: float = 0.0,
+    ) -> tuple[str, bool | None]:
+        """Safely attribute stream cancellation with write-once lock and bounded shielded disconnect probe."""
+        if attempt is not None and attempt.cancel_trigger:
+            return (
+                attempt.cancel_trigger,
+                True if attempt.client_disconnected else None,
+            )
+        server_shutting_down = self._is_server_shutting_down()
+        trigger = (
+            "server_shutdown" if server_shutting_down else "internal_task_cancelled"
+        )
+        if attempt is not None and not attempt.cancel_trigger:
+            attempt.cancel_trigger = trigger
+        request_disconnected: bool | None = None
+        has_disconnect_hook = bool(
+            request is not None and callable(getattr(request, "is_disconnected", None))
+        )
+        if not server_shutting_down and has_disconnect_hook and request is not None:
+            probe_timeout = max(
+                0.05,
+                float(_m_ve_core_config._ROBIN_CANCEL_DISCONNECT_PROBE_TIMEOUT_SECONDS),
+            )
+            is_disc_fn = getattr(request, "is_disconnected", None)
+            if callable(is_disc_fn):
+                try:
+                    try:
+                        import anyio as _anyio_mod
+                    except Exception:
+                        _anyio_mod = None
+                    probe_res = is_disc_fn()
+                    if inspect.isawaitable(probe_res):
+                        if _anyio_mod is not None:
+                            with _anyio_mod.CancelScope(shield=True):
+                                request_disconnected = bool(
+                                    await asyncio.wait_for(
+                                        probe_res, timeout=probe_timeout
+                                    )
+                                )
+                        else:
+                            request_disconnected = bool(
+                                await asyncio.wait_for(
+                                    asyncio.shield(probe_res), timeout=probe_timeout
+                                )
+                            )
+                    else:
+                        request_disconnected = bool(probe_res)
+                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                    request_disconnected = None
+            if request_disconnected is True:
+                trigger = "client_disconnected"
+                if attempt is not None:
+                    attempt.client_disconnected = True
+                    attempt.cancel_trigger = "client_disconnected"
+        cur_task = asyncio.current_task()
+        task_cancelling = (
+            cur_task.cancelling()
+            if cur_task is not None and hasattr(cur_task, "cancelling")
+            else 0
+        )
+        eff_actor = (
+            actor
+            if actor is not None
+            else (attempt.actor if attempt is not None else None)
+        )
+        run_obj = (
+            eff_actor.run
+            if eff_actor is not None
+            else (attempt.run if attempt is not None else None)
+        )
+        dec_obj = (
+            eff_actor.decoder
+            if eff_actor is not None
+            else (attempt.decoder if attempt is not None else None)
+        )
+        now_mono = time.monotonic()
+        last_out_mono = float(
+            getattr(eff_actor, "last_ert_outbound_monotonic", 0.0) or 0.0
+        )
+        elapsed_out_ms = (
+            round((now_mono - last_out_mono) * 1000.0, 1)
+            if last_out_mono > 0.0
+            else None
+        )
+        elapsed_evt_ms = (
+            round((now_mono - last_event_mono) * 1000.0, 1)
+            if last_event_mono > 0.0
+            else None
+        )
+        _gemini_debug_log_event(
+            session_id,
+            "robin_stream_cancelled",
+            {
+                "stage": stage,
+                "trigger": trigger,
+                "request_disconnected": request_disconnected,
+                "has_request_disconnect_hook": has_disconnect_hook,
+                "server_shutting_down": server_shutting_down,
+                "task_cancelling": task_cancelling,
+                "run_id": getattr(run_obj, "run_id", "") if run_obj is not None else "",
+                "conv_id": (
+                    (
+                        getattr(run_obj, "conversation_id", "")
+                        if run_obj is not None
+                        else ""
+                    )
+                    or (
+                        getattr(dec_obj, "conversation_id", "")
+                        if dec_obj is not None
+                        else ""
+                    )
+                ),
+                "req_id": (
+                    (getattr(run_obj, "request_id", "") if run_obj is not None else "")
+                    or (
+                        getattr(dec_obj, "request_id", "")
+                        if dec_obj is not None
+                        else ""
+                    )
+                ),
+                "wait_owner": (
+                    getattr(run_obj, "attachment_state", "")
+                    if run_obj is not None
+                    else ""
+                ),
+                "elapsed_since_last_outbound_ms": elapsed_out_ms,
+                "elapsed_since_last_event_ms": elapsed_evt_ms,
+            },
+        )
+        return trigger, request_disconnected
 
     async def _cleanup_failed_post_open_stream(
         self,
@@ -4342,6 +4621,7 @@ class GeminiHTTPClient:
         | None,
         steer_done_event: asyncio.Event | None,
         steer_drain_task: asyncio.Task[None] | None,
+        abort_remote: bool = False,
     ) -> None:
         """Cancel-safe cleanup when `chat_stream` aborts after `_open_stream` before attempt handoff."""
         deferred_cancel: asyncio.CancelledError | None = None
@@ -4394,7 +4674,9 @@ class GeminiHTTPClient:
                 except Exception:
                     pass
             if actor is not None:
-                _robin_release_parked_stream_sync(actor, abort_remote=True)
+                _robin_release_parked_stream_sync(actor, abort_remote=abort_remote)
+                if not abort_remote:
+                    self._finalize_local_failed_run(actor)
             else:
                 active_run_handoff = opened.run
                 if active_run_handoff is not None:
@@ -5055,6 +5337,8 @@ class GeminiHTTPClient:
                 try:
                     if await state.request.is_disconnected():
                         attempt.client_disconnected = True
+                        if not attempt.cancel_trigger:
+                            attempt.cancel_trigger = "client_disconnected"
                         _gemini_debug_log_event(
                             attempt.session_id,
                             "robin_client_disconnected",
@@ -5442,9 +5726,9 @@ class GeminiHTTPClient:
             and (actor.pq_pump_task is None or actor.pq_pump_task.done())
         ):
             coalesce_ms = (
-                max(GEMINI_WEB_ERT_COALESCE_WINDOW_MS, 200)
+                max(_m_ve_core_config.GEMINI_WEB_ERT_COALESCE_WINDOW_MS, 200)
                 if (run.relay_mode or bool(decoder._relay_pending_tool_calls()))
-                else GEMINI_WEB_ERT_COALESCE_WINDOW_MS
+                else _m_ve_core_config.GEMINI_WEB_ERT_COALESCE_WINDOW_MS
             )
             coalesce_sec = max(0.0, float(coalesce_ms) / 1000.0)
             coalesce_deadline = time.monotonic() + coalesce_sec
@@ -5745,6 +6029,14 @@ class GeminiHTTPClient:
             actor, "resume_turn_already_finished", False
         )
         is_terminal_no_reconcile = plan_err.action == "FAIL"
+        skip_pq_err_reconcile = bool(
+            is_terminal_no_reconcile
+            or actor.pq_recovery_exhausted
+            or (
+                fault_err.kind == "TRANSPORT_OR_RPC_TRANSIENT"
+                and actor._robin_host_cooldown_remaining_s() > 0.0
+            )
+        )
         rec_err_timeout = (
             plan_err.reconcile_timeout_s
             if plan_err.reconcile_timeout_s > 0.0
@@ -5752,7 +6044,7 @@ class GeminiHTTPClient:
         )
         t_rec_err = time.monotonic()
         if (
-            not is_terminal_no_reconcile
+            not skip_pq_err_reconcile
             and not decoder.is_completed
             and decoder.conversation_id
             and decoder.request_id
@@ -5776,7 +6068,9 @@ class GeminiHTTPClient:
                     "utf-8"
                 )
             if not decoder.is_completed and is_resume_finished_err:
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(
+                    _m_ve_core_config._ROBIN_SECONDARY_RECONCILE_DELAY_S
+                )
                 rec_chunks2 = await _robin_reconcile_via_list_turns(
                     actor.http_session,
                     actor.access_token,
@@ -5821,7 +6115,7 @@ class GeminiHTTPClient:
                 state.event_loop_break = True
                 return
         if (
-            not is_terminal_no_reconcile
+            not skip_pq_err_reconcile
             and not attempt.upstream_failed
             and run.cancellation_state == "NONE"
             and not actor.unplanned_no_progress_failed
@@ -5850,6 +6144,8 @@ class GeminiHTTPClient:
         )
         if (
             not is_terminal_no_reconcile
+            and not actor.pq_recovery_exhausted
+            and fault_err.kind != "TRANSPORT_OR_RPC_TRANSIENT"
             and decoder.pending_tool_calls
             and not self._handoff_ready(attempt)
         ):
@@ -5858,6 +6154,10 @@ class GeminiHTTPClient:
             return
         attempt.upstream_failed = True
         attempt.upstream_error_msg = str(item) or "Gemini stream error"
+        attempt.upstream_fault_kind = fault_err.kind
+        attempt.upstream_error_code = (
+            "pq_transport_recovery_exhausted" if actor.pq_recovery_exhausted else ""
+        )
         run.execution_state = "TERMINAL"
         run.outcome_state = "FAILED"
         run.attachment_state = "CLOSED"
@@ -5880,6 +6180,7 @@ class GeminiHTTPClient:
         rec_eof_timeout = actor._effective_reconcile_timeout(pre_rollover=False)
         if (
             not actor.unplanned_no_progress_failed
+            and not actor.pq_recovery_exhausted
             and not decoder.is_completed
             and not decoder.pending_tool_calls
             and decoder.conversation_id
@@ -5907,7 +6208,9 @@ class GeminiHTTPClient:
                 getattr(actor, "resume_turn_already_finished", False)
                 or flush_cached_actor_only
             ):
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(
+                    _m_ve_core_config._ROBIN_SECONDARY_RECONCILE_DELAY_S
+                )
                 rec_chunks2 = await _robin_reconcile_via_list_turns(
                     actor.http_session,
                     actor.access_token,
@@ -6728,7 +7031,7 @@ class GeminiHTTPClient:
                 not attempt.client_disconnected
                 and bool(card_conv_id and card_req_id and card_resp_id)
                 and attempt.action_card_retry_count
-                < GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES
+                < _m_ve_core_config.GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES
             )
             retried_ok = False
             if can_retry_card:
@@ -6742,7 +7045,7 @@ class GeminiHTTPClient:
                         "request_id": card_req_id,
                         "response_id": card_resp_id,
                         "retry_index": next_retry_num,
-                        "max_retries": GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
+                        "max_retries": _m_ve_core_config.GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
                         "card_text": decoder.action_card_clean_text[:200],
                     },
                 )
@@ -7093,7 +7396,7 @@ class GeminiHTTPClient:
                     "request_id": card_req_id,
                     "response_id": card_resp_id,
                     "retries": attempt.action_card_retry_count,
-                    "max_retries": GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
+                    "max_retries": _m_ve_core_config.GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
                     "card_text": decoder.action_card_clean_text[:200],
                 },
             )
@@ -7115,7 +7418,7 @@ class GeminiHTTPClient:
             exhausted_txt = _robin_format_action_card_exhausted_text(
                 decoder.action_card_clean_text,
                 retries=attempt.action_card_retry_count,
-                max_retries=GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
+                max_retries=_m_ve_core_config.GEMINI_ROBIN_ACTION_CARD_MAX_RETRIES,
             )
             if attempt.leading_sep_chunk is not None:
                 sep_to_emit = attempt.leading_sep_chunk
@@ -7217,6 +7520,8 @@ class GeminiHTTPClient:
                 try:
                     if await state.request.is_disconnected():
                         attempt.client_disconnected = True
+                        if not attempt.cancel_trigger:
+                            attempt.cancel_trigger = "client_disconnected"
                 except Exception:
                     pass
             if attempt.client_disconnected and (
@@ -7405,7 +7710,7 @@ class GeminiHTTPClient:
                 ):
                     ready_chained = await asyncio.to_thread(
                         _relay_wait_ready,
-                        VE_RELAY_READY_TIMEOUT_SECONDS,
+                        _m_ve_core_config.VE_RELAY_READY_TIMEOUT_SECONDS,
                     )
                     if not ready_chained:
                         _llm_log.warning(
@@ -7914,7 +8219,9 @@ class GeminiHTTPClient:
         stopped_remotely = run.cancellation_state != "NONE"
         stopped_empty = (
             not stopped_remotely
+            and run.outcome_state != "FAILED"
             and not actor.unplanned_no_progress_failed
+            and not actor.pq_recovery_exhausted
             and not (run.answer_projector.committed_text or "").strip()
         )
         run.execution_state = "TERMINAL"
@@ -7945,7 +8252,7 @@ class GeminiHTTPClient:
         elif actor.unplanned_no_progress_failed:
             message = (
                 "Gemini stream closed repeatedly without forward progress "
-                "(2 consecutive unplanned reconnects with zero new state or answer); "
+                "(consecutive unplanned reconnects with zero new state or answer); "
                 "the partial turn was not committed."
             )
             code = "unplanned_eof_no_progress"
@@ -8030,7 +8337,7 @@ class GeminiHTTPClient:
         )
         if (
             "quota" in err_low
-            or "exhausted" in err_low
+            or "resource_exhausted" in err_low
             or "downgraded by server" in err_low
         ):
             err_type = "gemini_quota_exhausted"
@@ -8043,24 +8350,18 @@ class GeminiHTTPClient:
                 sse_msg = f"{err_raw} (quota exhausted)"
             else:
                 sse_msg = err_raw
+        elif attempt.upstream_error_code == "pq_transport_recovery_exhausted" or (
+            actor.pq_recovery_exhausted
+            and attempt.upstream_fault_kind
+            in ("TRANSPORT_OR_RPC_TRANSIENT", "STUB_RETRY_EXHAUSTED_TRANSIENT", "")
+        ):
+            err_type = "robin_transport_recovery_exhausted"
+            err_code = "pq_transport_recovery_exhausted"
+            sse_msg = self._sanitize_terminal_sse_error_message(err_raw)
         else:
             err_type = "gemini_stream_error"
             err_code = "stream_error"
-            # Sanitize transient transport/timeout keywords so DSH's `classifyPiAiError`
-            # maps this terminal Robin failure to non-retryable `PI_AI_ERROR` instead of
-            # spinning through 5 automatic transport/timeout retries.
-            sse_msg = re.sub(
-                r"\btime(?:d)?\s*out\b|\btimeout\b",
-                "stalled",
-                err_raw,
-                flags=re.IGNORECASE,
-            )
-            sse_msg = re.sub(
-                r"\b(?:network|connection|socket|fetch|terminated|premature close)\b",
-                "channel",
-                sse_msg,
-                flags=re.IGNORECASE,
-            )
+            sse_msg = self._sanitize_terminal_sse_error_message(err_raw)
         if attempt.prior_flushed_answer and not attempt.delivered_tool_ids:
             if attempt.leading_sep_chunk is not None:
                 sep_to_emit = attempt.leading_sep_chunk
@@ -8177,7 +8478,14 @@ class GeminiHTTPClient:
                 return
             self._closed = True
             if not self._started:
-                self._initial_attempt.client_disconnected = True
+                if not self._initial_attempt.cancel_trigger:
+                    await self._client._attribute_stream_cancellation(
+                        stage="managed_stream_aclose_unstarted",
+                        request=self._state.request,
+                        session_id=self._initial_attempt.session_id,
+                        actor=self._initial_attempt.actor,
+                        attempt=self._initial_attempt,
+                    )
                 try:
                     await self._client._cleanup_robin_attempt(
                         self._state, self._initial_attempt
@@ -8218,21 +8526,25 @@ class GeminiHTTPClient:
                     "client_disconnected"
                     if attempt.client_disconnected
                     else (
-                        "upstream_failed"
-                        if attempt.upstream_failed
+                        attempt.cancel_trigger
+                        if attempt.cancel_trigger
                         else (
-                            "pre_identity_timed_out"
-                            if attempt.pre_identity_timed_out
+                            "upstream_failed"
+                            if attempt.upstream_failed
                             else (
-                                "normal_completion_or_handoff"
-                                if (
-                                    attempt.normal_completion_or_handoff
-                                    or decoder.is_completed
-                                )
+                                "pre_identity_timed_out"
+                                if attempt.pre_identity_timed_out
                                 else (
-                                    "usage_limit_exhausted"
-                                    if usage_aborted
-                                    else "stream_closed_early"
+                                    "normal_completion_or_handoff"
+                                    if (
+                                        attempt.normal_completion_or_handoff
+                                        or decoder.is_completed
+                                    )
+                                    else (
+                                        "usage_limit_exhausted"
+                                        if usage_aborted
+                                        else "stream_closed_early"
+                                    )
                                 )
                             )
                         )
@@ -8251,7 +8563,8 @@ class GeminiHTTPClient:
                 # Whenever an attempt terminates before normal completion or tool handoff
                 # (including when the client disconnects immediately on the Turn 2 separator
                 # chunk), we ensure remote `(conversation_id, request_id)` is resolved and
-                # send `AbortGeneration(conversation_id, request_id)` for this attempt.
+                # send `AbortGeneration(conversation_id, request_id)` only for confirmed
+                # client disconnect or usage abort.
                 if (
                     not attempt.normal_completion_or_handoff
                     and not decoder.is_completed
@@ -8275,11 +8588,22 @@ class GeminiHTTPClient:
                     run.pending_chained_followup_attachments.clear()
                     run.pending_chained_pre_user_messages.clear()
                     run.pending_chained_prompt_context = ""
-                    relay_cancel_reason = (
-                        (run.usage_abort_reason or "usage_limit_exhausted")
-                        if usage_aborted
-                        else "cancelled because the client disconnected"
-                    )
+                    if usage_aborted:
+                        relay_cancel_reason = (
+                            run.usage_abort_reason or "usage_limit_exhausted"
+                        )
+                    elif attempt.client_disconnected:
+                        relay_cancel_reason = (
+                            "cancelled because the client disconnected"
+                        )
+                    elif trigger_reason == "server_shutdown":
+                        relay_cancel_reason = "cancelled due to server shutdown"
+                    elif trigger_reason == "internal_task_cancelled":
+                        relay_cancel_reason = (
+                            "cancelled due to internal task cancellation"
+                        )
+                    else:
+                        relay_cancel_reason = f"cancelled ({trigger_reason})"
                     actor._relay_cancel_pending(relay_cancel_reason)
                     _robin_evict_specific_parked_actor(
                         actor,
@@ -8289,7 +8613,8 @@ class GeminiHTTPClient:
                         state.full_key,
                     )
                     need_remote_abort = (
-                        not attempt.upstream_failed
+                        (attempt.client_disconnected or usage_aborted)
+                        and not attempt.upstream_failed
                         and not attempt.pre_identity_timed_out
                         and run.execution_state != "TERMINAL"
                         and not run.superseded_by_steer
@@ -8311,6 +8636,7 @@ class GeminiHTTPClient:
                         # Phase 1 local hemostasis: mark ERT closing and cancel active pumps/in-flight
                         # tasks immediately after remote identity resolution and before slow abort RPCs.
                         actor._ert_closing = True
+                        actor._ert_connect_inflight = None
                         cur_pre_t = asyncio.current_task()
                         for pre_t in (
                             actor.pq_pump_task,
@@ -8359,6 +8685,23 @@ class GeminiHTTPClient:
                                     run.response_id = resolved_rc
                                     decoder.response_id = resolved_rc
                                     actor.response_id = resolved_rc
+                        _m_ve_gemini_common_store.get_dsh_store().save_run(run)
+                    elif (
+                        trigger_reason
+                        in (
+                            "internal_task_cancelled",
+                            "server_shutdown",
+                            "unhandled_exception",
+                            "stream_closed_early",
+                        )
+                        and not attempt.upstream_failed
+                        and not attempt.pre_identity_timed_out
+                        and run.execution_state != "TERMINAL"
+                    ):
+                        run.outcome_state = "FAILED"
+                        run.execution_state = "TERMINAL"
+                        run.attachment_state = "CLOSED"
+                        run.finalization_state = "CLOSED"
                         _m_ve_gemini_common_store.get_dsh_store().save_run(run)
                 rollback_done = _robin_rollback_attempt_continuation(
                     attempt,
@@ -8622,21 +8965,79 @@ class GeminiHTTPClient:
                     if (
                         not attempt.normal_completion_or_handoff
                         and not attempt.decoder.is_completed
-                        and not attempt.client_disconnected
                     ):
-                        attempt.client_disconnected = True
-                        _gemini_debug_log_event(
-                            attempt.session_id,
-                            "robin_client_disconnected",
-                            {"stage": "generator_exit", "run_id": attempt.run.run_id},
+                        server_shutting_down = self._is_server_shutting_down()
+                        has_hook = bool(
+                            state.request is not None
+                            and callable(
+                                getattr(state.request, "is_disconnected", None)
+                            )
                         )
+                        if not attempt.cancel_trigger:
+                            if server_shutting_down:
+                                attempt.cancel_trigger = "server_shutdown"
+                            elif has_hook:
+                                await self._attribute_stream_cancellation(
+                                    stage="generator_exit",
+                                    request=state.request,
+                                    session_id=attempt.session_id,
+                                    actor=attempt.actor,
+                                    attempt=attempt,
+                                    last_event_mono=state.last_sse_yield_monotonic,
+                                )
+                                if attempt.client_disconnected:
+                                    _gemini_debug_log_event(
+                                        attempt.session_id,
+                                        "robin_client_disconnected",
+                                        {
+                                            "stage": "generator_exit",
+                                            "run_id": attempt.run.run_id,
+                                        },
+                                    )
+                            else:
+                                attempt.client_disconnected = True
+                                attempt.cancel_trigger = "client_disconnected"
+                                _gemini_debug_log_event(
+                                    attempt.session_id,
+                                    "robin_client_disconnected",
+                                    {
+                                        "stage": "generator_exit",
+                                        "run_id": attempt.run.run_id,
+                                    },
+                                )
+                        if not has_hook or server_shutting_down:
+                            _gemini_debug_log_event(
+                                attempt.session_id,
+                                "robin_stream_cancelled",
+                                {
+                                    "stage": "generator_exit",
+                                    "trigger": attempt.cancel_trigger,
+                                    "request_disconnected": (
+                                        True if attempt.client_disconnected else None
+                                    ),
+                                    "has_request_disconnect_hook": has_hook,
+                                    "server_shutting_down": server_shutting_down,
+                                    "run_id": attempt.run.run_id,
+                                    "conv_id": attempt.run.conversation_id
+                                    or attempt.decoder.conversation_id,
+                                    "req_id": attempt.run.request_id
+                                    or attempt.decoder.request_id,
+                                },
+                            )
                     raise
                 except asyncio.CancelledError:
                     if (
                         not attempt.normal_completion_or_handoff
                         and not attempt.decoder.is_completed
                     ):
-                        attempt.client_disconnected = True
+                        await self._attribute_stream_cancellation(
+                            stage="run_robin_stream_cancelled",
+                            request=state.request,
+                            session_id=attempt.session_id,
+                            actor=attempt.actor,
+                            attempt=attempt,
+                            last_event_mono=state.last_sse_yield_monotonic,
+                        )
                     raise
                 except Exception as exc:
                     attempt.unhandled_exc_summary = f"{type(exc).__name__}: {exc}"[:240]
@@ -8647,7 +9048,15 @@ class GeminiHTTPClient:
             leftover = state.next_attempt
             if leftover is not None:
                 state.next_attempt = None
-                leftover.client_disconnected = True
+                if not leftover.cancel_trigger:
+                    await self._attribute_stream_cancellation(
+                        stage="run_robin_stream_leftover",
+                        request=state.request,
+                        session_id=leftover.session_id,
+                        actor=leftover.actor,
+                        attempt=leftover,
+                        last_event_mono=state.last_sse_yield_monotonic,
+                    )
                 await self._cleanup_robin_attempt(state, leftover)
 
     async def chat_completion(

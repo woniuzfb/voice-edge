@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import cast
+from typing import Literal, cast
 
 import aiohttp
 import h2.connection
@@ -219,7 +219,8 @@ def test_robin_h2_mux_ping_ack_timeout_and_terminated() -> None:
             mux_eof.close_nowait()
             await asyncio.gather(mux_eof._reader_task, return_exceptions=True)
 
-        # 4. Blackhole peer drops PING -> times out, enters draining (not closed while stream active), then closes on last stream release
+        # 4. Blackhole peer drops PING -> two-stage debounce: 1st timeout is transient_timeout (no draining),
+        # 2nd consecutive timeout enters draining (not closed while stream active), then closes on last stream release.
         mux_bh, _, _, ping_seen_bh = _epl_make_h2_mux_pair(mode="blackhole")
         try:
             hdr_ready_bh: asyncio.Future[bool] = (
@@ -234,9 +235,13 @@ def test_robin_h2_mux_ping_ack_timeout_and_terminated() -> None:
                 headers_ready=hdr_ready_bh,
                 ended_event=asyncio.Event(),
             )
-            ok_bh = await mux_bh.ping(timeout_s=0.08)
-            assert ok_bh is False
+            st1 = await mux_bh.ping_status(timeout_s=0.08)
+            assert st1 == "transient_timeout"
             assert ping_seen_bh.is_set()
+            assert mux_bh.draining is False and mux_bh.closed is False
+            assert not mux_bh._pending_pings
+            st2 = await mux_bh.ping_status(timeout_s=0.08)
+            assert st2 == "dead"
             assert mux_bh.draining is True and mux_bh.closed is False
             assert not mux_bh._pending_pings
             await mux_bh.release_stream(1, reset=False)
@@ -333,9 +338,7 @@ def test_robin_ert_wakeup_ping_alive_preserves_stream_and_dead_reconnects() -> N
             # Rewind ping-alive cooldown -> triggers a second PING reprobe on the same step
             actor_a._ert_last_ping_alive_monotonic = (
                 time.monotonic()
-                - float(
-                    _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS
-                )
+                - float(_ve_get_global("_ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS"))
                 - 0.1
             )
             for _ in range(30):
@@ -782,3 +785,213 @@ def test_robin_h2_mux_draining_ping_4states_and_actor_preservation() -> None:
         _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
         _ve_patch_global("_gemini_debug_log_event", orig_dbg)
         _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll)
+
+
+@selftest("gemini.robin", inline=True)
+def test_ert_ping_two_stage_debounce_singleflight_and_four_way_status() -> None:
+    """Verify two-stage PING debounce, shared-mux singleflight coalescing, and 4-way status semantics."""
+    orig_ping_timeout = _ve_get_global("_ROBIN_ERT_PING_TIMEOUT_SECONDS")
+    orig_ping_max_fail = _ve_get_global("_ROBIN_ERT_PING_MAX_CONSECUTIVE_FAILURES")
+
+    async def _scenario() -> None:
+        _ve_patch_global("_ROBIN_ERT_PING_TIMEOUT_SECONDS", 0.08)
+        _ve_patch_global("_ROBIN_ERT_PING_MAX_CONSECUTIVE_FAILURES", 2)
+        mux_sf, _r_sf, _srv_sf, _seen_sf = _epl_make_h2_mux_pair(mode="blackhole")
+        ping_frames_sent = [0]
+        orig_ping_fn = mux_sf.conn.ping
+
+        def _counting_ping(opaque_data: bytes) -> None:
+            ping_frames_sent[0] += 1
+            orig_ping_fn(opaque_data)
+
+        ping_attr = "ping"
+        setattr(mux_sf.conn, ping_attr, _counting_ping)
+        try:
+            res_batch = await asyncio.gather(
+                mux_sf.ping_status(),
+                mux_sf.ping_status(),
+                mux_sf.ping_status(),
+                mux_sf.ping_status(),
+            )
+            assert res_batch == ["transient_timeout"] * 4, (
+                f"expected 4x transient_timeout, got {res_batch}"
+            )
+            assert ping_frames_sent[0] == 1, (
+                f"expected singleflight to send 1 PING frame, sent {ping_frames_sent[0]}"
+            )
+            assert mux_sf._consecutive_ping_failures == 1
+            assert mux_sf.draining is False and mux_sf.closed is False
+
+            await mux_sf._lock.acquire()
+            try:
+                lock_status = await mux_sf.ping_status(timeout_s=0.02)
+                assert lock_status == "transient_timeout", (
+                    f"expected transient_timeout on lock contention, got {lock_status}"
+                )
+                assert mux_sf._consecutive_ping_failures == 1, (
+                    "lock contention must not increment consecutive ping failures"
+                )
+                assert mux_sf.draining is False
+            finally:
+                mux_sf._lock.release()
+
+            cancel_task = asyncio.create_task(mux_sf.ping_status(timeout_s=0.06))
+            await asyncio.sleep(0.01)
+            cancel_task.cancel()
+            cancelled_ok = False
+            try:
+                await cancel_task
+            except asyncio.CancelledError:
+                cancelled_ok = True
+            assert cancelled_ok is True
+            assert mux_sf._consecutive_ping_failures == 1, (
+                "CancelledError must not increment consecutive ping failures"
+            )
+
+            second_status = await mux_sf.ping_status(timeout_s=0.03)
+            assert second_status == "dead", (
+                f"expected dead on 2nd consecutive timeout, got {second_status}"
+            )
+            assert mux_sf._consecutive_ping_failures == 2
+            assert mux_sf.draining is True or mux_sf.closed is True
+
+            mux_dr, _r_dr, _srv_dr, _seen_dr = _epl_make_h2_mux_pair(mode="blackhole")
+            mux_dr._mux_state = mux_dr.STATE_DRAINING
+            try:
+                dr_status = await mux_dr.ping_status(timeout_s=0.03)
+                assert dr_status == "dead"
+                assert mux_dr.closed is True
+            finally:
+                mux_dr.close_nowait()
+                await asyncio.gather(mux_dr._reader_task, return_exceptions=True)
+
+            # Cross-round PING singleflight waiter interleaving: round 1 finishes while pw1
+            # hasn't run finally, round 2 starts and is cancelled -> zero orphan PING task.
+            mux_ir, _r_ir, _srv_ir, _seen_ir = _epl_make_h2_mux_pair(mode="blackhole")
+            r1_gate = asyncio.Event()
+            r2_started = asyncio.Event()
+            r2_gate = asyncio.Event()
+            probe_round = [0]
+
+            async def _interleaved_probe(
+                eff_timeout: float,
+            ) -> Literal["alive", "transient_timeout", "dead"]:
+                _ = eff_timeout
+                probe_round[0] += 1
+                if probe_round[0] == 1:
+                    await r1_gate.wait()
+                    return "alive"
+                r2_started.set()
+                await r2_gate.wait()
+                return "alive"
+
+            mux_ir._execute_ping_probe = _interleaved_probe
+            try:
+                pw1 = asyncio.create_task(mux_ir.ping_status())
+                await asyncio.sleep(0.01)
+                ping_attempt1 = mux_ir._inflight_ping
+                assert ping_attempt1 is not None
+                r1_gate.set()
+                await asyncio.wait_for(asyncio.shield(ping_attempt1.task), timeout=0.5)
+                pw2 = asyncio.create_task(mux_ir.ping_status())
+                await asyncio.wait_for(r2_started.wait(), timeout=0.5)
+                ping_attempt2 = mux_ir._inflight_ping
+                assert ping_attempt2 is not None and ping_attempt2 is not ping_attempt1
+                pw2.cancel()
+                await asyncio.gather(pw1, pw2, return_exceptions=True)
+                await asyncio.gather(ping_attempt2.task, return_exceptions=True)
+                assert ping_attempt2.task.cancelled() or ping_attempt2.task.done(), (
+                    "Round 2 PING task must be cancelled with zero orphan leak"
+                )
+                assert mux_ir._inflight_ping is None
+            finally:
+                r1_gate.set()
+                r2_gate.set()
+                mux_ir.close_nowait()
+                await asyncio.gather(mux_ir._reader_task, return_exceptions=True)
+
+            # close_nowait() cancelling inflight singleflight PING must return "dead" (not CancelledError)
+            # to non-cancelled waiters and must not kill _ert_maybe_trigger_wakeup_reconnect.
+            mux_cl, _r_cl, _srv_cl, _seen_cl = _epl_make_h2_mux_pair(mode="blackhole")
+            cl_started = asyncio.Event()
+            cl_gate = asyncio.Event()
+
+            async def _hanging_ping_probe(
+                eff_timeout: float,
+            ) -> Literal["alive", "transient_timeout", "dead"]:
+                _ = eff_timeout
+                cl_started.set()
+                await cl_gate.wait()
+                return "alive"
+
+            mux_cl._execute_ping_probe = _hanging_ping_probe
+            try:
+                w_cl = asyncio.create_task(mux_cl.ping_status())
+                await asyncio.wait_for(cl_started.wait(), timeout=0.5)
+                mux_cl.close_nowait()
+                cl_status = await asyncio.wait_for(w_cl, timeout=0.5)
+                assert cl_status == "dead", (
+                    f"close_nowait() during singleflight PING must return 'dead', got {cl_status!r}"
+                )
+            finally:
+                cl_gate.set()
+                mux_cl.close_nowait()
+                await asyncio.gather(mux_cl._reader_task, return_exceptions=True)
+
+            # Defensive isolation in _ert_maybe_trigger_wakeup_reconnect: if ping_task is
+            # cancelled internally while caller is not cancelled, treat as "dead" (no CancelledError leak).
+            class _CancelledPingMux:
+                conn = None
+                closed = False
+                draining = False
+
+                async def ping_status(
+                    self, *, timeout_s: float | None = None
+                ) -> Literal["alive", "transient_timeout", "dead"]:
+                    _ = timeout_s
+                    raise asyncio.CancelledError()
+
+                async def release_stream(
+                    self, stream_id: int, *, reset: bool = False
+                ) -> None:
+                    _ = (stream_id, reset)
+
+            canc_mux = _CancelledPingMux()
+            st_cl = _m_ve_gemini_robin_h2_mux._RobinHTTP2StreamState(
+                stream_id=301,
+                status=200,
+                headers={":status": "200"},
+                queue=asyncio.Queue(),
+                headers_ready=asyncio.get_running_loop().create_future(),
+                ended_event=asyncio.Event(),
+            )
+            resp_cl = _m_ve_gemini_robin_h2_mux._RobinMuxResponse(
+                cast(_m_ve_gemini_robin_h2_mux._RobinHTTP2Mux, canc_mux), st_cl
+            )
+            resp_cl.keep_open = True
+            iter_cl = resp_cl.content.iter_any()
+            actor_cl = _epl_make_actor(
+                run_id="epl_close_nowait_cancel", ert_resp=resp_cl, ert_iter=iter_cl
+            )
+            actor_cl.decoder.step_announced_count = 1
+            actor_cl.decoder.step_ert_received_count = 0
+            actor_cl.decoder.step_unmatched_pq_tool_monotonic = time.monotonic() - 10.0
+            (
+                should_reconn,
+                dead_mux_out,
+            ) = await actor_cl._ert_maybe_trigger_wakeup_reconnect(
+                time.monotonic(), True, ()
+            )
+            assert should_reconn is True, (
+                "internal CancelledError from ping_task must trigger reconnect instead of killing driver"
+            )
+            assert dead_mux_out is canc_mux
+        finally:
+            mux_sf.close_nowait()
+            await asyncio.gather(mux_sf._reader_task, return_exceptions=True)
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        _ve_patch_global("_ROBIN_ERT_PING_TIMEOUT_SECONDS", orig_ping_timeout)
+        _ve_patch_global("_ROBIN_ERT_PING_MAX_CONSECUTIVE_FAILURES", orig_ping_max_fail)

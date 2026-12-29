@@ -24,9 +24,12 @@ from ve.protocol.sse import (
 
 from typing import (
     Any,
+    Awaitable,
+    Callable,
     ClassVar,
     Literal,
     Sequence,
+    cast,
 )
 from h2.exceptions import H2Error
 import aiohttp
@@ -58,20 +61,10 @@ import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
 import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
 import ve.gemini.robin.turn_reconcile as _m_ve_gemini_robin_turn_reconcile
 from ve.core.config import (
-    GEMINI_ERT_ROLLOVER_SECONDS,
-    GEMINI_PQ_RECOVERY_BUDGET_SECONDS,
-    GEMINI_PQ_ROLLOVER_SECONDS,
-    GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS,
-    _ROBIN_ERT_IO_TIMEOUT_SECONDS,
-    _ROBIN_PQ_RESUME_TIMEOUT_SECONDS,
-    _ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS,
-    _ROBIN_RECONCILE_TIMEOUT_SECONDS,
+    _ERT_POLL_TIMEOUT_SECONDS as _ERT_POLL_TIMEOUT_SECONDS,
     _llm_log,
 )
 from ve.core.diagnostics import logger
-
-
-_ERT_POLL_TIMEOUT_SECONDS: float = 0.5
 
 
 @dataclass
@@ -161,21 +154,39 @@ class _RobinRunActor:
     _pq_resume_timeout_seconds: float | None = None
     _reconcile_timeout_seconds: float | None = None
     _ert_io_timeout_seconds: float | None = None
-    _pq_recovery_backoff_base_seconds: float = 0.5
+    _pq_recovery_backoff_base_seconds: float | None = None
     _pq_rollover_retry_backoff_base_seconds: float | None = None
     _relay_tool_wait_max_seconds: float | None = None
     _non_watchdog_idle_timeout_seconds: float | None = None
     _token_refresh_timeout_seconds: float | None = None
     _LIVE_ERT_CLEANUP_TASKS: ClassVar[set[asyncio.Task[None]]] = set()
-    _TOKEN_REFRESH_INNER_GRACE_MAX_S: ClassVar[float] = 0.25
-    _TOKEN_REFRESH_INNER_GRACE_RATIO: ClassVar[float] = 0.15
-    _TOKEN_REFRESH_OUTER_GRACE_MAX_S: ClassVar[float] = 0.35
-    _TOKEN_REFRESH_OUTER_GRACE_RATIO: ClassVar[float] = 0.2
-    _IO_WAIT_OUTER_GRACE_S: ClassVar[float] = 0.25
-    _ROLLOVER_MIN_BUDGET_S: ClassVar[float] = 0.05
-    _ROLLOVER_DEGRADABLE_REFRESH_RATIO: ClassVar[float] = 0.4
-    _ROLLOVER_OPEN_RESERVE_RATIO: ClassVar[float] = 0.25
-    _ROLLOVER_OPEN_STARVED_RATIO: ClassVar[float] = 0.5
+    _TOKEN_REFRESH_INNER_GRACE_MAX_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_INNER_GRACE_MAX_S
+    )
+    _TOKEN_REFRESH_INNER_GRACE_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_INNER_GRACE_RATIO
+    )
+    _TOKEN_REFRESH_OUTER_GRACE_MAX_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_OUTER_GRACE_MAX_S
+    )
+    _TOKEN_REFRESH_OUTER_GRACE_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_TOKEN_REFRESH_OUTER_GRACE_RATIO
+    )
+    _IO_WAIT_OUTER_GRACE_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S
+    )
+    _ROLLOVER_MIN_BUDGET_S: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_ROLLOVER_MIN_BUDGET_S
+    )
+    _ROLLOVER_DEGRADABLE_REFRESH_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_ROLLOVER_DEGRADABLE_REFRESH_RATIO
+    )
+    _ROLLOVER_OPEN_RESERVE_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_ROLLOVER_OPEN_RESERVE_RATIO
+    )
+    _ROLLOVER_OPEN_STARVED_RATIO: ClassVar[float] = (
+        _m_ve_core_config._ROBIN_ROLLOVER_OPEN_STARVED_RATIO
+    )
 
     pq_recovery_exhausted: bool = False
     pq_recovery_exhausted_reason: str = ""
@@ -184,11 +195,14 @@ class _RobinRunActor:
     _ert_cleanup_done: bool = False
     _ert_cleanup_task: asyncio.Task[None] | None = None
     _ert_open_lock: asyncio.Lock | None = None
+    _ert_connect_inflight: object | None = None
+    _ert_stream_gen: int = 0
     _ert_handing_over: bool = False
     _ert_last_401_force_refresh_mono: float = 0.0
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
+    _last_pq_rollover_error_kind: str = ""
     _token_refresh_fail_seq: int = 0
     budget_policy: _m_ve_gemini_robin_actor_state_machine.RobinActorBudgetPolicy = field(
         default_factory=_m_ve_gemini_robin_actor_state_machine.RobinActorBudgetPolicy
@@ -203,6 +217,412 @@ class _RobinRunActor:
             lock = asyncio.Lock()
             self._ert_open_lock = lock
         return lock
+
+    def _robin_host_cooldown_remaining_s(self) -> float:
+        host = (
+            urllib.parse.urlsplit(
+                _m_ve_gemini_common_models.GEMINI_ROBIN_GRPC_URL
+            ).hostname
+            or ""
+        )
+        if not host:
+            return 0.0
+        headers = (
+            {"Authorization": f"Bearer {self.access_token}"}
+            if self.access_token
+            else {}
+        )
+        return _m_ve_gemini_robin_auth._robin_h2_mux_cooldown_remaining_s(host, headers)
+
+    @staticmethod
+    def _is_ert_response_alive(resp: object | None) -> bool:
+        if resp is None:
+            return False
+        if (
+            bool(getattr(resp, "closed", False))
+            or bool(getattr(resp, "_done", False))
+            or bool(getattr(resp, "_ended", False))
+        ):
+            return False
+        st = getattr(resp, "_state", None)
+        if st is not None and (
+            bool(getattr(st, "closed", False))
+            or bool(getattr(st, "ended", False))
+            or bool(getattr(st, "client_ended", False))
+        ):
+            return False
+        return True
+
+    @dataclass
+    class _ErtConnectInflight:
+        task: asyncio.Task[tuple[object | None, object | None, dict[str, object]]]
+        avoid_mux: object | None
+        force_token_refresh: bool
+        waiter_count: int = 0
+        err_out: dict[str, object] = field(default_factory=dict)
+
+    def _schedule_ert_response_release(
+        self, resp: object | None, *, reset: bool = True
+    ) -> None:
+        if resp is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                rel_fn = getattr(resp, "release", None)
+                if callable(rel_fn):
+                    rel_fn()
+            except Exception:
+                pass
+            return
+
+        async def _rel_task_coro() -> None:
+            try:
+                await self._release_ert_response_async(
+                    cast(_RobinErtResponseProtocol, resp), reset=reset
+                )
+            except Exception:
+                pass
+
+        rel_task = asyncio.create_task(_rel_task_coro())
+        self._LIVE_ERT_CLEANUP_TASKS.add(rel_task)
+        rel_task.add_done_callback(self._LIVE_ERT_CLEANUP_TASKS.discard)
+        _m_ve_gemini_robin_state._ROBIN_BG_TASKS.add(rel_task)
+        rel_task.add_done_callback(_m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard)
+
+    async def _ensure_ert_stream_connected(
+        self,
+        *,
+        timeout_s: float,
+        force_reconnect: bool = False,
+        avoid_mux: object | None = None,
+        force_token_refresh: bool = False,
+    ) -> tuple[object | None, object | None, dict[str, object]]:
+        """Singleflight ERT stream opener/reconnector with short-locked registration/commit and off-lock await."""
+        conv_id = self.decoder.conversation_id or self.conversation_id
+        if not conv_id or self._is_ert_closing() or self._ert_handing_over:
+            return None, None, {"error_kind": "ert_closing"}
+        eff_timeout = max(0.05, float(timeout_s))
+        deadline = time.monotonic() + eff_timeout
+        shared_budget = max(eff_timeout, self._effective_pq_resume_timeout())
+
+        while True:
+            if self._is_ert_closing() or self._ert_handing_over:
+                return None, None, {"error_kind": "ert_closing"}
+            wait_existing_incompatible: (
+                asyncio.Task[tuple[object | None, object | None, dict[str, object]]]
+                | None
+            ) = None
+            inflight_rec: _RobinRunActor._ErtConnectInflight | None = None
+
+            async with self._get_ert_open_lock():
+                if self._is_ert_closing() or self._ert_handing_over:
+                    return None, None, {"error_kind": "ert_closing"}
+                if (
+                    not force_reconnect
+                    and not force_token_refresh
+                    and self._is_ert_response_alive(self.ert_response)
+                    and self.ert_iterator is not None
+                    and (
+                        avoid_mux is None
+                        or getattr(self.ert_response, "_mux", None) is not avoid_mux
+                    )
+                ):
+                    return self.ert_response, self.ert_iterator, {}
+
+                existing = self._ert_connect_inflight
+                if (
+                    isinstance(existing, self._ErtConnectInflight)
+                    and not existing.task.done()
+                ):
+                    compatible = (
+                        not force_reconnect
+                        or (
+                            existing.avoid_mux is avoid_mux
+                            and existing.force_token_refresh == force_token_refresh
+                        )
+                    ) and (avoid_mux is None or existing.avoid_mux is avoid_mux)
+                    if compatible:
+                        existing.waiter_count += 1
+                        inflight_rec = existing
+                    else:
+                        wait_existing_incompatible = existing.task
+                else:
+                    shared_err_out: dict[str, object] = {}
+
+                    async def _do_ert_open(
+                        _req_avoid: object | None = avoid_mux,
+                        _req_force_refresh: bool = force_token_refresh,
+                        _open_err_out: dict[str, object] = shared_err_out,
+                    ) -> tuple[object | None, object | None, dict[str, object]]:
+                        open_err_out = _open_err_out
+                        ert_resp: object | None = None
+                        ert_iter: object | None = None
+                        committed = False
+                        open_deadline = time.monotonic() + shared_budget
+                        try:
+                            rem = max(0.05, open_deadline - time.monotonic())
+                            has_fallback_tok = (
+                                bool(self.access_token) and not _req_force_refresh
+                            )
+                            refresh_budget = self._compute_rollover_refresh_budget(
+                                shared_budget, rem, has_fallback_token=has_fallback_tok
+                            )
+                            ensure_fn = self._ensure_fresh_access_token
+                            supports_ensure_timeout = self._callable_supports_kwarg(
+                                ensure_fn, "timeout_s"
+                            )
+                            if _req_force_refresh:
+                                ensure_coro = (
+                                    ensure_fn(force=True, timeout_s=refresh_budget)
+                                    if supports_ensure_timeout
+                                    else ensure_fn(force=True)
+                                )
+                            else:
+                                ensure_coro = (
+                                    ensure_fn(timeout_s=refresh_budget)
+                                    if supports_ensure_timeout
+                                    else ensure_fn()
+                                )
+                            ensure_wait_timeout = (
+                                self._token_refresh_wait_timeout(
+                                    refresh_budget, outer=True
+                                )
+                                if supports_ensure_timeout
+                                else refresh_budget
+                            )
+                            try:
+                                await asyncio.wait_for(
+                                    ensure_coro, timeout=ensure_wait_timeout
+                                )
+                            except asyncio.TimeoutError:
+                                if not has_fallback_tok:
+                                    open_err_out["error_kind"] = "token_refresh_timeout"
+                                    open_err_out["timed_out"] = True
+                                    return None, None, open_err_out
+                                _llm_log.debug(
+                                    "Robin ERT open token refresh timed out; degrading to existing token (run=%s budget=%.2fs)",
+                                    self.run.run_id,
+                                    refresh_budget,
+                                )
+                            if self._is_ert_closing() or self._ert_handing_over:
+                                open_err_out["error_kind"] = "ert_closing"
+                                return None, None, open_err_out
+                            if (
+                                not self.access_token
+                                and self.credential is not None
+                                and self.token_refresher is not None
+                            ):
+                                open_err_out["error_kind"] = "token_refresh_failed"
+                                return None, None, open_err_out
+                            shared_mux = (
+                                None
+                                if _req_avoid is not None
+                                else getattr(self.response, "_mux", None)
+                            )
+                            if shared_mux is not None:
+                                pk = getattr(shared_mux, "pool_key", None)
+                                expected_auth = f"Bearer {self.access_token}"
+                                if (
+                                    isinstance(pk, tuple)
+                                    and len(pk) >= 2
+                                    and pk[1]
+                                    and pk[1] != expected_auth
+                                ):
+                                    shared_mux = None
+                            open_rem = max(0.02, open_deadline - time.monotonic())
+                            open_coro = (
+                                _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    conv_id,
+                                    server_token=self.server_token,
+                                    mux=shared_mux,
+                                    avoid_mux=_req_avoid,
+                                    timeout_s=open_rem,
+                                    err_out=open_err_out,
+                                )
+                                if _req_avoid is not None
+                                else _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                                    self.http_session,
+                                    self.access_token,
+                                    conv_id,
+                                    server_token=self.server_token,
+                                    mux=shared_mux,
+                                    timeout_s=open_rem,
+                                    err_out=open_err_out,
+                                )
+                            )
+                            try:
+                                ert_resp, ert_iter = await asyncio.wait_for(
+                                    open_coro,
+                                    timeout=open_rem
+                                    + float(
+                                        _m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S
+                                    ),
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except asyncio.TimeoutError:
+                                open_err_out.setdefault("error_kind", "open_timeout")
+                                open_err_out["timed_out"] = True
+                                return None, None, open_err_out
+                            except Exception as exc:
+                                open_err_out.setdefault("error_kind", "transport_error")
+                                open_err_out.setdefault("detail", str(exc))
+                                return None, None, open_err_out
+
+                            if ert_resp is None or ert_iter is None:
+                                return None, None, open_err_out
+
+                            old_resp: object | None = None
+                            async with self._get_ert_open_lock():
+                                if self._is_ert_closing() or self._ert_handing_over:
+                                    open_err_out["error_kind"] = "ert_closing"
+                                    return None, None, open_err_out
+                                old_resp = self.ert_response
+                                self._attach_ert_write_guard(
+                                    cast(_RobinErtResponseProtocol, ert_resp)
+                                )
+                                self.ert_response = ert_resp
+                                self.ert_iterator = ert_iter
+                                self._ert_stream_gen += 1
+                                self.ert_opened_monotonic = time.monotonic()
+                                self._ert_last_ping_alive_monotonic = 0.0
+                                self.ert_rollover_deferred = False
+                                self.run.ert_transport_state = "OPEN"
+                                committed = True
+                                committed_gen = self._ert_stream_gen
+                                if (
+                                    isinstance(
+                                        self._ert_connect_inflight,
+                                        self._ErtConnectInflight,
+                                    )
+                                    and self._ert_connect_inflight.task
+                                    is asyncio.current_task()
+                                ):
+                                    self._ert_connect_inflight = None
+                            _llm_log.debug(
+                                "Robin ERT stream opened (run=%s ert_stream_gen=%d)",
+                                self.run.run_id,
+                                committed_gen,
+                            )
+                            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                                self.session_id,
+                                "ert_stream_opened",
+                                {
+                                    "run_id": self.run.run_id,
+                                    "ert_stream_gen": committed_gen,
+                                },
+                            )
+                            if old_resp is not None and old_resp is not ert_resp:
+                                self._schedule_ert_response_release(
+                                    old_resp, reset=True
+                                )
+                            return ert_resp, ert_iter, open_err_out
+                        finally:
+                            if ert_resp is not None and not committed:
+                                self._schedule_ert_response_release(
+                                    ert_resp, reset=True
+                                )
+
+                    open_task = asyncio.create_task(_do_ert_open())
+                    self._ert_inflight_tasks.add(open_task)
+                    open_task.add_done_callback(self._ert_inflight_tasks.discard)
+                    rec = self._ErtConnectInflight(
+                        task=open_task,
+                        avoid_mux=avoid_mux,
+                        force_token_refresh=force_token_refresh,
+                        waiter_count=1,
+                        err_out=shared_err_out,
+                    )
+
+                    def _consume_ert_open(
+                        done_task: asyncio.Task[
+                            tuple[object | None, object | None, dict[str, object]]
+                        ],
+                        _rec: _RobinRunActor._ErtConnectInflight = rec,
+                    ) -> None:
+                        if self._ert_connect_inflight is _rec:
+                            self._ert_connect_inflight = None
+                        if done_task.cancelled():
+                            return
+                        try:
+                            exc = done_task.exception()
+                        except asyncio.CancelledError:
+                            return
+                        if exc is not None:
+                            return
+                        res_resp, _res_iter, _res_err = done_task.result()
+                        if res_resp is not None and self.ert_response is not res_resp:
+                            self._schedule_ert_response_release(res_resp, reset=True)
+
+                    open_task.add_done_callback(_consume_ert_open)
+                    self._ert_connect_inflight = rec
+                    inflight_rec = rec
+
+            if wait_existing_incompatible is not None:
+                rem_incompat = deadline - time.monotonic()
+                if rem_incompat <= 0.0:
+                    return (
+                        None,
+                        None,
+                        {"error_kind": "open_timeout", "timed_out": True},
+                    )
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(wait_existing_incompatible),
+                        timeout=rem_incompat,
+                    )
+                except asyncio.TimeoutError:
+                    return (
+                        None,
+                        None,
+                        {"error_kind": "open_timeout", "timed_out": True},
+                    )
+                except asyncio.CancelledError:
+                    cur_t = asyncio.current_task()
+                    if cur_t is not None and cur_t.cancelling() > 0:
+                        raise
+                except Exception:
+                    pass
+                continue
+
+            assert inflight_rec is not None
+            try:
+                rem_wait = deadline - time.monotonic()
+                if rem_wait <= 0.0:
+                    return (
+                        None,
+                        None,
+                        {"error_kind": "open_timeout", "timed_out": True},
+                    )
+                return await asyncio.wait_for(
+                    asyncio.shield(inflight_rec.task),
+                    timeout=rem_wait
+                    + float(_m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S),
+                )
+            except asyncio.TimeoutError:
+                out_err = dict(inflight_rec.err_out)
+                if (
+                    out_err.get("phase") == "get_mux"
+                    and out_err.get("attempted_mux") is None
+                ):
+                    out_err["error_kind"] = "get_mux_timeout"
+                else:
+                    out_err.setdefault("error_kind", "open_timeout")
+                out_err["timed_out"] = True
+                return None, None, out_err
+            finally:
+                inflight_rec.waiter_count = max(0, inflight_rec.waiter_count - 1)
+                if inflight_rec.waiter_count == 0:
+                    if (
+                        self._ert_connect_inflight is inflight_rec
+                        and not inflight_rec.task.done()
+                    ):
+                        self._ert_connect_inflight = None
+                        inflight_rec.task.cancel()
 
     def mark_ert_closing(self) -> None:
         self._ert_closing = True
@@ -398,6 +818,7 @@ class _RobinRunActor:
             ):
                 seen_ids.add(id(t))
                 to_cancel.append(t)
+        self._ert_connect_inflight = None
         for t in to_cancel:
             try:
                 t.cancel()
@@ -407,7 +828,7 @@ class _RobinRunActor:
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*to_cancel, return_exceptions=True),
-                    timeout=1.5,
+                    timeout=_m_ve_core_config._ROBIN_ERT_CLEANUP_TASK_WAIT_SECONDS,
                 )
             except Exception:
                 pass
@@ -422,8 +843,13 @@ class _RobinRunActor:
         self._ert_frame_notice_meta.clear()
         self._ert_cleanup_done = True
 
-    async def aclose_ert_resources(self, *, timeout_s: float = 2.0) -> bool:
+    async def aclose_ert_resources(self, *, timeout_s: float | None = None) -> bool:
         """Idempotently cancel in-flight ERT/presence tasks and release ERT response."""
+        eff_timeout = (
+            _m_ve_core_config._ROBIN_ERT_ACLOSE_TIMEOUT_SECONDS
+            if timeout_s is None
+            else float(timeout_s)
+        )
         self._ert_closing = True
         caller_task = asyncio.current_task()
         if caller_task is not None and caller_task in (
@@ -442,13 +868,13 @@ class _RobinRunActor:
         try:
             await asyncio.wait_for(
                 asyncio.shield(self._ert_cleanup_task),
-                timeout=max(0.01, float(timeout_s)),
+                timeout=max(0.01, eff_timeout),
             )
             return True
         except asyncio.TimeoutError:
             _llm_log.warning(
                 "Robin ERT cleanup timed out after %.2fs (run=%s, cleanup_timed_out=True)",
-                float(timeout_s),
+                eff_timeout,
                 self.run.run_id,
             )
             return False
@@ -458,9 +884,11 @@ class _RobinRunActor:
         reason: str,
         exc: BaseException,
         *,
-        await_timeout_s: float = 2.0,
+        await_timeout_s: float | None = None,
     ) -> None:
         """Single idempotent writer for PQ exhaustion: finalize, clean up ERT, and enqueue pq_err once."""
+        if await_timeout_s is None:
+            await_timeout_s = _m_ve_core_config._ROBIN_ERT_ACLOSE_TIMEOUT_SECONDS
         if self.pq_recovery_exhausted:
             return
         reason_lc = str(reason or "").lower()
@@ -571,14 +999,19 @@ class _RobinRunActor:
             await self._release_pq_response_async(res, reset=True)
 
     async def _call_rollover_pq_stream(
-        self, *, avoid_mux: object | None = None, reason: str = ""
+        self,
+        *,
+        avoid_mux: object | None = None,
+        reason: str = "",
+        timeout_s: float | None = None,
     ) -> bool:
-        """Invoke `_rollover_pq_stream` while staying compatible with zero-arg and timeout_s-only test stubs."""
-        if avoid_mux is None and not reason:
+        """Invoke `_rollover_pq_stream` while staying compatible with zero-arg and partial-kwarg test stubs."""
+        if avoid_mux is None and not reason and timeout_s is None:
             return await self._rollover_pq_stream()
         fn = self._rollover_pq_stream
         accepts_avoid = False
         accepts_reason = False
+        accepts_timeout = False
         try:
             sig = inspect.signature(fn)
             has_varkw = any(
@@ -588,15 +1021,22 @@ class _RobinRunActor:
                 accepts_avoid = True
             if "reason" in sig.parameters or has_varkw:
                 accepts_reason = True
+            if "timeout_s" in sig.parameters or has_varkw:
+                accepts_timeout = True
         except (TypeError, ValueError):
             accepts_avoid = False
             accepts_reason = False
-        if accepts_avoid and accepts_reason:
-            return await fn(avoid_mux=avoid_mux, reason=reason)
-        if accepts_avoid:
-            return await fn(avoid_mux=avoid_mux)
-        if accepts_reason:
-            return await fn(reason=reason)
+            accepts_timeout = False
+        kwargs: dict[str, object] = {}
+        if accepts_avoid and avoid_mux is not None:
+            kwargs["avoid_mux"] = avoid_mux
+        if accepts_reason and reason:
+            kwargs["reason"] = reason
+        if accepts_timeout and timeout_s is not None:
+            kwargs["timeout_s"] = timeout_s
+        if kwargs:
+            dyn_fn = cast(Callable[..., Awaitable[bool]], fn)
+            return await dyn_fn(**kwargs)
         return await fn()
 
     def __getattribute__(self, name: str) -> Any:
@@ -810,54 +1250,78 @@ class _RobinRunActor:
         return changed
 
     def _effective_pq_recovery_budget(self) -> float:
-        if self._pq_recovery_budget_seconds is not None:
-            return max(0.05, float(self._pq_recovery_budget_seconds))
-        return GEMINI_PQ_RECOVERY_BUDGET_SECONDS
+        return self.budget_policy.effective_pq_recovery_budget(
+            self._pq_recovery_budget_seconds,
+            fallback=_m_ve_core_config.GEMINI_PQ_RECOVERY_BUDGET_SECONDS,
+        )
 
     def _effective_waiting_tools_probe_interval(self) -> float:
-        if self._pq_waiting_tools_probe_seconds is not None:
-            return max(0.01, float(self._pq_waiting_tools_probe_seconds))
-        return GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS
+        return self.budget_policy.effective_waiting_tools_probe_interval(
+            self._pq_waiting_tools_probe_seconds,
+            fallback=_m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_PROBE_SECONDS,
+        )
 
     def _effective_waiting_tools_total_budget(self) -> float:
-        if self._pq_waiting_tools_total_seconds is not None:
-            return max(0.02, float(self._pq_waiting_tools_total_seconds))
-        return max(0.01, float(_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS))
+        return self.budget_policy.effective_waiting_tools_total_budget(
+            self._pq_waiting_tools_total_seconds,
+            fallback=_m_ve_core_config.GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS,
+        )
 
     def _effective_non_watchdog_idle_cap(self) -> float:
         if self._non_watchdog_idle_timeout_seconds is not None:
-            return max(0.02, float(self._non_watchdog_idle_timeout_seconds))
-        return max(1.0, float(_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS))
+            return self.budget_policy.effective_non_watchdog_idle_cap(
+                self._non_watchdog_idle_timeout_seconds,
+                fallback=_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS,
+            )
+        return max(
+            1.0,
+            self.budget_policy.effective_non_watchdog_idle_cap(
+                None,
+                fallback=_m_ve_core_config.GEMINI_TOTAL_TIMEOUT_SECONDS,
+            ),
+        )
 
     def _effective_reconcile_timeout(self, *, pre_rollover: bool = False) -> float:
         if pre_rollover:
             override = getattr(self, "_pre_rollover_reconcile_timeout_seconds", None)
             if override is not None:
-                return max(0.02, float(override))
-            if self._reconcile_timeout_seconds is not None:
-                return max(0.02, float(self._reconcile_timeout_seconds))
-            return _ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS
-        if self._reconcile_timeout_seconds is not None:
-            return max(0.02, float(self._reconcile_timeout_seconds))
-        return _ROBIN_RECONCILE_TIMEOUT_SECONDS
+                return self.budget_policy.effective_reconcile_timeout(
+                    override,
+                    fallback=_m_ve_core_config._ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS,
+                )
+            return self.budget_policy.effective_reconcile_timeout(
+                self._reconcile_timeout_seconds,
+                fallback=_m_ve_core_config._ROBIN_PRE_ROLLOVER_RECONCILE_TIMEOUT_SECONDS,
+            )
+        return self.budget_policy.effective_reconcile_timeout(
+            self._reconcile_timeout_seconds,
+            fallback=_m_ve_core_config._ROBIN_RECONCILE_TIMEOUT_SECONDS,
+        )
 
     def _effective_pq_resume_timeout(self) -> float:
-        if self._pq_resume_timeout_seconds is not None:
-            return max(0.02, float(self._pq_resume_timeout_seconds))
-        return _ROBIN_PQ_RESUME_TIMEOUT_SECONDS
+        return self.budget_policy.effective_pq_resume_timeout(
+            self._pq_resume_timeout_seconds,
+            fallback=_m_ve_core_config._ROBIN_PQ_RESUME_TIMEOUT_SECONDS,
+        )
 
     def _effective_ert_io_timeout(self) -> float:
-        if self._ert_io_timeout_seconds is not None:
-            return max(0.02, float(self._ert_io_timeout_seconds))
-        return _ROBIN_ERT_IO_TIMEOUT_SECONDS
+        return self.budget_policy.effective_ert_io_timeout(
+            self._ert_io_timeout_seconds,
+            fallback=_m_ve_core_config._ROBIN_ERT_IO_TIMEOUT_SECONDS,
+        )
 
     def _build_pq_run_context(
         self,
         *,
         attempt: int = 0,
         elapsed_recovery_s: float = 0.0,
-        max_attempts: int = 3,
+        max_attempts: int | None = None,
     ) -> _m_ve_gemini_robin_pq_recovery._RobinPqRunContext:
+        eff_max_attempts = (
+            _m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS
+            if max_attempts is None
+            else int(max_attempts)
+        )
         has_remote_id = bool(
             (self.decoder.conversation_id or self.run.conversation_id)
             and (self.decoder.request_id or self.run.request_id)
@@ -908,14 +1372,21 @@ class _RobinRunActor:
             ),
             attempt=attempt,
             elapsed_recovery_s=elapsed_recovery_s,
-            max_attempts=max_attempts,
+            max_attempts=eff_max_attempts,
             budget_s=self._effective_pq_recovery_budget(),
             reconcile_timeout_s=self._effective_reconcile_timeout(pre_rollover=True),
             terminal_reconcile_timeout_s=self._effective_reconcile_timeout(
                 pre_rollover=False
             ),
             resume_timeout_s=self._effective_pq_resume_timeout(),
-            backoff_base_s=max(0.0, float(self._pq_recovery_backoff_base_seconds)),
+            backoff_base_s=max(
+                0.0,
+                float(
+                    self._pq_recovery_backoff_base_seconds
+                    if self._pq_recovery_backoff_base_seconds is not None
+                    else _m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_BASE_SECONDS
+                ),
+            ),
         )
 
     def _log_pq_recovery_decision(
@@ -927,7 +1398,12 @@ class _RobinRunActor:
         outcome: str,
         reconcile_ms: float = 0.0,
     ) -> None:
-        budget_rem = max(0.0, float(ctx.budget_s) - float(ctx.elapsed_recovery_s))
+        eff_budget_s = (
+            ctx.budget_s
+            if ctx.budget_s is not None
+            else self._effective_pq_recovery_budget()
+        )
+        budget_rem = max(0.0, float(eff_budget_s) - float(ctx.elapsed_recovery_s))
         _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
             self.session_id,
             "pq_recovery_decision",
@@ -1146,13 +1622,15 @@ class _RobinRunActor:
     def _token_refresh_wait_timeout(cls, budget_s: float, *, outer: bool) -> float:
         if outer:
             grace = min(
-                cls._TOKEN_REFRESH_OUTER_GRACE_MAX_S,
-                budget_s * cls._TOKEN_REFRESH_OUTER_GRACE_RATIO,
+                float(_m_ve_core_config._ROBIN_TOKEN_REFRESH_OUTER_GRACE_MAX_S),
+                budget_s
+                * float(_m_ve_core_config._ROBIN_TOKEN_REFRESH_OUTER_GRACE_RATIO),
             )
         else:
             grace = min(
-                cls._TOKEN_REFRESH_INNER_GRACE_MAX_S,
-                budget_s * cls._TOKEN_REFRESH_INNER_GRACE_RATIO,
+                float(_m_ve_core_config._ROBIN_TOKEN_REFRESH_INNER_GRACE_MAX_S),
+                budget_s
+                * float(_m_ve_core_config._ROBIN_TOKEN_REFRESH_INNER_GRACE_RATIO),
             )
         return budget_s + grace
 
@@ -1160,26 +1638,34 @@ class _RobinRunActor:
         self, eff_timeout: float, rem: float, *, has_fallback_token: bool
     ) -> float:
         connect_cap = float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
+        min_budget = float(_m_ve_core_config._ROBIN_ROLLOVER_MIN_BUDGET_S)
         if has_fallback_token:
             return min(
                 rem,
                 max(
-                    self._ROLLOVER_MIN_BUDGET_S,
+                    min_budget,
                     min(
-                        eff_timeout * self._ROLLOVER_DEGRADABLE_REFRESH_RATIO,
+                        eff_timeout
+                        * float(
+                            _m_ve_core_config._ROBIN_ROLLOVER_DEGRADABLE_REFRESH_RATIO
+                        ),
                         connect_cap,
                     ),
                 ),
             )
-        open_reserve = min(rem * self._ROLLOVER_OPEN_RESERVE_RATIO, connect_cap)
-        return max(self._ROLLOVER_MIN_BUDGET_S, rem - open_reserve)
+        open_reserve = min(
+            rem * float(_m_ve_core_config._ROBIN_ROLLOVER_OPEN_RESERVE_RATIO),
+            connect_cap,
+        )
+        return max(min_budget, rem - open_reserve)
 
     def _is_open_budget_starved(
         self, eff_timeout: float, open_timeout_s: float
     ) -> bool:
         connect_cap = float(_m_ve_core_config.GEMINI_CONNECT_TIMEOUT_SECONDS)
         return open_timeout_s < min(
-            eff_timeout * self._ROLLOVER_OPEN_STARVED_RATIO, connect_cap
+            eff_timeout * float(_m_ve_core_config._ROBIN_ROLLOVER_OPEN_STARVED_RATIO),
+            connect_cap,
         )
 
     def _record_pq_close_diagnostics(
@@ -1256,61 +1742,18 @@ class _RobinRunActor:
                         sent_ok = False
                         last_err = last_err or "ert_closing_cancelled"
                         break
-                    ert_unusable = (
-                        self.ert_response is None
-                        or getattr(self.ert_response, "_done", False)
-                        or getattr(self.ert_response, "_ended", False)
-                        or bool(
-                            getattr(
-                                getattr(self.ert_response, "_state", None),
-                                "closed",
-                                False,
-                            )
-                        )
-                        or bool(
-                            getattr(
-                                getattr(self.ert_response, "_state", None),
-                                "client_ended",
-                                False,
-                            )
-                        )
-                    )
+                    ert_unusable = not self._is_ert_response_alive(self.ert_response)
                     if (ert_unusable or attempt > 0) and self.decoder.conversation_id:
-                        if self.ert_response is not None:
-                            try:
-                                await self._release_ert_response_async(
-                                    self.ert_response, reset=True
-                                )
-                            except Exception:
-                                pass
-                            self.ert_response = None
-                            self.ert_iterator = None
-                        await self._ensure_fresh_access_token()
-                        if self._is_ert_closing():
-                            sent_ok = False
-                            last_err = last_err or "ert_closing_cancelled"
-                            break
-                        shared_mux = getattr(self.response, "_mux", None)
                         ert_io_timeout = self._effective_ert_io_timeout()
-                        open_err_out: dict[str, object] = {}
-                        open_task = asyncio.create_task(
-                            _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                                self.http_session,
-                                self.access_token,
-                                self.decoder.conversation_id,
-                                server_token=self.server_token,
-                                mux=shared_mux,
-                                timeout_s=ert_io_timeout,
-                                avoid_mux=avoid_mux,
-                                err_out=open_err_out,
-                            )
-                        )
-                        self._ert_inflight_tasks.add(open_task)
-                        open_task.add_done_callback(self._ert_inflight_tasks.discard)
                         try:
-                            ert_resp, ert_iter = await asyncio.wait_for(
-                                open_task,
-                                timeout=ert_io_timeout + self._IO_WAIT_OUTER_GRACE_S,
+                            (
+                                ert_resp,
+                                ert_iter,
+                                open_err_out,
+                            ) = await self._ensure_ert_stream_connected(
+                                timeout_s=ert_io_timeout,
+                                force_reconnect=(attempt > 0),
+                                avoid_mux=avoid_mux,
                             )
                         except asyncio.CancelledError:
                             cur_task = asyncio.current_task()
@@ -1321,70 +1764,48 @@ class _RobinRunActor:
                                 last_err = "ert_closing_cancelled"
                                 break
                             raise
-                        except asyncio.TimeoutError:
-                            timed_out = True
-                            last_err = (
-                                f"ert stream open timed out after {ert_io_timeout:.1f}s"
-                            )
-                            is_get_mux_timeout = open_err_out.get(
-                                "error_kind"
-                            ) == "get_mux_timeout" or (
-                                open_err_out.get("phase") == "get_mux"
-                                and open_err_out.get("attempted_mux") is None
-                            )
-                            if not is_get_mux_timeout:
-                                avoid_mux = open_err_out.get("attempted_mux") or (
-                                    None if avoid_mux is not None else shared_mux
-                                )
-                            else:
-                                avoid_mux = None
-                            continue
                         if self._is_ert_closing():
-                            if ert_resp is not None:
-                                try:
-                                    await self._release_ert_response_async(
-                                        ert_resp, reset=True
-                                    )
-                                except Exception:
-                                    pass
                             sent_ok = False
                             last_err = "ert_closing_cancelled"
                             break
                         if ert_resp is None or ert_iter is None:
                             err_kind = str(open_err_out.get("error_kind") or "")
-                            timed_out = err_kind in ("open_timeout", "get_mux_timeout")
-                            last_err = (
-                                str(open_err_out.get("detail") or "").strip()
-                                or "ert stream open failed"
+                            timed_out = bool(open_err_out.get("timed_out")) or (
+                                err_kind in ("open_timeout", "get_mux_timeout")
                             )
-                            if err_kind in ("open_timeout", "transport_error"):
-                                avoid_mux = open_err_out.get("mux") or open_err_out.get(
-                                    "attempted_mux"
+                            last_err = str(
+                                open_err_out.get("detail") or ""
+                            ).strip() or (
+                                f"ert stream open timed out after {ert_io_timeout:.1f}s"
+                                if timed_out
+                                else "ert stream open failed"
+                            )
+                            is_get_mux_timeout = err_kind == "get_mux_timeout" or (
+                                open_err_out.get("phase") == "get_mux"
+                                and open_err_out.get("attempted_mux") is None
+                            )
+                            if not is_get_mux_timeout and err_kind in (
+                                "open_timeout",
+                                "transport_error",
+                            ):
+                                shared_mux_cur = getattr(self.response, "_mux", None)
+                                avoid_mux = (
+                                    open_err_out.get("mux")
+                                    or open_err_out.get("attempted_mux")
+                                    or (
+                                        None
+                                        if avoid_mux is not None
+                                        else shared_mux_cur
+                                    )
                                 )
                             else:
                                 avoid_mux = None
                             continue
                         async with self._get_ert_open_lock():
-                            if self._is_ert_closing():
-                                try:
-                                    await self._release_ert_response_async(
-                                        ert_resp, reset=True
-                                    )
-                                except Exception:
-                                    pass
-                                sent_ok = False
-                                last_err = last_err or "ert_closing_cancelled"
-                                break
-                            self._attach_ert_write_guard(ert_resp)
-                            self.ert_response = ert_resp
-                            self.ert_iterator = ert_iter
-                            self.ert_opened_monotonic = time.monotonic()
-                            self._ert_last_ping_alive_monotonic = 0.0
-                            self.ert_rollover_deferred = False
-                            self.run.ert_transport_state = "OPEN"
                             if (
                                 self.has_robin_tools
                                 and not self._is_ert_closing()
+                                and self.ert_iterator is not None
                                 and (
                                     self.ert_pump_task is None
                                     or self.ert_pump_task.done()
@@ -3718,7 +4139,7 @@ class _RobinRunActor:
             wait_ms = (
                 min(
                     max(500, int(wait_sec * 1000.0)),
-                    _m_ve_gemini_robin_tool_ledger.GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
+                    _m_ve_core_config.GEMINI_ROBIN_DSH_BASH_MAX_TIMEOUT_MS,
                 )
                 if wait_sec > 0.0
                 else 500
@@ -3978,13 +4399,6 @@ class _RobinRunActor:
             except (asyncio.CancelledError, Exception):
                 pass
             self.ert_pump_task = None
-        if self.ert_response is not None:
-            try:
-                await self._release_ert_response_async(self.ert_response, reset=True)
-            except Exception:
-                pass
-            self.ert_response = None
-            self.ert_iterator = None
         if self._is_ert_closing():
             return False
         self.decoder.on_ert_stream_rollover()
@@ -3994,61 +4408,10 @@ class _RobinRunActor:
             if timeout_s is not None
             else self._effective_pq_resume_timeout()
         )
-        deadline = time.monotonic() + eff_timeout
         try:
-            rem = max(0.05, deadline - time.monotonic())
-            refresh_budget = self._compute_rollover_refresh_budget(
-                eff_timeout, rem, has_fallback_token=bool(self.access_token)
-            )
-            ensure_fn = self._ensure_fresh_access_token
-            supports_ensure_timeout = self._callable_supports_kwarg(
-                ensure_fn, "timeout_s"
-            )
-            ensure_coro = (
-                ensure_fn(timeout_s=refresh_budget)
-                if supports_ensure_timeout
-                else ensure_fn()
-            )
-            ensure_wait_timeout = (
-                self._token_refresh_wait_timeout(refresh_budget, outer=True)
-                if supports_ensure_timeout
-                else refresh_budget
-            )
-            try:
-                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
-            except asyncio.TimeoutError:
-                if not self.access_token:
-                    raise
-                _llm_log.debug(
-                    "Robin ERT rollover token refresh timed out; degrading to existing token (run=%s budget=%.2fs)",
-                    self.run.run_id,
-                    refresh_budget,
-                )
-            if self._is_ert_closing():
-                return False
-            if (
-                not self.access_token
-                and self.credential is not None
-                and self.token_refresher is not None
-            ):
-                return False
-            shared_mux = getattr(self.response, "_mux", None)
-            open_rem = max(0.02, deadline - time.monotonic())
-            open_task = asyncio.create_task(
-                _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                    self.http_session,
-                    self.access_token,
-                    self.decoder.conversation_id,
-                    server_token=self.server_token,
-                    mux=shared_mux,
-                    timeout_s=open_rem,
-                )
-            )
-            self._ert_inflight_tasks.add(open_task)
-            open_task.add_done_callback(self._ert_inflight_tasks.discard)
-            ert_resp, ert_iter = await asyncio.wait_for(
-                open_task,
-                timeout=open_rem + self._IO_WAIT_OUTER_GRACE_S,
+            ert_resp, ert_iter, open_err_out = await self._ensure_ert_stream_connected(
+                timeout_s=eff_timeout,
+                force_reconnect=True,
             )
         except asyncio.CancelledError:
             cur_task = asyncio.current_task()
@@ -4057,39 +4420,20 @@ class _RobinRunActor:
             ):
                 return False
             raise
-        except asyncio.TimeoutError:
-            _llm_log.warning(
-                "Robin ERT rollover stream open timed out after %.1fs (run=%s)",
-                eff_timeout,
-                self.run.run_id,
-            )
-            return False
-        if self._is_ert_closing():
-            if ert_resp is not None:
-                try:
-                    await self._release_ert_response_async(ert_resp, reset=True)
-                except Exception:
-                    pass
-            return False
-        if ert_resp is None or ert_iter is None:
+        if self._is_ert_closing() or ert_resp is None or ert_iter is None:
+            if open_err_out.get("timed_out"):
+                _llm_log.warning(
+                    "Robin ERT rollover stream open timed out after %.1fs (run=%s)",
+                    eff_timeout,
+                    self.run.run_id,
+                )
             return False
         async with self._get_ert_open_lock():
             if self._is_ert_closing():
-                try:
-                    await self._release_ert_response_async(ert_resp, reset=True)
-                except Exception:
-                    pass
                 return False
-            self._attach_ert_write_guard(ert_resp)
-            self.ert_response = ert_resp
-            self.ert_iterator = ert_iter
-            self.ert_opened_monotonic = time.monotonic()
-            self._ert_last_ping_alive_monotonic = 0.0
-            self.ert_rollover_deferred = False
-            self.run.ert_transport_state = "OPEN"
             if (
                 self.has_robin_tools
-                and not self._is_ert_closing()
+                and self.ert_iterator is not None
                 and (self.ert_pump_task is None or self.ert_pump_task.done())
             ):
                 self.ert_pump_task = asyncio.create_task(
@@ -4268,9 +4612,7 @@ class _RobinRunActor:
                     and time.monotonic() >= next_rollover_deadline
                 ):
                     if self.decoder.conversation_id and self.decoder.request_id:
-                        rollover_planned_reason = (
-                            f"planned_{int(round(GEMINI_PQ_ROLLOVER_SECONDS))}s"
-                        )
+                        rollover_planned_reason = f"planned_{int(round(_m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS))}s"
                         use_prepare = (
                             type(self)._rollover_pq_stream
                             is _RobinRunActor._rollover_pq_stream
@@ -4301,7 +4643,9 @@ class _RobinRunActor:
                             )
                             active_rollover_task = stub_rollover_task
                     else:
-                        next_rollover_deadline = time.monotonic() + 0.5
+                        next_rollover_deadline = time.monotonic() + float(
+                            _m_ve_core_config._ROBIN_PQ_ROLLOVER_DEFER_POLL_SECONDS
+                        )
 
                 if next_pq_task is None:
                     next_pq_task = _m_ve_gemini_robin_payload._robin_start_anext_future(
@@ -4504,12 +4848,22 @@ class _RobinRunActor:
                         base_s = (
                             self._pq_rollover_retry_backoff_base_seconds
                             if self._pq_rollover_retry_backoff_base_seconds is not None
-                            else 5.0
+                            else _m_ve_core_config._ROBIN_PQ_ROLLOVER_BACKOFF_BASE_SECONDS
                         )
                         backoff_s = min(
-                            60.0,
+                            float(
+                                _m_ve_core_config._ROBIN_PQ_ROLLOVER_BACKOFF_MAX_SECONDS
+                            ),
                             max(0.0, float(base_s))
-                            * (2 ** min(rollover_failures - 1, 4)),
+                            * (
+                                2
+                                ** min(
+                                    rollover_failures - 1,
+                                    int(
+                                        _m_ve_core_config._ROBIN_PQ_ROLLOVER_BACKOFF_MAX_EXPONENT
+                                    ),
+                                )
+                            ),
                         )
                         next_rollover_deadline = time.monotonic() + backoff_s
                         continue
@@ -4582,7 +4936,7 @@ class _RobinRunActor:
                     live_max_at_stream_open = self.run.state_tape.max_stream_live_states
                     next_rollover_deadline = (
                         max(self.pq_opened_monotonic, time.monotonic())
-                        + GEMINI_PQ_ROLLOVER_SECONDS
+                        + _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS
                     )
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
@@ -4701,13 +5055,13 @@ class _RobinRunActor:
             seg_start_states=progress_at_stream_open[0],
         )
         # Allow the consumer loop to drain any queued PQ frames before checking progress
-        for _ in range(50):
+        for _ in range(int(_m_ve_core_config._ROBIN_PQ_DRAIN_MAX_POLLS)):
             if self.mux_queue.empty() or self.run.execution_state in (
                 "TERMINAL",
                 "WAITING_TOOLS",
             ):
                 break
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(_m_ve_core_config._ROBIN_PQ_DRAIN_POLL_INTERVAL_SECONDS)
         waited_on_tools = False
         if (
             use_rollover_watchdog
@@ -4807,82 +5161,120 @@ class _RobinRunActor:
                 not tools_active
                 and (has_committed_answer or can_reconcile_on_ert_complete)
             ) or policy_wants_pre_reconcile:
-                await self._ensure_fresh_access_token()
-                reconcile_timeout = self._effective_reconcile_timeout(pre_rollover=True)
-                t_rec0 = time.monotonic()
-                try:
-                    rec_chunks = await asyncio.wait_for(
-                        _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns(
-                            self.http_session,
-                            self.access_token,
-                            self.decoder.conversation_id,
-                            self.decoder.request_id,
-                            self.decoder,
-                            device_id=self.device_id,
-                            server_token=self.server_token,
-                            timeout_s=reconcile_timeout,
-                        ),
-                        timeout=reconcile_timeout,
-                    )
-                except asyncio.TimeoutError:
-                    rec_chunks = []
+                cool_rem_pre = self._robin_host_cooldown_remaining_s()
+                if cool_rem_pre > 0.0:
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
-                        "pq_reconcile_timeout_on_unplanned_eof",
+                        "pq_recovery_reconcile_skipped",
                         {
                             "run_id": self.run.run_id,
                             "conversation_id": self.decoder.conversation_id,
                             "request_id": self.decoder.request_id,
-                            "timeout_s": reconcile_timeout,
+                            "stage": "pre_rollover",
+                            "reason": "mux_cooldown",
+                            "cooldown_remaining_s": round(cool_rem_pre, 3),
                         },
                     )
-                rec_elapsed_ms = (time.monotonic() - t_rec0) * 1000.0
-                if rec_chunks:
-                    await self.mux_queue.put(("ert_chunks", rec_chunks))
-                if self.decoder.is_completed:
-                    if active_recovery_fault is not None:
-                        fin_ctx = self._build_pq_run_context(
-                            attempt=0, elapsed_recovery_s=0.0
-                        )
-                        fin_plan = (
-                            _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
-                                active_recovery_fault, fin_ctx
+                else:
+                    reconcile_timeout = self._effective_reconcile_timeout(
+                        pre_rollover=True
+                    )
+                    ensure_pre_fn = self._ensure_fresh_access_token
+                    supports_pre_timeout = self._callable_supports_kwarg(
+                        ensure_pre_fn, "timeout_s"
+                    )
+                    pre_refresh_cap = self._compute_rollover_refresh_budget(
+                        reconcile_timeout,
+                        reconcile_timeout,
+                        has_fallback_token=bool(self.access_token),
+                    )
+                    try:
+                        if supports_pre_timeout:
+                            await asyncio.wait_for(
+                                ensure_pre_fn(timeout_s=pre_refresh_cap),
+                                timeout=self._token_refresh_wait_timeout(
+                                    pre_refresh_cap, outer=True
+                                ),
                             )
+                        else:
+                            await asyncio.wait_for(
+                                ensure_pre_fn(), timeout=pre_refresh_cap
+                            )
+                    except asyncio.TimeoutError:
+                        _llm_log.debug(
+                            "Robin pre-rollover reconcile token refresh timed out; continuing with existing token (run=%s budget=%.2fs)",
+                            self.run.run_id,
+                            pre_refresh_cap,
                         )
-                        self._log_pq_recovery_decision(
-                            active_recovery_fault,
-                            fin_ctx,
-                            fin_plan,
-                            outcome="finish_from_remote",
-                            reconcile_ms=rec_elapsed_ms,
+                    t_rec0 = time.monotonic()
+                    try:
+                        rec_chunks = await asyncio.wait_for(
+                            _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns(
+                                self.http_session,
+                                self.access_token,
+                                self.decoder.conversation_id,
+                                self.decoder.request_id,
+                                self.decoder,
+                                device_id=self.device_id,
+                                server_token=self.server_token,
+                                timeout_s=reconcile_timeout,
+                            ),
+                            timeout=reconcile_timeout,
                         )
-                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
-                        self.session_id,
-                        "pq_reconciled_on_unplanned_eof",
-                        {
-                            "run_id": self.run.run_id,
-                            "conversation_id": self.decoder.conversation_id,
-                            "request_id": self.decoder.request_id,
-                        },
-                    )
-                    return (
-                        False,
-                        self.iterator,
-                        next_rollover_deadline,
-                        no_progress_reconnects,
-                        tool_wait_timeouts,
-                        in_unplanned_reconnect,
-                        progress_at_stream_open,
-                        live_max_at_stream_open,
-                    )
-            diag = self.last_pq_close_diag or {}
-            is_clean_30s_segment = (
-                str(diag.get("grpc_status") or "") in ("", "0")
-                and diag.get("reset_error_code") is None
-                and bool(diag.get("last_frame_eod"))
-                and float(diag.get("stream_elapsed_ms") or 0.0) >= 25000.0
+                    except asyncio.TimeoutError:
+                        rec_chunks = []
+                        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                            self.session_id,
+                            "pq_reconcile_timeout_on_unplanned_eof",
+                            {
+                                "run_id": self.run.run_id,
+                                "conversation_id": self.decoder.conversation_id,
+                                "request_id": self.decoder.request_id,
+                                "timeout_s": reconcile_timeout,
+                            },
+                        )
+                    rec_elapsed_ms = (time.monotonic() - t_rec0) * 1000.0
+                    if rec_chunks:
+                        await self.mux_queue.put(("ert_chunks", rec_chunks))
+                    if self.decoder.is_completed:
+                        if active_recovery_fault is not None:
+                            fin_ctx = self._build_pq_run_context(
+                                attempt=0, elapsed_recovery_s=0.0
+                            )
+                            fin_plan = (
+                                _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
+                                    active_recovery_fault, fin_ctx
+                                )
+                            )
+                            self._log_pq_recovery_decision(
+                                active_recovery_fault,
+                                fin_ctx,
+                                fin_plan,
+                                outcome="finish_from_remote",
+                                reconcile_ms=rec_elapsed_ms,
+                            )
+                        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                            self.session_id,
+                            "pq_reconciled_on_unplanned_eof",
+                            {
+                                "run_id": self.run.run_id,
+                                "conversation_id": self.decoder.conversation_id,
+                                "request_id": self.decoder.request_id,
+                            },
+                        )
+                        return (
+                            False,
+                            self.iterator,
+                            next_rollover_deadline,
+                            no_progress_reconnects,
+                            tool_wait_timeouts,
+                            in_unplanned_reconnect,
+                            progress_at_stream_open,
+                            live_max_at_stream_open,
+                        )
+            remind_threshold = max(
+                1, int(_m_ve_core_config.GEMINI_PQ_NO_PROGRESS_REMIND_INTERVAL)
             )
-            remind_threshold = 2 if is_clean_30s_segment else 3
             if (
                 no_progress_reconnects >= remind_threshold
                 and no_progress_reconnects % remind_threshold == 0
@@ -4920,7 +5312,8 @@ class _RobinRunActor:
             ) = await self._pq_run_recovery_rollover_loop(active_recovery_fault)
             if rolled_ok:
                 next_rollover_deadline = (
-                    self.pq_opened_monotonic + GEMINI_PQ_ROLLOVER_SECONDS
+                    self.pq_opened_monotonic
+                    + _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS
                 )
                 in_unplanned_reconnect = True
                 progress_at_stream_open = (
@@ -4950,27 +5343,45 @@ class _RobinRunActor:
                     live_max_at_stream_open,
                 )
             if (
-                active_recovery_fault is not None
-                and not self.decoder.is_completed
+                not self.decoder.is_completed
                 and not self.resume_turn_already_finished
                 and self.run.execution_state != "TERMINAL"
+                and self.run.cancellation_state == "NONE"
+                and not self._is_ert_closing()
             ):
+                eff_fault = active_recovery_fault
+                if eff_fault is None:
+                    eff_fault = _m_ve_gemini_robin_pq_recovery._RobinPqFault(
+                        kind="TRANSPORT_OR_RPC_TRANSIENT",
+                        grpc_status=None,
+                        old_status="",
+                        service_method="ProcessQuery",
+                        raw_message=(
+                            f"RobinService HTTP/2 stream recovery failed after {recovery_elapsed_s:.1f}s"
+                        ),
+                        rule_id="p6_unplanned_eof_recovery_exhausted",
+                    )
+                max_att_cfg = max(
+                    1, int(_m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS)
+                )
+                budget_cfg = self._effective_pq_recovery_budget()
                 ex_ctx = self._build_pq_run_context(
-                    attempt=3,
-                    elapsed_recovery_s=recovery_elapsed_s,
+                    attempt=max_att_cfg,
+                    elapsed_recovery_s=max(recovery_elapsed_s, budget_cfg),
+                    max_attempts=max_att_cfg,
                 )
                 ex_plan = _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
-                    active_recovery_fault, ex_ctx
+                    eff_fault, ex_ctx
                 )
                 self._log_pq_recovery_decision(
-                    active_recovery_fault,
+                    eff_fault,
                     ex_ctx,
                     ex_plan,
                     outcome="recovery_exhausted",
                 )
                 fault_exc = _m_ve_gemini_robin_pq_recovery._RobinPqFaultError(
-                    active_recovery_fault.raw_message or "PQ recovery exhausted",
-                    fault=active_recovery_fault,
+                    eff_fault.raw_message or "PQ recovery failed",
+                    fault=eff_fault,
                 )
                 await self._mark_pq_recovery_exhausted_and_cleanup(
                     "pq_recovery_exhausted_timeout",
@@ -4991,7 +5402,9 @@ class _RobinRunActor:
         """Background ProcessQuery stream driver with policy-driven recovery and segmented WAITING_TOOLS probing."""
         cur_iter: object = self.iterator
         self.pq_opened_monotonic = time.monotonic()
-        next_rollover_deadline = self.pq_opened_monotonic + GEMINI_PQ_ROLLOVER_SECONDS
+        next_rollover_deadline = (
+            self.pq_opened_monotonic + _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS
+        )
         no_progress_reconnects = 0
         tool_wait_timeouts = 0
         in_unplanned_reconnect = False
@@ -5009,12 +5422,15 @@ class _RobinRunActor:
                 self.run.execution_state != "TERMINAL"
                 and self.run.cancellation_state == "NONE"
             ):
-                use_rollover_watchdog = GEMINI_PQ_ROLLOVER_SECONDS > 0 and isinstance(
-                    self.response,
-                    (
-                        _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
-                        _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
-                    ),
+                use_rollover_watchdog = (
+                    _m_ve_core_config.GEMINI_PQ_ROLLOVER_SECONDS > 0
+                    and isinstance(
+                        self.response,
+                        (
+                            _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
+                            _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
+                        ),
+                    )
                 )
                 (
                     outcome,
@@ -5095,25 +5511,28 @@ class _RobinRunActor:
                 or bool(self.decoder.pending_tool_calls)
             ):
                 return 0
-            rem_total = total_wait_budget - (time.monotonic() - wait_started)
-            if rem_total <= 0.0:
-                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
-                    self.session_id,
-                    "pq_waiting_tools_budget_exhausted",
-                    {
-                        "run_id": self.run.run_id,
-                        "conversation_id": self.decoder.conversation_id,
-                        "request_id": self.decoder.request_id,
-                        "tool_wait_timeouts": tool_wait_timeouts,
-                        "budget_s": total_wait_budget,
-                    },
-                )
-                self._finalize_parked_or_terminal_from_driver(
-                    outcome="FAILED",
-                    reason="waiting_tools_timeout",
-                )
-                return tool_wait_timeouts
-            step_wait = min(probe_interval, rem_total)
+            if total_wait_budget > 0.0:
+                rem_total = total_wait_budget - (time.monotonic() - wait_started)
+                if rem_total <= 0.0:
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "pq_waiting_tools_budget_exhausted",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": self.decoder.conversation_id,
+                            "request_id": self.decoder.request_id,
+                            "tool_wait_timeouts": tool_wait_timeouts,
+                            "budget_s": total_wait_budget,
+                        },
+                    )
+                    self._finalize_parked_or_terminal_from_driver(
+                        outcome="FAILED",
+                        reason="waiting_tools_timeout",
+                    )
+                    return tool_wait_timeouts
+                step_wait = min(probe_interval, rem_total)
+            else:
+                step_wait = probe_interval
             try:
                 await asyncio.wait_for(
                     self.tools_resumed_event.wait(),
@@ -5146,39 +5565,94 @@ class _RobinRunActor:
                     )
                 )
                 if self.decoder.conversation_id and self.decoder.request_id:
-                    await self._ensure_fresh_access_token()
-                    probe_rec_timeout = self._effective_reconcile_timeout(
-                        pre_rollover=True
-                    )
-                    rec_probe = await _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns(
-                        self.http_session,
-                        self.access_token,
-                        self.decoder.conversation_id,
-                        self.decoder.request_id,
-                        self.decoder,
-                        device_id=self.device_id,
-                        server_token=self.server_token,
-                        timeout_s=probe_rec_timeout,
-                    )
-                    if rec_probe:
-                        await self.mux_queue.put(("ert_chunks", rec_probe))
-                    if self.decoder.is_completed:
+                    cool_rem_probe = self._robin_host_cooldown_remaining_s()
+                    if cool_rem_probe > 0.0:
                         _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                             self.session_id,
-                            "pq_reconciled_during_waiting_tools",
+                            "pq_waiting_tools_probe_skipped",
                             {
                                 "run_id": self.run.run_id,
                                 "conversation_id": self.decoder.conversation_id,
                                 "request_id": self.decoder.request_id,
-                                "tool_wait_timeouts": tool_wait_timeouts,
+                                "reason": "mux_cooldown",
+                                "cooldown_remaining_s": round(cool_rem_probe, 3),
                             },
                         )
-                        self._finalize_parked_or_terminal_from_driver(
-                            outcome="SUCCEEDED",
-                            reason="turn_completed",
+                    else:
+                        probe_rec_timeout = self._effective_reconcile_timeout(
+                            pre_rollover=True
                         )
-                        return tool_wait_timeouts
-                if (time.monotonic() - wait_started) >= total_wait_budget:
+                        try:
+                            ensure_fn = self._ensure_fresh_access_token
+                            supports_ensure_timeout = self._callable_supports_kwarg(
+                                ensure_fn, "timeout_s"
+                            )
+                            refresh_cap = self._compute_rollover_refresh_budget(
+                                probe_rec_timeout,
+                                probe_rec_timeout,
+                                has_fallback_token=bool(self.access_token),
+                            )
+                            try:
+                                if supports_ensure_timeout:
+                                    await asyncio.wait_for(
+                                        ensure_fn(timeout_s=refresh_cap),
+                                        timeout=self._token_refresh_wait_timeout(
+                                            refresh_cap, outer=True
+                                        ),
+                                    )
+                                else:
+                                    await asyncio.wait_for(
+                                        ensure_fn(), timeout=refresh_cap
+                                    )
+                            except asyncio.TimeoutError:
+                                _llm_log.debug(
+                                    "Robin waiting-tools probe token refresh timed out (run=%s)",
+                                    self.run.run_id,
+                                )
+                            rec_probe = await asyncio.wait_for(
+                                _m_ve_gemini_robin_turn_reconcile._robin_reconcile_via_list_turns(
+                                    self.http_session,
+                                    self.access_token,
+                                    self.decoder.conversation_id,
+                                    self.decoder.request_id,
+                                    self.decoder,
+                                    device_id=self.device_id,
+                                    server_token=self.server_token,
+                                    timeout_s=probe_rec_timeout,
+                                ),
+                                timeout=probe_rec_timeout,
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as probe_exc:
+                            _llm_log.debug(
+                                "Robin waiting-tools probe reconcile failed (run=%s): %s",
+                                self.run.run_id,
+                                probe_exc,
+                            )
+                            rec_probe = []
+                        if rec_probe:
+                            await self.mux_queue.put(("ert_chunks", rec_probe))
+                        if self.decoder.is_completed:
+                            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                                self.session_id,
+                                "pq_reconciled_during_waiting_tools",
+                                {
+                                    "run_id": self.run.run_id,
+                                    "conversation_id": self.decoder.conversation_id,
+                                    "request_id": self.decoder.request_id,
+                                    "tool_wait_timeouts": tool_wait_timeouts,
+                                },
+                            )
+                            self._finalize_parked_or_terminal_from_driver(
+                                outcome="SUCCEEDED",
+                                reason="turn_completed",
+                            )
+                            return tool_wait_timeouts
+                if (
+                    total_wait_budget > 0.0
+                    and (time.monotonic() - wait_started) >= total_wait_budget
+                ):
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
                         "pq_waiting_tools_budget_exhausted",
@@ -5205,17 +5679,58 @@ class _RobinRunActor:
     async def _pq_run_recovery_rollover_loop(
         self, active_recovery_fault: _m_ve_gemini_robin_pq_recovery._RobinPqFault | None
     ) -> tuple[bool, float]:
-        """Run bounded 3-attempt PQ rollover + post-failure reconcile within total recovery budget."""
+        """Run bounded PQ rollover + conditional post-failure reconcile within total recovery budget."""
         recovery_started = time.monotonic()
         budget_s = self._effective_pq_recovery_budget()
         resume_timeout = self._effective_pq_resume_timeout()
         rec_timeout = self._effective_reconcile_timeout(pre_rollover=False)
-        backoff_base = max(0.0, float(self._pq_recovery_backoff_base_seconds))
-        for roll_attempt in range(3):
+        max_attempts = max(1, int(_m_ve_core_config.GEMINI_PQ_RECOVERY_MAX_ATTEMPTS))
+        backoff_base = max(
+            0.0,
+            float(
+                self._pq_recovery_backoff_base_seconds
+                if self._pq_recovery_backoff_base_seconds is not None
+                else _m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_BASE_SECONDS
+            ),
+        )
+        backoff_max = max(
+            0.0, float(_m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_MAX_SECONDS)
+        )
+        jitter_ratio = max(
+            0.0,
+            min(0.95, float(_m_ve_core_config._ROBIN_PQ_RECOVERY_BACKOFF_JITTER_RATIO)),
+        )
+        min_exec_window = max(
+            0.05, float(_m_ve_core_config._ROBIN_PQ_RECOVERY_MIN_EXEC_WINDOW_SECONDS)
+        )
+        unreachable_err_kinds = frozenset(
+            {
+                "get_mux_timeout",
+                "transport_error",
+                "token_refresh_failed",
+                "token_refresh_timeout",
+                "auth_401_refresh_failed",
+                "auth_401_budget_exhausted",
+                "mux_capacity_exhausted",
+            }
+        )
+        for roll_attempt in range(max_attempts):
             rem_budget = budget_s - (time.monotonic() - recovery_started)
             if rem_budget <= 0.0:
                 break
-            sleep_s = min(backoff_base * (2**roll_attempt), rem_budget)
+            raw_backoff = backoff_base * (2**roll_attempt)
+            if backoff_max > 0.0:
+                raw_backoff = min(backoff_max, raw_backoff)
+            if jitter_ratio > 0.0 and raw_backoff > 0.0:
+                raw_backoff *= 1.0 + random.uniform(-jitter_ratio, jitter_ratio)
+                if backoff_max > 0.0:
+                    raw_backoff = min(backoff_max, raw_backoff)
+            cool_rem = self._robin_host_cooldown_remaining_s()
+            wait_s = max(max(0.0, raw_backoff), cool_rem)
+            # Reserve minimum execution window so sleep never starves the final attempt.
+            reserve_exec = min(min_exec_window, rem_budget * 0.5)
+            max_sleep_allowed = max(0.0, rem_budget - reserve_exec)
+            sleep_s = min(wait_s, max_sleep_allowed)
             if sleep_s > 0.0:
                 await asyncio.sleep(sleep_s)
             if (
@@ -5229,20 +5744,18 @@ class _RobinRunActor:
             if rem_budget <= 0.0:
                 break
             step_resume_t = min(resume_timeout, max(0.05, rem_budget))
-            prev_resume_t = self._pq_resume_timeout_seconds
-            self._pq_resume_timeout_seconds = step_resume_t
-            try:
-                rolled_step = await self._call_rollover_pq_stream(
-                    avoid_mux=self._last_pq_rollover_failed_mux,
-                    reason="recovery_retry",
-                )
-            finally:
-                self._pq_resume_timeout_seconds = prev_resume_t
+            self._last_pq_rollover_error_kind = ""
+            rolled_step = await self._call_rollover_pq_stream(
+                avoid_mux=self._last_pq_rollover_failed_mux,
+                reason="recovery_retry",
+                timeout_s=step_resume_t,
+            )
             if rolled_step:
                 if active_recovery_fault is not None:
                     ok_ctx = self._build_pq_run_context(
                         attempt=roll_attempt,
                         elapsed_recovery_s=time.monotonic() - recovery_started,
+                        max_attempts=max_attempts,
                     )
                     ok_plan = _m_ve_gemini_robin_pq_recovery._robin_plan_pq_recovery(
                         active_recovery_fault, ok_ctx
@@ -5257,8 +5770,25 @@ class _RobinRunActor:
             if self.resume_turn_already_finished:
                 break
             rem_budget = budget_s - (time.monotonic() - recovery_started)
-            if rem_budget <= 0.05:
+            if rem_budget <= float(_m_ve_core_config._ROBIN_ROLLOVER_MIN_BUDGET_S):
                 break
+            last_err_kind = str(self._last_pq_rollover_error_kind or "").strip()
+            cool_rem_post = self._robin_host_cooldown_remaining_s()
+            if last_err_kind in unreachable_err_kinds or cool_rem_post > 0.0:
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "pq_recovery_reconcile_skipped",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": self.decoder.conversation_id,
+                        "request_id": self.decoder.request_id,
+                        "stage": "post_rollover",
+                        "attempt": roll_attempt + 1,
+                        "error_kind": last_err_kind,
+                        "cooldown_remaining_s": round(cool_rem_post, 3),
+                    },
+                )
+                continue
             ensure_fn = self._ensure_fresh_access_token
             supports_ensure_timeout = self._callable_supports_kwarg(
                 ensure_fn, "timeout_s"
@@ -5283,7 +5813,7 @@ class _RobinRunActor:
                     refresh_cap,
                 )
             rem_budget = budget_s - (time.monotonic() - recovery_started)
-            if rem_budget <= 0.05:
+            if rem_budget <= float(_m_ve_core_config._ROBIN_ROLLOVER_MIN_BUDGET_S):
                 break
             step_rec_t = min(rec_timeout, rem_budget)
             t_rec_fail = time.monotonic()
@@ -5329,6 +5859,7 @@ class _RobinRunActor:
         reason: str = "",
     ) -> _m_ve_gemini_robin_h2_mux._RobinHTTP2Response | None:
         """Prepare a new `resumeTurn` ProcessQuery stream without mutating active stream state."""
+        self._last_pq_rollover_error_kind = ""
         conv_id = self.decoder.conversation_id
         req_id = self.decoder.request_id
         if not (conv_id and req_id):
@@ -5411,6 +5942,7 @@ class _RobinRunActor:
                     budget_starved = self._is_open_budget_starved(
                         eff_timeout, open_timeout_s
                     )
+                    self._last_pq_rollover_error_kind = "token_refresh_failed"
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
                         "pq_rollover_failed",
@@ -5508,7 +6040,7 @@ class _RobinRunActor:
                     err_out=post_err_out,
                     timeout_s=rem,
                 ),
-                timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
+                timeout=rem + _m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S,
             )
             in_h2_post_phase = False
             if (
@@ -5533,6 +6065,7 @@ class _RobinRunActor:
                     budget_starved = self._is_open_budget_starved(
                         eff_timeout, open_timeout_s
                     )
+                    self._last_pq_rollover_error_kind = "auth_401_budget_exhausted"
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
                         "pq_rollover_failed",
@@ -5625,6 +6158,7 @@ class _RobinRunActor:
                     budget_starved = self._is_open_budget_starved(
                         eff_timeout, open_timeout_s
                     )
+                    self._last_pq_rollover_error_kind = "auth_401_refresh_failed"
                     _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                         self.session_id,
                         "pq_rollover_failed",
@@ -5675,7 +6209,7 @@ class _RobinRunActor:
                         err_out=post_err_out,
                         timeout_s=rem,
                     ),
-                    timeout=rem + self._IO_WAIT_OUTER_GRACE_S,
+                    timeout=rem + _m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S,
                 )
                 in_h2_post_phase = False
             if new_resp is None:
@@ -5727,6 +6261,7 @@ class _RobinRunActor:
                     or "requested turn to resume" in err_detail_low
                 ):
                     self.resume_turn_already_finished = True
+                self._last_pq_rollover_error_kind = str(err_kind or "")
                 _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                     self.session_id,
                     "pq_rollover_failed",
@@ -5764,6 +6299,7 @@ class _RobinRunActor:
             budget_starved = self._is_open_budget_starved(eff_timeout, open_timeout_s)
             suppress_avoid_mux = budget_starved
             triggered_avoid_mux = False
+            is_get_mux_timeout = False
             if in_h2_post_phase:
                 is_get_mux_timeout = post_err_out.get(
                     "error_kind"
@@ -5785,9 +6321,17 @@ class _RobinRunActor:
                 if in_h2_post_phase
                 else cur_phase
             )
-            err_kind_val = (
-                str(post_err_out.get("error_kind") or "") if in_h2_post_phase else ""
-            ) or "timeout"
+            if in_h2_post_phase and is_get_mux_timeout:
+                err_kind_val = "get_mux_timeout"
+            elif cur_phase in ("token_refresh", "auth_401_token_refresh"):
+                err_kind_val = "token_refresh_timeout"
+            else:
+                err_kind_val = (
+                    str(post_err_out.get("error_kind") or "")
+                    if in_h2_post_phase
+                    else ""
+                ) or "timeout"
+            self._last_pq_rollover_error_kind = err_kind_val
             _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                 self.session_id,
                 "pq_rollover_failed",
@@ -5942,18 +6486,14 @@ class _RobinRunActor:
         ert_force_token_refresh: bool,
     ) -> tuple[object | None, int, object | None, bool, str]:
         """Attempt to open or reconnect the ERT stream. Returns (cur_iter, failures, avoid_mux, force_refresh, action)."""
-        if not self.decoder.conversation_id:
-            await asyncio.sleep(0.1)
-            return (
-                None,
-                ert_connect_failures,
-                ert_avoid_mux,
-                ert_force_token_refresh,
-                "continue",
-            )
-        await self._ensure_fresh_access_token(force=ert_force_token_refresh)
-        ert_force_token_refresh = False
-        if self._ert_handing_over or self._is_ert_closing():
+        if (
+            self._ert_handing_over
+            or self._is_ert_closing()
+            or self.run.execution_state == "TERMINAL"
+            or self.decoder.is_completed
+            or self.pq_recovery_exhausted
+            or self.run.cancellation_state != "NONE"
+        ):
             return (
                 None,
                 ert_connect_failures,
@@ -5961,61 +6501,33 @@ class _RobinRunActor:
                 ert_force_token_refresh,
                 "break",
             )
-        shared_mux = getattr(self.response, "_mux", None)
+        if not self.decoder.conversation_id:
+            await asyncio.sleep(
+                _m_ve_core_config._ROBIN_ERT_CONVERSATION_WAIT_INTERVAL_SECONDS
+            )
+            return (
+                None,
+                ert_connect_failures,
+                ert_avoid_mux,
+                ert_force_token_refresh,
+                "continue",
+            )
         ert_open_timeout = self._effective_pq_resume_timeout()
-        open_err_out: dict[str, object] = {}
-        open_timed_out = False
-        try:
-            if ert_avoid_mux is not None:
-                ert_resp, ert_iter = await asyncio.wait_for(
-                    _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                        self.http_session,
-                        self.access_token,
-                        self.decoder.conversation_id,
-                        server_token=self.server_token,
-                        mux=None,
-                        timeout_s=ert_open_timeout,
-                        avoid_mux=ert_avoid_mux,
-                        err_out=open_err_out,
-                    ),
-                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
-                )
-            else:
-                ert_resp, ert_iter = await asyncio.wait_for(
-                    _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                        self.http_session,
-                        self.access_token,
-                        self.decoder.conversation_id,
-                        server_token=self.server_token,
-                        mux=shared_mux,
-                        timeout_s=ert_open_timeout,
-                        err_out=open_err_out,
-                    ),
-                    timeout=ert_open_timeout + self._IO_WAIT_OUTER_GRACE_S,
-                )
-        except asyncio.TimeoutError:
-            open_timed_out = True
-            is_get_mux_timeout = open_err_out.get(
-                "error_kind"
-            ) == "get_mux_timeout" or (
-                open_err_out.get("phase") == "get_mux"
-                and open_err_out.get("attempted_mux") is None
-            )
-            if not is_get_mux_timeout:
-                ert_avoid_mux = open_err_out.get("attempted_mux") or (
-                    None if ert_avoid_mux is not None else shared_mux
-                )
-            else:
-                ert_avoid_mux = None
-            _llm_log.warning(
-                "Robin ERT driver stream open timed out after %.1fs (run=%s)",
-                ert_open_timeout,
-                self.run.run_id,
-            )
-            ert_resp, ert_iter = None, None
-        if self._ert_handing_over or self._is_ert_closing():
-            if ert_resp is not None:
-                await self._release_ert_response_async(ert_resp, reset=True)
+        ert_resp, ert_iter, open_err_out = await self._ensure_ert_stream_connected(
+            timeout_s=ert_open_timeout,
+            force_reconnect=bool(ert_avoid_mux is not None or ert_force_token_refresh),
+            avoid_mux=ert_avoid_mux,
+            force_token_refresh=ert_force_token_refresh,
+        )
+        ert_force_token_refresh = False
+        if (
+            self._ert_handing_over
+            or self._is_ert_closing()
+            or self.run.execution_state == "TERMINAL"
+            or self.decoder.is_completed
+            or self.pq_recovery_exhausted
+            or self.run.cancellation_state != "NONE"
+        ):
             return (
                 None,
                 ert_connect_failures,
@@ -6024,26 +6536,50 @@ class _RobinRunActor:
                 "break",
             )
         if ert_resp is None or ert_iter is None:
-            if not open_timed_out:
-                err_kind = str(open_err_out.get("error_kind") or "")
-                if err_kind == "auth_401":
-                    ert_force_token_refresh = True
-                if err_kind in ("open_timeout", "transport_error"):
-                    ert_avoid_mux = open_err_out.get("mux") or open_err_out.get(
-                        "attempted_mux"
-                    )
-                else:
-                    ert_avoid_mux = None
-            ert_connect_failures += 1
-            if ert_connect_failures >= 5:
-                return (
-                    None,
-                    ert_connect_failures,
-                    ert_avoid_mux,
-                    ert_force_token_refresh,
-                    "break",
+            open_timed_out = bool(open_err_out.get("timed_out"))
+            err_kind = str(open_err_out.get("error_kind") or "")
+            if open_timed_out:
+                _llm_log.warning(
+                    "Robin ERT driver stream open timed out after %.1fs (run=%s)",
+                    ert_open_timeout,
+                    self.run.run_id,
                 )
-            await asyncio.sleep(0.5)
+            if err_kind == "auth_401":
+                ert_force_token_refresh = True
+            is_get_mux_timeout = err_kind == "get_mux_timeout" or (
+                open_err_out.get("phase") == "get_mux"
+                and open_err_out.get("attempted_mux") is None
+            )
+            if not is_get_mux_timeout and err_kind in (
+                "open_timeout",
+                "transport_error",
+            ):
+                ert_avoid_mux = open_err_out.get("mux") or open_err_out.get(
+                    "attempted_mux"
+                )
+            else:
+                ert_avoid_mux = None
+            ert_connect_failures += 1
+            base_s = max(
+                0.05,
+                float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS),
+            )
+            max_s = max(
+                base_s,
+                float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS),
+            )
+            jitter = max(
+                0.0,
+                min(
+                    0.95,
+                    float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_JITTER_RATIO),
+                ),
+            )
+            sleep_s = min(max_s, base_s * (2 ** min(10, ert_connect_failures - 1)))
+            if jitter > 0.0 and sleep_s > 0.0:
+                sleep_s *= 1.0 + random.uniform(-jitter, jitter)
+                sleep_s = max(0.05, min(max_s, sleep_s))
+            await asyncio.sleep(sleep_s)
             return (
                 None,
                 ert_connect_failures,
@@ -6051,23 +6587,6 @@ class _RobinRunActor:
                 ert_force_token_refresh,
                 "continue",
             )
-        async with self._get_ert_open_lock():
-            if self._ert_handing_over or self._is_ert_closing():
-                await self._release_ert_response_async(ert_resp, reset=True)
-                return (
-                    None,
-                    ert_connect_failures,
-                    ert_avoid_mux,
-                    ert_force_token_refresh,
-                    "break",
-                )
-            self._attach_ert_write_guard(ert_resp)
-            self.ert_response = ert_resp
-            self.ert_iterator = ert_iter
-            self.ert_opened_monotonic = time.monotonic()
-            self._ert_last_ping_alive_monotonic = 0.0
-            self.ert_rollover_deferred = False
-            self.run.ert_transport_state = "OPEN"
         return ert_iter, 0, None, False, "ok"
 
     def _commit_ert_wakeup_reconnect(self, now_mono: float, reason: str) -> None:
@@ -6139,8 +6658,9 @@ class _RobinRunActor:
         # Branch 2b: deterministic HTTP/2 PING liveness probe racing with inbound ERT frame.
         if next_ert_task is not None and next_ert_task.done():
             return False, None
-        ping_reprobe_interval_s = float(
-            _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS
+        ping_reprobe_interval_s = max(
+            0.05,
+            float(_m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS),
         )
         if (
             self._ert_last_ping_alive_monotonic > 0.0
@@ -6148,20 +6668,34 @@ class _RobinRunActor:
             < ping_reprobe_interval_s
         ):
             return False, None
+        ping_status_fn = getattr(ert_resp, "ping_status", None)
         ping_fn = getattr(ert_resp, "ping", None)
-        can_ping = callable(ping_fn) and (
-            ert_mux is None or callable(getattr(ert_mux, "ping", None))
+        can_ping = (callable(ping_status_fn) or callable(ping_fn)) and (
+            ert_mux is None
+            or callable(getattr(ert_mux, "ping_status", None))
+            or callable(getattr(ert_mux, "ping", None))
         )
-        if can_ping and callable(ping_fn):
-            ping_call = ping_fn
+        if can_ping:
+            use_status_fn = ping_status_fn if callable(ping_status_fn) else None
+            use_bool_fn = ping_fn if callable(ping_fn) else None
 
-            async def _run_ping() -> bool:
-                res = ping_call()
-                if inspect.isawaitable(res):
-                    return bool(await res)
-                return bool(res)
+            async def _run_ping_status() -> Literal[
+                "alive", "transient_timeout", "dead"
+            ]:
+                if use_status_fn is not None:
+                    res = use_status_fn()
+                    val = await res if inspect.isawaitable(res) else res
+                    if val in ("alive", "transient_timeout", "dead"):
+                        return val
+                    return "alive" if bool(val) else "dead"
+                assert use_bool_fn is not None
+                res = use_bool_fn()
+                val = await res if inspect.isawaitable(res) else res
+                return "alive" if bool(val) else "dead"
 
-            ping_task: asyncio.Task[bool] = asyncio.create_task(_run_ping())
+            ping_task: asyncio.Task[Literal["alive", "transient_timeout", "dead"]] = (
+                asyncio.create_task(_run_ping_status())
+            )
             try:
                 if next_ert_task is not None:
                     done, _ = await asyncio.wait(
@@ -6180,22 +6714,38 @@ class _RobinRunActor:
             if next_ert_task is not None and next_ert_task in done:
                 return False, None
             try:
-                alive = bool(ping_task.result())
+                status_val = ping_task.result()
             except asyncio.CancelledError:
-                raise
+                cur_t = asyncio.current_task()
+                if cur_t is not None and cur_t.cancelling() > 0:
+                    raise
+                status_val = "dead"
             except Exception:
-                alive = False
+                status_val = "dead"
             if (
                 self._is_ert_closing()
                 or self.decoder.is_completed
                 or self.ert_response is not ert_resp
             ):
                 return False, None
-            if alive:
+            if status_val == "alive":
                 self._ert_last_ping_alive_monotonic = time.monotonic()
                 _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                     self.session_id,
                     "ert_ping_alive",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": self.decoder.conversation_id,
+                        "step_announced": self.decoder.step_announced_count,
+                        "step_received": self.decoder.step_ert_received_count,
+                    },
+                )
+                return False, None
+            if status_val == "transient_timeout":
+                self._ert_last_ping_alive_monotonic = time.monotonic()
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "ert_ping_timeout_transient",
                     {
                         "run_id": self.run.run_id,
                         "conversation_id": self.decoder.conversation_id,
@@ -6305,23 +6855,45 @@ class _RobinRunActor:
     ) -> tuple[object | None, bool]:
         """Handle ERT stream teardown after inner pump exit. Returns (next_cur_iter, should_break)."""
         self.decoder.on_ert_stream_rollover()
-        if self.ert_iterator is not None and self.ert_iterator is not cur_iter:
+        if (
+            self.ert_iterator is not None
+            and self.ert_iterator is not cur_iter
+            and self._is_ert_response_alive(self.ert_response)
+        ):
+            _llm_log.debug(
+                "Robin ERT driver switched to newer stream generation (run=%s ert_stream_gen=%d)",
+                self.run.run_id,
+                self._ert_stream_gen,
+            )
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_stream_gen_switched",
+                {
+                    "run_id": self.run.run_id,
+                    "ert_stream_gen": self._ert_stream_gen,
+                },
+            )
             return self.ert_iterator, False
         if self.ert_response is not None:
             old_ert_resp = self.ert_response
             self.ert_response = None
             self.ert_iterator = None
+            cleanup_cap = min(
+                float(
+                    _m_ve_core_config._ROBIN_ERT_DISCONNECT_ROLLOVER_CLEANUP_CAP_SECONDS
+                ),
+                self._effective_pq_resume_timeout(),
+            )
             try:
                 old_ert_resp.keep_open = False
-                rel_timeout = min(2.0, self._effective_pq_resume_timeout())
                 await asyncio.wait_for(
                     self._release_ert_response_async(old_ert_resp, reset=True),
-                    timeout=rel_timeout,
+                    timeout=cleanup_cap,
                 )
             except asyncio.TimeoutError:
                 _llm_log.debug(
                     "Robin ERT old stream async release timed out after %.1fs (run=%s)",
-                    min(2.0, self._effective_pq_resume_timeout()),
+                    cleanup_cap,
                     self.run.run_id,
                 )
             except Exception as rel_exc:
@@ -6360,7 +6932,9 @@ class _RobinRunActor:
             self.decoder.ert_session_complete = False
         self.run.ert_transport_state = "ROLLING_OVER"
         if not wakeup_reconnect:
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(
+                _m_ve_core_config._ROBIN_ERT_ROLLOVER_RECONNECT_DELAY_SECONDS
+            )
         return None, False
 
     async def _ert_driver_loop(self, initial_iter: Any = None) -> None:
@@ -6391,12 +6965,15 @@ class _RobinRunActor:
                     if open_action == "continue":
                         continue
 
-                use_ert_watchdog = GEMINI_ERT_ROLLOVER_SECONDS > 0 and isinstance(
-                    self.ert_response,
-                    (
-                        _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
-                        _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
-                    ),
+                use_ert_watchdog = (
+                    _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS > 0
+                    and isinstance(
+                        self.ert_response,
+                        (
+                            _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
+                            _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
+                        ),
+                    )
                 )
                 next_ert_task: asyncio.Task[bytes] | None = None
                 wakeup_reconnect = False
@@ -6501,7 +7078,9 @@ class _RobinRunActor:
                         wait_timeout: float | None = None
                         if use_ert_watchdog:
                             elapsed = time.monotonic() - self.ert_opened_monotonic
-                            remaining = GEMINI_ERT_ROLLOVER_SECONDS - elapsed
+                            remaining = (
+                                _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS - elapsed
+                            )
                             if remaining <= 0 or self.ert_rollover_deferred:
                                 if (
                                     busy_with_tools
@@ -6512,16 +7091,21 @@ class _RobinRunActor:
                                     )
                                 ):
                                     self.ert_rollover_deferred = True
-                                    remaining = _ERT_POLL_TIMEOUT_SECONDS
+                                    remaining = (
+                                        _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+                                    )
                                 else:
                                     break
                             wait_timeout = (
-                                min(max(0.1, remaining), _ERT_POLL_TIMEOUT_SECONDS)
+                                min(
+                                    max(0.1, remaining),
+                                    _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS,
+                                )
                                 if needs_async_poll
                                 else max(0.1, remaining)
                             )
                         elif needs_async_poll:
-                            wait_timeout = _ERT_POLL_TIMEOUT_SECONDS
+                            wait_timeout = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
                         if (
                             has_unmatched_pq_tools
                             and self._ert_last_ping_alive_monotonic > 0.0
@@ -6529,7 +7113,7 @@ class _RobinRunActor:
                             reprobe_rem = max(
                                 0.02,
                                 float(
-                                    _m_ve_gemini_robin_h2_mux._RobinHTTP2Mux.DEFAULT_WRITE_TIMEOUT_SECONDS
+                                    _m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS
                                 )
                                 - (
                                     time.monotonic()
@@ -6621,9 +7205,64 @@ class _RobinRunActor:
             nonlocal presence_avoid_mux
             if _presence_should_stop():
                 return
+            cool_rem_pres = self._robin_host_cooldown_remaining_s()
+            if cool_rem_pres > 0.0:
+                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                    self.session_id,
+                    "presence_skipped_mux_cooldown",
+                    {
+                        "run_id": self.run.run_id,
+                        "conversation_id": conv_id,
+                        "is_initial": is_initial,
+                        "cooldown_remaining_s": round(cool_rem_pres, 3),
+                    },
+                )
+                return
             pres_timeout = self._effective_ert_io_timeout()
+            io_grace_s = float(_m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S)
             try:
-                await self._ensure_fresh_access_token()
+                ensure_fn = self._ensure_fresh_access_token
+                supports_ensure_timeout = self._callable_supports_kwarg(
+                    ensure_fn, "timeout_s"
+                )
+                refresh_cap = self._compute_rollover_refresh_budget(
+                    pres_timeout,
+                    pres_timeout,
+                    has_fallback_token=bool(self.access_token),
+                )
+                try:
+                    if supports_ensure_timeout:
+                        await asyncio.wait_for(
+                            ensure_fn(timeout_s=refresh_cap),
+                            timeout=self._token_refresh_wait_timeout(
+                                refresh_cap, outer=True
+                            ),
+                        )
+                    else:
+                        await asyncio.wait_for(ensure_fn(), timeout=refresh_cap)
+                except asyncio.TimeoutError:
+                    if not self.access_token:
+                        raise
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "presence_timeout",
+                        {
+                            "run_id": self.run.run_id,
+                            "kind": "initial" if is_initial else "periodic",
+                            "conv_id": conv_id,
+                            "first_phase": "token_refresh",
+                            "first_error_kind": "token_refresh_timeout",
+                            "retry_phase": "",
+                            "retry_error_kind": "",
+                            "avoid_mux_retried": False,
+                            "timeout_seconds": float(refresh_cap),
+                        },
+                    )
+                    _llm_log.debug(
+                        "Robin Presence token refresh timed out; continuing with existing token (run=%s budget=%.2fs)",
+                        self.run.run_id,
+                        refresh_cap,
+                    )
                 if _presence_should_stop():
                     return
                 if presence_avoid_mux is not None and (
@@ -6667,7 +7306,7 @@ class _RobinRunActor:
                             avoid_mux=presence_avoid_mux,
                             err_out=pres_err_out,
                         ),
-                        timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
+                        timeout=pres_timeout + io_grace_s,
                     )
                     presence_avoid_mux = None
                     return
@@ -6703,7 +7342,7 @@ class _RobinRunActor:
                                     avoid_mux=failed_mux,
                                     err_out=retry_err_out,
                                 ),
-                                timeout=pres_timeout + self._IO_WAIT_OUTER_GRACE_S,
+                                timeout=pres_timeout + io_grace_s,
                             )
                             presence_avoid_mux = None
                             return
@@ -6788,7 +7427,7 @@ class _RobinRunActor:
                 await _send_one_presence(is_initial=True)
             while not _presence_should_stop():
                 await asyncio.sleep(
-                    _m_ve_gemini_common_models.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
+                    _m_ve_core_config.GEMINI_ROBIN_PRESENCE_INTERVAL_SECONDS
                 )
                 if _presence_should_stop():
                     break
@@ -6830,127 +7469,66 @@ class _RobinRunActor:
             and not self._ert_handing_over
             and (self.ert_pump_task is None or self.ert_pump_task.done())
         ):
+            if not self._is_ert_response_alive(self.ert_response):
+                force_refresh_next = False
+                for open_attempt in range(2):
+                    try:
+                        (
+                            ert_resp,
+                            ert_iter,
+                            open_err_out,
+                        ) = await self._ensure_ert_stream_connected(
+                            timeout_s=ert_io_timeout,
+                            force_reconnect=(open_attempt > 0),
+                            force_token_refresh=force_refresh_next,
+                        )
+                    except asyncio.CancelledError:
+                        cur_task = asyncio.current_task()
+                        if self._is_ert_closing() and (
+                            cur_task is None or cur_task.cancelling() == 0
+                        ):
+                            return
+                        raise
+                    if self._is_ert_closing() or _is_turn_remotely_ended():
+                        return
+                    if ert_resp is not None and ert_iter is not None:
+                        break
+                    open_timed_out = bool(open_err_out.get("timed_out"))
+                    if open_timed_out:
+                        _llm_log.warning(
+                            "Robin ERT stream open timed out after %.1fs (run=%s)",
+                            ert_io_timeout,
+                            self.run.run_id,
+                        )
+                    if (
+                        open_attempt == 0
+                        and not open_timed_out
+                        and str(open_err_out.get("error_kind") or "") == "auth_401"
+                    ):
+                        now_401 = time.monotonic()
+                        last_401 = float(
+                            getattr(self, "_ert_last_401_force_refresh_mono", 0.0)
+                            or 0.0
+                        )
+                        auth_401_cool = float(
+                            _m_ve_core_config._ROBIN_ERT_AUTH_401_COOLDOWN_SECONDS
+                        )
+                        if last_401 == 0.0 or (now_401 - last_401) >= auth_401_cool:
+                            self._ert_last_401_force_refresh_mono = now_401
+                            force_refresh_next = True
+                            continue
+                    break
             async with self._get_ert_open_lock():
                 if (
-                    not self._is_ert_closing()
+                    self.ert_iterator is not None
+                    and not self._is_ert_closing()
                     and not self._ert_handing_over
                     and not _is_turn_remotely_ended()
                     and (self.ert_pump_task is None or self.ert_pump_task.done())
                 ):
-                    if self.ert_response is None:
-                        await self._ensure_fresh_access_token()
-                        if self._is_ert_closing() or _is_turn_remotely_ended():
-                            return
-                        for open_attempt in range(2):
-                            shared_mux = (
-                                getattr(self.response, "_mux", None)
-                                if open_attempt == 0
-                                else None
-                            )
-                            if shared_mux is not None:
-                                pk = getattr(shared_mux, "pool_key", None)
-                                expected_auth = f"Bearer {self.access_token}"
-                                if (
-                                    isinstance(pk, tuple)
-                                    and len(pk) >= 2
-                                    and pk[1]
-                                    and pk[1] != expected_auth
-                                ):
-                                    shared_mux = None
-                            open_err_out: dict[str, object] = {}
-                            open_timed_out = False
-                            io_task = asyncio.create_task(
-                                _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
-                                    self.http_session,
-                                    self.access_token,
-                                    conv_id,
-                                    server_token=self.server_token,
-                                    mux=shared_mux,
-                                    timeout_s=ert_io_timeout,
-                                    err_out=open_err_out,
-                                )
-                            )
-                            self._ert_inflight_tasks.add(io_task)
-                            io_task.add_done_callback(self._ert_inflight_tasks.discard)
-                            try:
-                                ert_resp, ert_iter = await asyncio.wait_for(
-                                    io_task,
-                                    timeout=ert_io_timeout
-                                    + self._IO_WAIT_OUTER_GRACE_S,
-                                )
-                            except asyncio.TimeoutError:
-                                _llm_log.warning(
-                                    "Robin ERT stream open timed out after %.1fs (run=%s)",
-                                    ert_io_timeout,
-                                    self.run.run_id,
-                                )
-                                open_timed_out = True
-                                ert_resp, ert_iter = None, None
-                            except asyncio.CancelledError:
-                                cur_task = asyncio.current_task()
-                                if self._is_ert_closing() and (
-                                    cur_task is None or cur_task.cancelling() == 0
-                                ):
-                                    return
-                                raise
-                            if self._is_ert_closing() or _is_turn_remotely_ended():
-                                if ert_resp is not None:
-                                    try:
-                                        await self._release_ert_response_async(ert_resp)
-                                    except Exception:
-                                        pass
-                                return
-                            if ert_resp is not None and ert_iter is not None:
-                                self._attach_ert_write_guard(ert_resp)
-                                self.ert_response = ert_resp
-                                self.ert_iterator = ert_iter
-                                self.ert_opened_monotonic = time.monotonic()
-                                self._ert_last_ping_alive_monotonic = 0.0
-                                self.ert_rollover_deferred = False
-                                self.run.ert_transport_state = "OPEN"
-                                break
-                            if ert_resp is not None:
-                                try:
-                                    await self._release_ert_response_async(ert_resp)
-                                except Exception:
-                                    pass
-                            if (
-                                open_attempt == 0
-                                and not open_timed_out
-                                and str(open_err_out.get("error_kind") or "")
-                                == "auth_401"
-                            ):
-                                now_401 = time.monotonic()
-                                last_401 = float(
-                                    getattr(
-                                        self, "_ert_last_401_force_refresh_mono", 0.0
-                                    )
-                                    or 0.0
-                                )
-                                if last_401 == 0.0 or (now_401 - last_401) >= 5.0:
-                                    prev_token = self.access_token
-                                    self._ert_last_401_force_refresh_mono = now_401
-                                    await self._ensure_fresh_access_token(force=True)
-                                    if (
-                                        self._is_ert_closing()
-                                        or _is_turn_remotely_ended()
-                                    ):
-                                        return
-                                    if (
-                                        self.access_token != prev_token
-                                        or shared_mux is not None
-                                    ):
-                                        continue
-                            break
-                    if (
-                        self.ert_iterator is not None
-                        and not self._is_ert_closing()
-                        and not _is_turn_remotely_ended()
-                        and (self.ert_pump_task is None or self.ert_pump_task.done())
-                    ):
-                        self.ert_pump_task = asyncio.create_task(
-                            self._ert_driver_loop(self.ert_iterator)
-                        )
+                    self.ert_pump_task = asyncio.create_task(
+                        self._ert_driver_loop(self.ert_iterator)
+                    )
 
         if (
             self.presence_task is None

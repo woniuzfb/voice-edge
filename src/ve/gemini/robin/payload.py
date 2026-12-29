@@ -8,7 +8,6 @@ from ve.gemini.common.store import _robin_trailing_user_start_index
 from ve.gemini.common.models import _dsh_stringify_tool_output
 from ve.gemini.common.models import _dsh_is_tool_error
 from ve.gemini.common.models import _RobinAttachmentSpec
-from ve.gemini.common.models import GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
 
 from collections.abc import Mapping
 from typing import (
@@ -26,6 +25,7 @@ import struct
 import time
 import uuid
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.common.store as _m_ve_gemini_common_store
@@ -586,19 +586,24 @@ def _robin_build_execute_remote_tools_failure_frame(
     )
 
 
-def _robin_truncate_tool_output(text: str, max_chars: int = 120000) -> str:
+def _robin_truncate_tool_output(text: str, max_chars: int | None = None) -> str:
     """Truncate oversized tool output (90,000 head + 20,000 tail at 120,000 limit) so ERT frames stay within server limits."""
+    eff_max = (
+        _m_ve_core_config._ROBIN_TOOL_OUTPUT_MAX_CHARS
+        if max_chars is None
+        else int(max_chars)
+    )
     s = str(text or "")
-    if len(s) <= max_chars:
+    if len(s) <= eff_max:
         return s
-    if max_chars == 120000:
+    if eff_max == 120000:
         head_len = 90000
         tail_len = 20000
     else:
-        head_len = int(max_chars * 0.75)
-        tail_len = max(0, int(max_chars / 6))
+        head_len = int(eff_max * 0.75)
+        tail_len = max(0, int(eff_max / 6))
     if tail_len < 100 or head_len + tail_len >= len(s):
-        return s[:max_chars]
+        return s[:eff_max]
     omitted = len(s) - head_len - tail_len
     return (
         f"{s[:head_len]}\n"
@@ -612,16 +617,21 @@ GEMINI_ROBIN_COMMAND_TRUNCATION_SUFFIX = "\n[...truncated]"
 
 def _robin_truncate_command_output(
     text: str,
-    max_chars: int = GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS,
+    max_chars: int | None = None,
 ) -> str:
     """Truncate `run_command` / `command_status` output while preserving the tail traceback and exit status."""
+    eff_max = (
+        _m_ve_core_config.GEMINI_ROBIN_COMMAND_OUTPUT_MAX_CHARS
+        if max_chars is None
+        else int(max_chars)
+    )
     s = str(text or "")
-    if len(s) <= max_chars:
+    if len(s) <= eff_max:
         return s
     marker = "\n[...truncated...]\n"
-    if max_chars <= len(marker) + 32:
-        return s[:max_chars] + GEMINI_ROBIN_COMMAND_TRUNCATION_SUFFIX
-    budget = max_chars - len(marker)
+    if eff_max <= len(marker) + 32:
+        return s[:eff_max] + GEMINI_ROBIN_COMMAND_TRUNCATION_SUFFIX
+    budget = eff_max - len(marker)
     tail_len = min(4000, budget // 2)
     head_len = budget - tail_len
     return f"{s[:head_len]}{marker}{s[-tail_len:]}"
@@ -902,26 +912,30 @@ def _robin_parse_env_int(
 
 def _robin_step_config() -> tuple[int, int, int, int]:
     """Dynamically read Robin step governance thresholds from environment variables."""
+    limit_default = int(_m_ve_core_config._ROBIN_STEP_LIMIT_DEFAULT)
+    wait_warn_default = int(_m_ve_core_config._ROBIN_STEP_WAIT_AGENT_WARN_DEFAULT)
+    high_warn_default = int(_m_ve_core_config._ROBIN_STEP_HIGH_WATERMARK_WARN_DEFAULT)
+    interval_default = int(_m_ve_core_config._ROBIN_STEP_WARN_INTERVAL_DEFAULT)
     limit = _robin_parse_env_int(
-        os.getenv("GEMINI_ROBIN_STEP_LIMIT", "120"),
-        default=120,
+        os.getenv("GEMINI_ROBIN_STEP_LIMIT", str(limit_default)),
+        default=limit_default,
         min_value=1,
     )
     wait_warn = _robin_parse_env_int(
-        os.getenv("GEMINI_ROBIN_STEP_WAIT_AGENT_WARN", "95"),
-        default=95,
+        os.getenv("GEMINI_ROBIN_STEP_WAIT_AGENT_WARN", str(wait_warn_default)),
+        default=wait_warn_default,
         allow_zero_disable=True,
         min_value=1,
     )
     high_warn = _robin_parse_env_int(
-        os.getenv("GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN", "105"),
-        default=105,
+        os.getenv("GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN", str(high_warn_default)),
+        default=high_warn_default,
         allow_zero_disable=True,
         min_value=1,
     )
     interval = _robin_parse_env_int(
-        os.getenv("GEMINI_ROBIN_STEP_WARN_INTERVAL", "5"),
-        default=5,
+        os.getenv("GEMINI_ROBIN_STEP_WARN_INTERVAL", str(interval_default)),
+        default=interval_default,
         min_value=1,
     )
     return limit, wait_warn, high_warn, interval
@@ -1116,11 +1130,16 @@ def _robin_build_list_turns_frame(
     conversation_id: str,
     device_id: str = "",
     locale: str = _m_ve_gemini_common_models._ROBIN_DEFAULT_LOCALE,
-    limit: int = 100,
+    limit: int | None = None,
     *,
     bard_mode_id: str | None = None,
 ) -> bytes:
     """Build ListConversationTurnsRequest (`{ 1: conv_id, 2: limit, 4: { 1: 1 }, 6: RequestMetadata, 7: DeviceContext }`)."""
+    eff_limit = (
+        _m_ve_core_config._ROBIN_LIST_TURNS_DEFAULT_LIMIT
+        if limit is None
+        else int(limit)
+    )
     req_meta = _m_ve_gemini_common_protobuf._robin_build_request_metadata(
         locale=locale, device_id=device_id, bard_mode_id=bard_mode_id
     )
@@ -1135,7 +1154,7 @@ def _robin_build_list_turns_frame(
     )
     return (
         _m_ve_gemini_common_protobuf._pb_bytes_field(1, conversation_id)
-        + _m_ve_gemini_common_protobuf._pb_varint_field(2, max(1, int(limit)))
+        + _m_ve_gemini_common_protobuf._pb_varint_field(2, max(1, eff_limit))
         + _m_ve_gemini_common_protobuf._pb_bytes_field(
             4, _m_ve_gemini_common_protobuf._pb_varint_field(1, 1)
         )
@@ -1145,13 +1164,18 @@ def _robin_build_list_turns_frame(
 
 
 def _robin_build_list_conversations_request(
-    limit: int = 20,
+    limit: int | None = None,
     device_id: str = "",
     locale: str = _m_ve_gemini_common_models._ROBIN_DEFAULT_LOCALE,
     *,
     bard_mode_id: str | None = None,
 ) -> bytes:
     """Build ListConversationsRequest (`{ 1: limit, 3: { 1: 0, 4: 0 }, 4: RequestMetadata }`) matching Gemini.app."""
+    eff_limit = (
+        _m_ve_core_config._ROBIN_LIST_CONVERSATIONS_DEFAULT_LIMIT
+        if limit is None
+        else int(limit)
+    )
     req_meta = _m_ve_gemini_common_protobuf._robin_build_request_metadata(
         locale=locale, device_id=device_id, bard_mode_id=bard_mode_id
     )
@@ -1159,7 +1183,7 @@ def _robin_build_list_conversations_request(
         1, 0
     ) + _m_ve_gemini_common_protobuf._pb_varint_field_always(4, 0)
     return (
-        _m_ve_gemini_common_protobuf._pb_varint_field(1, max(1, int(limit)))
+        _m_ve_gemini_common_protobuf._pb_varint_field(1, max(1, eff_limit))
         + _m_ve_gemini_common_protobuf._pb_bytes_field(3, filter_spec)
         + _m_ve_gemini_common_protobuf._pb_bytes_field(4, req_meta)
     )

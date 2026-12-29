@@ -34,6 +34,7 @@ import unicodedata
 import urllib.parse
 import uuid
 
+import ve.core.config as _m_ve_core_config
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 from ve.core.config import (
@@ -57,7 +58,9 @@ class _GeminiDshStore:
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(
-                str(self.db_path), check_same_thread=False, timeout=10.0
+                str(self.db_path),
+                check_same_thread=False,
+                timeout=_m_ve_core_config._ROBIN_SQLITE_CONNECT_TIMEOUT_SECONDS,
             )
         except sqlite3.Error:
             conn = sqlite3.connect(":memory:", check_same_thread=False)
