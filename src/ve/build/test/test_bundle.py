@@ -9,9 +9,12 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import tokenize
+import unittest.mock
 from pathlib import Path
 
+import ve.build.bundle as _m_ve_build_bundle
 from ve.core.paths import project_root
 from ve.testing.harness.dual_mode import (
     candidate_manifest_path,
@@ -70,6 +73,85 @@ def _count_bundled_source_suppressions(root: Path) -> tuple[int, int, int]:
     return src_pyright, src_type, src_noqa
 
 
+def _assert_order_manifest_integrity(root: Path) -> None:
+    order_manifest_p = root / "src" / "ve" / "build" / "order_manifest.json"
+    order_data = json.loads(order_manifest_p.read_text(encoding="utf-8"))
+    nodes = order_data["nodes"]
+    assert isinstance(nodes, list) and len(nodes) > 0
+    assert order_data.get("total_nodes") == len(nodes), (
+        f"order_manifest.json total_nodes={order_data.get('total_nodes')!r} != len(nodes)={len(nodes)}"
+    )
+    assert all("idx" not in node for node in nodes), (
+        "order_manifest.json nodes must not contain redundant 'idx' key"
+    )
+    pairs = [(str(node["module"]), str(node["key"])) for node in nodes]
+    assert len(pairs) == len(set(pairs)), (
+        "order_manifest.json contains duplicate (module, key) entries"
+    )
+
+
+@selftest(domain="build", inline=False)
+def test_order_manifest_static_integrity() -> None:
+    """Verify order_manifest.json integrity and fail-closed rejection of invalid manifests in build_bundle."""
+    root = project_root()
+    _assert_order_manifest_integrity(root)
+
+    # Negative tests for bundle.py fail-closed manifest validation (idx / total_nodes / duplicate)
+    cases: tuple[tuple[str, dict[str, object], str], ...] = (
+        (
+            "forbidden_idx",
+            {
+                "total_nodes": 1,
+                "nodes": [{"idx": 0, "module": "ve.core.config", "key": "X"}],
+            },
+            "forbidden 'idx' key",
+        ),
+        (
+            "total_nodes_mismatch",
+            {
+                "total_nodes": 2,
+                "nodes": [{"module": "ve.core.config", "key": "X"}],
+            },
+            "total_nodes mismatch",
+        ),
+        (
+            "duplicate_pair",
+            {
+                "total_nodes": 2,
+                "nodes": [
+                    {"module": "ve.core.config", "key": "X"},
+                    {"module": "ve.core.config", "key": "X"},
+                ],
+            },
+            "duplicate (module, key)",
+        ),
+    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        out_p = tmp_root / "rejected_voice_edge.py"
+        for case_name, bad_manifest, expected_substr in cases:
+            bad_p = tmp_root / f"{case_name}.json"
+            bad_p.write_text(
+                json.dumps(bad_manifest, indent=2),
+                encoding="utf-8",
+            )
+            raised_msg = ""
+            with unittest.mock.patch.object(
+                _m_ve_build_bundle, "_ORDER_MANIFEST_PATH", bad_p
+            ):
+                try:
+                    _m_ve_build_bundle.build_bundle(
+                        repo_root=root,
+                        output_path=out_p,
+                    )
+                except RuntimeError as exc:
+                    raised_msg = str(exc)
+            assert expected_substr in raised_msg, (
+                f"Expected RuntimeError containing {expected_substr!r} for {case_name}, got {raised_msg!r}"
+            )
+            assert not out_p.exists()
+
+
 @selftest(domain="build", inline=False, tags=("artifact",))
 def test_bundle_candidate_integrity_and_comments() -> None:
     """Verify bundled test/voice_edge.py preserves suppression comments, clean separators, and single main."""
@@ -79,6 +161,7 @@ def test_bundle_candidate_integrity_and_comments() -> None:
     assert cand.is_file(), f"Missing candidate artifact: {cand}"
     assert manifest_p.is_file(), f"Missing candidate manifest: {manifest_p}"
     assert not (root / "src" / "__init__.py").exists(), "src/__init__.py must not exist"
+    _assert_order_manifest_integrity(root)
 
     text = cand.read_text(encoding="utf-8")
     manifest = json.loads(manifest_p.read_text(encoding="utf-8"))

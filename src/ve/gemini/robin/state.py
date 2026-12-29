@@ -3,16 +3,16 @@ from ve.gemini.common.contracts import (
     RobinRunActorProtocol,
     RobinRunStateProtocol,
     _RobinActorT,
-    _RobinAsyncReleasableResponseProtocol,
-    _RobinHandoverPreservableProtocol,
-    _RobinKeepOpenProtocol,
-    _RobinReleasableResponseProtocol,
 )
 from ve.core.ports import register_port_hook as _ve_register_port_hook
 from ve.gemini.robin.payload import _robin_load_lineage_sessions
 from ve.gemini.common.store import _robin_extract_turn_anchors
-from ve.gemini.common.models import _RobinSessionState
-from ve.gemini.robin.projectors import _RobinRunState
+from ve.gemini.common.models import _RobinParkedRegistry, _RobinSessionState
+from ve.gemini.robin.projectors import (
+    _RobinRunState,
+    _SteerLease as _SteerLease,
+    _SteerTransition as _SteerTransition,
+)
 from ve.gemini.common.models import _ROBIN_SESSION_STATE_LOCK
 from ve.gemini.common.models import _ROBIN_SESSION_STATE_CACHE
 from ve.gemini.common.models import _ROBIN_ACTIVE_RUNS
@@ -360,45 +360,134 @@ def _robin_is_anon_boot_only_identity(
     return bool(bk and not fk and sid == bk and (not skey or skey == bk))
 
 
+def _robin_effective_assistant_msgs(
+    msg_seq: Sequence[object],
+) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for raw_m in msg_seq:
+        if not isinstance(raw_m, Mapping):
+            continue
+        m = raw_m if isinstance(raw_m, dict) else dict(raw_m)
+        if str(m.get("role") or "") != "assistant":
+            continue
+        if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
+            m
+        ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(m):
+            continue
+        out.append(m)
+    return out
+
+
+def _robin_effective_assistant_sigs(msg_seq: Sequence[object]) -> tuple[str, ...]:
+    return tuple(
+        f"{m.get('content')!r}|{m.get('tool_calls')!r}"
+        for m in _robin_effective_assistant_msgs(msg_seq)
+    )
+
+
+@dataclass(frozen=True)
+class _RobinCallerLineageSig:
+    """Precomputed caller lineage signature for anonymous boot-key and steer disambiguation."""
+
+    has_messages: bool
+    human_user_count: int
+    assistant_sigs: tuple[str, ...] = ()
+    assistant_tool_call_id_groups: tuple[tuple[str, ...], ...] = ()
+
+
+def _build_robin_caller_lineage_sig(
+    messages: Sequence[object] | None,
+) -> _RobinCallerLineageSig:
+    """Compute `_RobinCallerLineageSig` once per turn with full `tool_injected_media` accounting."""
+    if messages is None:
+        return _RobinCallerLineageSig(has_messages=False, human_user_count=0)
+    human_indices = _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
+        messages
+    )
+    asst_msgs = _robin_effective_assistant_msgs(messages)
+    asst_sigs = tuple(
+        f"{m.get('content')!r}|{m.get('tool_calls')!r}" for m in asst_msgs
+    )
+    asst_tc_groups: list[tuple[str, ...]] = []
+    for asst_m in asst_msgs:
+        raw_tcs = asst_m.get("tool_calls")
+        if not isinstance(raw_tcs, list) or not raw_tcs:
+            asst_tc_groups.append(())
+            continue
+        asst_tc_groups.append(
+            tuple(
+                str(tc.get("id") or "").strip()
+                for tc in raw_tcs
+                if isinstance(tc, Mapping) and str(tc.get("id") or "").strip()
+            )
+        )
+    return _RobinCallerLineageSig(
+        has_messages=True,
+        human_user_count=len(human_indices),
+        assistant_sigs=asst_sigs,
+        assistant_tool_call_id_groups=tuple(asst_tc_groups),
+    )
+
+
+def _is_same_anon_boot_lineage(
+    cand_run: RobinRunStateProtocol,
+    *,
+    caller_boot_key: str = "",
+    caller_full_key: str = "",
+    caller_session_id: str = "",
+    caller_session_key: str = "",
+    caller_sig: _RobinCallerLineageSig | None = None,
+    require_both_anon: bool = True,
+    default_same_when_unverifiable: bool = True,
+    cand_boot_key: str = "",
+    cand_full_key: str = "",
+    cand_session_id: str = "",
+    cand_session_key: str = "",
+) -> bool:
+    """Disambiguate whether an anonymous boot-key candidate shares the caller's lineage."""
+    cand_bk = str(cand_boot_key or cand_run.boot_key or "").strip()
+    cand_fk = str(cand_full_key or cand_run.full_key or "").strip()
+    cand_sid = str(cand_session_id or cand_run.client_session_id or "").strip()
+    cand_skey = str(cand_session_key or cand_run.session_key or "").strip()
+    if not _robin_is_anon_boot_only_identity(cand_bk, cand_fk, cand_sid, cand_skey):
+        return True
+    if require_both_anon:
+        caller_bk = str(caller_boot_key or "").strip()
+        if not (
+            caller_bk
+            and cand_bk == caller_bk
+            and _robin_is_anon_boot_only_identity(
+                caller_bk,
+                caller_full_key,
+                caller_session_id,
+                caller_session_key,
+            )
+        ):
+            return True
+    if caller_sig is None or not caller_sig.has_messages:
+        return default_same_when_unverifiable
+    cand_human_indices = _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
+        cand_run.initial_messages
+    )
+    if not cand_human_indices:
+        return default_same_when_unverifiable
+    return caller_sig.human_user_count > len(cand_human_indices)
+
+
 def _robin_find_active_steer_run_for_keys(
     lookup_keys: Sequence[str],
     *,
     messages: Sequence[object] | None = None,
     caller_full_key: str = "",
+    caller_sig: _RobinCallerLineageSig | None = None,
 ) -> RobinRunStateProtocol | None:
     """Find the newest non-terminal, non-superseded active run with `(conversation_id, request_id)` matching `lookup_keys`."""
     key_set = {str(k).strip() for k in lookup_keys if str(k).strip()}
     if not key_set:
         return None
     caller_full_key_clean = str(caller_full_key or "").strip()
-    cur_human_indices: list[int] | None = None
-
-    def _effective_assistant_msgs(
-        msg_seq: Sequence[object],
-    ) -> list[dict[str, object]]:
-        out: list[dict[str, object]] = []
-        for raw_m in msg_seq:
-            if not isinstance(raw_m, Mapping):
-                continue
-            m = raw_m if isinstance(raw_m, dict) else dict(raw_m)
-            if str(m.get("role") or "") != "assistant":
-                continue
-            if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
-                m
-            ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(m):
-                continue
-            out.append(m)
-        return out
-
-    def _effective_assistant_sigs(msg_seq: Sequence[object]) -> list[str]:
-        return [
-            f"{m.get('content')!r}|{m.get('tool_calls')!r}"
-            for m in _effective_assistant_msgs(msg_seq)
-        ]
-
+    resolved_caller_sig: _RobinCallerLineageSig | None = caller_sig
     pending_conflict_run: RobinRunStateProtocol | None = None
-    caller_asst_msgs_cache: list[dict[str, object]] | None = None
-    caller_asst_sigs_cache: list[str] | None = None
     for run_obj in reversed(list(_ROBIN_ACTIVE_RUNS.values())):
         if run_obj.execution_state == "TERMINAL" or run_obj.superseded_by_steer:
             continue
@@ -432,33 +521,32 @@ def _robin_find_active_steer_run_for_keys(
             caller_has_distinct_full_key = bool(
                 caller_full_key_clean and caller_full_key_clean != run_obj.boot_key
             )
-            src_asst_sigs = _effective_assistant_sigs(run_obj.initial_messages)
-            if messages is not None and caller_asst_msgs_cache is None:
-                caller_asst_msgs_cache = _effective_assistant_msgs(messages)
-                caller_asst_sigs_cache = [
-                    f"{m.get('content')!r}|{m.get('tool_calls')!r}"
-                    for m in caller_asst_msgs_cache
-                ]
+            if resolved_caller_sig is None and messages is not None:
+                resolved_caller_sig = _build_robin_caller_lineage_sig(messages)
+            has_caller_msgs = bool(
+                resolved_caller_sig is not None and resolved_caller_sig.has_messages
+            )
+            src_asst_sigs = _robin_effective_assistant_sigs(run_obj.initial_messages)
+            caller_asst_sigs = (
+                resolved_caller_sig.assistant_sigs
+                if resolved_caller_sig is not None
+                else ()
+            )
+            caller_asst_tc_groups = (
+                resolved_caller_sig.assistant_tool_call_id_groups
+                if resolved_caller_sig is not None
+                else ()
+            )
             if not src_asst_sigs:
-                if messages is None:
+                if not has_caller_msgs:
                     if caller_has_distinct_full_key:
                         continue
-                elif caller_asst_msgs_cache:
+                elif caller_asst_sigs:
                     if caller_has_distinct_full_key:
                         continue
                     ledger_public_ids = run_obj.tool_ledger.by_public_id
                     is_in_turn1_tool_hop = True
-                    for asst_m in caller_asst_msgs_cache:
-                        raw_tcs = asst_m.get("tool_calls")
-                        if not isinstance(raw_tcs, list) or not raw_tcs:
-                            is_in_turn1_tool_hop = False
-                            break
-                        tc_ids = [
-                            str(tc.get("id") or "").strip()
-                            for tc in raw_tcs
-                            if isinstance(tc, Mapping)
-                            and str(tc.get("id") or "").strip()
-                        ]
+                    for tc_ids in caller_asst_tc_groups:
                         if not tc_ids or any(
                             tc_id not in ledger_public_ids for tc_id in tc_ids
                         ):
@@ -467,36 +555,24 @@ def _robin_find_active_steer_run_for_keys(
                     if not is_in_turn1_tool_hop:
                         continue
             else:
-                if messages is None:
+                if not has_caller_msgs:
                     if caller_has_distinct_full_key:
                         continue
                 elif (
-                    not caller_asst_sigs_cache
-                    or len(caller_asst_sigs_cache) < len(src_asst_sigs)
-                    or caller_asst_sigs_cache[: len(src_asst_sigs)] != src_asst_sigs
+                    not caller_asst_sigs
+                    or len(caller_asst_sigs) < len(src_asst_sigs)
+                    or caller_asst_sigs[: len(src_asst_sigs)] != src_asst_sigs
                 ):
                     continue
-            if messages is not None and _robin_is_anon_boot_only_identity(
-                run_obj.boot_key,
-                run_obj.full_key,
-                run_obj.client_session_id,
-                run_obj.session_key,
+            if not _is_same_anon_boot_lineage(
+                run_obj,
+                caller_boot_key=run_obj.boot_key,
+                caller_full_key=caller_full_key_clean,
+                caller_sig=resolved_caller_sig,
+                require_both_anon=False,
+                default_same_when_unverifiable=True,
             ):
-                src_human_indices = (
-                    _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
-                        run_obj.initial_messages
-                    )
-                )
-                if cur_human_indices is None:
-                    cur_human_indices = (
-                        _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
-                            messages
-                        )
-                    )
-                if src_human_indices and len(cur_human_indices) <= len(
-                    src_human_indices
-                ):
-                    continue
+                continue
         if run_obj.steer_pending:
             if pending_conflict_run is None:
                 pending_conflict_run = run_obj
@@ -706,7 +782,7 @@ def _robin_unmark_session_compacted(
 
 _ROBIN_PARKED_STREAMS_LOCK = threading.RLock()
 
-_ROBIN_PARKED_STREAMS: dict[str, RobinRunActorProtocol] = {}
+_ROBIN_PARKED_STREAMS: _RobinParkedRegistry = _RobinParkedRegistry()
 
 
 def _robin_is_independent_live_tool_actor(
@@ -720,6 +796,7 @@ def _robin_is_independent_live_tool_actor(
     exclude_run_id: str = "",
     exclude_pending_ids: set[str] | None = None,
     messages: Sequence[object] | None = None,
+    caller_sig: _RobinCallerLineageSig | None = None,
 ) -> bool:
     """Return True when `cand` is a live concurrent tool-waiting actor independent from the caller."""
     if _robin_is_dead_parked_actor(cand):
@@ -765,29 +842,29 @@ def _robin_is_independent_live_tool_actor(
         cand_boot_key = str(cand.boot_key or cand.run.boot_key or "").strip()
         cand_full_key = str(cand.full_key or cand.run.full_key or "").strip()
         cand_skey = str(cand.session_key or cand.run.session_key or "").strip()
-        is_anon_boot_degenerate = bool(
-            boot_key
-            and cand_boot_key == boot_key
-            and _robin_is_anon_boot_only_identity(
-                cand_boot_key, cand_full_key, cand_sid, cand_skey
-            )
-            and _robin_is_anon_boot_only_identity(
-                boot_key, full_key, session_id, session_key
+        resolved_sig = (
+            caller_sig
+            if caller_sig is not None
+            else (
+                _build_robin_caller_lineage_sig(messages)
+                if messages is not None
+                else None
             )
         )
-        if is_anon_boot_degenerate and messages is not None:
-            cand_human_indices = (
-                _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
-                    cand.run.initial_messages
-                )
-            )
-            caller_human_indices = (
-                _m_ve_gemini_robin_payload._robin_effective_human_user_indices(messages)
-            )
-            if cand_human_indices and len(caller_human_indices) > len(
-                cand_human_indices
-            ):
-                is_anon_boot_degenerate = False
+        is_anon_boot_degenerate = not _is_same_anon_boot_lineage(
+            cand.run,
+            caller_boot_key=boot_key,
+            caller_full_key=full_key,
+            caller_session_id=session_id,
+            caller_session_key=session_key,
+            caller_sig=resolved_sig,
+            require_both_anon=True,
+            default_same_when_unverifiable=False,
+            cand_boot_key=cand_boot_key,
+            cand_full_key=cand_full_key,
+            cand_session_id=cand_sid,
+            cand_session_key=cand_skey,
+        )
         has_caller_identity = bool(exclude_run_id or conv_id or exclude_pending_ids)
         if not (is_anon_boot_degenerate and has_caller_identity):
             return False
@@ -803,18 +880,16 @@ def _robin_park_stream(
     if parked.run.superseded_by_steer:
         return
     is_fork_actor = "::fork::" in str(parked.session_key or session_id or "")
-    run_slot = f"run::{parked.run.run_id}" if parked.run.run_id else ""
     keys = [
         k
         for k in (
-            (session_id, parked.session_key, run_slot)
+            (session_id, parked.session_key)
             if is_fork_actor
             else (
                 session_id,
                 parked.session_key,
                 parked.boot_key,
                 parked.full_key,
-                run_slot,
             )
         )
         if k
@@ -830,31 +905,33 @@ def _robin_park_stream(
         or parked.run.conversation_id
         or ""
     ).strip()
+    parked_caller_sig: _RobinCallerLineageSig | None = None
     old_to_release: list[RobinRunActorProtocol] = []
-    preserved_independent: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
-        seen_old_ids: set[int] = set()
-        for key in keys:
-            cand = _ROBIN_PARKED_STREAMS.get(key)
-            if cand is not None and cand is not parked and id(cand) not in seen_old_ids:
-                seen_old_ids.add(id(cand))
-                if not is_auxiliary and (
-                    cand.run.steer_pending
-                    or _robin_is_independent_live_tool_actor(
-                        cand,
-                        session_id=session_id,
-                        session_key=parked.session_key,
-                        boot_key=parked.boot_key,
-                        full_key=parked.full_key,
-                        conv_id=parked_conv_id,
-                        exclude_run_id=parked.run.run_id,
-                        exclude_pending_ids=parked_pending_ids,
-                        messages=parked.run.initial_messages,
+        for cand in _ROBIN_PARKED_STREAMS.find_candidates(keys):
+            if cand is parked:
+                continue
+            if not is_auxiliary:
+                if cand.run.steer_pending:
+                    continue
+                if parked_caller_sig is None:
+                    parked_caller_sig = _build_robin_caller_lineage_sig(
+                        parked.run.initial_messages
                     )
+                if _robin_is_independent_live_tool_actor(
+                    cand,
+                    session_id=session_id,
+                    session_key=parked.session_key,
+                    boot_key=parked.boot_key,
+                    full_key=parked.full_key,
+                    conv_id=parked_conv_id,
+                    exclude_run_id=parked.run.run_id,
+                    exclude_pending_ids=parked_pending_ids,
+                    messages=parked.run.initial_messages,
+                    caller_sig=parked_caller_sig,
                 ):
-                    preserved_independent.append(cand)
-                else:
-                    old_to_release.append(cand)
+                    continue
+            old_to_release.append(cand)
         if is_auxiliary:
             live_main = any(
                 cand.run.execution_state != "TERMINAL" for cand in old_to_release
@@ -866,32 +943,9 @@ def _robin_park_stream(
                 )
                 _robin_release_parked_stream_sync(parked)
                 return
-        for preserved in preserved_independent:
-            preserved_run_slot = (
-                f"run::{preserved.run.run_id}" if preserved.run.run_id else ""
-            )
-            if preserved_run_slot:
-                _ROBIN_PARKED_STREAMS[preserved_run_slot] = preserved
         for old in old_to_release:
-            old_is_fork = "::fork::" in str(old.session_key or old.session_id or "")
-            old_run_slot = f"run::{old.run.run_id}" if old.run.run_id else ""
-            old_keys = (
-                (old.session_id, old.session_key, old_run_slot, *keys)
-                if old_is_fork
-                else (
-                    old.session_id,
-                    old.session_key,
-                    old.boot_key,
-                    old.full_key,
-                    old_run_slot,
-                    *keys,
-                )
-            )
-            for k in old_keys:
-                if k and _ROBIN_PARKED_STREAMS.get(k) is old:
-                    _ROBIN_PARKED_STREAMS.pop(k, None)
-        for key in keys:
-            _ROBIN_PARKED_STREAMS[key] = parked
+            _ROBIN_PARKED_STREAMS.evict(old, extra_keys=keys)
+        _ROBIN_PARKED_STREAMS.park(parked, keys)
     for old in old_to_release:
         _robin_release_parked_stream_sync(old, abort_remote=True)
 
@@ -902,30 +956,13 @@ def _robin_pop_parked_stream(
     with _ROBIN_PARKED_STREAMS_LOCK:
         parked: RobinRunActorProtocol | None = None
         for k in keys:
-            if k and k in _ROBIN_PARKED_STREAMS:
-                parked = _ROBIN_PARKED_STREAMS.pop(k, None)
-                if parked is not None:
+            if k:
+                cand = _ROBIN_PARKED_STREAMS.get(k)
+                if cand is not None:
+                    parked = cand
                     break
         if parked is not None:
-            parked_is_fork = "::fork::" in str(
-                parked.session_key or parked.session_id or ""
-            )
-            parked_run_slot = f"run::{parked.run.run_id}" if parked.run.run_id else ""
-            cleanup_keys = (
-                (parked.session_id, parked.session_key, parked_run_slot, *keys)
-                if parked_is_fork
-                else (
-                    parked.session_id,
-                    parked.session_key,
-                    parked.boot_key,
-                    parked.full_key,
-                    parked_run_slot,
-                    *keys,
-                )
-            )
-            for k in cleanup_keys:
-                if k and _ROBIN_PARKED_STREAMS.get(k) is parked:
-                    _ROBIN_PARKED_STREAMS.pop(k, None)
+            _ROBIN_PARKED_STREAMS.evict(parked, extra_keys=keys)
         return parked
 
 
@@ -947,51 +984,32 @@ def _robin_purge_dead_actor_slots_locked(
     dead: RobinRunActorProtocol, hit_key: str = ""
 ) -> None:
     """Remove every `_ROBIN_PARKED_STREAMS` slot pointing to `dead` (caller holds lock)."""
-    dead_run_slot = f"run::{dead.run.run_id}" if dead.run.run_id else ""
-    for dk in (
-        hit_key,
-        dead.session_id,
-        dead.session_key,
-        dead.boot_key,
-        dead.full_key,
-        dead_run_slot,
-    ):
-        if dk and _ROBIN_PARKED_STREAMS.get(dk) is dead:
-            _ROBIN_PARKED_STREAMS.pop(dk, None)
+    _ROBIN_PARKED_STREAMS.evict(dead, extra_keys=(hit_key,) if hit_key else ())
 
 
 def _robin_evict_specific_parked_actor(
     target: _RobinActorT, *extra_keys: str
 ) -> _RobinActorT:
     """Remove `target` (and any closed/terminal/failed stale entries under `extra_keys`) from `_ROBIN_PARKED_STREAMS`."""
-    dead_to_release: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
         target_is_fork = "::fork::" in str(
             target.session_key or target.session_id or ""
         )
-        target_run_slot = f"run::{target.run.run_id}" if target.run.run_id else ""
         cleanup_keys = (
-            (target.session_id, target.session_key, target_run_slot, *extra_keys)
+            (target.session_id, target.session_key, *extra_keys)
             if target_is_fork
             else (
                 target.session_id,
                 target.session_key,
                 target.boot_key,
                 target.full_key,
-                target_run_slot,
                 *extra_keys,
             )
         )
-        for k in cleanup_keys:
-            if not k:
-                continue
-            cur = _ROBIN_PARKED_STREAMS.get(k)
-            if cur is target:
-                _ROBIN_PARKED_STREAMS.pop(k, None)
-            elif cur is not None and _robin_is_dead_parked_actor(cur):
-                _robin_purge_dead_actor_slots_locked(cur, k)
-                if all(cur is not d for d in dead_to_release):
-                    dead_to_release.append(cur)
+        _ROBIN_PARKED_STREAMS.evict(target, extra_keys=extra_keys)
+        dead_to_release = _ROBIN_PARKED_STREAMS.purge_dead(
+            _robin_is_dead_parked_actor, keys=cleanup_keys
+        )
     for dead_actor in dead_to_release:
         _robin_release_parked_stream_sync(dead_actor)
     return target
@@ -1016,6 +1034,7 @@ def _robin_resolve_parked_actor_for_turn(
     post_notice_only: bool = False,
     pop_matched: bool = False,
     messages: Sequence[object] | None = None,
+    caller_sig: _RobinCallerLineageSig | None = None,
 ) -> tuple[RobinRunActorProtocol | None, str, list[str]]:
     """Locate and validate a parked `_RobinRunActor` for `transcript`.
 
@@ -1104,63 +1123,34 @@ def _robin_resolve_parked_actor_for_turn(
             or bool(cand_a.decoder.conversation_id and cand_a.decoder.request_id)
         )
 
-    seen_actor_ids: set[int] = set()
-    cand_actors: list[RobinRunActorProtocol] = []
     dead_lookup_actors: list[RobinRunActorProtocol] = []
-    for k in lookup_actor_keys:
-        cand = _robin_peek_parked_stream(k)
-        if cand is None:
-            continue
-        if _robin_is_dead_parked_actor(cand):
-            if pop_matched:
-                with _ROBIN_PARKED_STREAMS_LOCK:
-                    _robin_purge_dead_actor_slots_locked(cand, k)
-                if all(cand is not d for d in dead_lookup_actors):
-                    dead_lookup_actors.append(cand)
-            continue
-        if id(cand) not in seen_actor_ids:
-            seen_actor_ids.add(id(cand))
-            cand_actors.append(cand)
-    for dead_cand in dead_lookup_actors:
-        _robin_release_parked_stream_sync(dead_cand)
-
-    lookup_matched_probe = False
-    if probe_tc_ids and cand_actors:
-        for cand in cand_actors:
-            p_ids, active_l_ids, reported_l_ids = _actor_tc_sets(cand)
-            if probe_tc_ids & (p_ids | active_l_ids | reported_l_ids):
-                lookup_matched_probe = True
-                break
-
-    if probe_tc_ids and (not cand_actors or not lookup_matched_probe):
-        with _ROBIN_PARKED_STREAMS_LOCK:
-            for cand in list(_ROBIN_PARKED_STREAMS.values()):
-                if (
-                    cand is None
-                    or id(cand) in seen_actor_ids
-                    or _robin_is_dead_parked_actor(cand)
-                ):
-                    continue
-                if (
-                    "::fork::" in session_key
-                    and cand.session_key
-                    and cand.session_key != session_key
-                ):
-                    continue
+    with _ROBIN_PARKED_STREAMS_LOCK:
+        if pop_matched:
+            dead_lookup_actors = _ROBIN_PARKED_STREAMS.purge_dead(
+                _robin_is_dead_parked_actor, keys=lookup_actor_keys
+            )
+        raw_cands = _ROBIN_PARKED_STREAMS.find_candidates(
+            lookup_actor_keys,
+            probe_tc_ids=probe_tc_ids or None,
+            session_key=session_key,
+        )
+        cand_actors = [
+            cand for cand in raw_cands if not _robin_is_dead_parked_actor(cand)
+        ]
+        if probe_tc_ids:
+            for cand in cand_actors:
                 p_ids, active_l_ids, reported_l_ids = _actor_tc_sets(cand)
                 if probe_tc_ids & (p_ids | active_l_ids | reported_l_ids):
-                    seen_actor_ids.add(id(cand))
-                    cand_actors.append(cand)
-                    cand_run_slot = f"run::{cand.run.run_id}" if cand.run.run_id else ""
                     for ak in (
                         cand.session_id,
                         cand.session_key,
                         cand.boot_key,
                         cand.full_key,
-                        cand_run_slot,
                     ):
                         if ak and ak not in lookup_actor_keys:
                             lookup_actor_keys.append(ak)
+    for dead_cand in dead_lookup_actors:
+        _robin_release_parked_stream_sync(dead_cand)
 
     if not cand_actors:
         return None, "", lookup_actor_keys
@@ -1214,37 +1204,31 @@ def _robin_resolve_parked_actor_for_turn(
             )
         return None, "", lookup_actor_keys
 
-    cur_human_indices_cache: list[int] | None = None
+    resolved_caller_sig: _RobinCallerLineageSig | None = caller_sig
+    if resolved_caller_sig is None and messages is not None:
+        resolved_caller_sig = _build_robin_caller_lineage_sig(messages)
 
     def _is_concurrent_anon_boot_subagent(cand_a: RobinRunActorProtocol) -> bool:
-        nonlocal cur_human_indices_cache
-        if messages is None or _actor_has_unflushed_cached_turn(cand_a):
+        if _actor_has_unflushed_cached_turn(cand_a):
             return False
         cand_bk = str(cand_a.boot_key or cand_a.run.boot_key or "").strip()
         cand_fk = str(cand_a.full_key or cand_a.run.full_key or "").strip()
         cand_sid = str(cand_a.session_id or "").strip()
         cand_skey = str(cand_a.session_key or cand_a.run.session_key or "").strip()
-        if not (
-            boot_key
-            and cand_bk == boot_key
-            and _robin_is_anon_boot_only_identity(cand_bk, cand_fk, cand_sid, cand_skey)
-            and _robin_is_anon_boot_only_identity(
-                boot_key, full_key, session_id, session_key
-            )
-        ):
-            return False
-        src_human_indices = (
-            _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
-                cand_a.run.initial_messages
-            )
+        return not _is_same_anon_boot_lineage(
+            cand_a.run,
+            caller_boot_key=boot_key,
+            caller_full_key=full_key,
+            caller_session_id=session_id,
+            caller_session_key=session_key,
+            caller_sig=resolved_caller_sig,
+            require_both_anon=True,
+            default_same_when_unverifiable=True,
+            cand_boot_key=cand_bk,
+            cand_full_key=cand_fk,
+            cand_session_id=cand_sid,
+            cand_session_key=cand_skey,
         )
-        if not src_human_indices:
-            return False
-        if cur_human_indices_cache is None:
-            cur_human_indices_cache = (
-                _m_ve_gemini_robin_payload._robin_effective_human_user_indices(messages)
-            )
-        return len(cur_human_indices_cache) <= len(src_human_indices)
 
     selected_actor: RobinRunActorProtocol | None = None
 
@@ -1259,6 +1243,7 @@ def _robin_resolve_parked_actor_for_turn(
                 boot_key=boot_key,
                 full_key=full_key,
                 messages=messages,
+                caller_sig=resolved_caller_sig,
             )
             and not _is_concurrent_anon_boot_subagent(cand)
         ]
@@ -1925,54 +1910,59 @@ def _robin_release_parked_stream_sync(
         item.run.execution_state = "TERMINAL"
         item.run.attachment_state = "CLOSED"
         _m_ve_gemini_common_store.get_dsh_store().save_run(item.run)
-    _ert_closing_attr = "_ert_closing"
-    setattr(item, _ert_closing_attr, True)
-    _ert_conn_inflight_attr = "_ert_connect_inflight"
-    setattr(item, _ert_conn_inflight_attr, None)
-    recovery_ev = getattr(item, "recovery_event", None)
+    cancelled_inflight = item.mark_ert_closing()
+    recovery_ev = item.recovery_event
     if recovery_ev is not None:
         try:
             recovery_ev.set()
         except Exception:
             pass
-    inflight_tasks = list(getattr(item, "_ert_inflight_tasks", ()))
+    inflight_tasks: list[object] = list(item._ert_inflight_tasks)
+    if cancelled_inflight is not None and all(
+        cancelled_inflight is not t for t in inflight_tasks
+    ):
+        inflight_tasks.append(cancelled_inflight)
+    try:
+        cur_t = asyncio.current_task()
+    except RuntimeError:
+        cur_t = None
     for inf_t in inflight_tasks:
-        if inf_t is not None and isinstance(inf_t, asyncio.Task) and not inf_t.done():
+        if (
+            inf_t is not None
+            and isinstance(inf_t, asyncio.Task)
+            and inf_t is not cur_t
+            and not inf_t.done()
+        ):
             inf_t.cancel()
-    for task_attr in ("pq_pump_task", "ert_pump_task", "presence_task"):
-        t = getattr(item, task_attr, None)
-        if t is not None and isinstance(t, asyncio.Task) and not t.done():
+    for t in (item.pq_pump_task, item.ert_pump_task, item.presence_task):
+        if (
+            t is not None
+            and isinstance(t, asyncio.Task)
+            and t is not cur_t
+            and not t.done()
+        ):
             t.cancel()
-    for resp_attr in ("ert_response", "response"):
-        r = getattr(item, resp_attr, None)
+    for r in (item.ert_response, item.response):
         if r is not None:
-            try:
-                if isinstance(r, _RobinHandoverPreservableProtocol):
-                    r.preserve_for_handover(False)
-                if isinstance(r, _RobinKeepOpenProtocol):
-                    r.keep_open = False
-                if isinstance(r, _RobinReleasableResponseProtocol):
-                    r.release()
-            except Exception:
-                pass
+            _m_ve_gemini_robin_h2_mux.close_robin_response_sync(r)
     can_abort_remote = bool(
         should_abort_remote and conv_id_abort and req_id_abort and item.access_token
     )
     need_close_session = bool(
-        item.http_session is not None
-        and not getattr(item.http_session, "closed", False)
+        item.http_session is not None and not item.http_session.closed
     )
     has_pending_async_cleanup = bool(
-        any(
+        cancelled_inflight is not None
+        or any(
             t is not None and isinstance(t, asyncio.Task) and not t.done()
             for t in (
-                getattr(item, "pq_pump_task", None),
-                getattr(item, "ert_pump_task", None),
-                getattr(item, "presence_task", None),
+                item.pq_pump_task,
+                item.ert_pump_task,
+                item.presence_task,
                 *inflight_tasks,
             )
         )
-        or getattr(item, "ert_response", None) is not None
+        or item.ert_response is not None
     )
     if can_abort_remote or need_close_session or has_pending_async_cleanup:
 
@@ -1985,7 +1975,7 @@ def _robin_release_parked_stream_sync(
                         _actor.http_session
                         if (
                             _actor.http_session is not None
-                            and not getattr(_actor.http_session, "closed", False)
+                            and not _actor.http_session.closed
                         )
                         else None
                     )
@@ -2016,18 +2006,23 @@ def _robin_release_parked_stream_sync(
                     except Exception:
                         pass
                 else:
-                    pending_ert = [
-                        t
-                        for t in (
-                            *list(getattr(_actor, "_ert_inflight_tasks", ())),
-                            getattr(_actor, "ert_pump_task", None),
-                            getattr(_actor, "presence_task", None),
-                        )
-                        if t is not None
-                        and isinstance(t, asyncio.Task)
-                        and not t.done()
-                        and t is not cur_t
-                    ]
+                    pending_ert: list[asyncio.Task[object]] = []
+                    seen_ert_ids: set[int] = set()
+                    for t in (
+                        cancelled_inflight,
+                        *list(_actor._ert_inflight_tasks),
+                        _actor.ert_pump_task,
+                        _actor.presence_task,
+                    ):
+                        if (
+                            t is not None
+                            and isinstance(t, asyncio.Task)
+                            and not t.done()
+                            and t is not cur_t
+                            and id(t) not in seen_ert_ids
+                        ):
+                            seen_ert_ids.add(id(t))
+                            pending_ert.append(t)
                     for pt in pending_ert:
                         pt.cancel()
                     if pending_ert:
@@ -2038,7 +2033,20 @@ def _robin_release_parked_stream_sync(
                             )
                         except Exception:
                             pass
-                pq_t = getattr(_actor, "pq_pump_task", None)
+                if (
+                    cancelled_inflight is not None
+                    and not cancelled_inflight.done()
+                    and cancelled_inflight is not cur_t
+                ):
+                    cancelled_inflight.cancel()
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.gather(cancelled_inflight, return_exceptions=True),
+                            timeout=_m_ve_core_config._ROBIN_CLEANUP_STEP_TIMEOUT_S,
+                        )
+                    except Exception:
+                        pass
+                pq_t = _actor.pq_pump_task
                 if (
                     pq_t is not None
                     and isinstance(pq_t, asyncio.Task)
@@ -2053,16 +2061,14 @@ def _robin_release_parked_stream_sync(
                         )
                     except Exception:
                         pass
-                recovery_ev_post = getattr(_actor, "recovery_event", None)
+                recovery_ev_post = _actor.recovery_event
                 if recovery_ev_post is not None:
                     try:
                         recovery_ev_post.set()
                     except Exception:
                         pass
                     await asyncio.sleep(0)
-                if _actor.http_session is not None and not getattr(
-                    _actor.http_session, "closed", False
-                ):
+                if _actor.http_session is not None and not _actor.http_session.closed:
                     await _close_aiohttp_session_shielded(_actor.http_session)
 
         try:
@@ -2077,13 +2083,8 @@ def _robin_release_parked_stream_sync(
 async def _robin_shutdown_close_all_async() -> None:
     """Close all parked Robin actors, deferred aborts, background tasks, and HTTP/2 muxes on server shutdown."""
     cur_task = asyncio.current_task()
-    parked_actors: list[RobinRunActorProtocol] = []
-    seen_ids: set[int] = set()
     with _ROBIN_PARKED_STREAMS_LOCK:
-        for actor in list(_ROBIN_PARKED_STREAMS.values()):
-            if actor is not None and id(actor) not in seen_ids:
-                seen_ids.add(id(actor))
-                parked_actors.append(actor)
+        parked_actors = _ROBIN_PARKED_STREAMS.unique_actors()
         _ROBIN_PARKED_STREAMS.clear()
     cancelled = False
     for actor in parked_actors:
@@ -2093,15 +2094,18 @@ async def _robin_shutdown_close_all_async() -> None:
             pass
         _m_ve_gemini_robin_relay_client._relay_clear_active_run(actor.run)
         _robin_unregister_active_run(actor.run.run_id, record_ended=True)
+        cancelled_inflight: asyncio.Task[object] | None = None
         try:
-            actor.mark_ert_closing()
+            cancelled_inflight = actor.mark_ert_closing()
         except Exception:
             pass
         cancelled_tasks: list[asyncio.Task[object]] = []
+        seen_task_ids_actor: set[int] = set()
         for t in (
             actor.pq_pump_task,
             actor.ert_pump_task,
             actor.presence_task,
+            cancelled_inflight,
             *list(actor._ert_inflight_tasks),
         ):
             if (
@@ -2109,7 +2113,9 @@ async def _robin_shutdown_close_all_async() -> None:
                 and isinstance(t, asyncio.Task)
                 and not t.done()
                 and t is not cur_task
+                and id(t) not in seen_task_ids_actor
             ):
+                seen_task_ids_actor.add(id(t))
                 t.cancel()
                 cancelled_tasks.append(t)
         if cancelled_tasks:
@@ -2125,30 +2131,13 @@ async def _robin_shutdown_close_all_async() -> None:
         for r in (actor.ert_response, actor.response):
             if r is not None:
                 try:
-                    if isinstance(r, _RobinHandoverPreservableProtocol):
-                        r.preserve_for_handover(False)
-                    elif isinstance(r, _RobinKeepOpenProtocol):
-                        r.keep_open = False
-                    if isinstance(r, _RobinAsyncReleasableResponseProtocol):
-                        await asyncio.wait_for(
-                            r.arelease(reset=True),
-                            timeout=_m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
-                        )
-                    elif isinstance(r, _RobinReleasableResponseProtocol):
-                        r.release()
+                    await _m_ve_gemini_robin_h2_mux.aclose_robin_response(
+                        r,
+                        reset=True,
+                        timeout_s=_m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S,
+                    )
                 except asyncio.CancelledError:
                     cancelled = True
-                    if isinstance(r, _RobinReleasableResponseProtocol):
-                        try:
-                            r.release()
-                        except Exception:
-                            pass
-                except Exception:
-                    if isinstance(r, _RobinReleasableResponseProtocol):
-                        try:
-                            r.release()
-                        except Exception:
-                            pass
         try:
             await _close_aiohttp_session_shielded(actor.http_session)
         except asyncio.CancelledError:

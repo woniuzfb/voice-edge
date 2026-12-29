@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import types
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import ve.testing.cli as testing_cli
 import ve.testing.harness.guards as guards
@@ -328,6 +328,44 @@ def test_cleanup_loaded_business_state_lazy_without_importing() -> None:
             sys.modules.pop(actor_name, None)
         else:
             sys.modules[actor_name] = orig_actor
+
+
+@selftest("testing", inline=False)
+def test_cleanup_loaded_business_state_clears_robin_parked_registry() -> None:
+    """Verify cleanup_loaded_business_state empties a _RobinParkedRegistry on ve.gemini.robin.state."""
+    from ve.gemini.common.contracts import RobinRunActorProtocol
+    from ve.gemini.common.models import _RobinParkedRegistry
+
+    class _FakeRun:
+        run_id: str = "run_guard_0001"
+
+    class _FakeParkedActor:
+        run = _FakeRun()
+
+    state_name = "ve.gemini.robin.state"
+    orig_state = sys.modules.get(state_name)
+    reg = _RobinParkedRegistry()
+    actor = cast(RobinRunActorProtocol, _FakeParkedActor())
+    reg.park(actor, ("sid_guard_1", "boot_guard_1"))
+    assert len(reg) > 0 and "sid_guard_1" in reg and "run::run_guard_0001" in reg
+
+    fake_state = types.ModuleType(state_name)
+    fake_state.__dict__["_ROBIN_PARKED_STREAMS"] = reg
+    sys.modules[state_name] = fake_state
+    try:
+        guards.cleanup_loaded_business_state()
+        assert len(reg) == 0, (
+            f"Expected _RobinParkedRegistry to be empty, got {len(reg)}"
+        )
+        assert not reg, "Expected _RobinParkedRegistry to be falsy after cleanup"
+        assert reg.unique_actors() == [], "Expected no remaining parked actors"
+        assert "sid_guard_1" not in reg
+        assert "run::run_guard_0001" not in reg
+    finally:
+        if orig_state is None:
+            sys.modules.pop(state_name, None)
+        else:
+            sys.modules[state_name] = orig_state
 
 
 @selftest("testing", inline=False)

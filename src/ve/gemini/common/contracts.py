@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol, TypeVar, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 import aiohttp
 
@@ -120,6 +120,49 @@ class RobinToolLedgerProtocol(Protocol):
     def has_exact_job_id(self, job_id: str) -> bool: ...
 
 
+@runtime_checkable
+class _RobinManagedResponseProtocol(Protocol):
+    """Structural contract for a managed Robin HTTP/2 or mux response."""
+
+    keep_open: bool
+
+    def preserve_for_handover(self, preserve: bool, /) -> None: ...
+
+    def release(self) -> None: ...
+
+    async def arelease(self, *, reset: bool = True) -> None: ...
+
+    async def finish_cleanly(self, timeout_seconds: float | None = None) -> None: ...
+
+
+class RobinSteerTransitionProtocol(Protocol):
+    """Structural contract for a run's explicit steer transition state machine."""
+
+    state: Literal["IDLE", "OPENING", "COMMITTED"]
+    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None
+
+    def is_pending(self) -> bool: ...
+
+    def is_committed(self) -> bool: ...
+
+    def try_acquire(self) -> bool: ...
+
+    def commit(self) -> None: ...
+
+    def revert_commit_to_opening(self) -> None: ...
+
+    def register_deferred_cleanup(
+        self, cb: Callable[[], Awaitable[None]] | None
+    ) -> None: ...
+
+    async def release_opening_and_run_deferred(
+        self,
+        *,
+        run_id: str = ...,
+        run_deferred_even_if_committed: bool = ...,
+    ) -> None: ...
+
+
 class RobinRunStateProtocol(Protocol):
     """Structural contract for ``_RobinRunState``."""
 
@@ -162,9 +205,6 @@ class RobinRunStateProtocol(Protocol):
     usage_abort_event: asyncio.Event | None
     usage_abort_reason: str
     relay_enabled: bool
-    steer_pending: bool
-    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None
-    superseded_by_steer: bool
     veh_mention_steer_count: int
     superseded_wire_call_ids: set[str]
     veh_mcp_tools_hash: str
@@ -193,6 +233,31 @@ class RobinRunStateProtocol(Protocol):
 
     @property
     def tool_ledger(self) -> RobinToolLedgerProtocol: ...
+
+    @property
+    def steer_transition(self) -> RobinSteerTransitionProtocol: ...
+
+    @property
+    def steer_pending(self) -> bool: ...
+
+    @steer_pending.setter
+    def steer_pending(self, value: bool) -> None: ...
+
+    @property
+    def superseded_by_steer(self) -> bool: ...
+
+    @superseded_by_steer.setter
+    def superseded_by_steer(self, value: bool) -> None: ...
+
+    @property
+    def deferred_cleanup_callback(
+        self,
+    ) -> Callable[[], Awaitable[None]] | None: ...
+
+    @deferred_cleanup_callback.setter
+    def deferred_cleanup_callback(
+        self, value: Callable[[], Awaitable[None]] | None
+    ) -> None: ...
 
 
 class RobinStreamDecoderProtocol(Protocol):
@@ -235,13 +300,6 @@ class _RobinErtContentProtocol(Protocol):
 
 
 @runtime_checkable
-class _RobinKeepOpenProtocol(Protocol):
-    """Structural contract for a response exposing a mutable `keep_open` flag."""
-
-    keep_open: bool
-
-
-@runtime_checkable
 class _RobinReleasableResponseProtocol(Protocol):
     """Structural contract for a response supporting synchronous `release()`."""
 
@@ -249,24 +307,10 @@ class _RobinReleasableResponseProtocol(Protocol):
 
 
 @runtime_checkable
-class _RobinHandoverPreservableProtocol(Protocol):
-    """Structural contract for a response supporting `preserve_for_handover()`."""
-
-    def preserve_for_handover(self, enable: bool = ...) -> None: ...
-
-
-@runtime_checkable
 class _RobinAsyncReleasableResponseProtocol(Protocol):
     """Structural contract for a response supporting async `arelease()`."""
 
     async def arelease(self, *, reset: bool | None = ...) -> None: ...
-
-
-@runtime_checkable
-class _RobinCleanlyFinishableProtocol(Protocol):
-    """Structural contract for a response supporting async `finish_cleanly()`."""
-
-    async def finish_cleanly(self, *, timeout_seconds: float = ...) -> object: ...
 
 
 @runtime_checkable
@@ -335,6 +379,7 @@ class RobinRunActorProtocol(Protocol):
     ert_pump_task: object | None
     presence_task: object | None
     recovery_event: asyncio.Event | None
+    _ert_connect_inflight: object | None
     _ert_inflight_tasks: set[object]
     ert_flush_lock: asyncio.Lock | None
 
@@ -342,7 +387,7 @@ class RobinRunActorProtocol(Protocol):
 
     def _effective_ert_io_timeout(self) -> float: ...
 
-    def mark_ert_closing(self) -> None: ...
+    def mark_ert_closing(self) -> asyncio.Task[object] | None: ...
 
     def is_pq_pump_active(self) -> bool: ...
 
@@ -427,6 +472,7 @@ __all__ = [
     "RobinRunActorProtocol",
     "RobinRunStateProtocol",
     "RobinStateTapeProtocol",
+    "RobinSteerTransitionProtocol",
     "RobinStreamDecoderProtocol",
     "RobinTapeEntryProtocol",
     "RobinThoughtProjectorProtocol",
@@ -435,13 +481,11 @@ __all__ = [
     "RobinToolLedgerProtocol",
     "_RobinActorT",
     "_RobinAsyncReleasableResponseProtocol",
-    "_RobinCleanlyFinishableProtocol",
     "_RobinErtByteIteratorProtocol",
     "_RobinErtClosableStateProtocol",
     "_RobinErtContentProtocol",
     "_RobinErtResponseProtocol",
     "_RobinGrpcFrameWritableProtocol",
-    "_RobinHandoverPreservableProtocol",
-    "_RobinKeepOpenProtocol",
+    "_RobinManagedResponseProtocol",
     "_RobinReleasableResponseProtocol",
 ]

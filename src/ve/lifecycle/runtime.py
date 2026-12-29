@@ -8,6 +8,7 @@ import threading
 from typing import Any
 
 from ve.gateway.orchestrator import ChatOrchestrator
+from ve.gemini.common.models import _RobinParkedRegistry
 from ve.gemini.common.store import _GeminiDshStore, set_dsh_store
 
 
@@ -23,7 +24,7 @@ class StreamRegistry:
     """Owns the Robin parked-stream registry and its re-entrant lock."""
 
     lock: threading.RLock = field(default_factory=threading.RLock)
-    streams: dict[str, Any] = field(default_factory=dict)
+    streams: _RobinParkedRegistry = field(default_factory=_RobinParkedRegistry)
 
 
 @dataclass

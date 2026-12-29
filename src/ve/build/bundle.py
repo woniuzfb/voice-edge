@@ -72,7 +72,7 @@ _RETIRED_TYPE_DECLS: dict[str, str] = {
         "_RELAY_HTTP_WAITERS: dict[str, asyncio.Future[dict[str, Any]]]\n"
     ),
     "_ROBIN_PARKED_STREAMS_LOCK": "_ROBIN_PARKED_STREAMS_LOCK: threading.RLock\n",
-    "_ROBIN_PARKED_STREAMS": "_ROBIN_PARKED_STREAMS: dict[str, RobinRunActorProtocol]\n",
+    "_ROBIN_PARKED_STREAMS": "_ROBIN_PARKED_STREAMS: _RobinParkedRegistry\n",
 }
 
 # Gate 2+ single-file compatibility hook injected before `app = Starlette(...)`.
@@ -577,6 +577,23 @@ def build_bundle(
 
     manifest_data = json.loads(_ORDER_MANIFEST_PATH.read_text(encoding="utf-8"))
     order_entries: list[dict[str, object]] = manifest_data["nodes"]
+    if manifest_data.get("total_nodes") != len(order_entries):
+        raise RuntimeError(
+            f"order_manifest.json total_nodes mismatch: "
+            f"declared={manifest_data.get('total_nodes')!r}, actual={len(order_entries)}"
+        )
+    seen_manifest_pairs: set[tuple[str, str]] = set()
+    for pos, entry in enumerate(order_entries):
+        if "idx" in entry:
+            raise RuntimeError(
+                f"order_manifest.json entry at position {pos} contains forbidden 'idx' key"
+            )
+        pair = (str(entry["module"]), str(entry["key"]))
+        if pair in seen_manifest_pairs:
+            raise RuntimeError(
+                f"order_manifest.json contains duplicate (module, key) entry: {pair!r}"
+            )
+        seen_manifest_pairs.add(pair)
 
     # Cache extracted nodes per module
     mod_cache: dict[str, tuple[dict[str, str], list[tuple[str, str]]]] = {}

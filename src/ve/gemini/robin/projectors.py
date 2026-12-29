@@ -15,11 +15,14 @@ from collections.abc import Awaitable, Callable
 from typing import (
     Any,
     Iterable,
+    Literal,
     Sequence,
 )
 from dataclasses import dataclass, field
 import re
 
+import ve.core.config as _m_ve_core_config
+from ve.gemini.common.contracts import RobinRunStateProtocol
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
@@ -1439,6 +1442,125 @@ def _robin_parse_conversation_turns(raw: bytes) -> list[dict[str, Any]]:
 # Layer 5: Runtime Actor, HTTP/2 Multiplexer, OAuth & Multi-Backend Client
 # =============================================================================
 @dataclass
+class _SteerTransition:
+    """Explicit state machine for a run's steer handover transition."""
+
+    state: Literal["IDLE", "OPENING", "COMMITTED"] = "IDLE"
+    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None = None
+
+    def is_pending(self) -> bool:
+        return self.state == "OPENING"
+
+    def is_committed(self) -> bool:
+        return self.state == "COMMITTED"
+
+    def try_acquire(self) -> bool:
+        if self.state != "IDLE":
+            return False
+        self.state = "OPENING"
+        return True
+
+    def commit(self) -> None:
+        self.state = "COMMITTED"
+
+    def revert_commit_to_opening(self) -> None:
+        if self.state == "COMMITTED":
+            self.state = "OPENING"
+
+    def register_deferred_cleanup(
+        self, cb: Callable[[], Awaitable[None]] | None
+    ) -> None:
+        self.deferred_cleanup_callback = cb
+
+    async def release_opening_and_run_deferred(
+        self,
+        *,
+        run_id: str = "",
+        run_deferred_even_if_committed: bool = False,
+    ) -> None:
+        was_committed = self.state == "COMMITTED"
+        if self.state == "OPENING":
+            self.state = "IDLE"
+        deferred_cb = self.deferred_cleanup_callback
+        self.deferred_cleanup_callback = None
+        if deferred_cb is not None and (
+            not was_committed or run_deferred_even_if_committed
+        ):
+            try:
+                await deferred_cb()
+            except Exception as def_exc:
+                _m_ve_core_config._llm_log.debug(
+                    "Robin deferred cleanup after steer failed (run=%s): %s: %s",
+                    run_id,
+                    type(def_exc).__name__,
+                    def_exc,
+                )
+
+
+class _SteerLease:
+    """Async context manager owning a single OPENING steer transition lease."""
+
+    def __init__(
+        self,
+        run: RobinRunStateProtocol | None,
+        *,
+        already_acquired: bool = False,
+        run_deferred_even_if_committed: bool | Callable[[], bool] = False,
+    ) -> None:
+        self._run: RobinRunStateProtocol | None = run
+        self._already_acquired = bool(already_acquired)
+        self._run_deferred_even_if_committed = run_deferred_even_if_committed
+        self._owned = bool(already_acquired and run is not None)
+        self._released = False
+
+    @property
+    def acquired(self) -> bool:
+        return self._owned
+
+    def mark_committed(self) -> None:
+        if self._run is not None:
+            self._run.steer_transition.commit()
+
+    def revert_commit_to_opening(self) -> None:
+        if self._run is not None:
+            self._run.steer_transition.revert_commit_to_opening()
+
+    async def release(self) -> None:
+        if not self._owned or self._released or self._run is None:
+            return
+        self._released = True
+        self._owned = False
+        run_deferred = (
+            bool(self._run_deferred_even_if_committed())
+            if callable(self._run_deferred_even_if_committed)
+            else bool(self._run_deferred_even_if_committed)
+        )
+        await self._run.steer_transition.release_opening_and_run_deferred(
+            run_id=self._run.run_id,
+            run_deferred_even_if_committed=run_deferred,
+        )
+
+    async def __aenter__(self) -> _SteerLease:
+        if self._run is None:
+            self._owned = False
+            return self
+        if not self._already_acquired:
+            self._owned = self._run.steer_transition.try_acquire()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: object | None,
+    ) -> None:
+        _ = (exc_type, exc, tb)
+        if not self._owned:
+            return
+        await self.release()
+
+
+@dataclass
 class _RobinRunState:
     """Orthogonal per-Run state machine binding StateTape, ThoughtProjector, AnswerProjector, and ToolLedger."""
 
@@ -1484,9 +1606,7 @@ class _RobinRunState:
     # longer be attributed to ERT, so the ERT tool-deficit wakeup is disabled.
     relay_mode: bool = False
     relay_enabled: bool = False
-    steer_pending: bool = False
-    deferred_cleanup_callback: Callable[[], Awaitable[None]] | None = None
-    superseded_by_steer: bool = False
+    steer_transition: _SteerTransition = field(default_factory=_SteerTransition)
     veh_mention_steer_count: int = 0
     superseded_wire_call_ids: set[str] = field(default_factory=set)
     veh_mcp_tools_hash: str = ""
@@ -1551,6 +1671,41 @@ class _RobinRunState:
             )
         if not self.last_compaction_sig and self.initial_compaction_sig:
             self.last_compaction_sig = self.initial_compaction_sig
+
+    @property
+    def steer_pending(self) -> bool:
+        return self.steer_transition.is_pending()
+
+    @steer_pending.setter
+    def steer_pending(self, value: bool) -> None:
+        if value:
+            if not self.steer_transition.is_committed():
+                self.steer_transition.state = "OPENING"
+        elif self.steer_transition.state == "OPENING":
+            self.steer_transition.state = "IDLE"
+
+    @property
+    def superseded_by_steer(self) -> bool:
+        return self.steer_transition.is_committed()
+
+    @superseded_by_steer.setter
+    def superseded_by_steer(self, value: bool) -> None:
+        if value:
+            self.steer_transition.state = "COMMITTED"
+        elif self.steer_transition.state == "COMMITTED":
+            self.steer_transition.state = "IDLE"
+
+    @property
+    def deferred_cleanup_callback(
+        self,
+    ) -> Callable[[], Awaitable[None]] | None:
+        return self.steer_transition.deferred_cleanup_callback
+
+    @deferred_cleanup_callback.setter
+    def deferred_cleanup_callback(
+        self, value: Callable[[], Awaitable[None]] | None
+    ) -> None:
+        self.steer_transition.register_deferred_cleanup(value)
 
     def publish_conversation_title(self, title: str) -> bool:
         """Publish a server title to the bound session, skipping the provisional query echo.

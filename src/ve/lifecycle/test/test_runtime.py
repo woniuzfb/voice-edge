@@ -22,6 +22,7 @@ from ve.testing.registry import selftest
 @selftest(domain="lifecycle", inline=False)
 def test_runtime_owns_shared_instances() -> None:
     """AppRuntime owns isolated store, relay waiters, and parked-stream registry."""
+    from ve.gemini.common.models import _RobinParkedRegistry
     from ve.gemini.common.store import _GeminiDshStore, get_dsh_store
     from ve.lifecycle.service import bootstrap_singlefile_compat
     import ve.gemini.robin.relay_client as rc
@@ -36,6 +37,7 @@ def test_runtime_owns_shared_instances() -> None:
         rt = create_runtime(dsh_store=_GeminiDshStore(tmp_db))
         try:
             assert isinstance(rt, AppRuntime)
+            assert isinstance(rt.stream_registry.streams, _RobinParkedRegistry)
             set_default_runtime(rt)
             bound = bootstrap_singlefile_compat(force_new=False)
             assert bound is rt

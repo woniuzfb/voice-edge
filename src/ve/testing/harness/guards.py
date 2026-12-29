@@ -422,7 +422,7 @@ def cleanup_loaded_business_state() -> None:
     state_mod = sys.modules.get("ve.gemini.robin.state")
     if state_mod is not None:
         parked = getattr(state_mod, "_ROBIN_PARKED_STREAMS", None)
-        if isinstance(parked, dict):
+        if parked is not None and callable(getattr(parked, "clear", None)):
             parked.clear()
         active = getattr(state_mod, "_ROBIN_ACTIVE_RUNS", None)
         if isinstance(active, dict):

@@ -1,5 +1,6 @@
 from __future__ import annotations
-from ve.gemini.common.contracts import RobinRunStateProtocol
+from collections.abc import Mapping
+from ve.gemini.common.contracts import RobinRunActorProtocol, RobinRunStateProtocol
 import urllib.parse
 import mimetypes
 import ve.core.config as _m_ve_core_config
@@ -51,6 +52,8 @@ from ve.core.config import BROWSER_MODEL_METADATA
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
+    Iterable,
     Sequence,
 )
 from pathlib import Path
@@ -1812,6 +1815,348 @@ class _RobinSessionState:
     updated_at: float = field(default_factory=time.time)
     conversation_ready_event: asyncio.Event | None = None
     title_ready_event: asyncio.Event | None = None
+
+
+class _RobinParkedRegistry:
+    """Multi-key registry for parked Robin run actors with primary `run_id` storage.
+
+    Primary entries live in `_by_run_id` keyed by `actor.run.run_id` (falling back
+    to `f"obj::{id(actor)}"` for lightweight test doubles without a `run_id`).
+    Secondary lookup keys (`session_id`, `session_key`, `boot_key`, `full_key`)
+    map to sets of run IDs in `_by_key`, with `_latest_for_key` tracking the most
+    recently parked run ID per key. Keys prefixed with `run::` route strictly to
+    `_by_run_id` without polluting `_by_key`.
+    """
+
+    def __init__(self) -> None:
+        self._by_run_id: dict[str, RobinRunActorProtocol] = {}
+        self._by_key: dict[str, set[str]] = {}
+        self._latest_for_key: dict[str, str] = {}
+
+    @staticmethod
+    def _actor_run_id(actor: RobinRunActorProtocol) -> str:
+        run_obj = getattr(actor, "run", None)
+        rid = str(getattr(run_obj, "run_id", "") or "").strip()
+        return rid if rid else f"obj::{id(actor)}"
+
+    @staticmethod
+    def _parse_run_prefix(key: str) -> str:
+        if key.startswith("run::") and len(key) > 5:
+            return key[5:]
+        return ""
+
+    @staticmethod
+    def _actor_probe_tc_ids(actor: RobinRunActorProtocol) -> set[str]:
+        tc_ids: set[str] = set()
+        raw_pending = getattr(actor, "pending_tool_calls", None)
+        if not raw_pending:
+            dec = getattr(actor, "decoder", None)
+            raw_pending = (
+                getattr(dec, "pending_tool_calls", None) if dec is not None else None
+            )
+        if isinstance(raw_pending, (list, tuple)):
+            for tc in raw_pending:
+                if isinstance(tc, dict):
+                    tid = str(tc.get("id") or "").strip()
+                    if tid:
+                        tc_ids.add(tid)
+        run_obj = getattr(actor, "run", None)
+        ledger = getattr(run_obj, "tool_ledger", None) if run_obj is not None else None
+        by_pub = getattr(ledger, "by_public_id", None) if ledger is not None else None
+        if isinstance(by_pub, Mapping):
+            for k_id in by_pub:
+                ks = str(k_id).strip()
+                if ks:
+                    tc_ids.add(ks)
+        return tc_ids
+
+    def _remove_rid_from_key(self, key: str, rid: str) -> None:
+        bucket = self._by_key.get(key)
+        if bucket is None:
+            self._latest_for_key.pop(key, None)
+            return
+        bucket.discard(rid)
+        if not bucket:
+            self._by_key.pop(key, None)
+            self._latest_for_key.pop(key, None)
+            return
+        cur_latest = self._latest_for_key.get(key)
+        if cur_latest == rid or cur_latest not in self._by_run_id:
+            remaining = [r for r in self._by_run_id if r in bucket]
+            if remaining:
+                self._latest_for_key[key] = remaining[-1]
+            else:
+                self._by_key.pop(key, None)
+                self._latest_for_key.pop(key, None)
+
+    def _has_any_secondary_key(self, rid: str) -> bool:
+        return any(rid in rids for rids in self._by_key.values())
+
+    def park(self, actor: RobinRunActorProtocol, keys: Iterable[str]) -> None:
+        rid = self._actor_run_id(actor)
+        self._by_run_id[rid] = actor
+        for raw_key in keys:
+            if not raw_key:
+                continue
+            prefixed_rid = self._parse_run_prefix(raw_key)
+            if prefixed_rid:
+                self._by_run_id[prefixed_rid] = actor
+                continue
+            bucket = self._by_key.get(raw_key)
+            if bucket is None:
+                bucket = set()
+                self._by_key[raw_key] = bucket
+            bucket.add(rid)
+            self._latest_for_key[raw_key] = rid
+
+    def unique_actors(self) -> list[RobinRunActorProtocol]:
+        out: list[RobinRunActorProtocol] = []
+        seen: set[int] = set()
+        for actor in self._by_run_id.values():
+            aid = id(actor)
+            if aid not in seen:
+                seen.add(aid)
+                out.append(actor)
+        return out
+
+    def find_candidates(
+        self,
+        keys: Iterable[str],
+        probe_tc_ids: Iterable[str] | None = None,
+        *,
+        session_key: str = "",
+    ) -> list[RobinRunActorProtocol]:
+        out: list[RobinRunActorProtocol] = []
+        seen: set[int] = set()
+
+        def _add(cand: RobinRunActorProtocol | None) -> None:
+            if cand is None:
+                return
+            aid = id(cand)
+            if aid not in seen:
+                seen.add(aid)
+                out.append(cand)
+
+        for raw_key in keys:
+            if not raw_key:
+                continue
+            prefixed_rid = self._parse_run_prefix(raw_key)
+            if prefixed_rid:
+                _add(self._by_run_id.get(prefixed_rid))
+                continue
+            latest_rid = self._latest_for_key.get(raw_key)
+            if latest_rid is not None:
+                _add(self._by_run_id.get(latest_rid))
+            bucket = self._by_key.get(raw_key)
+            if bucket:
+                for rid in self._by_run_id:
+                    if rid in bucket:
+                        _add(self._by_run_id.get(rid))
+
+        if probe_tc_ids is not None:
+            probe_set = {str(tid).strip() for tid in probe_tc_ids if str(tid).strip()}
+            if probe_set:
+                is_fork = "::fork::" in session_key
+                for cand in self.unique_actors():
+                    if id(cand) in seen:
+                        continue
+                    cand_sk = str(getattr(cand, "session_key", "") or "")
+                    if is_fork and cand_sk and cand_sk != session_key:
+                        continue
+                    if probe_set & self._actor_probe_tc_ids(cand):
+                        _add(cand)
+        return out
+
+    def evict(
+        self, actor: RobinRunActorProtocol, extra_keys: Iterable[str] = ()
+    ) -> bool:
+        target_rids = [rid for rid, cur in self._by_run_id.items() if cur is actor]
+        inferred_rid = self._actor_run_id(actor)
+        if (
+            inferred_rid not in target_rids
+            and self._by_run_id.get(inferred_rid) is actor
+        ):
+            target_rids.append(inferred_rid)
+        removed = False
+        for rid in target_rids:
+            if rid in self._by_run_id:
+                self._by_run_id.pop(rid, None)
+                removed = True
+            for key in list(self._by_key):
+                if rid in self._by_key[key]:
+                    self._remove_rid_from_key(key, rid)
+                    removed = True
+        for raw_key in extra_keys:
+            if not raw_key:
+                continue
+            prefixed_rid = self._parse_run_prefix(raw_key)
+            if prefixed_rid:
+                if self._by_run_id.get(prefixed_rid) is actor:
+                    self._by_run_id.pop(prefixed_rid, None)
+                    removed = True
+                continue
+            bucket = self._by_key.get(raw_key)
+            if bucket:
+                matching = [
+                    rid for rid in list(bucket) if self._by_run_id.get(rid) is actor
+                ]
+                for rid in matching:
+                    self._remove_rid_from_key(raw_key, rid)
+                    removed = True
+        return removed
+
+    def purge_dead(
+        self,
+        is_dead: Callable[[RobinRunActorProtocol], bool],
+        keys: Iterable[str] = (),
+    ) -> list[RobinRunActorProtocol]:
+        key_list = [k for k in keys if k]
+        candidates = (
+            self.find_candidates(key_list) if key_list else self.unique_actors()
+        )
+        purged: list[RobinRunActorProtocol] = []
+        seen: set[int] = set()
+        for cand in candidates:
+            if is_dead(cand):
+                self.evict(cand, extra_keys=key_list)
+                aid = id(cand)
+                if aid not in seen:
+                    seen.add(aid)
+                    purged.append(cand)
+        return purged
+
+    def keys(self) -> list[str]:
+        return [*self._by_key.keys(), *(f"run::{rid}" for rid in self._by_run_id)]
+
+    def values(self) -> list[RobinRunActorProtocol]:
+        return self.unique_actors()
+
+    def items(self) -> list[tuple[str, RobinRunActorProtocol]]:
+        out: list[tuple[str, RobinRunActorProtocol]] = []
+        for key in self._by_key:
+            rid = self._latest_for_key.get(key)
+            if rid is not None and rid in self._by_run_id:
+                out.append((key, self._by_run_id[rid]))
+        for rid, actor in self._by_run_id.items():
+            out.append((f"run::{rid}", actor))
+        return out
+
+    def __len__(self) -> int:
+        return len(self._by_key) + len(self._by_run_id)
+
+    def __bool__(self) -> bool:
+        return bool(self._by_run_id or self._by_key)
+
+    def __iter__(self):
+        yield from self._by_key
+        for rid in self._by_run_id:
+            yield f"run::{rid}"
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str) or not key:
+            return False
+        prefixed_rid = self._parse_run_prefix(key)
+        if prefixed_rid:
+            return prefixed_rid in self._by_run_id
+        rid = self._latest_for_key.get(key)
+        return rid is not None and rid in self._by_run_id
+
+    def __getitem__(self, key: str) -> RobinRunActorProtocol:
+        prefixed_rid = self._parse_run_prefix(key)
+        if prefixed_rid:
+            if prefixed_rid in self._by_run_id:
+                return self._by_run_id[prefixed_rid]
+            raise KeyError(key)
+        rid = self._latest_for_key.get(key)
+        if rid is not None and rid in self._by_run_id:
+            return self._by_run_id[rid]
+        raise KeyError(key)
+
+    def __setitem__(self, key: str, actor: RobinRunActorProtocol) -> None:
+        if not key:
+            return
+        prefixed_rid = self._parse_run_prefix(key)
+        if prefixed_rid:
+            self._by_run_id[prefixed_rid] = actor
+            return
+        rid = self._actor_run_id(actor)
+        self._by_run_id[rid] = actor
+        bucket = self._by_key.get(key)
+        if bucket is None:
+            bucket = set()
+            self._by_key[key] = bucket
+        bucket.add(rid)
+        self._latest_for_key[key] = rid
+
+    def __delitem__(self, key: str) -> None:
+        self.pop(key)
+
+    def get(
+        self,
+        key: str,
+        default: RobinRunActorProtocol | None = None,
+    ) -> RobinRunActorProtocol | None:
+        if not key:
+            return default
+        prefixed_rid = self._parse_run_prefix(key)
+        if prefixed_rid:
+            return self._by_run_id.get(prefixed_rid, default)
+        rid = self._latest_for_key.get(key)
+        if rid is None:
+            return default
+        return self._by_run_id.get(rid, default)
+
+    def pop(
+        self,
+        key: str,
+        *default: RobinRunActorProtocol | None,
+    ) -> RobinRunActorProtocol | None:
+        if len(default) > 1:
+            raise TypeError(f"pop expected at most 2 arguments, got {1 + len(default)}")
+        prefixed_rid = self._parse_run_prefix(key)
+        if prefixed_rid:
+            actor = self._by_run_id.get(prefixed_rid)
+            if actor is None:
+                if default:
+                    return default[0]
+                raise KeyError(key)
+            self.evict(actor)
+            return actor
+        rid = self._latest_for_key.get(key)
+        actor = self._by_run_id.get(rid) if rid is not None else None
+        if rid is None or actor is None:
+            if default:
+                return default[0]
+            raise KeyError(key)
+        self._remove_rid_from_key(key, rid)
+        if not self._has_any_secondary_key(rid):
+            self._by_run_id.pop(rid, None)
+        return actor
+
+    def update(
+        self,
+        other: Mapping[str, RobinRunActorProtocol]
+        | _RobinParkedRegistry
+        | Iterable[tuple[str, RobinRunActorProtocol]] = (),
+        **kwargs: RobinRunActorProtocol,
+    ) -> None:
+        if isinstance(other, _RobinParkedRegistry):
+            for key, actor in other.items():
+                self[key] = actor
+        elif isinstance(other, Mapping):
+            for key, actor in other.items():
+                if isinstance(key, str):
+                    self[key] = actor
+        else:
+            for key, actor in other:
+                self[key] = actor
+        for key, actor in kwargs.items():
+            self[key] = actor
+
+    def clear(self) -> None:
+        self._by_run_id.clear()
+        self._by_key.clear()
+        self._latest_for_key.clear()
 
 
 _ROBIN_SESSION_STATE_LOCK = threading.RLock()

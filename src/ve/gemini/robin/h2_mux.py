@@ -7,6 +7,7 @@ from typing import (
     Callable,
     ClassVar,
     Literal,
+    cast,
 )
 from h2.exceptions import H2Error
 import aiohttp
@@ -24,6 +25,11 @@ import urllib.parse
 import weakref
 
 import ve.core.config as _m_ve_core_config
+from ve.gemini.common.contracts import (
+    _RobinAsyncReleasableResponseProtocol,
+    _RobinManagedResponseProtocol,
+    _RobinReleasableResponseProtocol,
+)
 import ve.gemini.common.models as _m_ve_gemini_common_models
 import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
@@ -245,6 +251,163 @@ class _RobinHTTP2Response:
                 writer.close()
             except (OSError, RuntimeError):
                 pass
+
+
+def _clear_robin_response_handover_flags(
+    resp: object,
+    *,
+    is_managed: bool,
+    log_prefix: str = "",
+) -> None:
+    """Clear handover preservation and keep-open flags before releasing a response."""
+    if is_managed:
+        managed_resp = cast(_RobinManagedResponseProtocol, resp)
+        try:
+            managed_resp.preserve_for_handover(False)
+        except Exception as exc:
+            if log_prefix:
+                _m_ve_core_config._llm_log.debug(
+                    "%s preserve_for_handover(False) failed: %s: %s",
+                    log_prefix,
+                    type(exc).__name__,
+                    exc,
+                )
+        try:
+            managed_resp.keep_open = False
+        except Exception as exc:
+            if log_prefix:
+                _m_ve_core_config._llm_log.debug(
+                    "%s keep_open=False failed: %s: %s",
+                    log_prefix,
+                    type(exc).__name__,
+                    exc,
+                )
+        return
+    preserve_fn = getattr(resp, "preserve_for_handover", None)
+    if callable(preserve_fn):
+        try:
+            preserve_fn(False)
+        except Exception as exc:
+            if log_prefix:
+                _m_ve_core_config._llm_log.debug(
+                    "%s preserve_for_handover(False) failed: %s: %s",
+                    log_prefix,
+                    type(exc).__name__,
+                    exc,
+                )
+    keep_open_attr = "keep_open"
+    if hasattr(resp, keep_open_attr):
+        try:
+            setattr(resp, keep_open_attr, False)
+        except Exception as exc:
+            if log_prefix:
+                _m_ve_core_config._llm_log.debug(
+                    "%s keep_open=False failed: %s: %s",
+                    log_prefix,
+                    type(exc).__name__,
+                    exc,
+                )
+
+
+def close_robin_response_sync(
+    resp: object | None,
+    *,
+    clear_handover: bool = True,
+    log_prefix: str = "",
+) -> None:
+    """Best-effort synchronous release for a Robin HTTP/2 or aiohttp response."""
+    if resp is None:
+        return
+    managed_resp = resp if isinstance(resp, _RobinManagedResponseProtocol) else None
+    is_managed = managed_resp is not None
+    if clear_handover:
+        _clear_robin_response_handover_flags(
+            resp, is_managed=is_managed, log_prefix=log_prefix
+        )
+    releasable: _RobinReleasableResponseProtocol | None = (
+        managed_resp
+        if managed_resp is not None
+        else (resp if isinstance(resp, _RobinReleasableResponseProtocol) else None)
+    )
+    if releasable is not None:
+        try:
+            releasable.release()
+        except Exception as exc:
+            if log_prefix:
+                _m_ve_core_config._llm_log.debug(
+                    "%s sync release failed: %s: %s",
+                    log_prefix,
+                    type(exc).__name__,
+                    exc,
+                )
+
+
+async def aclose_robin_response(
+    resp: object | None,
+    *,
+    reset: bool = True,
+    clean_finish: bool = False,
+    timeout_s: float | None = None,
+    finish_timeout_s: float | None = None,
+    log_prefix: str = "",
+) -> None:
+    """Best-effort bounded async release for a Robin response with sync fallback."""
+    if resp is None:
+        return
+    eff_timeout = (
+        _m_ve_core_config._ROBIN_TRANSPORT_CLOSE_TIMEOUT_S
+        if timeout_s is None
+        else float(timeout_s)
+    )
+    eff_finish_timeout = (
+        _m_ve_core_config._ROBIN_PQ_FINISH_CLEANLY_TIMEOUT_S
+        if finish_timeout_s is None
+        else float(finish_timeout_s)
+    )
+    is_managed = isinstance(resp, _RobinManagedResponseProtocol)
+    _clear_robin_response_handover_flags(
+        resp, is_managed=is_managed, log_prefix=log_prefix
+    )
+    try:
+        if is_managed:
+            managed_resp = cast(_RobinManagedResponseProtocol, resp)
+            if clean_finish:
+                await asyncio.wait_for(
+                    managed_resp.finish_cleanly(timeout_seconds=eff_finish_timeout),
+                    timeout=max(eff_finish_timeout, eff_timeout),
+                )
+            else:
+                await asyncio.wait_for(
+                    managed_resp.arelease(reset=reset), timeout=eff_timeout
+                )
+            return
+        if clean_finish:
+            finish_fn = getattr(resp, "finish_cleanly", None)
+            if callable(finish_fn):
+                res = finish_fn(timeout_seconds=eff_finish_timeout)
+                if isinstance(res, Awaitable):
+                    await asyncio.wait_for(
+                        res,
+                        timeout=max(eff_finish_timeout, eff_timeout),
+                    )
+                return
+        if isinstance(resp, _RobinAsyncReleasableResponseProtocol):
+            await asyncio.wait_for(resp.arelease(reset=reset), timeout=eff_timeout)
+            return
+        if isinstance(resp, _RobinReleasableResponseProtocol):
+            resp.release()
+    except asyncio.CancelledError:
+        close_robin_response_sync(resp, clear_handover=False, log_prefix=log_prefix)
+        raise
+    except Exception as exc:
+        if log_prefix:
+            _m_ve_core_config._llm_log.debug(
+                "%s async release failed: %s: %s",
+                log_prefix,
+                type(exc).__name__,
+                exc,
+            )
+        close_robin_response_sync(resp, clear_handover=False, log_prefix=log_prefix)
 
 
 class _RobinHTTP2StreamContent:
