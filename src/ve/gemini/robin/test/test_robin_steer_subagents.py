@@ -1264,3 +1264,678 @@ def test_robin_parked_registry_expand_resolve_and_caller_boot_key() -> None:
     assert reg_g4._by_key[g4_multi_k] == {"run_r2_g4_b"}
     assert reg_g4.pop(g4_multi_k, None) is g4_b
     assert reg_g4.get(g4_multi_k) is None
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_same_boot_key_multiturn_vs_turn1_isolation() -> None:
+    """Same-boot-key 3-layer isolation: Turn 1 spliced user full_key, bidirectional steer guard, and store/CAS isolation."""
+    import tempfile
+    from pathlib import Path
+
+    # BUG_REPRO_1: Turn 1 with opening runtime context + tool hop + consecutive mid-turn spliced users
+    # followed by Turn 1 final no-tool-call assistant -> Turn 2 derives a unique non-empty full_key.
+    rt_ctx = (
+        "Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\n"
+        "Current VEH file policy: workspace-write."
+    )
+    t1_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": f"{rt_ctx}\n\nShared subagent boot prompt"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_b1_t1",
+                    "type": "function",
+                    "function": {"name": "bash", "arguments": '{"command":"ls"}'},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_b1_t1",
+            "name": "bash",
+            "content": "file_a.py",
+        },
+        {"role": "user", "content": "Mid-turn spliced steer 1"},
+        {"role": "user", "content": "Mid-turn spliced steer 2"},
+        {"role": "assistant", "content": "Turn 1 final summary answer."},
+        {"role": "user", "content": "Turn 2 follow-up question"},
+    ]
+    u1_norm, a1_norm = _m_ve_gemini_common_store._dsh_extract_first_turn_identity(
+        t1_msgs
+    )
+    assert u1_norm and a1_norm
+    _, bk_b1, fk_b1 = _m_ve_gemini_common_store._dsh_conversation_keys(
+        _SF46_CRED_ID, t1_msgs
+    )
+    assert bk_b1.startswith("boot_") and fk_b1.startswith("full_") and fk_b1 != bk_b1
+    # Truncated before Turn 1 final assistant -> full_key remains ""
+    _, bk_trunc, fk_trunc = _m_ve_gemini_common_store._dsh_conversation_keys(
+        _SF46_CRED_ID, t1_msgs[:5]
+    )
+    assert bk_trunc == bk_b1 and fk_trunc == ""
+
+    # BUG_REPRO_2: Bidirectional steer guard + Turn 2+ incremental ledger + explicit session_id double insurance
+    shared_bk = bk_b1
+    turn1_init_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Shared subagent boot prompt"}
+    ]
+    turn1_actor = _RobinSteerFakeRunActor(
+        run_id="run_iso_turn1_01",
+        session_id=shared_bk,
+        session_key=shared_bk,
+        boot_key=shared_bk,
+        full_key="",
+    )
+    turn1_actor.conversation_id = "conv_turn1_01"
+    turn1_actor.request_id = "req_turn1_01"
+    turn1_actor.run.conversation_id = "conv_turn1_01"
+    turn1_actor.run.request_id = "req_turn1_01"
+    turn1_actor.run.initial_messages = turn1_init_msgs
+    inv_t1, _ = turn1_actor.run.tool_ledger.register_ert_call(
+        {
+            "name": "client:execute_mcp",
+            "id": "w_turn1_01",
+            "args": {
+                "ServerName": "veh",
+                "ToolName": "bash",
+                "Arguments": {"command": "pwd"},
+            },
+        }
+    )
+    assert inv_t1 is not None
+    turn1_tc_id = inv_t1.public_tool_call_id
+    turn1_actor.pending_tool_calls = [
+        {
+            "id": turn1_tc_id,
+            "type": "function",
+            "function": {"name": "bash", "arguments": '{"command":"pwd"}'},
+        }
+    ]
+
+    old_multiturn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Shared subagent boot prompt"},
+        {"role": "assistant", "content": "Old subagent Turn 1 terminal answer."},
+        {"role": "user", "content": "Old subagent Turn 2 new prompt"},
+    ]
+    turn1_tool_cont_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Shared subagent boot prompt"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": turn1_tc_id,
+                    "type": "function",
+                    "function": {"name": "bash", "arguments": '{"command":"pwd"}'},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": turn1_tc_id,
+            "name": "bash",
+            "content": "/w/workspace",
+        },
+    ]
+    turn1_real_steer_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Shared subagent boot prompt"},
+        {"role": "user", "content": "Real same-session Turn 1 steer"},
+    ]
+    turn1_tool_loop_steer_msgs: list[dict[str, object]] = [
+        *turn1_tool_cont_msgs,
+        {"role": "user", "content": "Steer inside Turn 1 tool loop"},
+    ]
+
+    orig_active = dict(_m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS)
+    orig_parked = list(_m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.items())
+    try:
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.clear()
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.clear()
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS[turn1_actor.run.run_id] = (
+            turn1_actor.run
+        )
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.park(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, turn1_actor),
+            (shared_bk, f"run::{turn1_actor.run.run_id}"),
+            multi_keys=(shared_bk,),
+        )
+
+        # (a) Both full_key=="" (session_id=shared_bk): multi-turn caller MUST NOT steal Turn 1 active/parked
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=old_multiturn_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key="",
+            )
+            is None
+        )
+        plan_old = _m_ve_gemini_robin_actor._gemini_refresh_robin_turn_plan(
+            {"messages": old_multiturn_msgs},
+            _m_ve_gemini_robin_payload._gemini_parse_transcript(old_multiturn_msgs),
+            session_id=shared_bk,
+            session_key=shared_bk,
+            boot_key=shared_bk,
+            full_key="",
+            messages=old_multiturn_msgs,
+        )
+        assert plan_old.request_kind != "CONCURRENT_MID_TURN_STEER"
+        assert (
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(
+                f"run::{turn1_actor.run.run_id}"
+            )
+            is turn1_actor
+        )
+        # Turn 1 tool continuation hits IN_FLIGHT_TOOL_CONTINUATION
+        matched_tc, reason_tc, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                _m_ve_gemini_robin_payload._gemini_parse_transcript(
+                    turn1_tool_cont_msgs
+                ),
+                session_id=shared_bk,
+                session_key=shared_bk,
+                boot_key=shared_bk,
+                full_key="",
+                messages=turn1_tool_cont_msgs,
+                pop_matched=False,
+            )
+        )
+        assert matched_tc is turn1_actor and reason_tc == "IN_FLIGHT_TOOL_CONTINUATION"
+
+        # PRESERVATION: real Turn 1 steer & Turn 1 tool-loop steer match both active and parked
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=turn1_real_steer_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key="",
+            )
+            is turn1_actor.run
+        )
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=turn1_tool_loop_steer_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key="",
+            )
+            is turn1_actor.run
+        )
+        m_steer_open, r_steer_open, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                _m_ve_gemini_robin_payload._gemini_parse_transcript(
+                    turn1_real_steer_msgs
+                ),
+                session_id=shared_bk,
+                session_key=shared_bk,
+                boot_key=shared_bk,
+                full_key="",
+                messages=turn1_real_steer_msgs,
+                pop_matched=False,
+            )
+        )
+        assert (
+            m_steer_open is turn1_actor and r_steer_open == "CONCURRENT_MID_TURN_STEER"
+        )
+        m_steer_p, r_steer_p, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                _m_ve_gemini_robin_payload._gemini_parse_transcript(
+                    turn1_tool_loop_steer_msgs
+                ),
+                session_id=shared_bk,
+                session_key=shared_bk,
+                boot_key=shared_bk,
+                full_key="",
+                messages=turn1_tool_loop_steer_msgs,
+                pop_matched=False,
+            )
+        )
+        assert m_steer_p is turn1_actor and r_steer_p in (
+            "CONCURRENT_MID_TURN_STEER",
+            "IN_FLIGHT_TOOL_CONTINUATION",
+        )
+
+        # (b) Reverse collision: Turn 1 / distinct full_key MUST NOT hijack active/parked Turn 2+ (non-empty full_key)
+        t2_fk = "full_turn2_target_01"
+        t2_init_msgs: list[dict[str, object]] = [
+            {"role": "user", "content": "Shared subagent boot prompt"},
+            {"role": "assistant", "content": "Turn 2 target initial assistant."},
+            {"role": "user", "content": "Turn 2 prompt"},
+        ]
+        t2_actor = _RobinSteerFakeRunActor(
+            run_id="run_iso_turn2_01",
+            session_id=t2_fk,
+            session_key=t2_fk,
+            boot_key=shared_bk,
+            full_key=t2_fk,
+        )
+        t2_actor.conversation_id = "conv_turn2_01"
+        t2_actor.request_id = "req_turn2_01"
+        t2_actor.run.conversation_id = "conv_turn2_01"
+        t2_actor.run.request_id = "req_turn2_01"
+        t2_actor.run.initial_messages = t2_init_msgs
+        inv_t2, _ = t2_actor.run.tool_ledger.register_ert_call(
+            {
+                "name": "client:execute_mcp",
+                "id": "w_turn2_01",
+                "args": {
+                    "ServerName": "veh",
+                    "ToolName": "bash",
+                    "Arguments": {"command": "id"},
+                },
+            }
+        )
+        assert inv_t2 is not None
+        t2_tc_id = inv_t2.public_tool_call_id
+        t2_actor.pending_tool_calls = [
+            {
+                "id": t2_tc_id,
+                "type": "function",
+                "function": {"name": "bash", "arguments": '{"command":"id"}'},
+            }
+        ]
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.clear()
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.clear()
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS[t2_actor.run.run_id] = t2_actor.run
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.park(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, t2_actor),
+            (t2_fk, shared_bk, f"run::{t2_actor.run.run_id}"),
+            multi_keys=(shared_bk,),
+        )
+        # New Turn 1 caller or distinct full_key sibling cannot hijack active/parked Turn 2+
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=turn1_real_steer_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key="",
+            )
+            is None
+        )
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=[*t2_init_msgs, {"role": "user", "content": "distinct fk"}],
+                caller_boot_key=shared_bk,
+                caller_full_key="full_other_sibling_99",
+            )
+            is None
+        )
+        m_rev, r_rev, _ = _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+            _m_ve_gemini_robin_payload._gemini_parse_transcript(turn1_real_steer_msgs),
+            session_id=shared_bk,
+            session_key=shared_bk,
+            boot_key=shared_bk,
+            full_key="",
+            messages=turn1_real_steer_msgs,
+            pop_matched=False,
+        )
+        assert m_rev is None and r_rev == ""
+
+        # (c) Turn 2+ incremental tool_ledger check: external tc_id rejected, own tc_id allowed
+        t2_ext_msgs = [
+            *t2_init_msgs,
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_external_999",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_external_999",
+                "name": "bash",
+                "content": "ext",
+            },
+            {"role": "user", "content": "steer"},
+        ]
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=t2_ext_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key=t2_fk,
+            )
+            is None
+        )
+        t2_own_msgs = [
+            *t2_init_msgs,
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": t2_tc_id,
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": t2_tc_id,
+                "name": "bash",
+                "content": "ok",
+            },
+            {"role": "user", "content": "steer own"},
+        ]
+        assert (
+            _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+                (shared_bk,),
+                messages=t2_own_msgs,
+                caller_boot_key=shared_bk,
+                caller_full_key=t2_fk,
+            )
+            is t2_actor.run
+        )
+
+        # (d) Shared explicit non-boot_key session_id with terminal assistant -> double-insurance blocks pop
+        expl_sid = "explicit_shared_sid_01"
+        expl_actor = _RobinSteerFakeRunActor(
+            run_id="run_iso_expl_01",
+            session_id=expl_sid,
+            session_key=expl_sid,
+            boot_key="bk_expl_01",
+            full_key="",
+        )
+        expl_actor.conversation_id = "conv_expl_01"
+        expl_actor.request_id = "req_expl_01"
+        expl_actor.run.conversation_id = "conv_expl_01"
+        expl_actor.run.request_id = "req_expl_01"
+        expl_actor.run.initial_messages = turn1_init_msgs
+        expl_actor.pending_tool_calls = [
+            {
+                "id": "call_expl_wait_1",
+                "type": "function",
+                "function": {"name": "bash", "arguments": "{}"},
+            }
+        ]
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.clear()
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.park(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, expl_actor),
+            (expl_sid, f"run::{expl_actor.run.run_id}"),
+        )
+        m_expl, r_expl, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                _m_ve_gemini_robin_payload._gemini_parse_transcript(old_multiturn_msgs),
+                session_id=expl_sid,
+                session_key=expl_sid,
+                boot_key="bk_expl_01",
+                full_key="",
+                messages=old_multiturn_msgs,
+                pop_matched=True,
+            )
+        )
+        assert m_expl is None and r_expl == ""
+        assert (
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(
+                f"run::{expl_actor.run.run_id}"
+            )
+            is expl_actor
+        )
+    finally:
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.clear()
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.update(orig_active)
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.clear()
+        for pk_k, pk_v in orig_parked:
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS[pk_k] = pk_v
+
+    # BUG_REPRO_3 & PRESERVATION: SQLite upsert_session + _robin_store_continuation + CAS scoping
+    with tempfile.TemporaryDirectory() as tmp_db_dir:
+        tmp_st = _m_ve_gemini_common_store._GeminiDshStore(
+            db_path=Path(tmp_db_dir) / "iso_state.db"
+        )
+        prev_st = _m_ve_gemini_common_store.set_dsh_store(tmp_st)
+        orig_sess_cache = dict(_m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE)
+        try:
+            _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE.clear()
+            # 1) upsert_session: Turn 1 write preserves full_key row & sibling conversation_id placeholder
+            tmp_st.upsert_session(
+                session_key="fk_existing_01",
+                client_session_id="",
+                principal_id=_SF46_CRED_ID,
+                boot_key="bk_shared_store",
+                full_key="fk_existing_01",
+                conversation_id="conv_existing_01",
+                parent_req_id="req_ex_1",
+                parent_resp_id="resp_ex_1",
+                synced_turn_count=2,
+            )
+            tmp_st.upsert_session(
+                session_key="bk_shared_store",
+                client_session_id="",
+                principal_id=_SF46_CRED_ID,
+                boot_key="bk_shared_store",
+                full_key="",
+                conversation_id="conv_r2_placeholder",
+                parent_req_id="req_r2_1",
+                parent_resp_id="resp_r2_1",
+                synced_turn_count=1,
+            )
+            assert tmp_st.get_session("fk_existing_01") is not None
+            assert tmp_st.get_session("bk_shared_store") is not None
+            # r1 upgrading to fk_r1_t2 MUST NOT delete r2's placeholder (different conversation_id)
+            tmp_st.upsert_session(
+                session_key="fk_r1_t2",
+                client_session_id="",
+                principal_id=_SF46_CRED_ID,
+                boot_key="bk_shared_store",
+                full_key="fk_r1_t2",
+                conversation_id="conv_r1_upgrade",
+                parent_req_id="req_r1_2",
+                parent_resp_id="resp_r1_2",
+                synced_turn_count=2,
+            )
+            assert tmp_st.get_session("fk_existing_01") is not None
+            assert tmp_st.get_session("bk_shared_store") is not None
+            # r2 upgrading itself cleans its own full_key=="" placeholder
+            tmp_st.upsert_session(
+                session_key="fk_r2_t2",
+                client_session_id="",
+                principal_id=_SF46_CRED_ID,
+                boot_key="bk_shared_store",
+                full_key="fk_r2_t2",
+                conversation_id="conv_r2_placeholder",
+                parent_req_id="req_r2_2",
+                parent_resp_id="resp_r2_2",
+                synced_turn_count=2,
+            )
+            assert tmp_st.get_session("bk_shared_store") is None
+            assert tmp_st.get_session("fk_existing_01") is not None
+
+            # 2) _robin_store_continuation: Turn 1 committed F1, Turn 1 provisional/committed F2,
+            #    concurrent two Turn 1s, and r1 CAS rollback with sibling present
+            m_f1: list[dict[str, object]] = [
+                {"role": "user", "content": "Shared store prompt"},
+                {"role": "assistant", "content": "Reply F1"},
+            ]
+            m_f2: list[dict[str, object]] = [
+                {"role": "user", "content": "Shared store prompt"},
+                {"role": "assistant", "content": "Reply F2 different"},
+            ]
+            m_t1_only: list[dict[str, object]] = [
+                {"role": "user", "content": "Shared store prompt"},
+            ]
+            st_f1 = _m_ve_gemini_robin_payload._robin_store_continuation(
+                "",
+                m_f1,
+                "conv_f1",
+                "req_f1_1",
+                "resp_f1_1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="committed",
+            )
+            assert st_f1 is not None and st_f1.full_key.startswith("full_")
+            f1_key = st_f1.full_key
+            # Concurrent Turn 1 provisional on same boot_key must NOT mutate st_f1 or cache[f1_key]
+            st_t1_prov = _m_ve_gemini_robin_payload._robin_store_continuation(
+                "",
+                m_t1_only,
+                "conv_t1_prov",
+                "req_t1_p1",
+                "resp_t1_p1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="provisional",
+            )
+            assert st_t1_prov is not None and st_t1_prov is not st_f1
+            assert (
+                _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE[
+                    f1_key
+                ].conversation_id
+                == "conv_f1"
+            )
+            # Second concurrent Turn 1 does not share object with first Turn 1
+            st_t1_b = _m_ve_gemini_robin_payload._robin_store_continuation(
+                "",
+                m_t1_only,
+                "conv_t1_b",
+                "req_t1_b1",
+                "resp_t1_b1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="provisional",
+            )
+            assert st_t1_b is not None and st_t1_b is not st_t1_prov
+            # Turn 1 committed deriving distinct F2 must NOT mutate cache[f1_key]
+            st_f2 = _m_ve_gemini_robin_payload._robin_store_continuation(
+                "",
+                m_f2,
+                "conv_f2",
+                "req_f2_1",
+                "resp_f2_1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="committed",
+            )
+            assert st_f2 is not None and st_f2 is not st_f1 and st_f2.full_key != f1_key
+            assert (
+                _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE[
+                    f1_key
+                ].conversation_id
+                == "conv_f1"
+            )
+            # r1 CAS rollback with expected_owner_pairs succeeds even with sibling F2 on same boot_key
+            st_f1_cas = _m_ve_gemini_robin_payload._robin_store_continuation(
+                f1_key,
+                m_f1,
+                "conv_f1",
+                "req_f1_1",
+                "resp_f1_1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="committed",
+                parent_conv_id="conv_f1",
+                expected_owner_pairs=[(st_f1.parent_request_id, st_f1.owner_epoch)],
+            )
+            assert st_f1_cas is not None and st_f1_cas.conversation_id == "conv_f1"
+        finally:
+            _m_ve_gemini_common_store.set_dsh_store(prev_st)
+            _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE.clear()
+            _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE.update(
+                orig_sess_cache
+            )
+            with tmp_st._lock:
+                if tmp_st._conn is not None:
+                    tmp_st._conn.close()
+                    tmp_st._conn = None
+
+    # Rework R1 §1.4 Gap 1 & Gap 2: pure action-card / empty assistant stub fail-closed,
+    # distinct full_key with empty caller_asst_sigs fail-closed, and not has_caller_msgs on Turn 2+
+    run_gap1 = _m_ve_gemini_robin_projectors._RobinRunState(
+        run_id="run_gap1_t1",
+        session_key="bk_gap1",
+        client_session_id="bk_gap1",
+        principal_id=_SF46_CRED_ID,
+        boot_key="bk_gap1",
+        full_key="",
+        initial_messages=[{"role": "user", "content": "Shared prompt gap1"}],
+    )
+    sig_card_t2 = _m_ve_gemini_robin_state._build_robin_caller_lineage_sig(
+        [
+            {"role": "user", "content": "Shared prompt gap1"},
+            {"role": "assistant", "content": '<!-- VE_ACTION_CARD:{"title":"T"} -->'},
+            {"role": "user", "content": "Followup after card"},
+        ]
+    )
+    sig_empty_t2 = _m_ve_gemini_robin_state._build_robin_caller_lineage_sig(
+        [
+            {"role": "user", "content": "Shared prompt gap1"},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": "Followup after empty stub"},
+        ]
+    )
+    sig_legit_steer = _m_ve_gemini_robin_state._build_robin_caller_lineage_sig(
+        [
+            {"role": "user", "content": "Shared prompt gap1"},
+            {"role": "user", "content": "Mid-turn steer"},
+        ]
+    )
+    assert sig_card_t2.assistant_sigs and sig_card_t2.assistant_tool_call_id_groups == (
+        (),
+    )
+    assert (
+        sig_empty_t2.assistant_sigs
+        and sig_empty_t2.assistant_tool_call_id_groups == ((),)
+    )
+    assert sig_legit_steer.assistant_sigs == ()
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap1, sig_card_t2
+        )
+        is False
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap1, sig_empty_t2
+        )
+        is False
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap1, sig_legit_steer
+        )
+        is True
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap1, sig_legit_steer, caller_full_key="full_distinct_other"
+        )
+        is False
+    )
+
+    run_gap2 = _m_ve_gemini_robin_projectors._RobinRunState(
+        run_id="run_gap2_t2",
+        session_key="full_gap2_owner",
+        client_session_id="full_gap2_owner",
+        principal_id=_SF46_CRED_ID,
+        boot_key="bk_gap2",
+        full_key="full_gap2_owner",
+        initial_messages=[
+            {"role": "user", "content": "Shared prompt gap2"},
+            {"role": "assistant", "content": "Turn 1 reply"},
+            {"role": "user", "content": "Turn 2 prompt"},
+        ],
+    )
+    sig_no_msgs = _m_ve_gemini_robin_state._build_robin_caller_lineage_sig(None)
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap2, sig_no_msgs, caller_full_key=""
+        )
+        is False
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap2, sig_no_msgs, caller_full_key="full_gap2_other"
+        )
+        is False
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_caller_matches_run_assistant_lineage(
+            run_gap2, sig_no_msgs, caller_full_key="full_gap2_owner"
+        )
+        is True
+    )

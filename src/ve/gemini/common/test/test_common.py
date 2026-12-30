@@ -5,7 +5,7 @@ from ve.gemini.common.models import _ROBIN_SESSION_STATE_CACHE
 from ve.gemini.common.models import _ROBIN_ACTIVE_RUNS
 from ve.gemini.robin.projectors import _RobinRunState
 from ve.gemini.robin.actor import _gemini_base_payload
-from ve.core.paths import _ve_patch_global
+from ve.core.paths import _ve_get_global, _ve_patch_global
 
 from Crypto.Cipher import AES
 from typing import (
@@ -68,10 +68,12 @@ from ve.gemini.common.models import (
     GEMINI_ROBIN_REPORT_PRESENCE_URL,
     GEMINI_ROBIN_USER_STATUS_URL,
     GeminiModelSpec,
+    GeminiStreamError,
     _GEMINI_INTERNAL_PAYLOAD_KEYS,
     _GeminiStreamConverter,
     _ROBIN_BARD_MODE_BY_ACCOUNT,
     _ROBIN_IDENTITY_LOCK,
+    _robin_detect_model_downgrade,
 )
 from ve.gemini.common.protobuf import (
     _pb_bytes_field,
@@ -89,12 +91,16 @@ from ve.gemini.common.store import (
     _dsh_extract_policy,
     _dsh_extract_title_request_boot_key,
     _dsh_has_prior_turn,
+    _dsh_normalize_first_user_fingerprint,
     _is_gemini_title_generation_request,
     _robin_extract_aligned_user_query,
     _robin_extract_connected_folders,
     _robin_extract_dsh_prompt_context,
 )
-from ve.gemini.robin.actor import _RobinRunActor
+from ve.gemini.robin.actor import (
+    _RobinRunActor,
+    _robin_extract_delta_tool_outputs,
+)
 from ve.gemini.robin.auth import (
     _GEMINI_RUNTIME_TOKEN_CACHE,
     _GEMINI_RUNTIME_TOKEN_LOCK,
@@ -2204,3 +2210,455 @@ def test_gemini_exposed_models_and_legacy_suffix_compat():
     assert spec_bare_build.aistudio_mode == "build"
     assert spec_bare_build.thinking_level == "HIGH"
     assert spec_bare_build.explicit_thinking_suffix is False
+
+
+@selftest("gemini.common", inline=True)
+def test_user_message_system_reminder_not_stripped() -> None:
+    """P2 BUG_REPRO: literal `<system-reminder>` text in real user messages is preserved intact."""
+    split_fn = _m_ve_gemini_common_store._dsh_split_user_text_and_context
+
+    # 1. Inline backticks and cross-paragraph literal tag discussion
+    msg_inline = (
+        "Why does `<system-reminder>hello</system-reminder>` get removed when I mention it?\n\n"
+        "Also check inline <system-reminder>mid text</system-reminder> inside a sentence."
+    )
+    clean_inline, ctx_inline = split_fn(msg_inline)
+    assert clean_inline == msg_inline
+    assert ctx_inline == []
+
+    # 2. Single-line multiple tags sandwiching real text
+    msg_multi = (
+        "<system-reminder>alpha</system-reminder> middle user words "
+        "<system-reminder>beta</system-reminder>"
+    )
+    clean_multi, ctx_multi = split_fn(msg_multi)
+    assert clean_multi == msg_multi
+    assert ctx_multi == []
+
+    # 3. Mid-line closing tag with trailing text
+    msg_mid_close = "<system-reminder>\nline one\n</system-reminder> trailing note"
+    clean_mid_close, ctx_mid_close = split_fn(msg_mid_close)
+    assert clean_mid_close == msg_mid_close
+    assert ctx_mid_close == []
+
+    # 4. CommonMark 4-backtick fence containing nested 3-backtick fence and runtime/time text
+    msg_fence = (
+        "User: ````markdown\n"
+        "```\n"
+        "<system-reminder>\n"
+        "Instructions from: AGENTS.md\n"
+        "</system-reminder>\n"
+        "Time sampled while preparing turn 3, step 1: 12:00:00\n"
+        "```\n"
+        "````"
+    )
+    clean_fence, ctx_fence = split_fn(msg_fence)
+    assert "<system-reminder>" in clean_fence
+    assert "Time sampled while preparing turn 3, step 1" in clean_fence
+    assert ctx_fence == []
+
+    # 5. Interior and trailing pasted blocks containing bare runtime/time strings
+    msg_pasted = (
+        "Please inspect this pasted block:\n\n"
+        "<system-reminder>\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "Time sampled while preparing turn 2, step 1: 10:00:00\n"
+        "</system-reminder>\n\n"
+        "And this trailing pasted note:\n\n"
+        "<system-reminder>\n"
+        "Trailing pasted reminder body\n"
+        "</system-reminder>"
+    )
+    clean_pasted, ctx_pasted = split_fn(msg_pasted)
+    assert clean_pasted == msg_pasted
+    assert ctx_pasted == []
+
+    # 6. Headless leading pasted block in a mixed human message is preserved
+    msg_leading_headless = (
+        "<system-reminder>\n"
+        "User pasted a custom reminder example.\n"
+        "</system-reminder>\n\n"
+        "Can you explain why this happens?"
+    )
+    clean_lead, ctx_lead = split_fn(
+        msg_leading_headless, preserve_dynamic_reminders=False
+    )
+    assert clean_lead == msg_leading_headless
+    assert ctx_lead == []
+
+    # 7. Downstream aligned query & first-user fingerprint keep user's literal tags
+    aligned_q = _robin_extract_aligned_user_query(
+        [{"role": "user", "content": msg_pasted}],
+        has_remote_parent=False,
+    )
+    assert "Current VEH file policy: danger-full-access." in aligned_q
+    assert "Trailing pasted reminder body" in aligned_q
+    fp = _dsh_normalize_first_user_fingerprint(msg_inline)
+    assert "system-reminder" in fp
+
+    # 8. P0-1 repro: trailing pasted block with blank line + bare policy header inside it
+    msg_p0_repro = (
+        "Please check this pasted block at end of message:\n\n"
+        "<system-reminder>\n"
+        "Intro line\n\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+    clean_p0, ctx_p0 = split_fn(msg_p0_repro, preserve_dynamic_reminders=False)
+    assert clean_p0 == msg_p0_repro
+    assert ctx_p0 == []
+
+
+@selftest("gemini.common", inline=True)
+def test_user_message_veh_injection_modes_preserved() -> None:
+    """P2 PRESERVATION: pure VEH injections, User: normalization, bare runtime, job_notice, and leading slots stay intact."""
+    split_fn = _m_ve_gemini_common_store._dsh_split_user_text_and_context
+
+    # 1. Pure VEH standalone injection + boundary User: normalization
+    pure_veh = (
+        "User: <system-reminder>\n"
+        "Instructions from: AGENTS.md\n"
+        "Rule A\n"
+        "</system-reminder>\n\n"
+        "User:"
+    )
+    clean_pure, ctx_pure = split_fn(pure_veh, preserve_dynamic_reminders=False)
+    assert clean_pure == ""
+    assert len(ctx_pure) == 1 and "Rule A" in ctx_pure[0]
+
+    # 2. Leading static + User: real question
+    lead_static_user = (
+        "<system-reminder>\n"
+        "Instructions from: AGENTS.md\n"
+        "Rule B\n"
+        "</system-reminder>\n\n"
+        "User: Actual user question"
+    )
+    clean_lsu, ctx_lsu = split_fn(lead_static_user, preserve_dynamic_reminders=False)
+    assert clean_lsu == "Actual user question"
+    assert len(ctx_lsu) == 1 and "Rule B" in ctx_lsu[0]
+
+    # 3. bare_runtime_msg in both preserve_dynamic_reminders=True and False with zero placeholder leak
+    dyn_tail = "<system-reminder>Dynamic note after bare runtime</system-reminder>"
+    bare_rt = (
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: auto\n\n"
+        f"{dyn_tail}"
+    )
+    clean_rt_true, ctx_rt_true = split_fn(bare_rt, preserve_dynamic_reminders=True)
+    assert clean_rt_true == dyn_tail
+    assert any("Current VEH file policy" in c for c in ctx_rt_true)
+    assert "\x00VE_PROT_" not in clean_rt_true
+    assert all("\x00VE_PROT_" not in c for c in ctx_rt_true)
+
+    clean_rt_false, ctx_rt_false = split_fn(bare_rt, preserve_dynamic_reminders=False)
+    assert clean_rt_false == ""
+    assert any("Current VEH file policy" in c for c in ctx_rt_false)
+    assert any("Dynamic note after bare runtime" in c for c in ctx_rt_false)
+    assert "\x00VE_PROT_" not in clean_rt_false
+    assert all("\x00VE_PROT_" not in c for c in ctx_rt_false)
+
+    # 4. job_notice + dynamic block on aborted tool does not leak dynamic hint
+    job_notice = (
+        "Background job job_901 finished [status: completed]. "
+        "Read its output with job_output."
+    )
+    dyn_secret = "<system-reminder>Abort secret must stay hidden</system-reminder>"
+    aborted_out = _robin_extract_delta_tool_outputs(
+        [
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "tc_p2_1"}]},
+            {
+                "role": "tool",
+                "tool_call_id": "tc_p2_1",
+                "name": "bash",
+                "content": "The user cancelled this tool call.",
+            },
+            {"role": "user", "content": f"{job_notice}\n\n{dyn_secret}"},
+        ]
+    )
+    assert len(aborted_out) == 1
+    aborted_notice = str(aborted_out[0].get("_spliced_user_notice") or "")
+    assert job_notice in aborted_notice
+    assert "Abort secret must stay hidden" not in aborted_notice
+
+    # 5. Leading [Header] slot block differentiates preserve_dynamic_reminders=True vs False
+    slot_msg = (
+        "<system-reminder>\n"
+        "[Custom Slot Header]\n"
+        "Slot body\n"
+        "</system-reminder>\n\n"
+        "Real human prompt"
+    )
+    clean_slot_false, ctx_slot_false = split_fn(
+        slot_msg, preserve_dynamic_reminders=False
+    )
+    assert clean_slot_false == "Real human prompt"
+    assert len(ctx_slot_false) == 1 and "[Custom Slot Header]" in ctx_slot_false[0]
+
+    clean_slot_true, ctx_slot_true = split_fn(slot_msg, preserve_dynamic_reminders=True)
+    assert "[Custom Slot Header]" in clean_slot_true
+    assert "Real human prompt" in clean_slot_true
+    assert ctx_slot_true == []
+
+    # 6. Pure VEH <subagent-settled> containing Markdown code fences + dynamic reminder
+    subagent_fenced_msg = (
+        "<subagent-settled>\n"
+        "Summary with fenced code:\n"
+        "```python\n"
+        "print('hello')\n"
+        "```\n"
+        "</subagent-settled>\n\n"
+        "<system-reminder>Dynamic subagent follow-up hint</system-reminder>"
+    )
+    clean_sub_false, ctx_sub_false = split_fn(
+        subagent_fenced_msg, preserve_dynamic_reminders=False
+    )
+    assert "print('hello')" in clean_sub_false
+    assert "Dynamic subagent follow-up hint" not in clean_sub_false
+    assert any("Dynamic subagent follow-up hint" in c for c in ctx_sub_false)
+
+    clean_sub_true, ctx_sub_true = split_fn(
+        subagent_fenced_msg, preserve_dynamic_reminders=True
+    )
+    assert "print('hello')" in clean_sub_true
+    assert "Dynamic subagent follow-up hint" in clean_sub_true
+    assert ctx_sub_true == []
+
+
+@selftest("gemini.common", inline=True)
+def test_robin_model_downgrade_pure_text_fallback_and_multilingual() -> None:
+    """P3 BUG_REPRO: authoritative downgrade triggers pure-text fallback notice across multilingual and version cases."""
+
+    def _build_pq_frame(
+        *,
+        attribution: str,
+        answer_text: str,
+        is_completed: bool,
+        has_action_card: bool = False,
+    ) -> bytes:
+        ids_msg = _pb_bytes_field(1, b"c_dg_pt") + _pb_bytes_field(2, b"r_dg_pt")
+        cand = _pb_bytes_field(1, b"rc_dg_pt")
+        if answer_text:
+            cand += _pb_bytes_field(2, _pb_bytes_field(1, answer_text.encode("utf-8")))
+        elif has_action_card:
+            cand += _pb_bytes_field(
+                2,
+                _pb_bytes_field(
+                    1, b"http://googleusercontent.com/action_card_content/0"
+                ),
+            )
+        if is_completed:
+            cand += _pb_varint_field(19, 2)
+        cgr = _pb_bytes_field(1, cand) + _pb_bytes_field(2, ids_msg)
+        if attribution:
+            cgr += (
+                _pb_bytes_field(25, b"mode_dg_01")
+                + _pb_bytes_field(30, attribution.encode("utf-8"))
+                + _pb_varint_field(41, 1)
+            )
+        ext_body = _pb_bytes_field(1, cgr)
+        if is_completed:
+            ext_body += _pb_varint_field(2, 1)
+        return _pb_bytes_field(1003, ext_body)
+
+    # 1. Pure-text downgrade + multilingual + version downgrade checks
+    cases: list[tuple[str, str, str]] = [
+        ("gemini:app/gemini-4-carbon-high", "Used 3.1 Pro model", "family_mismatch"),
+        ("gemini:app/gemini-4-neon-high", "使用了 旧版 模型", "legacy_fallback"),
+        ("gemini:app/gemini-4-neon", "Used Legacy model", "legacy_fallback"),
+        ("gemini:app/gemini-3.1-pro", "Used 2.5 Pro model", "version_mismatch"),
+    ]
+    for req_model, srv_attr, expected_reason_prefix in cases:
+        is_dg, reason = _robin_detect_model_downgrade(req_model, srv_attr)
+        assert is_dg is True, f"expected downgrade for {req_model} vs {srv_attr}"
+        assert reason.startswith(expected_reason_prefix), reason
+
+        dec = _RobinStreamDecoder("cmpl_dg", 1700000000, req_model)
+        chunks = dec.feed_pq_frame(
+            _build_pq_frame(
+                attribution=srv_attr,
+                answer_text="Final answer body.",
+                is_completed=True,
+            )
+        )
+        content_parts = [
+            str(c["choices"][0]["delta"].get("content") or "")
+            for c in chunks
+            if c.get("choices")
+        ]
+        joined = "".join(content_parts)
+        assert dec.run.detected_model_downgrade is True
+        assert dec.run.model_downgrade_notice_delivered is True
+        assert "Final answer body.\n\n⚠️ [Model Downgrade Detected]" in joined
+        assert srv_attr in joined
+
+        # Re-feeding completion must not append a duplicate notice
+        dup_chunks = dec.feed_pq_frame(
+            _build_pq_frame(attribution=srv_attr, answer_text="", is_completed=True)
+        )
+        dup_content = "".join(
+            str(c["choices"][0]["delta"].get("content") or "")
+            for c in dup_chunks
+            if c.get("choices")
+        )
+        assert "Model Downgrade Detected" not in dup_content
+
+    # 2. pure_action_card_only must not be polluted by downgrade fallback notice
+    dec_card = _RobinStreamDecoder(
+        "cmpl_card", 1700000000, "gemini:app/gemini-4-carbon"
+    )
+    card_chunks = dec_card.feed_pq_frame(
+        _build_pq_frame(
+            attribution="Used 4 Helium model",
+            answer_text="",
+            is_completed=True,
+            has_action_card=True,
+        )
+    )
+    assert dec_card.pure_action_card_only is True
+    assert dec_card.run.detected_model_downgrade is True
+    assert dec_card.run.model_downgrade_notice_delivered is False
+    card_text = "".join(
+        str(c["choices"][0]["delta"].get("content") or "")
+        for c in card_chunks
+        if c.get("choices")
+    )
+    assert "Model Downgrade Detected" not in card_text
+
+    # 3. Debug JSONL records `model_downgrade_detected` once
+    with tempfile.TemporaryDirectory() as tmp_dbg:
+        orig_dbg_env = os.environ.get("VE_GEMINI_LOG_DEBUG")
+        orig_dbg_path = _ve_get_global("_GEMINI_DEBUG_DIR_PATH")
+        _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", Path(tmp_dbg))
+        os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
+        try:
+            run_dbg = _RobinRunState(
+                run_id="run_dg_dbg",
+                session_key="sess_dg_dbg",
+                client_session_id="sess_dg_dbg",
+                principal_id="p_dg",
+            )
+            dec_dbg = _RobinStreamDecoder(
+                "cmpl_dbg", 1700000000, "gemini:app/gemini-4-carbon", run=run_dbg
+            )
+            dec_dbg.feed_pq_frame(
+                _build_pq_frame(
+                    attribution="Used 4 Helium model",
+                    answer_text="Hi",
+                    is_completed=True,
+                )
+            )
+            jsonl_files = list(Path(tmp_dbg).glob("*.jsonl"))
+            assert jsonl_files, "expected debug jsonl output"
+            lines = "\n".join(p.read_text(encoding="utf-8") for p in jsonl_files)
+            assert '"event": "model_downgrade_detected"' in lines
+        finally:
+            _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", orig_dbg_path)
+            if orig_dbg_env is None:
+                os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
+            else:
+                os.environ["VE_GEMINI_LOG_DEBUG"] = orig_dbg_env
+
+    # 4. Non-streaming (stream_mode=False) aggregation preserves pure-text downgrade fallback notice
+    async def _run_non_streaming_dg() -> None:
+        dec_ns = _RobinStreamDecoder(
+            "cmpl_ns", 1700000000, "gemini:app/gemini-4-carbon-high"
+        )
+        ns_chunks = dec_ns.feed_pq_frame(
+            _build_pq_frame(
+                attribution="Used 4 Helium model",
+                answer_text="Non-stream answer.",
+                is_completed=True,
+            )
+        )
+        assert dec_ns.run.detected_model_downgrade is True
+        assert dec_ns.run.model_downgrade_notice_delivered is True
+
+        async def _fake_sse_gen():
+            for ch in ns_chunks:
+                yield f"data: {json.dumps(ch, ensure_ascii=False)}\n\n".encode("utf-8")
+            yield b"data: [DONE]\n\n"
+
+        cli_ns = GeminiHTTPClient([], backend="robin")
+
+        async def _stub_chat_stream(
+            _spec: object,
+            _base_payload: object,
+            _messages: object,
+            *,
+            request: object = None,
+        ) -> tuple[object, None]:
+            _ = request
+            return _fake_sse_gen(), None
+
+        def _bind_attr(obj: object, name: str, val: object) -> None:
+            setattr(obj, name, val)
+
+        _bind_attr(cli_ns, "chat_stream", _stub_chat_stream)
+        spec_ns = GeminiModelSpec.from_public_id("gemini:app/gemini-4-carbon-high")
+        resp_ns = await cli_ns.chat_completion(
+            spec_ns,
+            {"model": "gemini:app/gemini-4-carbon-high", "stream": False},
+            [{"role": "user", "content": "hi"}],
+        )
+        body_bytes = getattr(resp_ns, "body", b"")
+        parsed_ns = json.loads(bytes(body_bytes).decode("utf-8"))
+        msg_content = str(parsed_ns["choices"][0]["message"]["content"])
+        assert "Non-stream answer.\n\n⚠️ [Model Downgrade Detected]" in msg_content
+        assert "Used 4 Helium model" in msg_content
+
+    asyncio.run(_run_non_streaming_dg())
+
+
+@selftest("gemini.common", inline=True)
+def test_robin_model_downgrade_normal_aliases_and_f27_boundary() -> None:
+    """P3 PRESERVATION: valid aliases, single-side omitted versions, fallback_attribution, and f27.f1 stay safe."""
+    # 1. Valid matches & fail-open cases
+    valid_pairs: list[tuple[str, str]] = [
+        ("gemini:app/gemini-4-neon", "Used Neon High model"),
+        ("gemini:app/gemini-4-neon-high", "Used 4.0 Neon High model"),
+        ("gemini:app/gemini-4-carbon-medium", "Used 4 Carbon Medium model"),
+        ("gemini:app/gemini-2.5-flash-lite", "Used 2.5 Flash Lite model"),
+        ("gemini:app/gemini-2.5-flash", "Used 2.5 Flash model"),
+        ("gemini:app/gemini-test", "Used 4 Helium model"),
+        ("gemini:app/gemini-4-neon", ""),
+        ("", "Used 4 Helium model"),
+        ("gemini:app/gemini-4-neon", "Used Experimental Nova model"),
+    ]
+    for req_m, srv_a in valid_pairs:
+        is_dg, reason = _robin_detect_model_downgrade(req_m, srv_a)
+        assert is_dg is False and reason == "", (
+            f"unexpected downgrade for {req_m!r} vs {srv_a!r}: {reason!r}"
+        )
+
+    # 2. flash-lite vs flash word-boundary distinction
+    is_dg_fl, reason_fl = _robin_detect_model_downgrade(
+        "gemini:app/gemini-2.5-flash", "Used 2.5 Flash Lite model"
+    )
+    assert is_dg_fl is True and reason_fl == "family_mismatch:flash->flash-lite"
+
+    # 3. fallback_attribution promoted on is_completed must NOT trigger downgrade
+    ids_fb = _pb_bytes_field(1, b"c_fb_only") + _pb_bytes_field(2, b"r_fb_only")
+    cgr_fb = (
+        _pb_bytes_field(2, ids_fb)
+        + _pb_bytes_field(30, b"Used Legacy model")
+        + _pb_bytes_field(1, _pb_varint_field(19, 2))
+    )
+    frame_fb = _pb_bytes_field(
+        1003, _pb_bytes_field(1, cgr_fb) + _pb_varint_field(2, 1)
+    )
+    dec_fb = _RobinStreamDecoder("cmpl_fb", 1700000000, "gemini:app/gemini-4-carbon")
+    dec_fb.feed_pq_frame(frame_fb)
+    assert dec_fb.run.detected_model_downgrade is False
+    assert dec_fb.run.model_downgrade_notice_delivered is False
+
+    # 4. f27.f1 hard downgrade_reason continues to raise GeminiStreamError
+    cgr_f27 = _pb_bytes_field(2, ids_fb) + _pb_bytes_field(27, _pb_varint_field(1, 2))
+    frame_f27 = _pb_bytes_field(1003, _pb_bytes_field(1, cgr_f27))
+    dec_f27 = _RobinStreamDecoder("cmpl_f27", 1700000000, "gemini:app/gemini-4-carbon")
+    raised_f27 = False
+    try:
+        dec_f27.feed_pq_frame(frame_f27)
+    except GeminiStreamError as exc:
+        raised_f27 = "Robin model downgraded by server" in str(exc)
+    assert raised_f27 is True

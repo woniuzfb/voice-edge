@@ -817,6 +817,12 @@ class GeminiHTTPClient:
         if h_ert_resp is not None:
             next_actor._attach_ert_write_guard(h_ert_resp)
             next_actor.ert_opened_monotonic = h_ert_mono
+            if superseded_actor is not None:
+                inherited_gen = max(1, int(superseded_actor._ert_stream_gen or 0))
+            else:
+                inherited_gen = max(1, int(next_actor._ert_stream_gen or 0))
+            next_actor._ert_stream_gen = inherited_gen
+            next_decoder.ert_stream_gen = inherited_gen
             next_run.ert_transport_state = "OPEN"
             if h_ert_conv:
                 next_actor.conversation_id = h_ert_conv
@@ -4927,6 +4933,7 @@ class GeminiHTTPClient:
                         source=deliv_source,
                         wait_owner="DSH_TOOL_EXECUTION",
                         outcome="delivered",
+                        extra={"ert_stream_gen": attempt.decoder.ert_stream_gen},
                     )
 
     @staticmethod

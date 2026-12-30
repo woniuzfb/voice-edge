@@ -199,6 +199,7 @@ class _RobinRunActor:
     _ert_last_401_force_refresh_mono: float = 0.0
     _ert_inflight_tasks: set[object] = field(default_factory=set)
     _ert_frame_notice_meta: dict[int, tuple[int, str]] = field(default_factory=dict)
+    _ert_frame_wire_call_ids: dict[int, list[str]] = field(default_factory=dict)
     _last_pq_rollover_failed_mux: object | None = None
     _last_pq_rollover_error_kind: str = ""
     _token_refresh_fail_seq: int = 0
@@ -486,6 +487,7 @@ class _RobinRunActor:
                                 self.ert_response = ert_resp
                                 self.ert_iterator = ert_iter
                                 self._ert_stream_gen += 1
+                                self.decoder.ert_stream_gen = self._ert_stream_gen
                                 self.ert_opened_monotonic = time.monotonic()
                                 self._ert_last_ping_alive_monotonic = 0.0
                                 self.ert_rollover_deferred = False
@@ -840,11 +842,22 @@ class _RobinRunActor:
         self.ert_response = None
         self.ert_iterator = None
         if resp is not None:
+            closed_gen = self._ert_stream_gen
             try:
                 await self._release_ert_response_async(resp, reset=True)
             except Exception:
                 pass
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_stream_closed",
+                {
+                    "run_id": self.run.run_id,
+                    "ert_stream_gen": closed_gen,
+                    "reason": "cleanup",
+                },
+            )
         self._ert_frame_notice_meta.clear()
+        self._ert_frame_wire_call_ids.clear()
         self._ert_cleanup_done = True
 
     async def aclose_ert_resources(self, *, timeout_s: float | None = None) -> bool:
@@ -1071,6 +1084,10 @@ class _RobinRunActor:
                 self.recovery_event = asyncio.Event()
             except RuntimeError:
                 pass
+        if self.ert_response is not None and self._ert_stream_gen <= 0:
+            self._ert_stream_gen = 1
+        if self.decoder is not None:
+            self.decoder.ert_stream_gen = self._ert_stream_gen
 
     def _retire_pending_tool_call(
         self,
@@ -1861,14 +1878,20 @@ class _RobinRunActor:
                             last_err = "ert_response is None"
                 elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
                 notice_meta = self._ert_frame_notice_meta.get(id(frame_to_send))
+                frame_wire_call_ids = list(
+                    self._ert_frame_wire_call_ids.get(id(frame_to_send), ())
+                )
                 ert_out_payload: dict[str, object] = {
                     "run_id": self.run.run_id,
                     "conversation_id": self.decoder.conversation_id,
+                    "ert_stream_gen": self._ert_stream_gen,
                     "len": len(frame_to_send),
                     "ok": sent_ok,
                     "ms": elapsed_ms,
                     "error": last_err if not sent_ok else "",
                 }
+                if frame_wire_call_ids:
+                    ert_out_payload["wire_call_ids"] = frame_wire_call_ids
                 if notice_meta is not None:
                     ert_out_payload["spliced_notice_len"] = notice_meta[0]
                     ert_out_payload["spliced_notice_preview"] = notice_meta[1]
@@ -1904,6 +1927,10 @@ class _RobinRunActor:
                         )
                     ),
                     payload_len=len(frame_to_send),
+                    extra={
+                        "ert_stream_gen": self._ert_stream_gen,
+                        "wire_call_ids": frame_wire_call_ids,
+                    },
                 )
                 if sent_ok:
                     self.last_ert_outbound_monotonic = time.monotonic()
@@ -1913,6 +1940,7 @@ class _RobinRunActor:
                     ):
                         self.decoder.pending_ert_outbound_frames.pop(0)
                         self._ert_frame_notice_meta.pop(id(frame_to_send), None)
+                        self._ert_frame_wire_call_ids.pop(id(frame_to_send), None)
                 else:
                     _llm_log.warning(
                         "ERT outbound frame send failed (re-queued, len=%d): %s",
@@ -2953,6 +2981,92 @@ class _RobinRunActor:
                         if t2_hit:
                             rec.pending_high_watermark_warn_step = candidate_step
 
+        if (
+            rec.status == "ok"
+            and self.run.detected_model_downgrade
+            and not self.run.model_downgrade_notice_delivered
+        ):
+            dg_notice = str(self.run.model_downgrade_notice or "").strip()
+            if dg_notice:
+                ert_dg_target = next(
+                    (
+                        entry
+                        for entry in state.regular_targets
+                        if entry[0] == "ert" and 0 <= entry[1] < len(rec.frames)
+                    ),
+                    None,
+                )
+                if ert_dg_target is not None:
+                    _t_chan, t_idx, t_inv, t_out_item, _ = ert_dg_target
+                    existing_spliced = str(
+                        t_out_item.get("_spliced_user_notice") or ""
+                    ).strip()
+                    merged_spliced = (
+                        f"{existing_spliced}\n\n{dg_notice}"
+                        if existing_spliced
+                        else dg_notice
+                    )
+                    t_out_item["_spliced_user_notice"] = merged_spliced
+                    patched_item = dict(t_out_item)
+                    saved_harness_notice = rec.ert_harness_notice_by_frame_idx.get(
+                        t_idx, ""
+                    )
+                    if saved_harness_notice:
+                        patched_item["_robin_harness_notice"] = saved_harness_notice
+                    patched_frames = _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+                        [patched_item]
+                    )
+                    if patched_frames:
+                        new_frame_bytes = patched_frames[0]
+                        rec.frames[t_idx] = new_frame_bytes
+                        if t_idx < len(rec.frame_records):
+                            (
+                                old_tc_id,
+                                old_inv,
+                                old_prev_st,
+                                old_prev_res,
+                                _,
+                            ) = rec.frame_records[t_idx]
+                            rec.frame_records[t_idx] = (
+                                old_tc_id,
+                                old_inv,
+                                old_prev_st,
+                                old_prev_res,
+                                new_frame_bytes,
+                            )
+                        if t_inv is not None:
+                            t_inv.last_response_frame = new_frame_bytes
+                        self._record_frame_notice_meta(rec, t_idx, merged_spliced)
+                        rec.downgrade_notice_channel = "ert"
+                        rec.downgrade_notice_frame_idx = t_idx
+                else:
+                    relay_dg_idx: int | None = None
+                    relay_dg_target = next(
+                        (
+                            entry
+                            for entry in state.regular_targets
+                            if entry[0] == "relay"
+                            and 0 <= entry[1] < len(rec.relay_deliveries)
+                        ),
+                        None,
+                    )
+                    if relay_dg_target is not None:
+                        relay_dg_idx = relay_dg_target[1]
+                    elif not state.regular_targets and rec.relay_deliveries:
+                        relay_dg_idx = len(rec.relay_deliveries) - 1
+                    if relay_dg_idx is not None:
+                        r_dict = rec.relay_deliveries[relay_dg_idx].result_dict
+                        existing_hn = str(
+                            r_dict.get("harness_user_notice") or ""
+                        ).strip()
+                        r_dict["harness_user_notice"] = (
+                            f"{existing_hn}\n\n{dg_notice}"
+                            if existing_hn
+                            else f"--- [Harness Notice] ---\n{dg_notice}"
+                        )
+                        rec.downgrade_notice_channel = "relay"
+                        rec.downgrade_notice_frame_idx = relay_dg_idx
+
     def _robin_reconcile_dsh_tool_outputs(
         self, messages: Sequence[Any]
     ) -> _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile:
@@ -3750,7 +3864,9 @@ class _RobinRunActor:
                 all_consumed.extend(rec.consumed_spliced_notices_by_frame_idx[f_idx])
             _restore_consumed_notices(all_consumed)
             return "send_failed"
-        step_state_snapshot: tuple[int, int, int, bool, bool, int, float] | None = None
+        step_state_snapshot: (
+            tuple[int, int, int, bool, bool, int, float, int, bool] | None
+        ) = None
         if not rec.remaining_ert:
             step_state_snapshot = (
                 int(getattr(self.decoder, "step_announced_count", 0) or 0),
@@ -3763,6 +3879,8 @@ class _RobinRunActor:
                     getattr(self.decoder, "step_unmatched_pq_tool_monotonic", 0.0)
                     or 0.0
                 ),
+                int(getattr(self.decoder, "step_announced_ert_gen", 0) or 0),
+                bool(getattr(self.decoder, "step_cross_gen_unmatched_logged", False)),
             )
             step_ann = step_state_snapshot[0]
             step_wakeup_ann = step_state_snapshot[1]
@@ -3795,6 +3913,8 @@ class _RobinRunActor:
                 self.decoder.step_ert_wakeup_done = False
                 self.decoder.step_ert_wakeup_attempts = 0
                 self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                self.decoder.step_announced_ert_gen = 0
+                self.decoder.step_cross_gen_unmatched_logged = False
                 self._ert_last_ping_alive_monotonic = 0.0
         frames = rec.frames
         if frames:
@@ -3804,6 +3924,15 @@ class _RobinRunActor:
                 notice_meta = rec.frame_notice_meta_by_idx.get(f_idx)
                 if notice_meta is not None:
                     self._ert_frame_notice_meta[id(f_bytes)] = notice_meta
+                if f_idx < len(rec.frame_records):
+                    f_tc_id, f_inv, _, _, _ = rec.frame_records[f_idx]
+                    w_id = (
+                        str(f_inv.wire_call_id).strip()
+                        if f_inv is not None and f_inv.wire_call_id
+                        else str(f_tc_id or "").strip()
+                    )
+                    if w_id:
+                        self._ert_frame_wire_call_ids[id(f_bytes)] = [w_id]
         conv_id = self.conversation_id or self.decoder.conversation_id
         if (
             self.ert_response is None
@@ -3832,10 +3961,18 @@ class _RobinRunActor:
                         for q in self.decoder.pending_ert_outbound_frames
                     )
                 ]
+            unsent_frame_ids = {id(rec_item[4]) for rec_item in unsent_records}
+            if (
+                rec.downgrade_notice_channel == "ert"
+                and 0 <= rec.downgrade_notice_frame_idx < len(rec.frame_records)
+                and id(rec.frame_records[rec.downgrade_notice_frame_idx][4])
+                not in unsent_frame_ids
+            ):
+                self.run.model_downgrade_notice_delivered = True
             if unsent_records:
-                unsent_frame_ids = {id(rec_item[4]) for rec_item in unsent_records}
                 for fid in unsent_frame_ids:
                     self._ert_frame_notice_meta.pop(fid, None)
+                    self._ert_frame_wire_call_ids.pop(fid, None)
                 self.decoder.pending_ert_outbound_frames = [
                     q
                     for q in self.decoder.pending_ert_outbound_frames
@@ -3852,6 +3989,8 @@ class _RobinRunActor:
                         self.decoder.step_ert_wakeup_done,
                         self.decoder.step_ert_wakeup_attempts,
                         self.decoder.step_unmatched_pq_tool_monotonic,
+                        self.decoder.step_announced_ert_gen,
+                        self.decoder.step_cross_gen_unmatched_logged,
                     ) = step_state_snapshot
                 self.last_submitted_ert_frames = []
                 self.awaiting_post_tool_progress = False
@@ -3901,18 +4040,27 @@ class _RobinRunActor:
         self, rec: _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile
     ) -> None:
         """Relay finalizer: write each MCP result back to its waiting HTTP request."""
-        for delivery in rec.relay_deliveries:
+        dg_carrier_settled = False
+        for idx_r, delivery in enumerate(rec.relay_deliveries):
             inv = delivery.inv
             ctx = inv.relay_carrier_ctx if delivery.carrier else inv.relay_ctx
             job_id = str((ctx or {}).get("relay_job_id") or "")
             if delivery.carrier:
                 inv.relay_carrier_ctx = {}
-            _m_ve_gemini_robin_relay_client._relay_settle(
+            settled = _m_ve_gemini_robin_relay_client._relay_settle(
                 job_id,
                 delivery.result_dict,
                 is_error=delivery.is_error,
                 images=delivery.images or None,
             )
+            if (
+                rec.downgrade_notice_channel == "relay"
+                and idx_r == rec.downgrade_notice_frame_idx
+                and bool(settled)
+            ):
+                dg_carrier_settled = True
+        if dg_carrier_settled:
+            self.run.model_downgrade_notice_delivered = True
 
     # ------------------------------------------------------------------
     # Relay adapter (public MCP HTTP channel)
@@ -3980,6 +4128,8 @@ class _RobinRunActor:
                         <= self.decoder.step_ert_received_count
                     ):
                         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+                        self.decoder.step_announced_ert_gen = 0
+                        self.decoder.step_cross_gen_unmatched_logged = False
                         self._ert_last_ping_alive_monotonic = 0.0
             else:
                 self.run.relay_mode = True
@@ -6572,6 +6722,8 @@ class _RobinRunActor:
         prev_step_ann = self.decoder.step_announced_count
         prev_step_rec = self.decoder.step_ert_received_count
         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self.decoder.step_announced_ert_gen = 0
+        self.decoder.step_cross_gen_unmatched_logged = False
         self._ert_last_ping_alive_monotonic = 0.0
         self.decoder.step_ert_wakeup_done = True
         self.decoder.step_announced_count = prev_step_rec
@@ -6588,6 +6740,7 @@ class _RobinRunActor:
             {
                 "run_id": self.run.run_id,
                 "conversation_id": self.decoder.conversation_id,
+                "ert_stream_gen": self._ert_stream_gen,
                 "reason": reason,
                 "announced_client_tools": len(self.decoder.announced_client_tool_ids),
                 "ert_seen_tools": len(self.decoder.ert_seen_wire_call_ids),
@@ -6708,16 +6861,35 @@ class _RobinRunActor:
                 return False, None
             if status_val == "alive":
                 self._ert_last_ping_alive_monotonic = time.monotonic()
+                ann_gen = int(self.decoder.step_announced_ert_gen or 0)
+                crossed_ert_gen = bool(ann_gen > 0 and self._ert_stream_gen > ann_gen)
                 _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
                     self.session_id,
                     "ert_ping_alive",
                     {
                         "run_id": self.run.run_id,
                         "conversation_id": self.decoder.conversation_id,
+                        "ert_stream_gen": self._ert_stream_gen,
+                        "step_announced_ert_gen": ann_gen,
+                        "crossed_ert_gen": crossed_ert_gen,
                         "step_announced": self.decoder.step_announced_count,
                         "step_received": self.decoder.step_ert_received_count,
                     },
                 )
+                if crossed_ert_gen and not self.decoder.step_cross_gen_unmatched_logged:
+                    self.decoder.step_cross_gen_unmatched_logged = True
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "ert_cross_gen_unmatched_tools",
+                        {
+                            "run_id": self.run.run_id,
+                            "conversation_id": self.decoder.conversation_id,
+                            "ert_stream_gen": self._ert_stream_gen,
+                            "step_announced_ert_gen": ann_gen,
+                            "step_announced": self.decoder.step_announced_count,
+                            "step_received": self.decoder.step_ert_received_count,
+                        },
+                    )
                 return False, None
             if status_val == "transient_timeout":
                 self._ert_last_ping_alive_monotonic = time.monotonic()
@@ -6727,6 +6899,7 @@ class _RobinRunActor:
                     {
                         "run_id": self.run.run_id,
                         "conversation_id": self.decoder.conversation_id,
+                        "ert_stream_gen": self._ert_stream_gen,
                         "step_announced": self.decoder.step_announced_count,
                         "step_received": self.decoder.step_ert_received_count,
                     },
@@ -6736,6 +6909,8 @@ class _RobinRunActor:
             return True, ert_mux
         # Branch 2c: open stream without real PING capability — do not blind-disconnect.
         self.decoder.step_unmatched_pq_tool_monotonic = 0.0
+        self.decoder.step_announced_ert_gen = 0
+        self.decoder.step_cross_gen_unmatched_logged = False
         self._ert_last_ping_alive_monotonic = 0.0
         return False, None
 
@@ -6758,6 +6933,7 @@ class _RobinRunActor:
                 {
                     "run_id": self.run.run_id,
                     "conversation_id": self.decoder.conversation_id,
+                    "ert_stream_gen": self._ert_stream_gen,
                     "flag": desync_exc.flag,
                     "declared_length": desync_exc.length,
                     "buf_len": desync_exc.buf_len,
@@ -6776,6 +6952,7 @@ class _RobinRunActor:
             self.session_id,
             "ert_inbound",
             {
+                "ert_stream_gen": self._ert_stream_gen,
                 "raw_len": len(raw_bytes),
                 "pending_tool_calls": len(self.decoder.pending_tool_calls),
                 "pending_ert_outbound": len(self.decoder.pending_ert_outbound_frames),
@@ -6853,6 +7030,7 @@ class _RobinRunActor:
             )
             return self.ert_iterator, False
         if self.ert_response is not None:
+            closed_gen = self._ert_stream_gen
             old_ert_resp = self.ert_response
             self.ert_response = None
             self.ert_iterator = None
@@ -6885,6 +7063,19 @@ class _RobinRunActor:
                     old_ert_resp.release()
                 except Exception:
                     pass
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_stream_closed",
+                {
+                    "run_id": self.run.run_id,
+                    "ert_stream_gen": closed_gen,
+                    "reason": (
+                        "wakeup_reconnect"
+                        if wakeup_reconnect
+                        else "disconnect_or_rollover"
+                    ),
+                },
+            )
         premature_session_complete = bool(
             getattr(self.decoder, "ert_session_complete", False)
         )
@@ -6915,27 +7106,1202 @@ class _RobinRunActor:
             )
         return None, False
 
+    async def _prepare_ert_rollover_stream(
+        self,
+        *,
+        timeout_s: float,
+        avoid_mux: object | None = None,
+        force_token_refresh: bool = False,
+    ) -> tuple[object | None, object | None, dict[str, object]]:
+        """Open a replacement ERT stream off-lock for planned Make-Before-Break rollover."""
+        err_out: dict[str, object] = {}
+        conv_id = self.decoder.conversation_id or self.conversation_id
+        if not conv_id or self._is_terminal_for_planned_rollover(False):
+            err_out["error_kind"] = "ert_closing"
+            return None, None, err_out
+        eff_timeout = max(0.05, float(timeout_s))
+        open_deadline = time.monotonic() + eff_timeout
+        ert_resp: object | None = None
+        ert_iter: object | None = None
+        returned = False
+        try:
+            rem = max(0.05, open_deadline - time.monotonic())
+            has_fallback_tok = bool(self.access_token) and not force_token_refresh
+            refresh_budget = self._compute_rollover_refresh_budget(
+                eff_timeout, rem, has_fallback_token=has_fallback_tok
+            )
+            ensure_fn = self._ensure_fresh_access_token
+            supports_ensure_timeout = self._callable_supports_kwarg(
+                ensure_fn, "timeout_s"
+            )
+            supports_ensure_force = self._callable_supports_kwarg(ensure_fn, "force")
+            if force_token_refresh and supports_ensure_force:
+                ensure_coro = (
+                    ensure_fn(force=True, timeout_s=refresh_budget)
+                    if supports_ensure_timeout
+                    else ensure_fn(force=True)
+                )
+            else:
+                ensure_coro = (
+                    ensure_fn(timeout_s=refresh_budget)
+                    if supports_ensure_timeout
+                    else ensure_fn()
+                )
+            ensure_wait_timeout = (
+                self._token_refresh_wait_timeout(refresh_budget, outer=True)
+                if supports_ensure_timeout
+                else refresh_budget
+            )
+            try:
+                await asyncio.wait_for(ensure_coro, timeout=ensure_wait_timeout)
+            except asyncio.TimeoutError:
+                if not has_fallback_tok:
+                    err_out["error_kind"] = "token_refresh_timeout"
+                    err_out["timed_out"] = True
+                    return None, None, err_out
+            if self._is_terminal_for_planned_rollover(False):
+                err_out["error_kind"] = "ert_closing"
+                return None, None, err_out
+            if (
+                not self.access_token
+                and self.credential is not None
+                and self.token_refresher is not None
+            ):
+                err_out["error_kind"] = "token_refresh_failed"
+                return None, None, err_out
+            shared_mux = getattr(self.response, "_mux", None)
+            if (
+                shared_mux is not None
+                and avoid_mux is not None
+                and shared_mux is avoid_mux
+            ):
+                shared_mux = None
+            if shared_mux is not None:
+                pk = getattr(shared_mux, "pool_key", None)
+                expected_auth = f"Bearer {self.access_token}"
+                if (
+                    isinstance(pk, tuple)
+                    and len(pk) >= 2
+                    and pk[1]
+                    and pk[1] != expected_auth
+                ):
+                    shared_mux = None
+            open_rem = max(0.02, open_deadline - time.monotonic())
+            try:
+                ert_resp, ert_iter = await asyncio.wait_for(
+                    _m_ve_gemini_robin_turn_reconcile._robin_open_execute_remote_tools_stream(
+                        self.http_session,
+                        self.access_token,
+                        conv_id,
+                        server_token=self.server_token,
+                        mux=shared_mux,
+                        avoid_mux=avoid_mux,
+                        timeout_s=open_rem,
+                        err_out=err_out,
+                    ),
+                    timeout=open_rem
+                    + float(_m_ve_core_config._ROBIN_IO_WAIT_OUTER_GRACE_S),
+                )
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError:
+                err_out.setdefault("error_kind", "open_timeout")
+                err_out["timed_out"] = True
+                return None, None, err_out
+            except Exception as exc:
+                err_out.setdefault("error_kind", "transport_error")
+                err_out.setdefault("detail", str(exc))
+                return None, None, err_out
+            if ert_resp is None or ert_iter is None:
+                err_out.setdefault("error_kind", "open_failed")
+                return None, None, err_out
+            err_out["opened_mono"] = time.monotonic()
+            returned = True
+            return ert_resp, ert_iter, err_out
+        finally:
+            if ert_resp is not None and not returned:
+                self._schedule_ert_response_release(ert_resp, reset=True)
+
+    async def _release_uncommitted_ert_resp(self, resp: object | None) -> None:
+        """Boundedly release an uncommitted replacement ERT response off-lock."""
+        if resp is None or resp is self.ert_response:
+            return
+        cleanup_cap = min(
+            float(_m_ve_core_config._ROBIN_ERT_DISCONNECT_ROLLOVER_CLEANUP_CAP_SECONDS),
+            self._effective_pq_resume_timeout(),
+        )
+        try:
+            cast(_RobinErtResponseProtocol, resp).keep_open = False
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(
+                self._release_ert_response_async(
+                    cast(_RobinErtResponseProtocol, resp), reset=True
+                ),
+                timeout=cleanup_cap,
+            )
+        except Exception:
+            pass
+        finally:
+            try:
+                rel_fn = getattr(resp, "release", None)
+                if callable(rel_fn):
+                    rel_fn()
+            except Exception:
+                pass
+
+    def _is_terminal_for_planned_rollover(self, wakeup_flag: bool) -> bool:
+        return bool(
+            self._is_ert_closing()
+            or self._ert_handing_over
+            or self.pending_internal_veh_steer
+            or self.decoder.is_completed
+            or (self.decoder.ert_session_complete and not wakeup_flag)
+        )
+
+    def _check_planned_rollover_busy_reason(self) -> str:
+        cur_ledger = getattr(self.run, "tool_ledger", None)
+        cur_pending = self.decoder._ert_pending_tool_calls()
+        cur_busy = bool(cur_pending) or (
+            cur_ledger is not None
+            and cur_ledger.has_active_background_or_dispatched(source="ert")
+        )
+        cur_unmatched = (
+            not self.run.relay_mode
+            and self.decoder.step_announced_count > self.decoder.step_ert_received_count
+            and self.decoder.step_unmatched_pq_tool_monotonic > 0.0
+            and not self.decoder.step_ert_wakeup_done
+        )
+        if bool(self.decoder._ert_buf):
+            return "ert_buf_nonempty"
+        if bool(self.decoder.pending_ert_outbound_frames):
+            return "pending_ert_outbound"
+        if cur_busy:
+            return "busy_with_tools"
+        if cur_unmatched:
+            return "has_unmatched_pq_tools"
+        return ""
+
+    async def _commit_planned_ert_rollover(
+        self,
+        *,
+        pr_resp: object,
+        pr_iter: object,
+        cur_iter: object,
+        next_ert_task: asyncio.Task[bytes] | None,
+        old_stream_invalid: bool,
+        old_invalid_is_desync: bool,
+        wakeup_reconnect: bool,
+        planned_rollover_started_mono: float,
+        uncommitted_holder: list[object | None],
+        loop_st: _RobinRunActor._ErtLoopState | None = None,
+        pr_opened_mono: float = 0.0,
+        old_stream_invalid_mono: float = 0.0,
+    ) -> tuple[str, object, asyncio.Task[bytes] | None, bool, float]:
+        """Run bounded serial drain, Pre-Commit Guard, non-blocking lock check, dual-lock CAS, and off-lock old-stream release.
+
+        Returns `(action, new_cur_iter, new_next_ert_task, new_wakeup_reconnect, next_retry_mono)` where `action` is `"committed"`, `"continue"`, or `"break"`.
+        """
+        uncommitted_holder[0] = pr_resp
+        expected_old_resp = self.ert_response
+        started_from_gen = (
+            loop_st.planned_rollover_from_gen if loop_st is not None else 0
+        )
+        expected_old_gen = (
+            started_from_gen if started_from_gen > 0 else self._ert_stream_gen
+        )
+        old_drained_frames = 0
+        drain_timed_out = False
+
+        # Step 1: Bounded serial drain of old stream reusing existing `next_ert_task`.
+        if not old_stream_invalid:
+            idle_window_s = max(
+                0.01,
+                float(_m_ve_core_config._ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS),
+            )
+            drain_cap_s = max(
+                idle_window_s,
+                float(_m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS),
+            )
+            drain_deadline = time.monotonic() + drain_cap_s
+            while True:
+                rem_drain = drain_deadline - time.monotonic()
+                if rem_drain <= 0.0:
+                    drain_timed_out = True
+                    break
+                if next_ert_task is None:
+                    next_ert_task = (
+                        _m_ve_gemini_robin_payload._robin_start_anext_future(cur_iter)
+                    )
+                    if loop_st is not None:
+                        loop_st.next_ert_task = next_ert_task
+                drain_task = next_ert_task
+                done_d, _ = await asyncio.wait(
+                    {drain_task},
+                    timeout=min(idle_window_s, rem_drain),
+                )
+                if not done_d:
+                    break
+                next_ert_task = None
+                if loop_st is not None:
+                    loop_st.next_ert_task = None
+                try:
+                    raw_d = drain_task.result()
+                except StopAsyncIteration:
+                    old_stream_invalid = True
+                    if old_stream_invalid_mono <= 0.0:
+                        old_stream_invalid_mono = time.monotonic()
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    old_stream_invalid = True
+                    if old_stream_invalid_mono <= 0.0:
+                        old_stream_invalid_mono = time.monotonic()
+                    break
+                if raw_d:
+                    old_drained_frames += 1
+                    if await self._ert_process_inbound_frame(raw_d):
+                        old_stream_invalid = True
+                        if old_stream_invalid_mono <= 0.0:
+                            old_stream_invalid_mono = time.monotonic()
+                        old_invalid_is_desync = True
+                        break
+
+        # Step 2: Pre-Commit Guard (terminal & internal steer & structural frame invariants).
+        if self._is_terminal_for_planned_rollover(wakeup_reconnect):
+            held = uncommitted_holder[0]
+            uncommitted_holder[0] = None
+            await self._release_uncommitted_ert_resp(held)
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_rollover_aborted",
+                {
+                    "run_id": self.run.run_id,
+                    "from_gen": expected_old_gen,
+                    "reason": "terminal_or_handover",
+                },
+            )
+            if old_stream_invalid:
+                if old_invalid_is_desync:
+                    wakeup_reconnect = True
+                return "break", cur_iter, next_ert_task, wakeup_reconnect, 0.0
+            return "continue", cur_iter, next_ert_task, wakeup_reconnect, 0.0
+
+        pre_abort_reason = ""
+        if not old_stream_invalid:
+            if drain_timed_out:
+                pre_abort_reason = "drain_timeout"
+            elif bool(self.decoder._ert_buf):
+                pre_abort_reason = "ert_buf_nonempty"
+        if pre_abort_reason:
+            held = uncommitted_holder[0]
+            uncommitted_holder[0] = None
+            await self._release_uncommitted_ert_resp(held)
+            self.ert_rollover_deferred = True
+            next_retry = time.monotonic() + max(
+                0.05,
+                float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS),
+            )
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_rollover_aborted",
+                {
+                    "run_id": self.run.run_id,
+                    "from_gen": expected_old_gen,
+                    "reason": pre_abort_reason,
+                },
+            )
+            return "continue", cur_iter, next_ert_task, wakeup_reconnect, next_retry
+
+        # Step 3: Non-blocking lock check + dual-lock zero-await CAS commit.
+        if self.ert_flush_lock is None:
+            self.ert_flush_lock = asyncio.Lock()
+        open_lock = self._get_ert_open_lock()
+        if self.ert_flush_lock.locked() or open_lock.locked():
+            held = uncommitted_holder[0]
+            uncommitted_holder[0] = None
+            await self._release_uncommitted_ert_resp(held)
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_rollover_aborted",
+                {
+                    "run_id": self.run.run_id,
+                    "from_gen": expected_old_gen,
+                    "reason": "lock_busy",
+                },
+            )
+            if old_stream_invalid:
+                await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                    next_ert_task
+                )
+                next_ert_task = None
+                if loop_st is not None:
+                    loop_st.next_ert_task = None
+                if old_invalid_is_desync:
+                    wakeup_reconnect = True
+                return "break", cur_iter, next_ert_task, wakeup_reconnect, 0.0
+            self.ert_rollover_deferred = True
+            next_retry = time.monotonic() + max(
+                0.05,
+                float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS),
+            )
+            return "continue", cur_iter, next_ert_task, wakeup_reconnect, next_retry
+
+        def _is_eof_only_task(task: asyncio.Task[bytes]) -> bool:
+            if not task.done() or task.cancelled():
+                return False
+            try:
+                exc = task.exception()
+            except asyncio.CancelledError:
+                return False
+            return isinstance(exc, StopAsyncIteration)
+
+        cas_abort_reason = ""
+        committed_to_gen = expected_old_gen
+        async with self.ert_flush_lock:
+            async with open_lock:
+                if self._is_terminal_for_planned_rollover(wakeup_reconnect):
+                    cas_abort_reason = "terminal_or_handover"
+                elif (
+                    self.ert_response is not expected_old_resp
+                    or self._ert_stream_gen != expected_old_gen
+                    or (
+                        started_from_gen > 0
+                        and self._ert_stream_gen != started_from_gen
+                    )
+                ):
+                    cas_abort_reason = "cas_gen_mismatch"
+                elif (
+                    not old_stream_invalid
+                    and next_ert_task is not None
+                    and next_ert_task.done()
+                    and not _is_eof_only_task(next_ert_task)
+                ):
+                    cas_abort_reason = "ert_task_ready_in_cas"
+                elif not old_stream_invalid and bool(self.decoder._ert_buf):
+                    cas_abort_reason = "ert_buf_nonempty"
+
+                if not cas_abort_reason:
+                    if expected_old_resp is not None:
+                        try:
+                            expected_old_resp.set_write_guard(lambda: False)
+                        except AttributeError:
+                            pass
+                    self._attach_ert_write_guard(
+                        cast(_RobinErtResponseProtocol, pr_resp)
+                    )
+                    self.ert_response = pr_resp
+                    self.ert_iterator = pr_iter
+                    self.run.ert_transport_state = "OPEN"
+                    self._ert_stream_gen += 1
+                    self.decoder.ert_stream_gen = self._ert_stream_gen
+                    committed_to_gen = self._ert_stream_gen
+                    self.decoder.on_ert_stream_rollover()
+                    self.ert_opened_monotonic = time.monotonic()
+                    self._ert_last_ping_alive_monotonic = 0.0
+                    self.ert_rollover_deferred = False
+                    uncommitted_holder[0] = None
+
+        if cas_abort_reason:
+            held = uncommitted_holder[0]
+            uncommitted_holder[0] = None
+            await self._release_uncommitted_ert_resp(held)
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_rollover_aborted",
+                {
+                    "run_id": self.run.run_id,
+                    "from_gen": expected_old_gen,
+                    "reason": cas_abort_reason,
+                },
+            )
+            if old_stream_invalid:
+                await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                    next_ert_task
+                )
+                next_ert_task = None
+                if loop_st is not None:
+                    loop_st.next_ert_task = None
+                if old_invalid_is_desync:
+                    wakeup_reconnect = True
+                return "break", cur_iter, next_ert_task, wakeup_reconnect, 0.0
+            return "continue", cur_iter, next_ert_task, wakeup_reconnect, 0.0
+
+        # Step 4: Off-lock cursor swap, release old stream, consume late frame, cleanup old task.
+        old_ert_task = next_ert_task
+        next_ert_task = None
+        if loop_st is not None:
+            loop_st.next_ert_task = None
+        pre_release_mono = time.monotonic()
+        try:
+            if expected_old_resp is not None:
+                cleanup_cap = min(
+                    float(
+                        _m_ve_core_config._ROBIN_ERT_DISCONNECT_ROLLOVER_CLEANUP_CAP_SECONDS
+                    ),
+                    self._effective_pq_resume_timeout(),
+                )
+                try:
+                    cast(_RobinErtResponseProtocol, expected_old_resp).keep_open = False
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(
+                        self._release_ert_response_async(
+                            cast(_RobinErtResponseProtocol, expected_old_resp),
+                            reset=True,
+                        ),
+                        timeout=cleanup_cap,
+                    )
+                except Exception:
+                    pass
+            await asyncio.sleep(0)
+            if (
+                not old_stream_invalid
+                and old_ert_task is not None
+                and old_ert_task.done()
+                and not old_ert_task.cancelled()
+                and old_ert_task.exception() is None
+                and not self._is_ert_closing()
+            ):
+                late_raw = old_ert_task.result()
+                if isinstance(late_raw, (bytes, bytearray)) and late_raw:
+                    old_drained_frames += 1
+                    await self._ert_process_inbound_frame(bytes(late_raw))
+                    if bool(self.decoder._ert_buf):
+                        self.decoder.on_ert_stream_rollover()
+        finally:
+            if expected_old_resp is not None:
+                try:
+                    rel_old = getattr(expected_old_resp, "release", None)
+                    if callable(rel_old):
+                        rel_old()
+                except Exception:
+                    pass
+            await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(old_ert_task)
+
+        rollover_reason = (
+            "old_stream_invalid_takeover" if old_stream_invalid else "planned_rollover"
+        )
+        opened_m = (
+            pr_opened_mono if pr_opened_mono > 0.0 else planned_rollover_started_mono
+        )
+        if old_stream_invalid and old_stream_invalid_mono > 0.0:
+            if opened_m > old_stream_invalid_mono:
+                gap_ms = round((opened_m - old_stream_invalid_mono) * 1000.0, 1)
+                overlap_ms = 0.0
+            else:
+                gap_ms = 0.0
+                overlap_ms = round((old_stream_invalid_mono - opened_m) * 1000.0, 1)
+        else:
+            gap_ms = 0.0
+            overlap_ms = round(max(0.0, (pre_release_mono - opened_m) * 1000.0), 1)
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            self.session_id,
+            "ert_stream_opened",
+            {
+                "run_id": self.run.run_id,
+                "ert_stream_gen": committed_to_gen,
+                "prev_gen": expected_old_gen,
+                "reason": rollover_reason,
+            },
+        )
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            self.session_id,
+            "ert_stream_closed",
+            {
+                "run_id": self.run.run_id,
+                "ert_stream_gen": expected_old_gen,
+                "reason": rollover_reason,
+            },
+        )
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            self.session_id,
+            "ert_rollover_completed",
+            {
+                "run_id": self.run.run_id,
+                "from_gen": expected_old_gen,
+                "to_gen": committed_to_gen,
+                "reason": rollover_reason,
+                "gap_ms": gap_ms,
+                "overlap_ms": overlap_ms,
+                "old_drained_frames": old_drained_frames,
+            },
+        )
+        if self.decoder.pending_ert_outbound_frames and not self._is_ert_closing():
+            flush_t: asyncio.Task[None] = asyncio.create_task(
+                self.flush_pending_ert_outbound()
+            )
+            self._ert_inflight_tasks.add(flush_t)
+
+            def _on_post_rollover_flush_done(done_t: asyncio.Task[None]) -> None:
+                self._ert_inflight_tasks.discard(done_t)
+                if not done_t.cancelled():
+                    try:
+                        _ = done_t.exception()
+                    except Exception:
+                        pass
+
+            flush_t.add_done_callback(_on_post_rollover_flush_done)
+        return "committed", pr_iter, None, wakeup_reconnect, 0.0
+
+    def _start_planned_ert_rollover_task(
+        self,
+        *,
+        rollover_ownership: dict[str, bool],
+        avoid_mux: object | None = None,
+        force_token_refresh: bool = False,
+    ) -> tuple[
+        asyncio.Task[tuple[object | None, object | None, dict[str, object]]],
+        float,
+        dict[str, bool],
+        int,
+    ]:
+        from_gen = self._ert_stream_gen
+        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+            self.session_id,
+            "ert_rollover_started",
+            {
+                "run_id": self.run.run_id,
+                "from_gen": from_gen,
+            },
+        )
+        task_ownership: dict[str, bool] = {
+            "claimed": False,
+            "abandoned": False,
+        }
+        started_mono = time.monotonic()
+        pr_task: asyncio.Task[
+            tuple[object | None, object | None, dict[str, object]]
+        ] = asyncio.create_task(
+            self._prepare_ert_rollover_stream(
+                timeout_s=self._effective_pq_resume_timeout(),
+                avoid_mux=avoid_mux,
+                force_token_refresh=force_token_refresh,
+            )
+        )
+        self._ert_inflight_tasks.add(pr_task)
+
+        def _on_planned_rollover_done(
+            done_t: asyncio.Task[
+                tuple[object | None, object | None, dict[str, object]]
+            ],
+        ) -> None:
+            self._ert_inflight_tasks.discard(done_t)
+            if (
+                not rollover_ownership["driver_exited"]
+                and not task_ownership["abandoned"]
+            ) or task_ownership["claimed"]:
+                return
+            if done_t.cancelled():
+                return
+            try:
+                if done_t.exception() is not None:
+                    return
+                res_resp, _r_iter, _r_err = done_t.result()
+            except Exception:
+                return
+            if res_resp is not None and res_resp is not self.ert_response:
+                self._schedule_ert_response_release(res_resp, reset=True)
+
+        pr_task.add_done_callback(_on_planned_rollover_done)
+        return pr_task, started_mono, task_ownership, from_gen
+
+    async def _await_planned_ert_rollover_result(
+        self,
+        pr_wait_task: asyncio.Task[
+            tuple[object | None, object | None, dict[str, object]]
+        ],
+        *,
+        task_ownership: dict[str, bool] | None,
+    ) -> tuple[object | None, object | None, dict[str, object]]:
+        pr_resp: object | None = None
+        pr_iter: object | None = None
+        pr_err: dict[str, object] = {}
+        if not pr_wait_task.done():
+            try:
+                pr_resp, pr_iter, pr_err = await asyncio.wait_for(
+                    pr_wait_task,
+                    timeout=self._effective_pq_resume_timeout(),
+                )
+            except asyncio.CancelledError:
+                cur_t = asyncio.current_task()
+                if cur_t is not None and cur_t.cancelling() > 0:
+                    raise
+                pr_err = {"error_kind": "rollover_cancelled"}
+            except asyncio.TimeoutError:
+                if task_ownership is not None:
+                    task_ownership["abandoned"] = True
+                pr_wait_task.cancel()
+                await asyncio.gather(pr_wait_task, return_exceptions=True)
+                if (
+                    pr_wait_task.done()
+                    and not pr_wait_task.cancelled()
+                    and pr_wait_task.exception() is None
+                ):
+                    try:
+                        res_resp, _res_iter, _res_err = pr_wait_task.result()
+                        if res_resp is not None:
+                            await self._release_uncommitted_ert_resp(res_resp)
+                    except Exception:
+                        pass
+                pr_err = {
+                    "error_kind": "open_timeout",
+                    "timed_out": True,
+                }
+            except Exception as pr_exc:
+                pr_err = {
+                    "error_kind": "transport_error",
+                    "detail": str(pr_exc),
+                }
+        else:
+            try:
+                pr_resp, pr_iter, pr_err = pr_wait_task.result()
+            except asyncio.CancelledError:
+                cur_t = asyncio.current_task()
+                if cur_t is not None and cur_t.cancelling() > 0:
+                    raise
+                pr_err = {"error_kind": "rollover_cancelled"}
+            except Exception as pr_exc:
+                pr_err = {
+                    "error_kind": "transport_error",
+                    "detail": str(pr_exc),
+                }
+        if task_ownership is not None:
+            task_ownership["claimed"] = True
+        return pr_resp, pr_iter, pr_err
+
+    def _compute_planned_rollover_backoff(self, failures: int) -> float:
+        base_s = max(
+            0.05,
+            float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS),
+        )
+        max_s = max(
+            base_s,
+            float(_m_ve_core_config._ROBIN_ERT_CONNECT_BACKOFF_MAX_SECONDS),
+        )
+        return min(max_s, base_s * (2 ** min(10, max(0, failures - 1))))
+
+    class _ErtLoopState:
+        __slots__ = (
+            "cur_iter",
+            "ert_avoid_mux",
+            "handover_drained",
+            "last_defer_reason",
+            "next_ert_task",
+            "planned_rollover_avoid_mux",
+            "planned_rollover_failures",
+            "planned_rollover_force_refresh",
+            "planned_rollover_from_gen",
+            "planned_rollover_next_retry_mono",
+            "planned_rollover_started_mono",
+            "planned_rollover_task",
+            "planned_rollover_task_ownership",
+            "rollover_ownership",
+            "uncommitted_holder",
+            "use_ert_watchdog",
+            "wakeup_reconnect",
+        )
+
+        def __init__(self, cur_iter: object | None) -> None:
+            self.cur_iter: object | None = cur_iter
+            self.ert_avoid_mux: object | None = None
+            self.handover_drained: bool = False
+            self.use_ert_watchdog: bool = False
+            self.next_ert_task: asyncio.Task[bytes] | None = None
+            self.wakeup_reconnect: bool = False
+            self.planned_rollover_task: (
+                asyncio.Task[tuple[object | None, object | None, dict[str, object]]]
+                | None
+            ) = None
+            self.planned_rollover_task_ownership: dict[str, bool] | None = None
+            self.planned_rollover_from_gen: int = 0
+            self.planned_rollover_started_mono: float = 0.0
+            self.planned_rollover_failures: int = 0
+            self.planned_rollover_next_retry_mono: float = 0.0
+            self.planned_rollover_avoid_mux: object | None = None
+            self.planned_rollover_force_refresh: bool = False
+            self.last_defer_reason: str = ""
+            self.rollover_ownership: dict[str, bool] = {
+                "driver_exited": False,
+            }
+            self.uncommitted_holder: list[object | None] = [None]
+
+    def _ert_use_watchdog(self) -> bool:
+        return _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS > 0 and isinstance(
+            self.ert_response,
+            (
+                _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
+                _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
+            ),
+        )
+
+    async def _cleanup_planned_rollover_state(
+        self, loop_st: _RobinRunActor._ErtLoopState
+    ) -> None:
+        t = loop_st.planned_rollover_task
+        loop_st.planned_rollover_task = None
+        task_own = loop_st.planned_rollover_task_ownership
+        loop_st.planned_rollover_task_ownership = None
+        loop_st.planned_rollover_from_gen = 0
+        loop_st.planned_rollover_avoid_mux = None
+        loop_st.planned_rollover_force_refresh = False
+        if task_own is not None:
+            task_own["abandoned"] = True
+        extra_resp: object | None = None
+        if t is not None:
+            if not t.done():
+                t.cancel()
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(t, return_exceptions=True),
+                        timeout=_m_ve_core_config._ROBIN_ERT_CLEANUP_TASK_WAIT_SECONDS,
+                    )
+                except Exception:
+                    pass
+            if (
+                (task_own is None or not task_own["claimed"])
+                and t.done()
+                and not t.cancelled()
+                and t.exception() is None
+            ):
+                try:
+                    res_resp, _res_iter, _res_err = t.result()
+                    if res_resp is not None:
+                        extra_resp = res_resp
+                except Exception:
+                    pass
+                if task_own is not None:
+                    task_own["claimed"] = True
+        held_resp = loop_st.uncommitted_holder[0]
+        loop_st.uncommitted_holder[0] = None
+        if held_resp is not None:
+            await self._release_uncommitted_ert_resp(held_resp)
+        if extra_resp is not None and extra_resp is not held_resp:
+            await self._release_uncommitted_ert_resp(extra_resp)
+
+    def _ert_prepare_wait_and_rollover(
+        self,
+        loop_st: _RobinRunActor._ErtLoopState,
+        *,
+        now_mono: float,
+        has_unmatched_pq_tools: bool,
+        ert_pending_tools: list[object],
+        ledger: object | None,
+    ) -> float | None:
+        # ERT rollover is decided by ERT-source work only: a Relay
+        # invocation in flight must never defer the ERT window.
+        busy_with_tools = bool(ert_pending_tools) or (
+            ledger is not None
+            and hasattr(ledger, "has_active_background_or_dispatched")
+            and bool(
+                cast(
+                    _m_ve_gemini_robin_tool_ledger._RobinToolLedger,
+                    ledger,
+                ).has_active_background_or_dispatched(source="ert")
+            )
+        )
+        active_ert_partial = self.decoder.has_active_ert_partial_frame(now_mono)
+        defer_reasons: list[str] = []
+        if busy_with_tools:
+            defer_reasons.append("busy_with_tools")
+        if active_ert_partial:
+            defer_reasons.append("active_ert_partial")
+        if has_unmatched_pq_tools:
+            defer_reasons.append("has_unmatched_pq_tools")
+        if bool(self.decoder._ert_buf):
+            defer_reasons.append("ert_buf_nonempty")
+        if bool(self.decoder.pending_ert_outbound_frames):
+            defer_reasons.append("pending_ert_outbound")
+        if loop_st.next_ert_task is not None and loop_st.next_ert_task.done():
+            defer_reasons.append("ert_task_ready")
+        should_defer_rollover = bool(defer_reasons)
+
+        needs_async_poll = (
+            busy_with_tools
+            or has_unmatched_pq_tools
+            or bool(self.decoder._ert_buf)
+            or (self.run.execution_state == "RUNNING" and not self.decoder.is_completed)
+        )
+        wait_timeout: float | None = None
+        if loop_st.use_ert_watchdog:
+            elapsed = time.monotonic() - self.ert_opened_monotonic
+            remaining = _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS - elapsed
+            if remaining <= 0 or self.ert_rollover_deferred:
+                if self._is_terminal_for_planned_rollover(loop_st.wakeup_reconnect):
+                    remaining = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+                elif should_defer_rollover:
+                    self.ert_rollover_deferred = True
+                    defer_reason_str = ",".join(defer_reasons)
+                    if defer_reason_str != loop_st.last_defer_reason:
+                        loop_st.last_defer_reason = defer_reason_str
+                        _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                            self.session_id,
+                            "ert_rollover_deferred",
+                            {
+                                "run_id": self.run.run_id,
+                                "ert_stream_gen": self._ert_stream_gen,
+                                "defer_reason": defer_reason_str,
+                            },
+                        )
+                    remaining = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+                else:
+                    if loop_st.last_defer_reason:
+                        loop_st.last_defer_reason = ""
+                    if loop_st.planned_rollover_task is None:
+                        if now_mono >= loop_st.planned_rollover_next_retry_mono:
+                            req_avoid_mux = loop_st.planned_rollover_avoid_mux
+                            req_force_refresh = loop_st.planned_rollover_force_refresh
+                            loop_st.planned_rollover_force_refresh = False
+                            (
+                                loop_st.planned_rollover_task,
+                                loop_st.planned_rollover_started_mono,
+                                loop_st.planned_rollover_task_ownership,
+                                loop_st.planned_rollover_from_gen,
+                            ) = self._start_planned_ert_rollover_task(
+                                rollover_ownership=loop_st.rollover_ownership,
+                                avoid_mux=req_avoid_mux,
+                                force_token_refresh=req_force_refresh,
+                            )
+                            remaining = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+                        else:
+                            remaining = min(
+                                _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS,
+                                max(
+                                    0.05,
+                                    loop_st.planned_rollover_next_retry_mono - now_mono,
+                                ),
+                            )
+                    else:
+                        remaining = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+            wait_timeout = (
+                min(
+                    max(0.1, remaining),
+                    _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS,
+                )
+                if needs_async_poll
+                else max(0.1, remaining)
+            )
+        elif needs_async_poll:
+            wait_timeout = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
+        if has_unmatched_pq_tools and self._ert_last_ping_alive_monotonic > 0.0:
+            reprobe_rem = max(
+                0.02,
+                float(_m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS)
+                - (time.monotonic() - self._ert_last_ping_alive_monotonic),
+            )
+            wait_timeout = (
+                reprobe_rem if wait_timeout is None else min(wait_timeout, reprobe_rem)
+            )
+        return wait_timeout
+
+    async def _ert_handle_planned_rollover_completion(
+        self,
+        loop_st: _RobinRunActor._ErtLoopState,
+        *,
+        old_stream_invalid: bool,
+        old_invalid_is_desync: bool,
+        old_stream_invalid_mono: float = 0.0,
+    ) -> str:
+        pr_wait_task = loop_st.planned_rollover_task
+        task_own = loop_st.planned_rollover_task_ownership
+        if pr_wait_task is None:
+            return "continue"
+        pr_resp, pr_iter, pr_err = await self._await_planned_ert_rollover_result(
+            pr_wait_task,
+            task_ownership=task_own,
+        )
+        if pr_resp is not None:
+            loop_st.uncommitted_holder[0] = pr_resp
+        loop_st.planned_rollover_task = None
+        loop_st.planned_rollover_task_ownership = None
+        if pr_resp is None or pr_iter is None:
+            loop_st.planned_rollover_from_gen = 0
+            if pr_resp is not None:
+                loop_st.uncommitted_holder[0] = None
+                await self._release_uncommitted_ert_resp(pr_resp)
+            err_kind = str(pr_err.get("error_kind") or "open_failed")
+            is_get_mux_timeout = err_kind == "get_mux_timeout"
+            if err_kind in (
+                "auth_401",
+                "token_refresh_timeout",
+                "token_refresh_failed",
+            ):
+                loop_st.planned_rollover_force_refresh = True
+                loop_st.planned_rollover_avoid_mux = None
+            elif not is_get_mux_timeout and err_kind in (
+                "open_timeout",
+                "transport_error",
+            ):
+                loop_st.planned_rollover_avoid_mux = pr_err.get("mux") or pr_err.get(
+                    "attempted_mux"
+                )
+            else:
+                loop_st.planned_rollover_avoid_mux = None
+            loop_st.planned_rollover_failures += 1
+            backoff_s = self._compute_planned_rollover_backoff(
+                loop_st.planned_rollover_failures
+            )
+            loop_st.planned_rollover_next_retry_mono = time.monotonic() + backoff_s
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                self.session_id,
+                "ert_rollover_failed",
+                {
+                    "run_id": self.run.run_id,
+                    "from_gen": self._ert_stream_gen,
+                    "error_kind": err_kind,
+                    "failures": loop_st.planned_rollover_failures,
+                    "next_retry_s": round(backoff_s, 3),
+                },
+            )
+            if old_stream_invalid:
+                if old_invalid_is_desync:
+                    loop_st.wakeup_reconnect = True
+                return "break"
+            return "continue"
+
+        raw_opened_mono = pr_err.get("opened_mono")
+        pr_opened_mono = (
+            float(raw_opened_mono) if isinstance(raw_opened_mono, (int, float)) else 0.0
+        )
+        (
+            commit_action,
+            new_cur_iter,
+            new_next_task,
+            new_wakeup_reconnect,
+            retry_mono,
+        ) = await self._commit_planned_ert_rollover(
+            pr_resp=pr_resp,
+            pr_iter=pr_iter,
+            cur_iter=loop_st.cur_iter,
+            next_ert_task=loop_st.next_ert_task,
+            old_stream_invalid=old_stream_invalid,
+            old_invalid_is_desync=old_invalid_is_desync,
+            wakeup_reconnect=loop_st.wakeup_reconnect,
+            planned_rollover_started_mono=loop_st.planned_rollover_started_mono,
+            uncommitted_holder=loop_st.uncommitted_holder,
+            loop_st=loop_st,
+            pr_opened_mono=pr_opened_mono,
+            old_stream_invalid_mono=old_stream_invalid_mono,
+        )
+        loop_st.planned_rollover_from_gen = 0
+        loop_st.cur_iter = new_cur_iter
+        loop_st.next_ert_task = new_next_task
+        loop_st.wakeup_reconnect = new_wakeup_reconnect
+        if commit_action == "committed":
+            loop_st.last_defer_reason = ""
+            loop_st.planned_rollover_failures = 0
+            loop_st.planned_rollover_next_retry_mono = 0.0
+            loop_st.planned_rollover_avoid_mux = None
+            loop_st.planned_rollover_force_refresh = False
+            loop_st.use_ert_watchdog = self._ert_use_watchdog()
+            return "continue"
+        if retry_mono > 0.0:
+            loop_st.planned_rollover_next_retry_mono = retry_mono
+        if commit_action == "break":
+            return "break"
+        return "continue"
+
+    async def _ert_drive_active_stream(
+        self, loop_st: _RobinRunActor._ErtLoopState
+    ) -> None:
+        while True:
+            if self._is_ert_closing():
+                break
+            if not loop_st.handover_drained:
+                loop_st.handover_drained = True
+                if self.decoder._ert_buf:
+                    if await self._ert_process_inbound_frame(b""):
+                        loop_st.wakeup_reconnect = True
+                        break
+                    if self._is_ert_closing():
+                        break
+            ledger = getattr(self.run, "tool_ledger", None)
+            if ledger is not None:
+                async_frames = ledger.collect_async_keepalive_frames()
+                if async_frames:
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        self.session_id,
+                        "ert_keepalive",
+                        {"frames_count": len(async_frames)},
+                    )
+                    self.decoder.pending_ert_outbound_frames.extend(async_frames)
+                    await self.flush_pending_ert_outbound()
+
+            if (
+                self.ert_iterator is not None
+                and self.ert_iterator is not loop_st.cur_iter
+            ):
+                await self._cleanup_planned_rollover_state(loop_st)
+                await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                    loop_st.next_ert_task
+                )
+                loop_st.next_ert_task = None
+                self.decoder.on_ert_stream_rollover()
+                loop_st.cur_iter = self.ert_iterator
+
+            now_mono = time.monotonic()
+            has_unmatched_pq_tools = (
+                not self.run.relay_mode
+                and self.decoder.step_announced_count
+                > self.decoder.step_ert_received_count
+                and self.decoder.step_unmatched_pq_tool_monotonic > 0.0
+                and not self.decoder.step_ert_wakeup_done
+            )
+            ert_pending_tools = self.decoder._ert_pending_tool_calls()
+            if (
+                has_unmatched_pq_tools
+                and not ert_pending_tools
+                and not self.decoder.is_completed
+                and not self.decoder._ert_buf
+                and loop_st.next_ert_task is None
+            ):
+                loop_st.next_ert_task = (
+                    _m_ve_gemini_robin_payload._robin_start_anext_future(
+                        loop_st.cur_iter
+                    )
+                )
+            (
+                should_wakeup,
+                dead_ert_mux,
+            ) = await self._ert_maybe_trigger_wakeup_reconnect(
+                now_mono,
+                has_unmatched_pq_tools,
+                ert_pending_tools,
+                next_ert_task=loop_st.next_ert_task,
+            )
+            if should_wakeup:
+                if dead_ert_mux is not None:
+                    loop_st.ert_avoid_mux = dead_ert_mux
+                loop_st.wakeup_reconnect = True
+                break
+            if (
+                self.ert_iterator is not None
+                and self.ert_iterator is not loop_st.cur_iter
+            ):
+                continue
+
+            wait_timeout = self._ert_prepare_wait_and_rollover(
+                loop_st,
+                now_mono=now_mono,
+                has_unmatched_pq_tools=has_unmatched_pq_tools,
+                ert_pending_tools=cast(list[object], ert_pending_tools),
+                ledger=ledger,
+            )
+
+            if loop_st.next_ert_task is None:
+                loop_st.next_ert_task = (
+                    _m_ve_gemini_robin_payload._robin_start_anext_future(
+                        loop_st.cur_iter
+                    )
+                )
+            ert_task: asyncio.Task[bytes] = loop_st.next_ert_task
+            wait_tasks: set[asyncio.Task[object]] = {
+                cast(asyncio.Task[object], ert_task)
+            }
+            if loop_st.planned_rollover_task is not None:
+                wait_tasks.add(
+                    cast(asyncio.Task[object], loop_st.planned_rollover_task)
+                )
+
+            if wait_timeout is not None:
+                done, _ = await asyncio.wait(
+                    wait_tasks,
+                    timeout=wait_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    continue
+            else:
+                idle_cap = self._effective_non_watchdog_idle_cap()
+                done, _ = await asyncio.wait(
+                    wait_tasks,
+                    timeout=idle_cap,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
+                        ert_task
+                    )
+                    loop_st.next_ert_task = None
+                    break
+
+            old_stream_invalid = False
+            old_invalid_is_desync = False
+            old_stream_invalid_mono = 0.0
+            if ert_task in done:
+                loop_st.next_ert_task = None
+                try:
+                    raw_bytes = ert_task.result()
+                except StopAsyncIteration:
+                    if (
+                        loop_st.planned_rollover_task is not None
+                        and not self._is_terminal_for_planned_rollover(
+                            loop_st.wakeup_reconnect
+                        )
+                    ):
+                        old_stream_invalid = True
+                        if old_stream_invalid_mono <= 0.0:
+                            old_stream_invalid_mono = time.monotonic()
+                    else:
+                        raise
+                else:
+                    if raw_bytes:
+                        if await self._ert_process_inbound_frame(raw_bytes):
+                            if (
+                                loop_st.planned_rollover_task is not None
+                                and not self._is_terminal_for_planned_rollover(
+                                    loop_st.wakeup_reconnect
+                                )
+                            ):
+                                old_stream_invalid = True
+                                if old_stream_invalid_mono <= 0.0:
+                                    old_stream_invalid_mono = time.monotonic()
+                                old_invalid_is_desync = True
+                            else:
+                                loop_st.wakeup_reconnect = True
+                                break
+                    if not old_stream_invalid and (
+                        loop_st.planned_rollover_task is None
+                        or not loop_st.planned_rollover_task.done()
+                    ):
+                        continue
+
+            if loop_st.planned_rollover_task is not None and (
+                loop_st.planned_rollover_task.done() or old_stream_invalid
+            ):
+                action = await self._ert_handle_planned_rollover_completion(
+                    loop_st,
+                    old_stream_invalid=old_stream_invalid,
+                    old_invalid_is_desync=old_invalid_is_desync,
+                    old_stream_invalid_mono=old_stream_invalid_mono,
+                )
+                if action == "break":
+                    break
+                continue
+
     async def _ert_driver_loop(self, initial_iter: Any = None) -> None:
-        """Background ERT bidirectional stream driver with in-place `list_mcp`, wake-up watchdog, and 240s rollover."""
-        cur_iter: object | None = initial_iter
+        """Background ERT bidirectional stream driver with in-place `list_mcp`, wake-up watchdog, and Make-Before-Break 240s rollover."""
         if self.ert_opened_monotonic <= 0.0:
             self.ert_opened_monotonic = time.monotonic()
+        loop_st = _RobinRunActor._ErtLoopState(cur_iter=initial_iter)
         ert_connect_failures: int = 0
-        ert_avoid_mux: object | None = None
         ert_force_token_refresh: bool = False
-        handover_drained: bool = False
+
         try:
             while not self._is_ert_closing():
-                if cur_iter is None:
+                if loop_st.cur_iter is None:
                     (
-                        cur_iter,
+                        loop_st.cur_iter,
                         ert_connect_failures,
-                        ert_avoid_mux,
+                        loop_st.ert_avoid_mux,
                         ert_force_token_refresh,
                         open_action,
                     ) = await self._ert_open_or_reconnect_stream(
                         ert_connect_failures=ert_connect_failures,
-                        ert_avoid_mux=ert_avoid_mux,
+                        ert_avoid_mux=loop_st.ert_avoid_mux,
                         ert_force_token_refresh=ert_force_token_refresh,
                     )
                     if open_action == "break":
@@ -6943,228 +8309,50 @@ class _RobinRunActor:
                     if open_action == "continue":
                         continue
 
-                use_ert_watchdog = (
-                    _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS > 0
-                    and isinstance(
-                        self.ert_response,
-                        (
-                            _m_ve_gemini_robin_h2_mux._RobinHTTP2Response,
-                            _m_ve_gemini_robin_h2_mux._RobinMuxResponse,
-                        ),
-                    )
-                )
-                next_ert_task: asyncio.Task[bytes] | None = None
-                wakeup_reconnect = False
+                loop_st.use_ert_watchdog = self._ert_use_watchdog()
+                loop_st.next_ert_task = None
+                loop_st.wakeup_reconnect = False
                 try:
-                    while True:
-                        if self._is_ert_closing():
-                            break
-                        if not handover_drained:
-                            handover_drained = True
-                            if self.decoder._ert_buf:
-                                if await self._ert_process_inbound_frame(b""):
-                                    wakeup_reconnect = True
-                                    break
-                                if self._is_ert_closing():
-                                    break
-                        ledger = getattr(self.run, "tool_ledger", None)
-                        if ledger is not None:
-                            async_frames = ledger.collect_async_keepalive_frames()
-                            if async_frames:
-                                _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
-                                    self.session_id,
-                                    "ert_keepalive",
-                                    {"frames_count": len(async_frames)},
-                                )
-                                self.decoder.pending_ert_outbound_frames.extend(
-                                    async_frames
-                                )
-                                await self.flush_pending_ert_outbound()
-
-                        if (
-                            self.ert_iterator is not None
-                            and self.ert_iterator is not cur_iter
-                        ):
-                            await (
-                                _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                                    next_ert_task
-                                )
-                            )
-                            next_ert_task = None
-                            self.decoder.on_ert_stream_rollover()
-                            cur_iter = self.ert_iterator
-
-                        now_mono = time.monotonic()
-                        has_unmatched_pq_tools = (
-                            not self.run.relay_mode
-                            and self.decoder.step_announced_count
-                            > self.decoder.step_ert_received_count
-                            and self.decoder.step_unmatched_pq_tool_monotonic > 0.0
-                            and not self.decoder.step_ert_wakeup_done
-                        )
-                        ert_pending_tools = self.decoder._ert_pending_tool_calls()
-                        if (
-                            has_unmatched_pq_tools
-                            and not ert_pending_tools
-                            and not self.decoder.is_completed
-                            and not self.decoder._ert_buf
-                            and next_ert_task is None
-                        ):
-                            next_ert_task = (
-                                _m_ve_gemini_robin_payload._robin_start_anext_future(
-                                    cur_iter
-                                )
-                            )
-                        (
-                            should_wakeup,
-                            dead_ert_mux,
-                        ) = await self._ert_maybe_trigger_wakeup_reconnect(
-                            now_mono,
-                            has_unmatched_pq_tools,
-                            ert_pending_tools,
-                            next_ert_task=next_ert_task,
-                        )
-                        if should_wakeup:
-                            if dead_ert_mux is not None:
-                                ert_avoid_mux = dead_ert_mux
-                            wakeup_reconnect = True
-                            break
-                        if (
-                            self.ert_iterator is not None
-                            and self.ert_iterator is not cur_iter
-                        ):
-                            continue
-
-                        # ERT rollover is decided by ERT-source work only: a Relay
-                        # invocation in flight must never defer the ERT window.
-                        busy_with_tools = bool(ert_pending_tools) or (
-                            ledger is not None
-                            and ledger.has_active_background_or_dispatched(source="ert")
-                        )
-                        active_ert_partial = self.decoder.has_active_ert_partial_frame(
-                            now_mono
-                        )
-                        needs_async_poll = (
-                            busy_with_tools
-                            or has_unmatched_pq_tools
-                            or bool(self.decoder._ert_buf)
-                            or (
-                                self.run.execution_state == "RUNNING"
-                                and not self.decoder.is_completed
-                            )
-                        )
-                        wait_timeout: float | None = None
-                        if use_ert_watchdog:
-                            elapsed = time.monotonic() - self.ert_opened_monotonic
-                            remaining = (
-                                _m_ve_core_config.GEMINI_ERT_ROLLOVER_SECONDS - elapsed
-                            )
-                            if remaining <= 0 or self.ert_rollover_deferred:
-                                if (
-                                    busy_with_tools
-                                    or active_ert_partial
-                                    or (
-                                        next_ert_task is not None
-                                        and next_ert_task.done()
-                                    )
-                                ):
-                                    self.ert_rollover_deferred = True
-                                    remaining = (
-                                        _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
-                                    )
-                                else:
-                                    break
-                            wait_timeout = (
-                                min(
-                                    max(0.1, remaining),
-                                    _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS,
-                                )
-                                if needs_async_poll
-                                else max(0.1, remaining)
-                            )
-                        elif needs_async_poll:
-                            wait_timeout = _m_ve_core_config._ERT_POLL_TIMEOUT_SECONDS
-                        if (
-                            has_unmatched_pq_tools
-                            and self._ert_last_ping_alive_monotonic > 0.0
-                        ):
-                            reprobe_rem = max(
-                                0.02,
-                                float(
-                                    _m_ve_core_config._ROBIN_ERT_PING_REPROBE_INTERVAL_SECONDS
-                                )
-                                - (
-                                    time.monotonic()
-                                    - self._ert_last_ping_alive_monotonic
-                                ),
-                            )
-                            wait_timeout = (
-                                reprobe_rem
-                                if wait_timeout is None
-                                else min(wait_timeout, reprobe_rem)
-                            )
-
-                        if next_ert_task is None:
-                            next_ert_task = (
-                                _m_ve_gemini_robin_payload._robin_start_anext_future(
-                                    cur_iter
-                                )
-                            )
-                        ert_task: asyncio.Task[bytes] = next_ert_task
-                        if wait_timeout is not None:
-                            done, _ = await asyncio.wait(
-                                {ert_task}, timeout=wait_timeout
-                            )
-                            if not done:
-                                continue
-                        else:
-                            idle_cap = self._effective_non_watchdog_idle_cap()
-                            done, _ = await asyncio.wait({ert_task}, timeout=idle_cap)
-                            if not done:
-                                await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                                    ert_task
-                                )
-                                next_ert_task = None
-                                break
-                        next_ert_task = None
-                        raw_bytes = ert_task.result()
-
-                        if not raw_bytes:
-                            continue
-                        if await self._ert_process_inbound_frame(raw_bytes):
-                            wakeup_reconnect = True
-                            break
+                    await self._ert_drive_active_stream(loop_st)
                 except StopAsyncIteration:
                     pass
                 except asyncio.CancelledError:
                     if (
                         self._ert_handing_over
-                        and next_ert_task is not None
-                        and next_ert_task.done()
-                        and not next_ert_task.cancelled()
-                        and next_ert_task.exception() is None
+                        and loop_st.next_ert_task is not None
+                        and loop_st.next_ert_task.done()
+                        and not loop_st.next_ert_task.cancelled()
+                        and loop_st.next_ert_task.exception() is None
                     ):
-                        raw_chunk = next_ert_task.result()
+                        raw_chunk = loop_st.next_ert_task.result()
                         if isinstance(raw_chunk, (bytes, bytearray)) and raw_chunk:
                             self.decoder._ert_buf.extend(raw_chunk)
                     await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                        next_ert_task
+                        loop_st.next_ert_task
                     )
-                    next_ert_task = None
+                    loop_st.next_ert_task = None
                     raise
                 except BaseException:
                     pass
+                finally:
+                    await self._cleanup_planned_rollover_state(loop_st)
                 await _m_ve_gemini_robin_payload._robin_cleanup_anext_future(
-                    next_ert_task
+                    loop_st.next_ert_task
                 )
-                next_ert_task = None
-                cur_iter, should_break = await self._ert_handle_disconnect_or_rollover(
-                    cur_iter, wakeup_reconnect
+                loop_st.next_ert_task = None
+                (
+                    loop_st.cur_iter,
+                    should_break,
+                ) = await self._ert_handle_disconnect_or_rollover(
+                    loop_st.cur_iter, loop_st.wakeup_reconnect
                 )
                 if should_break:
                     break
         except asyncio.CancelledError:
             pass
+        finally:
+            loop_st.rollover_ownership["driver_exited"] = True
+            await self._cleanup_planned_rollover_state(loop_st)
 
     async def _presence_driver_loop(
         self, conv_id: str, *, send_initial: bool = False
@@ -8760,7 +9948,7 @@ def _gemini_base_payload(
         st_fk = (
             (matched_actor.full_key if matched_actor is not None else "")
             or steer_src_run.full_key
-            or full_key
+            or (full_key if full_key != boot_key else "")
         )
         client_sid, session_key, boot_key, full_key = st_sid, st_sk, st_bk, st_fk
         base["_ve_session_id"] = client_sid

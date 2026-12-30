@@ -833,6 +833,82 @@ def _robin_resolve_model_category_and_variant(model_slug: str) -> tuple[int, str
     return GEMINI_ROBIN_MODE_CATEGORY_COMPLEX_TASK, ""
 
 
+_ROBIN_MODEL_DOWNGRADE_NOTICE_TEMPLATE: str = (
+    "⚠️ [Model Downgrade Detected] The upstream server responded with model "
+    "attribution '{server_attribution}' instead of the requested model "
+    "'{requested_model}' ({reason}). Please stop further work immediately "
+    "and report this model downgrade to the user."
+)
+
+_ROBIN_MODEL_FAMILY_TOKENS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "flash-lite",
+        re.compile(
+            r"(?:(?<![a-z0-9])flash[\s_-]+lite(?![a-z0-9])|-lite(?![a-z0-9])|(?<![a-z0-9])lite(?![a-z0-9]))",
+            re.IGNORECASE,
+        ),
+    ),
+    ("flash", re.compile(r"(?<![a-z0-9])flash(?![a-z0-9])", re.IGNORECASE)),
+    ("helium", re.compile(r"(?<![a-z0-9])helium(?![a-z0-9])", re.IGNORECASE)),
+    ("pro", re.compile(r"(?<![a-z0-9])pro(?![a-z0-9])", re.IGNORECASE)),
+    ("neon", re.compile(r"(?<![a-z0-9])neon(?![a-z0-9])", re.IGNORECASE)),
+    ("carbon", re.compile(r"(?<![a-z0-9])carbon(?![a-z0-9])", re.IGNORECASE)),
+)
+
+_ROBIN_MODEL_LEGACY_RE: re.Pattern[str] = re.compile(
+    r"(?:(?<![a-z0-9])legacy(?![a-z0-9])|旧版)",
+    re.IGNORECASE,
+)
+
+_ROBIN_MODEL_VERSION_RE: re.Pattern[str] = re.compile(
+    r"(?<![a-z0-9.])(\d+(?:\.\d+)?)(?![a-z0-9.])"
+)
+
+
+def _robin_extract_model_family_and_version(text: str) -> tuple[str, str]:
+    """Extract independent model family token and normalized version from a model id or attribution."""
+    s = str(text or "").strip()
+    if not s:
+        return "", ""
+    family = ""
+    for fam_name, fam_pat in _ROBIN_MODEL_FAMILY_TOKENS:
+        if fam_pat.search(s) is not None:
+            family = fam_name
+            break
+    ver = ""
+    m_ver = _ROBIN_MODEL_VERSION_RE.search(s)
+    if m_ver is not None:
+        raw_ver = m_ver.group(1)
+        parts = raw_ver.split(".", 1)
+        major = str(int(parts[0]))
+        minor = parts[1].rstrip("0") if len(parts) > 1 else ""
+        ver = f"{major}.{minor}" if minor else major
+    return family, ver
+
+
+def _robin_detect_model_downgrade(
+    requested_model_id: str, server_attribution: str
+) -> tuple[bool, str]:
+    """Return `(is_downgraded, reason)` when authoritative server attribution diverges from requested model."""
+    req = str(requested_model_id or "").strip()
+    srv = str(server_attribution or "").strip()
+    if not req or not srv:
+        return False, ""
+    req_family, req_ver = _robin_extract_model_family_and_version(req)
+    if not req_family:
+        return False, ""
+    if _ROBIN_MODEL_LEGACY_RE.search(srv) is not None:
+        return True, f"legacy_fallback:{req_family}->legacy"
+    srv_family, srv_ver = _robin_extract_model_family_and_version(srv)
+    if not srv_family:
+        return False, ""
+    if srv_family != req_family:
+        return True, f"family_mismatch:{req_family}->{srv_family}"
+    if req_ver and srv_ver and req_ver != srv_ver:
+        return True, f"version_mismatch:{req_family}:{req_ver}->{srv_ver}"
+    return False, ""
+
+
 @dataclass(frozen=True)
 class _RobinDesktopIdentity:
     """Identity the desktop client claims about local app, OS, and account mode."""

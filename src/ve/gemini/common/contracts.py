@@ -209,6 +209,9 @@ class RobinRunStateProtocol(Protocol):
     superseded_wire_call_ids: set[str]
     veh_mcp_tools_hash: str
     last_pq_data_monotonic: float
+    detected_model_downgrade: bool
+    model_downgrade_notice: str
+    model_downgrade_notice_delivered: bool
 
     @property
     def dsh_tools(self) -> Sequence[object]: ...
@@ -268,6 +271,7 @@ class RobinStreamDecoderProtocol(Protocol):
     response_id: str
     is_completed: bool
     ert_session_complete: bool
+    ert_stream_gen: int
     announced_client_tool_ids: set[str]
     ert_seen_wire_call_ids: set[str]
     pending_tool_calls: list[dict[str, object]]
@@ -380,6 +384,7 @@ class RobinRunActorProtocol(Protocol):
     presence_task: object | None
     recovery_event: asyncio.Event | None
     _ert_connect_inflight: object | None
+    _ert_stream_gen: int
     _ert_inflight_tasks: set[object]
     ert_flush_lock: asyncio.Lock | None
 

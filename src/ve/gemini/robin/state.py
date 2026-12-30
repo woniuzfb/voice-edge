@@ -370,17 +370,26 @@ def _robin_effective_assistant_msgs(
         m = raw_m if isinstance(raw_m, dict) else dict(raw_m)
         if str(m.get("role") or "") != "assistant":
             continue
-        if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
-            m
-        ) or _m_ve_gemini_common_store._dsh_is_empty_assistant_stub(m):
+        if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(m):
             continue
         out.append(m)
     return out
 
 
+def _robin_format_assistant_lineage_sig(msg: Mapping[str, object]) -> str:
+    content = msg.get("content")
+    tool_calls = msg.get("tool_calls")
+    if not content and not tool_calls:
+        reasoning = str(msg.get("reasoning_content") or "").strip()
+        if reasoning:
+            return f"{content!r}|{tool_calls!r}|r:{reasoning!r}"
+        return "__empty_assistant_stub__|None"
+    return f"{content!r}|{tool_calls!r}"
+
+
 def _robin_effective_assistant_sigs(msg_seq: Sequence[object]) -> tuple[str, ...]:
     return tuple(
-        f"{m.get('content')!r}|{m.get('tool_calls')!r}"
+        _robin_format_assistant_lineage_sig(m)
         for m in _robin_effective_assistant_msgs(msg_seq)
     )
 
@@ -405,9 +414,7 @@ def _build_robin_caller_lineage_sig(
         messages
     )
     asst_msgs = _robin_effective_assistant_msgs(messages)
-    asst_sigs = tuple(
-        f"{m.get('content')!r}|{m.get('tool_calls')!r}" for m in asst_msgs
-    )
+    asst_sigs = tuple(_robin_format_assistant_lineage_sig(m) for m in asst_msgs)
     asst_tc_groups: list[tuple[str, ...]] = []
     for asst_m in asst_msgs:
         raw_tcs = asst_m.get("tool_calls")
@@ -427,6 +434,55 @@ def _build_robin_caller_lineage_sig(
         assistant_sigs=asst_sigs,
         assistant_tool_call_id_groups=tuple(asst_tc_groups),
     )
+
+
+def _robin_caller_matches_run_assistant_lineage(
+    run_obj: RobinRunStateProtocol,
+    caller_sig: _RobinCallerLineageSig | None,
+    *,
+    caller_full_key: str = "",
+) -> bool:
+    """Verify that the caller's assistant history and tool calls belong to `run_obj`'s lineage."""
+    caller_full_key_clean = str(caller_full_key or "").strip()
+    run_fk = str(run_obj.full_key or "").strip()
+    if run_fk and caller_full_key_clean and caller_full_key_clean != run_fk:
+        return False
+    caller_has_distinct_full_key = bool(
+        caller_full_key_clean
+        and caller_full_key_clean != str(run_fk or run_obj.boot_key or "").strip()
+    )
+    has_caller_msgs = bool(caller_sig is not None and caller_sig.has_messages)
+    src_asst_sigs = _robin_effective_assistant_sigs(run_obj.initial_messages)
+    caller_asst_sigs = caller_sig.assistant_sigs if caller_sig is not None else ()
+    caller_asst_tc_groups = (
+        caller_sig.assistant_tool_call_id_groups if caller_sig is not None else ()
+    )
+    if not src_asst_sigs:
+        if not has_caller_msgs:
+            return not caller_has_distinct_full_key
+        if caller_has_distinct_full_key:
+            return False
+        if caller_asst_sigs:
+            ledger_public_ids = run_obj.tool_ledger.by_public_id
+            for tc_ids in caller_asst_tc_groups:
+                if not tc_ids or any(
+                    tc_id not in ledger_public_ids for tc_id in tc_ids
+                ):
+                    return False
+        return True
+    if not has_caller_msgs:
+        return bool(run_fk and caller_full_key_clean == run_fk)
+    if (
+        not caller_asst_sigs
+        or len(caller_asst_sigs) < len(src_asst_sigs)
+        or caller_asst_sigs[: len(src_asst_sigs)] != src_asst_sigs
+    ):
+        return False
+    ledger_public_ids = run_obj.tool_ledger.by_public_id
+    for tc_ids in caller_asst_tc_groups[len(src_asst_sigs) :]:
+        if not tc_ids or any(tc_id not in ledger_public_ids for tc_id in tc_ids):
+            return False
+    return True
 
 
 def _is_same_anon_boot_lineage(
@@ -471,7 +527,13 @@ def _is_same_anon_boot_lineage(
     )
     if not cand_human_indices:
         return default_same_when_unverifiable
-    return caller_sig.human_user_count > len(cand_human_indices)
+    if caller_sig.human_user_count <= len(cand_human_indices):
+        return False
+    return _robin_caller_matches_run_assistant_lineage(
+        cand_run,
+        caller_sig,
+        caller_full_key=caller_full_key,
+    )
 
 
 def _robin_find_active_steer_run_for_keys(
@@ -514,57 +576,15 @@ def _robin_find_active_steer_run_for_keys(
         matched_keys = run_keys & key_set
         if not matched_keys:
             continue
-        if (
-            not run_obj.full_key
-            and bool(run_obj.boot_key)
-            and matched_keys == {run_obj.boot_key}
-        ):
-            caller_has_distinct_full_key = bool(
-                caller_full_key_clean and caller_full_key_clean != run_obj.boot_key
-            )
+        if bool(run_obj.boot_key) and matched_keys == {run_obj.boot_key}:
             if resolved_caller_sig is None and messages is not None:
                 resolved_caller_sig = _build_robin_caller_lineage_sig(messages)
-            has_caller_msgs = bool(
-                resolved_caller_sig is not None and resolved_caller_sig.has_messages
-            )
-            src_asst_sigs = _robin_effective_assistant_sigs(run_obj.initial_messages)
-            caller_asst_sigs = (
-                resolved_caller_sig.assistant_sigs
-                if resolved_caller_sig is not None
-                else ()
-            )
-            caller_asst_tc_groups = (
-                resolved_caller_sig.assistant_tool_call_id_groups
-                if resolved_caller_sig is not None
-                else ()
-            )
-            if not src_asst_sigs:
-                if not has_caller_msgs:
-                    if caller_has_distinct_full_key:
-                        continue
-                elif caller_asst_sigs:
-                    if caller_has_distinct_full_key:
-                        continue
-                    ledger_public_ids = run_obj.tool_ledger.by_public_id
-                    is_in_turn1_tool_hop = True
-                    for tc_ids in caller_asst_tc_groups:
-                        if not tc_ids or any(
-                            tc_id not in ledger_public_ids for tc_id in tc_ids
-                        ):
-                            is_in_turn1_tool_hop = False
-                            break
-                    if not is_in_turn1_tool_hop:
-                        continue
-            else:
-                if not has_caller_msgs:
-                    if caller_has_distinct_full_key:
-                        continue
-                elif (
-                    not caller_asst_sigs
-                    or len(caller_asst_sigs) < len(src_asst_sigs)
-                    or caller_asst_sigs[: len(src_asst_sigs)] != src_asst_sigs
-                ):
-                    continue
+            if not _robin_caller_matches_run_assistant_lineage(
+                run_obj,
+                resolved_caller_sig,
+                caller_full_key=caller_full_key_clean,
+            ):
+                continue
             if not _is_same_anon_boot_lineage(
                 run_obj,
                 caller_boot_key=str(caller_boot_key or "").strip(),
@@ -1238,6 +1258,37 @@ def _robin_resolve_parked_actor_for_turn(
         cand_fk = str(cand_a.full_key or cand_a.run.full_key or "").strip()
         cand_sid = str(cand_a.session_id or "").strip()
         cand_skey = str(cand_a.session_key or cand_a.run.session_key or "").strip()
+        caller_fk_clean = str(full_key or "").strip()
+        if (
+            bool(caller_fk_clean)
+            and not cand_fk
+            and caller_fk_clean != cand_bk
+            and (
+                resolved_caller_sig is None
+                or bool(resolved_caller_sig.assistant_sigs)
+                or bool(resolved_caller_sig.assistant_tool_call_id_groups)
+            )
+            and (
+                bool(cand_a.pending_tool_calls or cand_a.decoder.pending_tool_calls)
+                or bool(cand_a.run.initial_messages)
+            )
+        ):
+            return True
+        if (
+            bool(cand_fk)
+            and bool(cand_bk)
+            and cand_bk == str(boot_key or "").strip()
+            and caller_fk_clean != cand_fk
+            and not (
+                bool(session_id) and session_id != cand_bk and session_id == cand_sid
+            )
+            and not _robin_caller_matches_run_assistant_lineage(
+                cand_a.run,
+                resolved_caller_sig,
+                caller_full_key=caller_fk_clean,
+            )
+        ):
+            return True
         return not _is_same_anon_boot_lineage(
             cand_a.run,
             caller_boot_key=boot_key,
@@ -1413,6 +1464,21 @@ def _robin_resolve_parked_actor_for_turn(
                 or ""
             ).strip()
             if active_conv_id and active_req_id and not actor.run.superseded_by_steer:
+                caller_after_terminal_asst = bool(
+                    resolved_caller_sig is not None
+                    and resolved_caller_sig.assistant_tool_call_id_groups
+                    and not resolved_caller_sig.assistant_tool_call_id_groups[-1]
+                )
+                if (
+                    bool(pending_ids)
+                    and caller_after_terminal_asst
+                    and not _robin_caller_matches_run_assistant_lineage(
+                        actor.run,
+                        resolved_caller_sig,
+                        caller_full_key=full_key,
+                    )
+                ):
+                    return None, "", lookup_actor_keys
                 if pop_matched:
                     actor = _robin_evict_specific_parked_actor(
                         actor, *lookup_actor_keys

@@ -79,6 +79,9 @@ class _RobinStreamDecoder:
         self.step_ert_wakeup_done = False
         self.step_ert_wakeup_attempts = 0
         self.step_ert_received_any = False
+        self.ert_stream_gen: int = 0
+        self.step_announced_ert_gen: int = 0
+        self.step_cross_gen_unmatched_logged: bool = False
         self.last_pq_activity_monotonic = time.monotonic()
         self.last_ert_inbound_monotonic = 0.0
         self._ert_partial_since_monotonic = 0.0
@@ -243,7 +246,35 @@ class _RobinStreamDecoder:
         if parsed.get("fallback_attribution"):
             self.fallback_attribution = str(parsed["fallback_attribution"]).strip()
         if parsed["attribution"]:
-            self.run.attribution = str(parsed["attribution"]).strip()
+            auth_attr = str(parsed["attribution"]).strip()
+            self.run.attribution = auth_attr
+            if auth_attr and not self.run.detected_model_downgrade:
+                is_dg, dg_reason = (
+                    _m_ve_gemini_common_models._robin_detect_model_downgrade(
+                        self.model_id, auth_attr
+                    )
+                )
+                if is_dg:
+                    self.run.detected_model_downgrade = True
+                    self.run.model_downgrade_notice = _m_ve_gemini_common_models._ROBIN_MODEL_DOWNGRADE_NOTICE_TEMPLATE.format(
+                        server_attribution=auth_attr,
+                        requested_model=self.model_id,
+                        reason=dg_reason,
+                    )
+                    _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                        str(
+                            self.run.client_session_id
+                            or self.run.session_key
+                            or self.run.run_id
+                        ),
+                        "model_downgrade_detected",
+                        {
+                            "run_id": self.run.run_id,
+                            "requested_model": self.model_id,
+                            "server_attribution": auth_attr,
+                            "reason": dg_reason,
+                        },
+                    )
         elif (
             (parsed.get("fallback_attribution") or self.fallback_attribution)
             and not self.run.attribution
@@ -339,6 +370,8 @@ class _RobinStreamDecoder:
                                     self.step_ert_wakeup_done = False
                                     self.step_wakeup_announced_count = 0
                                     self.step_ert_wakeup_attempts = 0
+                                    self.step_announced_ert_gen = 0
+                                    self.step_cross_gen_unmatched_logged = False
                                 elif self.step_wakeup_announced_count > 0:
                                     self.step_wakeup_announced_count += 1
                                 if (
@@ -350,6 +383,31 @@ class _RobinStreamDecoder:
                                     self.step_unmatched_pq_tool_monotonic = (
                                         time.monotonic()
                                     )
+                                    if self.step_announced_ert_gen == 0:
+                                        self.step_announced_ert_gen = (
+                                            self.ert_stream_gen
+                                        )
+                                ert_pq_sid = str(
+                                    self.run.client_session_id
+                                    or self.run.session_key
+                                    or self.run.run_id
+                                )
+                                _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+                                    ert_pq_sid,
+                                    phase="pq_announced",
+                                    run=self.run,
+                                    decoder=self,
+                                    wire_call_id=cid,
+                                    tool_name=it.tool_name,
+                                    source="ert",
+                                    wait_owner="ROBIN_TOOL_DISPATCH_OR_TRANSPORT",
+                                    outcome="announced",
+                                    extra={
+                                        "ert_stream_gen": self.ert_stream_gen,
+                                        "step_announced": self.step_announced_count,
+                                        "step_received": self.step_ert_received_count,
+                                    },
+                                )
                     elif (
                         it.display_text == "VEH MCP Server"
                         or "VEH MCP Server" in it.display_text
@@ -534,6 +592,19 @@ class _RobinStreamDecoder:
                 self.emitted_answer_chars += len(ws_tail)
                 self.emitted_answer_text += ws_tail
                 out.append(self._make_chunk({"content": ws_tail}))
+            if (
+                self.run.detected_model_downgrade
+                and not self.run.model_downgrade_notice_delivered
+                and not self.pending_tool_calls
+                and not self.pure_action_card_only
+            ):
+                dg_notice_text = str(self.run.model_downgrade_notice or "").strip()
+                if dg_notice_text:
+                    self.run.model_downgrade_notice_delivered = True
+                    dg_prefix = "\n\n" if self.emitted_answer_text else ""
+                    out.append(
+                        self._make_chunk({"content": f"{dg_prefix}{dg_notice_text}"})
+                    )
             self.is_completed = True
             self.run.execution_state = "TERMINAL"
             self.run.outcome_state = "SUCCEEDED"
@@ -738,6 +809,8 @@ class _RobinStreamDecoder:
                 self.step_ert_received_count += 1
                 if self.step_ert_received_count >= self.step_announced_count:
                     self.step_unmatched_pq_tool_monotonic = 0.0
+                    self.step_announced_ert_gen = 0
+                    self.step_cross_gen_unmatched_logged = False
                 else:
                     self.step_unmatched_pq_tool_monotonic = time.monotonic()
                 wire_id_present = bool(raw_call.get("id_present", True))
@@ -782,12 +855,42 @@ class _RobinStreamDecoder:
                     self.step_ert_received_count += 1
                     if self.step_ert_received_count >= self.step_announced_count:
                         self.step_unmatched_pq_tool_monotonic = 0.0
+                        self.step_announced_ert_gen = 0
+                        self.step_cross_gen_unmatched_logged = False
                     else:
                         self.step_unmatched_pq_tool_monotonic = time.monotonic()
                     if wire_id:
                         self.ert_seen_wire_call_ids.add(wire_id)
                     if inv is not None and inv.wire_call_id:
                         self.ert_seen_wire_call_ids.add(inv.wire_call_id)
+                    ert_deliv_sid = str(
+                        self.run.client_session_id
+                        or self.run.session_key
+                        or self.run.run_id
+                    )
+                    _m_ve_gemini_common_flight_recorder._emit_tool_call_event(
+                        ert_deliv_sid,
+                        phase="ert_delivered",
+                        run=self.run,
+                        decoder=self,
+                        public_tool_call_id=(
+                            inv.public_tool_call_id if inv is not None else ""
+                        ),
+                        wire_call_id=(
+                            inv.wire_call_id
+                            if inv is not None and inv.wire_call_id
+                            else wire_id
+                        ),
+                        tool_name=(inv.dsh_tool_name if inv is not None else raw_name),
+                        source="ert",
+                        wait_owner="LOCAL_CONTINUATION_RECONCILE",
+                        outcome="delivered",
+                        extra={
+                            "ert_stream_gen": self.ert_stream_gen,
+                            "step_announced": self.step_announced_count,
+                            "step_received": self.step_ert_received_count,
+                        },
+                    )
             if immediate_frame is not None:
                 if (
                     raw_name != "list_mcp"

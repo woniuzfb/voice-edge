@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import (
     Any,
     Iterable,
+    Literal,
     Sequence,
 )
 from collections import OrderedDict
@@ -2654,6 +2655,8 @@ class _RobinToolOutputReconcile:
         field(default_factory=list)
     )
     ert_harness_notice_by_frame_idx: dict[int, str] = field(default_factory=dict)
+    downgrade_notice_channel: Literal["", "ert", "relay"] = ""
+    downgrade_notice_frame_idx: int = -1
 
     @property
     def remaining_ert(self) -> list[dict[str, Any]]:

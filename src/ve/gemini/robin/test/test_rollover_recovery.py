@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -19,6 +20,7 @@ import h2.events
 import ve.core.config as _m_ve_core_config
 import ve.gemini.common.flight_recorder as _m_ve_gemini_common_flight_recorder
 import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
 import ve.gemini.robin.auth as _m_ve_gemini_robin_auth
@@ -10017,4 +10019,1291 @@ def test_waiting_tools_unlimited_default_cooldown_skip_and_ssot_dynamic_patch() 
     _rr_run_async_with_task_guard(
         _run(),
         test_id="test_waiting_tools_unlimited_default_cooldown_skip_and_ssot_dynamic_patch",
+    )
+
+
+def _rr_make_pq_announce_frame(call_ids: list[str]) -> bytes:
+    """Build a ProcessQueryResponse frame announcing ERT client tool calls."""
+    pb_b = _m_ve_gemini_common_protobuf._pb_bytes_field
+    pb_v = _m_ve_gemini_common_protobuf._pb_varint_field
+    s_inner = b""
+    for cid in call_ids:
+        ns_msg = pb_b(1, b"client") + pb_b(2, b"execute_mcp")
+        t_item = (
+            pb_b(1, b"Running tool")
+            + pb_v(4, 1)
+            + pb_b(8, pb_b(1, ns_msg))
+            + pb_b(10, cid.encode("utf-8"))
+        )
+        s_inner += pb_b(1, t_item)
+    live_entry = pb_b(13, s_inner)
+    ids_msg = pb_b(1, b"c_p1_roll") + pb_b(2, b"r_p1_roll")
+    cgr = pb_b(2, ids_msg) + pb_b(6, live_entry)
+    return pb_b(1003, pb_b(1, cgr))
+
+
+def _rr_make_ert_tool_frame(call_id: str, cmd: str) -> bytes:
+    """Build a gRPC-framed ExecuteRemoteToolsResponse carrying one execute_mcp tool call."""
+    pb_b = _m_ve_gemini_common_protobuf._pb_bytes_field
+    args_struct = _m_ve_gemini_common_protobuf._pb_encode_struct(
+        {
+            "ServerName": "veh",
+            "ToolName": "bash",
+            "Arguments": {"command": cmd},
+        }
+    )
+    fc = (
+        pb_b(1, b"client:execute_mcp")
+        + pb_b(2, call_id.encode("utf-8"))
+        + pb_b(3, args_struct)
+    )
+    resp_msg = pb_b(2, pb_b(1, fc))
+    return _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([resp_msg])
+
+
+def _rr_make_ert_connect_ack_frame() -> bytes:
+    """Build a gRPC-framed ExecuteRemoteToolsResponse connect_ack."""
+    pb_b = _m_ve_gemini_common_protobuf._pb_bytes_field
+    pb_v = _m_ve_gemini_common_protobuf._pb_varint_field
+    ack = pb_b(1, pb_v(1, 1) + pb_b(2, b"ert_sess_p1"))
+    return _m_ve_gemini_common_protobuf._robin_pack_grpc_frames([ack])
+
+
+class _RrQueuedErtResp(_m_ve_gemini_robin_h2_mux._RobinHTTP2Response):
+    """In-memory `_RobinHTTP2Response` subclass activating `use_ert_watchdog` for planned rollover tests."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.closed = False
+        self.keep_open = True
+        self.released = False
+        self.sent_frames: list[bytes] = []
+        self._write_guard: object = None
+        self._last_data_mono = time.monotonic()
+
+    @property
+    def last_data_monotonic(self) -> float:
+        return self._last_data_mono
+
+    @property
+    def is_closed_or_ended(self) -> bool:
+        return self.closed
+
+    def set_write_guard(self, guard: object) -> None:
+        self._write_guard = guard
+
+    def preserve_for_handover(self, enable: bool = True) -> None:
+        _ = enable
+
+    async def send_grpc_frames(
+        self, frames: list[bytes], *, end_stream: bool = False
+    ) -> None:
+        _ = end_stream
+        if callable(self._write_guard) and not bool(self._write_guard()):
+            raise RuntimeError("write guard closed")
+        self.sent_frames.extend(frames)
+
+    def push(self, chunk: bytes | None) -> None:
+        self.queue.put_nowait(chunk)
+
+    def release(self) -> None:
+        self.closed = True
+        self.released = True
+        self.queue.put_nowait(None)
+
+    async def arelease(self, *, reset: bool = True) -> None:
+        _ = reset
+        self.release()
+
+    def iter_chunks(self) -> object:
+        resp = self
+
+        async def _gen():
+            while True:
+                item = await resp.queue.get()
+                if item is None:
+                    break
+                yield item
+
+        return _gen()
+
+
+@selftest("gemini.robin", inline=True)
+def test_ert_planned_rollover_collision_zero_tool_loss_four_state_ledger() -> None:
+    """P1 BUG_REPRO: Make-Before-Break planned rollover delivers 2 concurrent tools with 0 loss and full 4-state JSONL ledger."""
+
+    async def _run() -> None:
+        orig_rollover_s = _ve_get_global("GEMINI_ERT_ROLLOVER_SECONDS")
+        orig_poll_s = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+        orig_fast_rel = _ve_get_global("_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS")
+        orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+        orig_dbg_env = os.environ.get("VE_GEMINI_LOG_DEBUG")
+
+        with tempfile.TemporaryDirectory() as tmp_dbg:
+            os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
+            orig_dbg_path = _ve_get_global("_GEMINI_DEBUG_DIR_PATH")
+            _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", Path(tmp_dbg))
+            _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", 0.05)
+            _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.06)
+            _ve_patch_global("_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS", 0.02)
+
+            old_resp = _RrQueuedErtResp("gen1")
+            new_resp = _RrQueuedErtResp("gen2")
+            open_entered = asyncio.Event()
+            allow_open_finish = asyncio.Event()
+            open_calls = 0
+
+            async def _fake_open_ert(
+                _sess: object,
+                _tok: str,
+                _conv_id: str,
+                *,
+                server_token: str = "",
+                mux: object = None,
+                timeout_s: float | None = None,
+                avoid_mux: object = None,
+                err_out: dict[str, object] | None = None,
+            ) -> tuple[object, object]:
+                nonlocal open_calls
+                _ = (server_token, mux, timeout_s, avoid_mux, err_out)
+                open_calls += 1
+                open_entered.set()
+                await allow_open_finish.wait()
+                # Server sends only connect_ack on new stream (never replays tools from old gen)
+                new_resp.push(_rr_make_ert_connect_ack_frame())
+                return new_resp, new_resp.iter_chunks()
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _fake_open_ert)
+            actor: _RobinRunActor | None = None
+            try:
+                dsh_tools = [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "bash",
+                            "description": "Run shell",
+                            "parameters": {"type": "object", "properties": {}},
+                        },
+                    }
+                ]
+                run = _m_ve_gemini_robin_projectors._RobinRunState(
+                    run_id="run_p1_coll",
+                    session_key="sk_p1_coll",
+                    client_session_id="sess_p1_coll",
+                    principal_id="p_p1_coll",
+                    dsh_tools=dsh_tools,
+                )
+                dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    "cmpl_p1", 1700000000, "gemini:app/gemini-4-neon", run=run
+                )
+                old_iter = old_resp.iter_chunks()
+                actor = _RobinRunActor(
+                    session_id="sess_p1_coll",
+                    session_key="sk_p1_coll",
+                    boot_key="bk_p1_coll",
+                    full_key="fk_p1_coll",
+                    http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                    response=old_resp,
+                    iterator=None,
+                    decoder=dec,
+                    run=run,
+                    conversation_id="c_p1_roll",
+                    ert_response=old_resp,
+                    ert_iterator=old_iter,
+                    has_robin_tools=True,
+                )
+                assert actor._ert_stream_gen == 1
+                assert dec.ert_stream_gen == 1
+                actor.ert_opened_monotonic = time.monotonic() - 1.0
+                driver_task = asyncio.create_task(actor._ert_driver_loop(old_iter))
+                actor.ert_pump_task = driver_task
+
+                # Wait until planned rollover opens new stream concurrently while old stream stays live
+                await asyncio.wait_for(open_entered.wait(), timeout=2.0)
+                assert not old_resp.released, (
+                    "old ERT stream must stay open during Make-Before-Break"
+                )
+
+                # Collision: PQ announces 2 concurrent tools while new stream is opening,
+                # and server delivers both ERT tool frames on the old stream.
+                dec.feed_pq_frame(_rr_make_pq_announce_frame(["w_coll_1", "w_coll_2"]))
+                old_resp.push(_rr_make_ert_tool_frame("w_coll_1", "echo 1"))
+                old_resp.push(_rr_make_ert_tool_frame("w_coll_2", "echo 2"))
+
+                # Wait for both tools to arrive via mux_queue while old stream is still alive
+                collected_tcs: list[dict[str, object]] = []
+                deadline = time.monotonic() + 2.0
+                while len(collected_tcs) < 2 and time.monotonic() < deadline:
+                    ev_kind, ev_val = await asyncio.wait_for(
+                        actor.mux_queue.get(), timeout=1.0
+                    )
+                    if ev_kind == "ert_chunks" and isinstance(ev_val, list):
+                        for ch in ev_val:
+                            if isinstance(ch, dict):
+                                choices = ch.get("choices")
+                                if isinstance(choices, list) and choices:
+                                    delta = choices[0].get("delta")
+                                    if isinstance(delta, dict) and delta.get(
+                                        "tool_calls"
+                                    ):
+                                        collected_tcs.extend(delta["tool_calls"])
+                assert len(collected_tcs) == 2, (
+                    f"expected 2 tools, got {len(collected_tcs)}"
+                )
+
+                # Exercise real client.py `delivered_to_dsh` marker path
+                client_inst = GeminiHTTPClient([], backend="robin")
+                spec_p1 = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
+                    "gemini:app/gemini-4-neon"
+                )
+                loop_st = client_inst._StreamLoopState(
+                    spec=spec_p1,
+                    base_payload={"messages": []},
+                    messages=[],
+                    request=None,
+                    completion_id="cmpl_p1",
+                    created_ts=1700000000,
+                    session_key="sk_p1_coll",
+                    boot_key="bk_p1_coll",
+                    full_key="fk_p1_coll",
+                    robin_tools=dsh_tools,
+                    has_robin_tools=True,
+                    prompt_context="",
+                    dsh_sandbox_mode="",
+                    dsh_approval_policy="",
+                    active_principal="p_p1_coll",
+                    is_auxiliary_req=False,
+                    is_compaction_req=False,
+                    mid_turn_compacted=False,
+                    tail_human_user_texts=[],
+                    tail_human_attachments=[],
+                    idle_reminder_interval=60.0,
+                    pre_identity_timeout=10.0,
+                    poll_wait_timeout=1.0,
+                )
+                attempt_ctx = _m_ve_gemini_robin_client._RobinAttemptContext(
+                    attempt_index=1,
+                    session_id="sess_p1_coll",
+                    actor=actor,
+                    decoder=dec,
+                    run=run,
+                    session_key="sk_p1_coll",
+                    boot_key="bk_p1_coll",
+                    full_key="fk_p1_coll",
+                    messages=[],
+                )
+                client_inst._record_delivered(
+                    loop_st,
+                    attempt_ctx,
+                    {"choices": [{"delta": {"tool_calls": collected_tcs}}]},
+                )
+
+                # Submit both tool results outbound via `_finalize_ert_tool_submit`
+                tc_ids = [str(tc["id"]) for tc in collected_tcs]
+                rec = actor._robin_reconcile_dsh_tool_outputs(
+                    [
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [{"id": tid} for tid in tc_ids],
+                        },
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_ids[0],
+                            "name": "bash",
+                            "content": "out 1",
+                        },
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_ids[1],
+                            "name": "bash",
+                            "content": "out 2",
+                        },
+                    ]
+                )
+                assert await actor._finalize_ert_tool_submit(rec) == "ok"
+
+                # Now allow the concurrent planned rollover to finish and commit gen2
+                allow_open_finish.set()
+                for _ in range(200):
+                    if actor._ert_stream_gen >= 2:
+                        break
+                    await asyncio.sleep(0.01)
+                assert actor._ert_stream_gen == 2
+                assert dec.ert_stream_gen == 2
+                assert old_resp.released is True
+                assert open_calls == 1
+
+                await actor.aclose_ert_resources()
+                assert not actor._ert_frame_wire_call_ids
+
+                # Verify 4-state JSONL ledger + rollover/stream timeline events
+                def _load_dbg_events(d: str) -> list[dict[str, object]]:
+                    out_ev: list[dict[str, object]] = []
+                    for jf in Path(d).glob("*.jsonl"):
+                        for ln in jf.read_text(encoding="utf-8").splitlines():
+                            if ln.strip():
+                                out_ev.append(json.loads(ln))
+                    return out_ev
+
+                events = _load_dbg_events(tmp_dbg)
+                assert events
+                tc_data_rows: list[dict[str, object]] = [
+                    d_obj
+                    for e in events
+                    if e.get("event") == "tool_call_event"
+                    and isinstance((d_obj := e.get("data")), dict)
+                ]
+                tc_phases = [str(m.get("phase") or "") for m in tc_data_rows]
+                assert "pq_announced" in tc_phases
+                assert "ert_delivered" in tc_phases
+                assert "delivered_to_dsh" in tc_phases
+                assert "ert_outbound_done" in tc_phases
+
+                phases_by_wcid: dict[str, set[str]] = {}
+                for row_m in tc_data_rows:
+                    ph_m = str(row_m.get("phase") or "")
+                    w_single = str(row_m.get("wire_call_id") or "")
+                    if w_single and ph_m:
+                        phases_by_wcid.setdefault(w_single, set()).add(ph_m)
+                    w_list = row_m.get("wire_call_ids")
+                    if isinstance(w_list, list) and ph_m:
+                        for item_w in w_list:
+                            s_w = str(item_w or "")
+                            if s_w:
+                                phases_by_wcid.setdefault(s_w, set()).add(ph_m)
+                for expected_wcid in ("w_coll_1", "w_coll_2"):
+                    got_phs = phases_by_wcid.get(expected_wcid, set())
+                    for req_ph in (
+                        "pq_announced",
+                        "ert_delivered",
+                        "delivered_to_dsh",
+                        "ert_outbound_done",
+                    ):
+                        assert req_ph in got_phs, (
+                            f"missing {req_ph} for {expected_wcid}: {got_phs}"
+                        )
+                for phase_name in (
+                    "pq_announced",
+                    "ert_delivered",
+                    "delivered_to_dsh",
+                    "ert_outbound_done",
+                ):
+                    matching = [m for m in tc_data_rows if m.get("phase") == phase_name]
+                    assert matching and all("ert_stream_gen" in m for m in matching), (
+                        f"missing ert_stream_gen in {phase_name}"
+                    )
+                ev_names = {str(e.get("event") or "") for e in events}
+                assert "ert_rollover_started" in ev_names
+                assert "ert_rollover_completed" in ev_names
+                assert "ert_stream_closed" in ev_names
+                roll_done_events = [
+                    d_r
+                    for e in events
+                    if e.get("event") == "ert_rollover_completed"
+                    and isinstance((d_r := e.get("data")), dict)
+                ]
+                assert roll_done_events and roll_done_events[0].get("gap_ms") == 0.0
+            finally:
+                allow_open_finish.set()
+                if actor is not None:
+                    await actor.aclose_ert_resources()
+                _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", orig_dbg_path)
+                _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", orig_rollover_s)
+                _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll_s)
+                _ve_patch_global(
+                    "_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS", orig_fast_rel
+                )
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", orig_open_ert
+                )
+                if orig_dbg_env is None:
+                    os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
+                else:
+                    os.environ["VE_GEMINI_LOG_DEBUG"] = orig_dbg_env
+                _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_ert_planned_rollover_collision_zero_tool_loss_four_state_ledger",
+    )
+
+
+@selftest("gemini.robin", inline=True)
+def test_ert_planned_rollover_defers_while_pq_announced_unmatched() -> None:
+    """P1 BUG_REPRO: planned rollover defers with single edge log while PQ tools are announced unmatched."""
+
+    async def _run() -> None:
+        orig_rollover_s = _ve_get_global("GEMINI_ERT_ROLLOVER_SECONDS")
+        orig_poll_s = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+        orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+        orig_dbg_env = os.environ.get("VE_GEMINI_LOG_DEBUG")
+
+        with tempfile.TemporaryDirectory() as tmp_dbg:
+            os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
+            orig_dbg_path = _ve_get_global("_GEMINI_DEBUG_DIR_PATH")
+            _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", Path(tmp_dbg))
+            _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", 0.03)
+            _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.03)
+            open_calls = 0
+
+            async def _should_not_open(
+                *_args: object, **_kwargs: object
+            ) -> tuple[object, object]:
+                nonlocal open_calls
+                open_calls += 1
+                raise AssertionError(
+                    "planned rollover must defer while unmatched PQ tools exist"
+                )
+
+            _ve_patch_global(
+                "_robin_open_execute_remote_tools_stream", _should_not_open
+            )
+            actor: _RobinRunActor | None = None
+            try:
+                old_resp = _RrQueuedErtResp("gen1_defer")
+                run = _m_ve_gemini_robin_projectors._RobinRunState(
+                    run_id="run_p1_defer",
+                    session_key="sk_p1_defer",
+                    client_session_id="sess_p1_defer",
+                    principal_id="p_p1_defer",
+                )
+                dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    "cmpl_p1_def", 1700000000, "gemini:app/gemini-4-neon", run=run
+                )
+                old_iter = old_resp.iter_chunks()
+                actor = _RobinRunActor(
+                    session_id="sess_p1_defer",
+                    session_key="sk_p1_defer",
+                    boot_key="bk_p1_defer",
+                    full_key="fk_p1_defer",
+                    http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                    response=old_resp,
+                    iterator=None,
+                    decoder=dec,
+                    run=run,
+                    conversation_id="c_p1_roll",
+                    ert_response=old_resp,
+                    ert_iterator=old_iter,
+                    has_robin_tools=True,
+                )
+
+                # Keep PING alive so wakeup reconnect doesn't clear unmatched state
+                async def _ping_alive(*, timeout_s: float | None = None) -> str:
+                    _ = timeout_s
+                    return "alive"
+
+                _rr_setattr(old_resp, "ping_status", _ping_alive)
+                dec.feed_pq_frame(_rr_make_pq_announce_frame(["w_def_1"]))
+                actor.ert_opened_monotonic = time.monotonic() - 1.0
+                driver_task = asyncio.create_task(actor._ert_driver_loop(old_iter))
+                actor.ert_pump_task = driver_task
+
+                await asyncio.sleep(0.14)
+                assert actor.ert_rollover_deferred is True
+                assert open_calls == 0
+                assert old_resp.released is False
+
+                await actor.aclose_ert_resources()
+
+                def _load_defer_events(d: str) -> list[dict[str, object]]:
+                    return [
+                        json.loads(ln)
+                        for jf in Path(d).glob("*.jsonl")
+                        for ln in jf.read_text(encoding="utf-8").splitlines()
+                        if ln.strip() and '"event": "ert_rollover_deferred"' in ln
+                    ]
+
+                defer_events = _load_defer_events(tmp_dbg)
+                assert len(defer_events) == 1, (
+                    f"expected 1 edge-triggered defer log, got {len(defer_events)}"
+                )
+                defer_data = defer_events[0].get("data")
+                assert isinstance(defer_data, dict)
+                assert "has_unmatched_pq_tools" in str(
+                    defer_data.get("defer_reason") or ""
+                )
+            finally:
+                if actor is not None:
+                    await actor.aclose_ert_resources()
+                _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", orig_dbg_path)
+                _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", orig_rollover_s)
+                _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll_s)
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", orig_open_ert
+                )
+                if orig_dbg_env is None:
+                    os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
+                else:
+                    os.environ["VE_GEMINI_LOG_DEBUG"] = orig_dbg_env
+                _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_ert_planned_rollover_defers_while_pq_announced_unmatched",
+    )
+
+
+@selftest("gemini.robin", inline=True)
+def test_ert_planned_rollover_failure_backoff_and_cas_safety() -> None:
+    """P1 PRESERVATION: failed rollover backs off while preserving old stream, lock_busy aborts fast, EOF takes over, cross-gen logs once."""
+
+    async def _run() -> None:
+        orig_rollover_s = _ve_get_global("GEMINI_ERT_ROLLOVER_SECONDS")
+        orig_poll_s = _ve_get_global("_ERT_POLL_TIMEOUT_SECONDS")
+        orig_fast_rel = _ve_get_global("_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS")
+        orig_backoff_base = _ve_get_global("_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS")
+        orig_open_ert = _ve_get_global("_robin_open_execute_remote_tools_stream")
+        orig_dbg_env = os.environ.get("VE_GEMINI_LOG_DEBUG")
+
+        with tempfile.TemporaryDirectory() as tmp_dbg:
+            os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
+            orig_dbg_path = _ve_get_global("_GEMINI_DEBUG_DIR_PATH")
+            _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", Path(tmp_dbg))
+            _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", 0.03)
+            _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", 0.04)
+            _ve_patch_global("_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS", 0.02)
+            _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS", 0.25)
+
+            # Part A: Open failure keeps old stream healthy and backs off without tight spin
+            fail_calls = 0
+
+            async def _fail_open(
+                *_args: object,
+                err_out: dict[str, object] | None = None,
+                **_kwargs: object,
+            ) -> tuple[object | None, object | None]:
+                nonlocal fail_calls
+                fail_calls += 1
+                if err_out is not None:
+                    err_out["error_kind"] = "transport_error"
+                return None, None
+
+            _ve_patch_global("_robin_open_execute_remote_tools_stream", _fail_open)
+            actor_a: _RobinRunActor | None = None
+            actor_b: _RobinRunActor | None = None
+            try:
+                old_a = _RrQueuedErtResp("old_a")
+                run_a = _m_ve_gemini_robin_projectors._RobinRunState(
+                    run_id="run_p1_fail",
+                    session_key="sk_p1_fail",
+                    client_session_id="sess_p1_fail",
+                    principal_id="p_p1_fail",
+                )
+                dec_a = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    "cmpl_a", 1700000000, "gemini:app/gemini-4-neon", run=run_a
+                )
+                iter_a = old_a.iter_chunks()
+                actor_a = _RobinRunActor(
+                    session_id="sess_p1_fail",
+                    session_key="sk_p1_fail",
+                    boot_key="bk_p1_fail",
+                    full_key="fk_p1_fail",
+                    http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                    response=old_a,
+                    iterator=None,
+                    decoder=dec_a,
+                    run=run_a,
+                    conversation_id="c_p1_roll",
+                    ert_response=old_a,
+                    ert_iterator=iter_a,
+                    has_robin_tools=True,
+                )
+                actor_a.ert_opened_monotonic = time.monotonic() - 1.0
+                actor_a.ert_pump_task = asyncio.create_task(
+                    actor_a._ert_driver_loop(iter_a)
+                )
+                await asyncio.sleep(0.14)
+                assert fail_calls == 1, (
+                    f"expected 1 failed open under backoff, got {fail_calls}"
+                )
+                assert old_a.released is False
+                await actor_a.aclose_ert_resources()
+
+                # Part B: lock_busy aborts fast without freezing inbound; then non-terminal EOF takes over inflight rollover
+                open_b_calls = 0
+                new_b1 = _RrQueuedErtResp("new_b1")
+                new_b2 = _RrQueuedErtResp("new_b2")
+                b2_started = asyncio.Event()
+                b2_release = asyncio.Event()
+
+                async def _open_b(
+                    *_args: object, **_kwargs: object
+                ) -> tuple[object, object]:
+                    nonlocal open_b_calls
+                    open_b_calls += 1
+                    if open_b_calls == 1:
+                        return new_b1, new_b1.iter_chunks()
+                    b2_started.set()
+                    await b2_release.wait()
+                    return new_b2, new_b2.iter_chunks()
+
+                _ve_patch_global("_robin_open_execute_remote_tools_stream", _open_b)
+                _ve_patch_global("_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS", 0.05)
+
+                old_b = _RrQueuedErtResp("old_b")
+                run_b = _m_ve_gemini_robin_projectors._RobinRunState(
+                    run_id="run_p1_cas",
+                    session_key="sk_p1_cas",
+                    client_session_id="sess_p1_cas",
+                    principal_id="p_p1_cas",
+                )
+                dec_b = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    "cmpl_b", 1700000000, "gemini:app/gemini-4-neon", run=run_b
+                )
+                iter_b = old_b.iter_chunks()
+                actor_b = _RobinRunActor(
+                    session_id="sess_p1_cas",
+                    session_key="sk_p1_cas",
+                    boot_key="bk_p1_cas",
+                    full_key="fk_p1_cas",
+                    http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                    response=old_b,
+                    iterator=None,
+                    decoder=dec_b,
+                    run=run_b,
+                    conversation_id="c_p1_roll",
+                    ert_response=old_b,
+                    ert_iterator=iter_b,
+                    has_robin_tools=True,
+                )
+                actor_b.ert_opened_monotonic = time.monotonic() - 1.0
+                # Hold flush lock so first rollover hits lock_busy fast abort
+                assert actor_b.ert_flush_lock is not None
+                await actor_b.ert_flush_lock.acquire()
+                try:
+                    actor_b.ert_pump_task = asyncio.create_task(
+                        actor_b._ert_driver_loop(iter_b)
+                    )
+                    for _ in range(150):
+                        if new_b1.released:
+                            break
+                        await asyncio.sleep(0.01)
+                    assert new_b1.released is True
+                    assert actor_b.ert_response is old_b
+                finally:
+                    actor_b.ert_flush_lock.release()
+
+                # Second rollover opens concurrently; simulate old stream non-terminal EOF -> takes over new_b2
+                await asyncio.wait_for(b2_started.wait(), timeout=1.5)
+                old_b.push(None)  # EOF on old stream
+                b2_release.set()
+                for _ in range(150):
+                    if actor_b.ert_response is new_b2:
+                        break
+                    await asyncio.sleep(0.01)
+                assert actor_b.ert_response is new_b2
+                assert actor_b._ert_stream_gen == 2
+                assert dec_b.ert_stream_gen == 2
+
+                # Part C: Cross-gen unmatched tools logs `ert_cross_gen_unmatched_tools` once without killing healthy stream
+                async def _ping_b_alive(*, timeout_s: float | None = None) -> str:
+                    _ = timeout_s
+                    return "alive"
+
+                _rr_setattr(new_b2, "ping_status", _ping_b_alive)
+                dec_b.step_announced_count = 1
+                dec_b.step_ert_received_count = 0
+                dec_b.step_unmatched_pq_tool_monotonic = time.monotonic() - 5.0
+                dec_b.step_announced_ert_gen = 1
+                dec_b.step_cross_gen_unmatched_logged = False
+                actor_b._ert_last_ping_alive_monotonic = 0.0
+                should_wake_1, _ = await actor_b._ert_maybe_trigger_wakeup_reconnect(
+                    time.monotonic(), True, []
+                )
+                assert should_wake_1 is False
+                assert dec_b.step_cross_gen_unmatched_logged is True
+                actor_b._ert_last_ping_alive_monotonic = 0.0
+                should_wake_2, _ = await actor_b._ert_maybe_trigger_wakeup_reconnect(
+                    time.monotonic(), True, []
+                )
+                assert should_wake_2 is False
+
+                await actor_b.aclose_ert_resources()
+
+                def _load_cross_events(d: str) -> list[dict[str, object]]:
+                    return [
+                        json.loads(ln)
+                        for jf in Path(d).glob("*.jsonl")
+                        for ln in jf.read_text(encoding="utf-8").splitlines()
+                        if ln.strip()
+                        and '"event": "ert_cross_gen_unmatched_tools"' in ln
+                    ]
+
+                cross_events = _load_cross_events(tmp_dbg)
+                assert len(cross_events) == 1
+
+                # Part D: CAS / Pre-Commit Guard / late-frame / terminal edge cases (a)-(f)
+                def _mk_cas_actor(tag: str) -> tuple[_RobinRunActor, _RrQueuedErtResp]:
+                    o_resp = _RrQueuedErtResp(f"old_{tag}")
+                    r_st = _m_ve_gemini_robin_projectors._RobinRunState(
+                        run_id=f"run_{tag}",
+                        session_key=f"sk_{tag}",
+                        client_session_id=f"sess_{tag}",
+                        principal_id=f"p_{tag}",
+                    )
+                    d_st = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                        f"cmpl_{tag}",
+                        1700000000,
+                        "gemini:app/gemini-4-neon",
+                        run=r_st,
+                    )
+                    act = _RobinRunActor(
+                        session_id=f"sess_{tag}",
+                        session_key=f"sk_{tag}",
+                        boot_key=f"bk_{tag}",
+                        full_key=f"fk_{tag}",
+                        http_session=cast(aiohttp.ClientSession, _rr_FakeHttpSession()),
+                        response=o_resp,
+                        iterator=None,
+                        decoder=d_st,
+                        run=r_st,
+                        conversation_id="c_p1_roll",
+                        ert_response=o_resp,
+                        ert_iterator=o_resp.iter_chunks(),
+                        has_robin_tools=True,
+                    )
+                    return act, o_resp
+
+                # (a) Pre-Commit Guard partial-frame aborts without losing _ert_buf
+                act_da, old_da = _mk_cas_actor("da")
+                new_da = _RrQueuedErtResp("new_da")
+                act_da.decoder._ert_buf.extend(b"\x00\x00\x00\x00\x10partial")
+                act_da_res = await act_da._commit_planned_ert_rollover(
+                    pr_resp=new_da,
+                    pr_iter=new_da.iter_chunks(),
+                    cur_iter=act_da.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic(),
+                    uncommitted_holder=[None],
+                )
+                assert act_da_res[0] == "continue"
+                assert new_da.released is True
+                assert act_da.ert_response is old_da
+                assert bytes(act_da.decoder._ert_buf) == b"\x00\x00\x00\x00\x10partial"
+                if act_da_res[2] is not None:
+                    act_da_res[2].cancel()
+                    await asyncio.gather(act_da_res[2], return_exceptions=True)
+                await act_da.aclose_ert_resources()
+
+                # (b) Dual-lock ert_task_ready_in_cas aborts without losing ready frame
+                act_db, old_db = _mk_cas_actor("db")
+                new_db = _RrQueuedErtResp("new_db")
+                ready_frame = _rr_make_ert_tool_frame("w_cas_ready", "echo ready")
+
+                class _HookLock:
+                    def __init__(self, on_enter: object) -> None:
+                        self._lock = asyncio.Lock()
+                        self._on_enter = on_enter
+
+                    def locked(self) -> bool:
+                        return self._lock.locked()
+
+                    async def __aenter__(self) -> None:
+                        await self._lock.acquire()
+                        if callable(self._on_enter):
+                            self._on_enter()
+                        await asyncio.sleep(0)
+
+                    async def __aexit__(
+                        self, _et: object, _ev: object, _tb: object
+                    ) -> None:
+                        self._lock.release()
+
+                _rr_setattr(
+                    act_db,
+                    "_ert_open_lock",
+                    _HookLock(lambda: old_db.push(ready_frame)),
+                )
+                act_db_res = await act_db._commit_planned_ert_rollover(
+                    pr_resp=new_db,
+                    pr_iter=new_db.iter_chunks(),
+                    cur_iter=act_db.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic(),
+                    uncommitted_holder=[None],
+                )
+                assert act_db_res[0] == "continue"
+                assert new_db.released is True
+                assert act_db.ert_response is old_db
+                assert act_db_res[2] is not None and act_db_res[2].done()
+                assert act_db_res[2].result() == ready_frame
+                await act_db.aclose_ert_resources()
+
+                # (c) Dual-lock cas_gen_mismatch discards new_resp cleanly (0 ResourceWarning)
+                act_dc, old_dc = _mk_cas_actor("dc")
+                new_dc = _RrQueuedErtResp("new_dc")
+                _rr_setattr(
+                    act_dc,
+                    "_ert_open_lock",
+                    _HookLock(lambda: _rr_setattr(act_dc, "_ert_stream_gen", 99)),
+                )
+                act_dc_res = await act_dc._commit_planned_ert_rollover(
+                    pr_resp=new_dc,
+                    pr_iter=new_dc.iter_chunks(),
+                    cur_iter=act_dc.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic(),
+                    uncommitted_holder=[None],
+                )
+                assert act_dc_res[0] == "continue"
+                assert new_dc.released is True
+                assert act_dc.ert_response is old_dc
+                if act_dc_res[2] is not None:
+                    act_dc_res[2].cancel()
+                    await asyncio.gather(act_dc_res[2], return_exceptions=True)
+                await act_dc.aclose_ert_resources()
+
+                # (d) old_stream_invalid + lock_busy returns "break" directly into dead-stream rebuild
+                act_dd, _old_dd = _mk_cas_actor("dd")
+                new_dd = _RrQueuedErtResp("new_dd")
+                assert act_dd.ert_flush_lock is not None
+                await act_dd.ert_flush_lock.acquire()
+                try:
+                    act_dd_res = await act_dd._commit_planned_ert_rollover(
+                        pr_resp=new_dd,
+                        pr_iter=new_dd.iter_chunks(),
+                        cur_iter=act_dd.ert_iterator,
+                        next_ert_task=None,
+                        old_stream_invalid=True,
+                        old_invalid_is_desync=False,
+                        wakeup_reconnect=False,
+                        planned_rollover_started_mono=time.monotonic(),
+                        uncommitted_holder=[None],
+                    )
+                finally:
+                    act_dd.ert_flush_lock.release()
+                assert act_dd_res[0] == "break"
+                assert new_dd.released is True
+                await act_dd.aclose_ert_resources()
+
+                # (e) Off-lock late-frame consumption on old_ert_task + partial _ert_buf cleared
+                act_de, old_de = _mk_cas_actor("de")
+                new_de = _RrQueuedErtResp("new_de")
+                late_payload = (
+                    _rr_make_ert_tool_frame("w_late_1", "echo late")
+                    + b"\x00\x00\x00\x00\x20truncated"
+                )
+                orig_rel_de = act_de._release_ert_response_async
+
+                async def _push_late_on_release(
+                    resp_obj: _m_ve_gemini_robin_actor._RobinErtResponseProtocol | None,
+                    *,
+                    reset: bool = True,
+                ) -> None:
+                    if resp_obj is old_de:
+                        old_de.push(late_payload)
+                    await orig_rel_de(resp_obj, reset=reset)
+
+                _rr_setattr(
+                    act_de, "_release_ert_response_async", _push_late_on_release
+                )
+                act_de_res = await act_de._commit_planned_ert_rollover(
+                    pr_resp=new_de,
+                    pr_iter=new_de.iter_chunks(),
+                    cur_iter=act_de.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic(),
+                    uncommitted_holder=[None],
+                )
+                assert act_de_res[0] == "committed"
+                assert act_de.ert_response is new_de
+                assert any(
+                    str(tc.get("id") or "") for tc in act_de.decoder.pending_tool_calls
+                )
+                assert not act_de.decoder._ert_buf
+                await act_de.aclose_ert_resources()
+
+                # (f) Terminal / internal steer skips starting planned rollover (no zero-backoff loop)
+                act_df, _old_df = _mk_cas_actor("df")
+                act_df.ert_opened_monotonic = time.monotonic() - 10.0
+                act_df._ert_handing_over = True
+                loop_st_df = _RobinRunActor._ErtLoopState(cur_iter=act_df.ert_iterator)
+                loop_st_df.use_ert_watchdog = True
+                wt_df = act_df._ert_prepare_wait_and_rollover(
+                    loop_st_df,
+                    now_mono=time.monotonic(),
+                    has_unmatched_pq_tools=False,
+                    ert_pending_tools=[],
+                    ledger=None,
+                )
+                assert loop_st_df.planned_rollover_task is None
+                assert wt_df is not None and wt_df > 0.0
+                prep_df = await act_df._prepare_ert_rollover_stream(timeout_s=1.0)
+                assert (
+                    prep_df[0] is None and prep_df[2].get("error_kind") == "ert_closing"
+                )
+                act_df._ert_handing_over = False
+                act_df.decoder.is_completed = True
+                prep_df2 = await act_df._prepare_ert_rollover_stream(timeout_s=1.0)
+                assert (
+                    prep_df2[0] is None
+                    and prep_df2[2].get("error_kind") == "ert_closing"
+                )
+                await act_df.aclose_ert_resources()
+
+                # (g) P1-1: handover cancel during Step 1 drain neither leaks drain_task nor duplicates consumed frame into _ert_buf
+                act_dg, old_dg = _mk_cas_actor("dg")
+                new_dg = _RrQueuedErtResp("new_dg")
+                loop_st_dg = _RobinRunActor._ErtLoopState(cur_iter=act_dg.ert_iterator)
+                frame_dg = _rr_make_ert_tool_frame("w_cancel_dg", "echo dg")
+                old_dg.push(frame_dg)
+                cancel_gate_dg = asyncio.Event()
+                resume_gate_dg = asyncio.Event()
+                orig_proc_dg = act_dg._ert_process_inbound_frame
+
+                async def _hook_proc_dg(raw_b: bytes) -> bool:
+                    assert loop_st_dg.next_ert_task is None
+                    res_p = await orig_proc_dg(raw_b)
+                    cancel_gate_dg.set()
+                    await resume_gate_dg.wait()
+                    return res_p
+
+                _rr_setattr(act_dg, "_ert_process_inbound_frame", _hook_proc_dg)
+                commit_t = asyncio.create_task(
+                    act_dg._commit_planned_ert_rollover(
+                        pr_resp=new_dg,
+                        pr_iter=new_dg.iter_chunks(),
+                        cur_iter=act_dg.ert_iterator,
+                        next_ert_task=None,
+                        old_stream_invalid=False,
+                        old_invalid_is_desync=False,
+                        wakeup_reconnect=False,
+                        planned_rollover_started_mono=time.monotonic(),
+                        uncommitted_holder=[None],
+                        loop_st=loop_st_dg,
+                    )
+                )
+                await asyncio.wait_for(cancel_gate_dg.wait(), timeout=1.0)
+                assert loop_st_dg.next_ert_task is None
+                act_dg._ert_handing_over = True
+                commit_t.cancel()
+                await asyncio.gather(commit_t, return_exceptions=True)
+                assert loop_st_dg.next_ert_task is None
+                assert not act_dg.decoder._ert_buf
+                await act_dg.aclose_ert_resources()
+
+                # (h) Rework R1 §1.1: Post-Open commit does NOT abort/release new stream for
+                #     has_unmatched_pq_tools, busy_with_tools, or pending_ert_outbound;
+                #     pending_ert_outbound is flushed asynchronously after commit logs.
+                act_dh1, _old_dh1 = _mk_cas_actor("dh1")
+                new_dh1 = _RrQueuedErtResp("new_dh1")
+                act_dh1.decoder.step_announced_count = 1
+                act_dh1.decoder.step_ert_received_count = 0
+                act_dh1.decoder.step_unmatched_pq_tool_monotonic = time.monotonic()
+                new_dh1.push(_rr_make_ert_tool_frame("w_postopen_new", "echo po"))
+                new_dh1_iter = new_dh1.iter_chunks()
+                (
+                    act_h1,
+                    iter_h1,
+                    _nt_h1,
+                    _wr_h1,
+                    _rt_h1,
+                ) = await act_dh1._commit_planned_ert_rollover(
+                    pr_resp=new_dh1,
+                    pr_iter=new_dh1_iter,
+                    cur_iter=act_dh1.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic() - 0.02,
+                    uncommitted_holder=[None],
+                )
+                assert act_h1 == "committed"
+                assert iter_h1 is new_dh1_iter
+                assert new_dh1.released is False
+                assert act_dh1.ert_response is new_dh1
+                raw_h1 = await _m_ve_gemini_robin_actor._m_ve_gemini_robin_payload._robin_start_anext_future(
+                    iter_h1
+                )
+                await act_dh1._ert_process_inbound_frame(raw_h1)
+                assert act_dh1.decoder.step_ert_received_count >= 1
+                await act_dh1.aclose_ert_resources()
+
+                act_dh2, _old_dh2 = _mk_cas_actor("dh2")
+                new_dh2 = _RrQueuedErtResp("new_dh2")
+                act_dh2.decoder.pending_tool_calls.append(
+                    {"id": "call_busy_h2", "wire_call_id": "w_busy_h2", "source": "ert"}
+                )
+                (
+                    act_h2,
+                    _iter_h2,
+                    _nt_h2,
+                    _wr_h2,
+                    _rt_h2,
+                ) = await act_dh2._commit_planned_ert_rollover(
+                    pr_resp=new_dh2,
+                    pr_iter=new_dh2.iter_chunks(),
+                    cur_iter=act_dh2.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic() - 0.02,
+                    uncommitted_holder=[None],
+                )
+                assert act_h2 == "committed"
+                assert new_dh2.released is False
+                assert act_dh2.ert_response is new_dh2
+                await act_dh2.aclose_ert_resources()
+
+                act_dh3, _old_dh3 = _mk_cas_actor("dh3")
+                new_dh3 = _RrQueuedErtResp("new_dh3")
+                act_dh3.decoder.pending_ert_outbound_frames.append(b"frame_out_h3")
+                flush_events_h3: list[str] = []
+
+                async def _spy_flush_h3() -> None:
+                    flush_events_h3.append("flushed")
+                    act_dh3.decoder.pending_ert_outbound_frames.clear()
+
+                _rr_setattr(act_dh3, "flush_pending_ert_outbound", _spy_flush_h3)
+                (
+                    act_h3,
+                    _iter_h3,
+                    _nt_h3,
+                    _wr_h3,
+                    _rt_h3,
+                ) = await act_dh3._commit_planned_ert_rollover(
+                    pr_resp=new_dh3,
+                    pr_iter=new_dh3.iter_chunks(),
+                    cur_iter=act_dh3.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=time.monotonic() - 0.02,
+                    uncommitted_holder=[None],
+                )
+                assert act_h3 == "committed"
+                assert new_dh3.released is False
+                assert act_dh3.ert_response is new_dh3
+                assert not flush_events_h3, (
+                    "flush must be scheduled async, not awaited in commit"
+                )
+                await asyncio.sleep(0.02)
+                assert flush_events_h3 == ["flushed"]
+                assert not act_dh3.decoder.pending_ert_outbound_frames
+                await act_dh3.aclose_ert_resources()
+
+                # (i) Rework R1 §1.2: auth_401 forces token refresh without avoid_mux;
+                #     transport_error propagates avoid_mux without force_token_refresh and recovers.
+                act_di, _old_di = _mk_cas_actor("di")
+                act_di.access_token = "tok_di_initial"
+                bad_mux_1 = object()
+                bad_mux_2 = object()
+                new_di = _RrQueuedErtResp("new_di")
+                di_open_calls: list[dict[str, object]] = []
+                di_ensure_calls: list[dict[str, object]] = []
+
+                async def _di_ensure_tok(
+                    *, force: bool = False, timeout_s: float | None = None
+                ) -> None:
+                    di_ensure_calls.append({"force": force, "timeout_s": timeout_s})
+
+                async def _di_open_ert(
+                    *_args: object, **kwargs: object
+                ) -> tuple[object | None, object | None]:
+                    err_out_raw = kwargs.get("err_out")
+                    assert isinstance(err_out_raw, dict)
+                    err_out_d = cast(dict[str, object], err_out_raw)
+                    di_open_calls.append({"avoid_mux": kwargs.get("avoid_mux")})
+                    idx = len(di_open_calls)
+                    if idx == 1:
+                        err_out_d["error_kind"] = "auth_401"
+                        err_out_d["mux"] = bad_mux_1
+                        return None, None
+                    if idx == 2:
+                        err_out_d["error_kind"] = "transport_error"
+                        err_out_d["mux"] = bad_mux_2
+                        return None, None
+                    return new_di, new_di.iter_chunks()
+
+                _rr_setattr(act_di, "_ensure_fresh_access_token", _di_ensure_tok)
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", _di_open_ert
+                )
+                loop_st_di = _RobinRunActor._ErtLoopState(cur_iter=act_di.ert_iterator)
+                loop_st_di.use_ert_watchdog = True
+                act_di.ert_opened_monotonic = time.monotonic() - 10.0
+
+                # Attempt 1 -> auth_401
+                act_di._ert_prepare_wait_and_rollover(
+                    loop_st_di,
+                    now_mono=time.monotonic(),
+                    has_unmatched_pq_tools=False,
+                    ert_pending_tools=[],
+                    ledger=None,
+                )
+                assert loop_st_di.planned_rollover_task is not None
+                await act_di._ert_handle_planned_rollover_completion(
+                    loop_st_di, old_stream_invalid=False, old_invalid_is_desync=False
+                )
+                assert loop_st_di.planned_rollover_force_refresh is True
+                assert loop_st_di.planned_rollover_avoid_mux is None
+
+                # Attempt 2 -> force=True, avoid_mux=None -> fails with transport_error on bad_mux_2
+                loop_st_di.planned_rollover_next_retry_mono = 0.0
+                act_di._ert_prepare_wait_and_rollover(
+                    loop_st_di,
+                    now_mono=time.monotonic(),
+                    has_unmatched_pq_tools=False,
+                    ert_pending_tools=[],
+                    ledger=None,
+                )
+                assert loop_st_di.planned_rollover_force_refresh is False
+                assert loop_st_di.planned_rollover_task is not None
+                await act_di._ert_handle_planned_rollover_completion(
+                    loop_st_di, old_stream_invalid=False, old_invalid_is_desync=False
+                )
+                assert di_ensure_calls[1]["force"] is True
+                assert di_open_calls[1]["avoid_mux"] is None
+                assert loop_st_di.planned_rollover_avoid_mux is bad_mux_2
+                assert loop_st_di.planned_rollover_force_refresh is False
+
+                # Attempt 3 -> avoid_mux=bad_mux_2, force=False -> commits and resets both
+                loop_st_di.planned_rollover_next_retry_mono = 0.0
+                act_di._ert_prepare_wait_and_rollover(
+                    loop_st_di,
+                    now_mono=time.monotonic(),
+                    has_unmatched_pq_tools=False,
+                    ert_pending_tools=[],
+                    ledger=None,
+                )
+                assert loop_st_di.planned_rollover_task is not None
+                await act_di._ert_handle_planned_rollover_completion(
+                    loop_st_di, old_stream_invalid=False, old_invalid_is_desync=False
+                )
+                assert di_ensure_calls[2]["force"] is False
+                assert di_open_calls[2]["avoid_mux"] is bad_mux_2
+                assert act_di.ert_response is new_di
+                assert loop_st_di.planned_rollover_avoid_mux is None
+                assert loop_st_di.planned_rollover_force_refresh is False
+                await act_di.aclose_ert_resources()
+
+                # (j) Rework R1 §1.3: Real gap_ms & overlap_ms measurement
+                act_dj1, _old_dj1 = _mk_cas_actor("dj1")
+                new_dj1 = _RrQueuedErtResp("new_dj1")
+                t_inv_j1 = time.monotonic() - 0.05
+                t_open_j1 = t_inv_j1 + 0.03
+                (
+                    act_j1,
+                    _i1,
+                    _nt1,
+                    _wr1,
+                    _rt1,
+                ) = await act_dj1._commit_planned_ert_rollover(
+                    pr_resp=new_dj1,
+                    pr_iter=new_dj1.iter_chunks(),
+                    cur_iter=act_dj1.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=True,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=t_inv_j1 - 0.01,
+                    uncommitted_holder=[None],
+                    pr_opened_mono=t_open_j1,
+                    old_stream_invalid_mono=t_inv_j1,
+                )
+                assert act_j1 == "committed"
+                await act_dj1.aclose_ert_resources()
+
+                act_dj2, _old_dj2 = _mk_cas_actor("dj2")
+                new_dj2 = _RrQueuedErtResp("new_dj2")
+                t_open_j2 = time.monotonic() - 0.04
+                (
+                    act_j2,
+                    _i2,
+                    _nt2,
+                    _wr2,
+                    _rt2,
+                ) = await act_dj2._commit_planned_ert_rollover(
+                    pr_resp=new_dj2,
+                    pr_iter=new_dj2.iter_chunks(),
+                    cur_iter=act_dj2.ert_iterator,
+                    next_ert_task=None,
+                    old_stream_invalid=False,
+                    old_invalid_is_desync=False,
+                    wakeup_reconnect=False,
+                    planned_rollover_started_mono=t_open_j2 - 0.01,
+                    uncommitted_holder=[None],
+                    pr_opened_mono=t_open_j2,
+                    old_stream_invalid_mono=0.0,
+                )
+                assert act_j2 == "committed"
+                await act_dj2.aclose_ert_resources()
+
+                def _read_dj_events(dbg_root: str) -> list[dict[str, object]]:
+                    out_ev: list[dict[str, object]] = []
+                    for jf_dj in Path(dbg_root).glob("*.jsonl"):
+                        for ln_dj in jf_dj.read_text(encoding="utf-8").splitlines():
+                            if ln_dj.strip():
+                                out_ev.append(json.loads(ln_dj))
+                    return out_ev
+
+                dj_events = _read_dj_events(tmp_dbg)
+                comp_dj1 = [
+                    cast(dict[str, object], ev["data"])
+                    for ev in dj_events
+                    if ev.get("event") == "ert_rollover_completed"
+                    and isinstance(ev.get("data"), dict)
+                    and cast(dict[str, object], ev["data"]).get("run_id")
+                    == act_dj1.run.run_id
+                ]
+                comp_dj2 = [
+                    cast(dict[str, object], ev["data"])
+                    for ev in dj_events
+                    if ev.get("event") == "ert_rollover_completed"
+                    and isinstance(ev.get("data"), dict)
+                    and cast(dict[str, object], ev["data"]).get("run_id")
+                    == act_dj2.run.run_id
+                ]
+                assert (
+                    comp_dj1 and comp_dj1[-1]["reason"] == "old_stream_invalid_takeover"
+                )
+                assert float(cast(float, comp_dj1[-1]["gap_ms"])) > 0.0
+                assert float(cast(float, comp_dj1[-1]["overlap_ms"])) == 0.0
+                assert comp_dj2 and comp_dj2[-1]["reason"] == "planned_rollover"
+                assert float(cast(float, comp_dj2[-1]["gap_ms"])) == 0.0
+                assert float(cast(float, comp_dj2[-1]["overlap_ms"])) > 0.0
+            finally:
+                b2_release.set()
+                if actor_a is not None:
+                    await actor_a.aclose_ert_resources()
+                if actor_b is not None:
+                    await actor_b.aclose_ert_resources()
+                _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", orig_dbg_path)
+                _ve_patch_global("GEMINI_ERT_ROLLOVER_SECONDS", orig_rollover_s)
+                _ve_patch_global("_ERT_POLL_TIMEOUT_SECONDS", orig_poll_s)
+                _ve_patch_global(
+                    "_ROBIN_MUX_FAST_RELEASE_TIMEOUT_SECONDS", orig_fast_rel
+                )
+                _ve_patch_global(
+                    "_ROBIN_ERT_CONNECT_BACKOFF_BASE_SECONDS", orig_backoff_base
+                )
+                _ve_patch_global(
+                    "_robin_open_execute_remote_tools_stream", orig_open_ert
+                )
+                if orig_dbg_env is None:
+                    os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
+                else:
+                    os.environ["VE_GEMINI_LOG_DEBUG"] = orig_dbg_env
+                _rr_cleanup_global_robin_state()
+
+    _rr_run_async_with_task_guard(
+        _run(),
+        test_id="test_ert_planned_rollover_failure_backoff_and_cas_safety",
     )

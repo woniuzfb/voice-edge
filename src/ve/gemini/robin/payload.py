@@ -3201,11 +3201,63 @@ def _robin_store_continuation(
             (c for c in candidates if c.session_key == primary_key),
             None,
         )
+
+        def _is_unrelated_sibling_slot(
+            st_skey: str,
+            st_fk: str,
+            st_conv: str,
+            st_synced: int,
+        ) -> bool:
+            if "::fork::" in primary_key:
+                return st_skey != primary_key
+            if bool(conversation_id) and bool(st_conv) and st_conv == conversation_id:
+                return False
+            if full_key:
+                if st_skey == primary_key or st_fk == full_key:
+                    return False
+                if not st_fk and (
+                    not conversation_id or not st_conv or st_conv == conversation_id
+                ):
+                    return False
+                return True
+            if (
+                (bool(st_fk) or st_synced >= 2)
+                and bool(st_conv)
+                and bool(conversation_id)
+                and st_conv != conversation_id
+            ):
+                return True
+            return False
+
         if existing is None and "::fork::" not in primary_key:
+            non_fork_cands = [
+                c
+                for c in candidates
+                if "::fork::" not in c.session_key
+                and not (
+                    bool(c.full_key)
+                    and bool(full_key)
+                    and c.full_key != full_key
+                    and not (
+                        bool(conversation_id) and c.conversation_id == conversation_id
+                    )
+                )
+            ]
             existing = next(
-                (c for c in candidates if "::fork::" not in c.session_key),
+                (
+                    c
+                    for c in non_fork_cands
+                    if conversation_id and c.conversation_id == conversation_id
+                ),
                 None,
             )
+            if existing is None:
+                existing = next(
+                    (c for c in non_fork_cands if not c.full_key),
+                    None,
+                )
+            if existing is None and non_fork_cands:
+                existing = non_fork_cands[0]
         if existing is None:
             for k_cache in (
                 (primary_key,)
@@ -3217,21 +3269,43 @@ def _robin_store_continuation(
                 cand_mem = _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE.get(
                     k_cache
                 )
-                if cand_mem is not None and (
-                    not credential_id or cand_mem.principal_id == principal
+                if (
+                    cand_mem is not None
+                    and (not credential_id or cand_mem.principal_id == principal)
+                    and not (
+                        bool(cand_mem.full_key)
+                        and bool(full_key)
+                        and cand_mem.full_key != full_key
+                        and not (
+                            bool(conversation_id)
+                            and cand_mem.conversation_id == conversation_id
+                        )
+                    )
                 ):
                     existing = cand_mem
                     break
 
         if has_cas_expectation:
             cas_mem_states: list[_m_ve_gemini_common_models._RobinSessionState] = []
-            if existing is not None:
+            if existing is not None and not _is_unrelated_sibling_slot(
+                existing.session_key,
+                existing.full_key,
+                existing.conversation_id,
+                int(existing.synced_turn_count or 0),
+            ):
                 cas_mem_states.append(existing)
             for c_cand in candidates:
                 if "::fork::" in primary_key:
                     if c_cand.session_key != primary_key:
                         continue
                 elif "::fork::" in c_cand.session_key:
+                    continue
+                if _is_unrelated_sibling_slot(
+                    c_cand.session_key,
+                    c_cand.full_key,
+                    c_cand.conversation_id,
+                    int(c_cand.synced_turn_count or 0),
+                ):
                     continue
                 if all(c_cand is not m for m in cas_mem_states):
                     cas_mem_states.append(c_cand)
@@ -3247,6 +3321,12 @@ def _robin_store_continuation(
                 if (
                     c_mem is not None
                     and (not credential_id or c_mem.principal_id == principal)
+                    and not _is_unrelated_sibling_slot(
+                        c_mem.session_key,
+                        c_mem.full_key,
+                        c_mem.conversation_id,
+                        int(c_mem.synced_turn_count or 0),
+                    )
                     and all(c_mem is not m for m in cas_mem_states)
                 ):
                     cas_mem_states.append(c_mem)
@@ -3265,9 +3345,18 @@ def _robin_store_continuation(
                 if not any(v for k, v in db_q.items() if k != "principal_id"):
                     continue
                 r_found = _m_ve_gemini_common_store.get_dsh_store().find_session(**db_q)
-                if r_found is not None and all(
-                    r_found.get("session_key") != r_prev.get("session_key")
-                    for r_prev in cas_db_rows
+                if (
+                    r_found is not None
+                    and not _is_unrelated_sibling_slot(
+                        str(r_found.get("session_key") or ""),
+                        str(r_found.get("full_key") or ""),
+                        str(r_found.get("conversation_id") or ""),
+                        int(r_found.get("synced_turn_count") or 0),
+                    )
+                    and all(
+                        r_found.get("session_key") != r_prev.get("session_key")
+                        for r_prev in cas_db_rows
+                    )
                 ):
                     cas_db_rows.append(r_found)
             if not cas_mem_states and not cas_db_rows:
@@ -3533,6 +3622,24 @@ def _robin_store_continuation(
             resolved_int_resp = ""
             resolved_int_cnt = 0
             resolved_int_hash = ""
+        if existing is not None and (
+            (
+                bool(existing.full_key)
+                and bool(full_key)
+                and existing.full_key != full_key
+                and not (
+                    bool(conversation_id)
+                    and existing.conversation_id == conversation_id
+                )
+            )
+            or (
+                prior_cnt == 0
+                and not parent_conv_id
+                and bool(existing.conversation_id)
+                and existing.conversation_id != conversation_id
+            )
+        ):
+            existing = None
         if existing is not None:
             existing.session_key = primary_key
             existing.client_session_id = client_sid

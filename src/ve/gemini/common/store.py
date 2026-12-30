@@ -405,15 +405,32 @@ class _GeminiDshStore:
             conn = self._ensure_conn()
             existing_row = None
             if "::fork::" not in session_key:
-                if full_key:
+                if bool(full_key) and session_key == full_key:
                     existing_row = conn.execute(
                         "SELECT session_key FROM sessions WHERE (full_key = ? OR session_key = ?) AND principal_id = ? AND session_key NOT LIKE '%::fork::%' ORDER BY updated_at DESC LIMIT 1",
                         (full_key, full_key, principal_id),
                     ).fetchone()
-                if existing_row is None and boot_key:
+                    if existing_row is None and boot_key:
+                        if conversation_id:
+                            existing_row = conn.execute(
+                                "SELECT session_key FROM sessions WHERE (boot_key = ? OR session_key = ?) AND full_key = '' AND (conversation_id = '' OR conversation_id = ?) AND principal_id = ? AND session_key NOT LIKE '%::fork::%' ORDER BY updated_at DESC LIMIT 1",
+                                (boot_key, boot_key, conversation_id, principal_id),
+                            ).fetchone()
+                        else:
+                            existing_row = conn.execute(
+                                "SELECT session_key FROM sessions WHERE (boot_key = ? OR session_key = ?) AND full_key = '' AND principal_id = ? AND session_key NOT LIKE '%::fork::%' ORDER BY updated_at DESC LIMIT 1",
+                                (boot_key, boot_key, principal_id),
+                            ).fetchone()
+                elif boot_key and conversation_id:
                     existing_row = conn.execute(
-                        "SELECT session_key FROM sessions WHERE (boot_key = ? OR session_key = ?) AND principal_id = ? AND session_key NOT LIKE '%::fork::%' ORDER BY updated_at DESC LIMIT 1",
-                        (boot_key, boot_key, principal_id),
+                        "SELECT session_key FROM sessions WHERE (boot_key = ? OR session_key = ?) AND conversation_id = ? AND principal_id = ? AND session_key != ? AND session_key NOT LIKE '%::fork::%' ORDER BY updated_at DESC LIMIT 1",
+                        (
+                            boot_key,
+                            boot_key,
+                            conversation_id,
+                            principal_id,
+                            session_key,
+                        ),
                     ).fetchone()
                 if (
                     existing_row is not None
@@ -1289,6 +1306,155 @@ def _dsh_upsert_reminder_block(reminder_blocks: list[str], c_blk: str) -> None:
         reminder_blocks.append(c_blk)
 
 
+_DSH_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+
+_DSH_SUBAGENT_SETTLED_RE = re.compile(
+    r"<subagent-settled>[\s\S]*?</subagent-settled>",
+    flags=re.IGNORECASE,
+)
+
+_DSH_SYS_REM_LINE_OPEN_RE = re.compile(
+    r"^[ \t]*<system-reminder>",
+    flags=re.IGNORECASE,
+)
+
+_DSH_SYS_REM_LINE_CLOSE_RE = re.compile(
+    r"</system-reminder>[ \t]*$",
+    flags=re.IGNORECASE,
+)
+
+_DSH_SYS_REM_TAG_RE = re.compile(
+    r"</?system-reminder>",
+    flags=re.IGNORECASE,
+)
+
+
+def _dsh_scan_boundary_system_reminder_blocks(
+    text: str,
+) -> tuple[list[tuple[int, int, str]], list[tuple[int, int, str]]]:
+    """Scan line-anchored non-nested `<system-reminder>` blocks outside CommonMark fenced code blocks."""
+    candidates: list[tuple[int, int, str]] = []
+    fenced_blocks: list[tuple[int, int, str]] = []
+    lines = text.splitlines(keepends=True)
+    pos = 0
+    fence_char = ""
+    fence_len = 0
+    fence_start = -1
+    block_start = -1
+
+    idx = 0
+    n_lines = len(lines)
+    while idx < n_lines:
+        line = lines[idx]
+        line_no_eol = line.rstrip("\r\n")
+        line_end_no_eol = pos + len(line_no_eol)
+        line_end = pos + len(line)
+
+        if fence_char:
+            stripped = line_no_eol.lstrip(" \t")
+            if stripped.startswith(fence_char * fence_len):
+                rest = stripped.lstrip(fence_char)
+                if not rest.strip(" \t"):
+                    fenced_blocks.append(
+                        (fence_start, line_end, text[fence_start:line_end])
+                    )
+                    fence_char = ""
+                    fence_len = 0
+                    fence_start = -1
+            pos = line_end
+            idx += 1
+            continue
+
+        if block_start >= 0:
+            low_line = line_no_eol.lower()
+            if "<system-reminder>" in low_line:
+                block_start = -1
+                continue
+            if "</system-reminder>" in low_line:
+                if (
+                    _DSH_SYS_REM_LINE_CLOSE_RE.search(line_no_eol) is not None
+                    and low_line.count("</system-reminder>") == 1
+                ):
+                    candidates.append(
+                        (
+                            block_start,
+                            line_end_no_eol,
+                            text[block_start:line_end_no_eol],
+                        )
+                    )
+                block_start = -1
+                pos = line_end
+                idx += 1
+                continue
+            pos = line_end
+            idx += 1
+            continue
+
+        m_fence = _DSH_FENCE_OPEN_RE.match(line_no_eol)
+        if m_fence is not None:
+            marker = m_fence.group(1)
+            info = m_fence.group(2)
+            if marker[0] != "`" or "`" not in info:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_start = pos
+                pos = line_end
+                idx += 1
+                continue
+
+        m_open = _DSH_SYS_REM_LINE_OPEN_RE.match(line_no_eol)
+        if m_open is not None:
+            after_open = line_no_eol[m_open.end() :]
+            after_low = after_open.lower()
+            if "</system-reminder>" in after_low:
+                m_close = _DSH_SYS_REM_LINE_CLOSE_RE.search(after_open)
+                if m_close is not None:
+                    inner = after_open[: m_close.start()]
+                    if _DSH_SYS_REM_TAG_RE.search(inner) is None:
+                        candidates.append((pos, line_end_no_eol, line_no_eol))
+            elif "<system-reminder>" not in after_low:
+                block_start = pos
+
+        pos = line_end
+        idx += 1
+
+    if fence_char and fence_start >= 0:
+        fenced_blocks.append((fence_start, len(text), text[fence_start:]))
+
+    return candidates, fenced_blocks
+
+
+def _dsh_is_pure_system_injection_remainder(
+    text: str, candidates: Sequence[tuple[int, int, str]]
+) -> bool:
+    """Return True when removing candidate `<system-reminder>` blocks leaves only VEH runtime/job notices."""
+    parts: list[str] = []
+    cursor = 0
+    for start, end, _ in candidates:
+        parts.append(text[cursor:start])
+        cursor = end
+    parts.append(text[cursor:])
+    rem_text = "\n\n".join(parts)
+    rem_stripped = rem_text.strip()
+    if not rem_stripped:
+        return True
+    if _dsh_is_job_notice_text(rem_stripped):
+        return True
+    rem_test = _DSH_SUBAGENT_SETTLED_RE.sub("\n\n", rem_text)
+    rem_test = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", rem_test)
+    rem_test = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", rem_test)
+    rem_test = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", rem_test).strip()
+    if rem_test.startswith("User: "):
+        rem_test = rem_test[len("User: ") :].strip()
+    if not rem_test:
+        return True
+    if _dsh_is_job_notice_text(rem_test):
+        return True
+    if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(rem_test):
+        return True
+    return False
+
+
 def _dsh_split_user_text_and_context(
     raw_text: str,
     *,
@@ -1298,41 +1464,189 @@ def _dsh_split_user_text_and_context(
     if not raw_text:
         return "", []
     text = str(raw_text)
+    # Normalize synthetic boundary `User:` labels before block scanning so leading blocks
+    # and fenced code blocks anchor cleanly; post-scan `User:` stripping remains below.
+    text = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", text)
+    if text.startswith("User: "):
+        text = text[len("User: ") :].lstrip()
+
     extracted: list[str] = []
-    kept_dynamic: list[tuple[str, str]] = []
+    candidates, fenced_blocks = _dsh_scan_boundary_system_reminder_blocks(text)
+    is_pure_injection = bool(candidates) and (
+        _dsh_is_pure_system_injection_remainder(text, candidates)
+    )
 
-    if preserve_dynamic_reminders:
+    nonce = 0
+    while f"\x00VE_PROT_{nonce}_" in text:
+        nonce += 1
+    prot_prefix = f"\x00VE_PROT_{nonce}_"
+    prot_re = re.compile(rf"\x00VE_PROT_{nonce}_\d+\x00")
+    protected_blocks: list[tuple[str, str]] = []
 
-        def _replace_reminder(m: re.Match[str]) -> str:
-            blk = m.group(0).strip()
-            if not blk:
-                return "\n\n"
-            if _dsh_is_static_or_runtime_reminder_block(blk):
-                extracted.append(blk)
-                return "\n\n"
-            placeholder = f"\x00VE_DYN_REM_{len(kept_dynamic)}\x00"
-            kept_dynamic.append((placeholder, blk))
-            return placeholder
+    span_ops: list[tuple[int, int, str, str]] = []
+    for f_start, f_end, f_raw in fenced_blocks:
+        span_ops.append((f_start, f_end, "protect", f_raw))
 
-        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub(_replace_reminder, text)
-    else:
-        for m in _DSH_SYSTEM_REMINDER_BLOCK_RE.finditer(text):
-            blk = m.group(0).strip()
+    cursor = 0
+    in_leading = True
+    # Detect whether trailing static/runtime `<system-reminder>` blocks sit directly
+    # before a trailing bare runtime/time context footer appended by DSH (including
+    # blocks concatenated without a preceding/following newline).
+    trailing_bare_rt_idx = len(candidates)
+    if not is_pure_injection:
+        rt_matches: list[int] = []
+        for pat in (_DSH_RUNTIME_CONTEXT_HEADER_RE, _DSH_TIME_CONTEXT_BLOCK_RE):
+            for m_tail in pat.finditer(text):
+                m_pos = m_tail.start()
+                if any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) or any(
+                    cs <= m_pos < ce for cs, ce, _ in candidates
+                ):
+                    continue
+                tail_slice = text[m_pos:]
+                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
+                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
+                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
+                if not tail_rem:
+                    rt_matches.append(m_pos)
+                    break
+        m_glued_rt = re.search(
+            r"</system-reminder>[ \t]*(Current\s+runtime\s+context\.|Current\s+(?:VEH|DSH)\s+file\s+policy:|Approval\s+policy:|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if m_glued_rt is not None:
+            m_pos = m_glued_rt.start(1)
+            if not any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) and not any(
+                cs <= m_pos < ce for cs, ce, _ in candidates
+            ):
+                tail_slice = "\n\n" + text[m_pos:]
+                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
+                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
+                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
+                if not tail_rem:
+                    rt_matches.append(m_pos)
+        if rt_matches:
+            rt_pos = min(rt_matches)
+            glued_candidates: list[tuple[int, int, str]] = []
+            scan_end = rt_pos
+            close_tag = "</system-reminder>"
+            open_tag = "<system-reminder>"
+            while scan_end > 0:
+                trimmed_end = scan_end
+                while trimmed_end > 0 and text[trimmed_end - 1].isspace():
+                    trimmed_end -= 1
+                if trimmed_end < len(close_tag):
+                    break
+                if (
+                    text[trimmed_end - len(close_tag) : trimmed_end].lower()
+                    != close_tag
+                ):
+                    break
+                if any(cs <= trimmed_end - 1 < ce for cs, ce, _ in candidates) or any(
+                    fs <= trimmed_end - 1 < fe for fs, fe, _ in fenced_blocks
+                ):
+                    break
+                prefix_low = text[: trimmed_end - len(close_tag)].lower()
+                open_idx = prefix_low.rfind(open_tag)
+                if open_idx < 0:
+                    break
+                if any(
+                    not (trimmed_end <= fs or open_idx >= fe)
+                    for fs, fe, _ in fenced_blocks
+                ) or any(
+                    not (trimmed_end <= cs or open_idx >= ce)
+                    for cs, ce, _ in candidates
+                ):
+                    break
+                inner_slice = text[
+                    open_idx + len(open_tag) : trimmed_end - len(close_tag)
+                ]
+                if _DSH_SYS_REM_TAG_RE.search(inner_slice) is not None:
+                    break
+                raw_blk = text[open_idx:trimmed_end]
+                if not _dsh_is_static_or_runtime_reminder_block(raw_blk.strip()):
+                    break
+                glued_candidates.append((open_idx, trimmed_end, raw_blk))
+                scan_end = open_idx
+            if glued_candidates:
+                candidates = sorted(
+                    [*candidates, *glued_candidates], key=lambda item: item[0]
+                )
+            trailing_bare_rt_idx = len(candidates)
+            if candidates:
+                k = len(candidates) - 1
+                while k >= 0:
+                    c_blk_k = candidates[k][2].strip()
+                    if not _dsh_is_static_or_runtime_reminder_block(c_blk_k):
+                        break
+                    if k == len(candidates) - 1:
+                        if candidates[k][1] > rt_pos:
+                            break
+                        gap_to_rt = text[candidates[k][1] : rt_pos].strip()
+                        if gap_to_rt:
+                            break
+                    else:
+                        gap_k = text[candidates[k][1] : candidates[k + 1][0]].strip()
+                        if gap_k:
+                            break
+                    trailing_bare_rt_idx = k
+                    k -= 1
+
+    for idx_c, (c_start, c_end, c_raw) in enumerate(candidates):
+        if not is_pure_injection and in_leading:
+            between = text[cursor:c_start]
+            between_clean = re.sub(
+                r"(?:^|\n)[ \t]*User:[ \t]*(?=\n|$)", "", between
+            ).strip()
+            if between_clean:
+                in_leading = False
+        blk = c_raw.strip()
+        should_strip = False
+        if not blk:
+            should_strip = True
+        elif is_pure_injection:
+            if preserve_dynamic_reminders:
+                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
+            else:
+                should_strip = True
+        elif in_leading:
+            if preserve_dynamic_reminders:
+                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
+            else:
+                should_strip = _dsh_is_static_or_runtime_reminder_block(blk) or (
+                    _dsh_reminder_replace_key(blk) is not None
+                )
+        elif idx_c >= trailing_bare_rt_idx:
+            should_strip = True
+        if should_strip:
             if blk:
                 extracted.append(blk)
-        text = _DSH_SYSTEM_REMINDER_BLOCK_RE.sub("\n\n", text)
+            span_ops.append((c_start, c_end, "strip", c_raw))
+        else:
+            span_ops.append((c_start, c_end, "protect", c_raw))
+        cursor = c_end
+
+    if span_ops:
+        span_ops.sort(key=lambda item: item[0])
+        rebuilt: list[str] = []
+        pos = 0
+        for op_start, op_end, op_kind, op_raw in span_ops:
+            rebuilt.append(text[pos:op_start])
+            if op_kind == "strip":
+                rebuilt.append("\n\n")
+            else:
+                placeholder = f"{prot_prefix}{len(protected_blocks)}\x00"
+                protected_blocks.append((placeholder, op_raw))
+                rebuilt.append(placeholder)
+            pos = op_end
+        rebuilt.append(text[pos:])
+        text = "".join(rebuilt)
 
     m_rt = _DSH_RUNTIME_CONTEXT_HEADER_RE.search(text)
     if m_rt is not None:
         rt_raw = text[m_rt.start() :]
-        rescued_placeholders = (
-            re.findall(r"\x00VE_DYN_REM_\d+\x00", rt_raw) if kept_dynamic else []
-        )
-        rt_blk = (
-            re.sub(r"\x00VE_DYN_REM_\d+\x00", "", rt_raw).strip()
-            if kept_dynamic
-            else rt_raw.strip()
-        )
+        rescued_placeholders = prot_re.findall(rt_raw) if protected_blocks else []
+        rt_blk = prot_re.sub("", rt_raw).strip() if protected_blocks else rt_raw.strip()
         if rt_blk:
             extracted.append(rt_blk)
         text = text[: m_rt.start()]
@@ -1355,10 +1669,10 @@ def _dsh_split_user_text_and_context(
     if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(text):
         extracted.append(text.strip())
         text = ""
-    if kept_dynamic:
-        for placeholder, blk in kept_dynamic:
-            text = text.replace(placeholder, blk)
+    if protected_blocks:
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        for placeholder, raw_blk in protected_blocks:
+            text = text.replace(placeholder, raw_blk)
     return text, extracted
 
 
@@ -1880,7 +2194,40 @@ def _dsh_extract_first_turn_identity(
     turn1_boundary_passed = False
     turn1_saw_crashed_or_aborted_tool = False
 
-    for msg in messages:
+    def _has_turn1_assistant_continuation(rem_msgs: Sequence[object]) -> bool:
+        for nxt in rem_msgs:
+            if not isinstance(nxt, dict):
+                continue
+            nxt_r = str(nxt.get("role") or "")
+            if nxt_r == "tool":
+                if _dsh_extract_ve_fork_choice_from_tool_msg(nxt)[0]:
+                    continue
+                t_s = _m_ve_gemini_common_models._dsh_stringify_tool_output(
+                    nxt.get("content")
+                )
+                if _dsh_is_crashed_tool_output(t_s) or _dsh_is_aborted_tool_output(t_s):
+                    return False
+                continue
+            if nxt_r == "assistant":
+                if _dsh_is_ve_fork_assistant_msg(nxt) or _dsh_is_empty_assistant_stub(
+                    nxt
+                ):
+                    continue
+                return True
+            if nxt_r == "user":
+                u_c, u_ctx = _dsh_split_user_text_and_context(
+                    _dsh_extract_message_plain_text(nxt)
+                )
+                if any(_dsh_is_turn_boundary_context_block(c) for c in u_ctx):
+                    return False
+                if not u_c or _dsh_is_job_notice_text(u_c):
+                    continue
+                if _dsh_parse_compaction_user_text(u_c)[0]:
+                    return False
+                continue
+        return False
+
+    for idx_m, msg in enumerate(messages):
         if not isinstance(msg, dict):
             continue
         role = str(msg.get("role") or "")
@@ -1902,8 +2249,10 @@ def _dsh_extract_first_turn_identity(
         if role == "user":
             raw_txt = _dsh_extract_message_plain_text(msg)
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
-            if seen_first_user and any(
-                _dsh_is_turn_boundary_context_block(c) for c in ctx_list
+            if (
+                seen_first_user
+                and seen_turn1_assistant
+                and any(_dsh_is_turn_boundary_context_block(c) for c in ctx_list)
             ):
                 turn1_boundary_passed = True
             if not clean_u:
@@ -1951,6 +2300,11 @@ def _dsh_extract_first_turn_identity(
                 turn1_completed = True
                 break
             elif turn1_boundary_passed or turn1_saw_crashed_or_aborted_tool:
+                break
+            elif (
+                last_turn1_assistant_had_tool_calls
+                and not _has_turn1_assistant_continuation(messages[idx_m + 1 :])
+            ):
                 break
         elif role == "assistant":
             if _dsh_is_empty_assistant_stub(msg):

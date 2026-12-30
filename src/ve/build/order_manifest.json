@@ -1,5 +1,5 @@
 {
-  "total_nodes": 2998,
+  "total_nodes": 3026,
   "nodes": [
     {
       "module": "ve.core.compat",
@@ -6647,6 +6647,30 @@
     },
     {
       "module": "ve.gemini.common.models",
+      "key": "_ROBIN_MODEL_DOWNGRADE_NOTICE_TEMPLATE"
+    },
+    {
+      "module": "ve.gemini.common.models",
+      "key": "_ROBIN_MODEL_FAMILY_TOKENS"
+    },
+    {
+      "module": "ve.gemini.common.models",
+      "key": "_ROBIN_MODEL_LEGACY_RE"
+    },
+    {
+      "module": "ve.gemini.common.models",
+      "key": "_ROBIN_MODEL_VERSION_RE"
+    },
+    {
+      "module": "ve.gemini.common.models",
+      "key": "_robin_extract_model_family_and_version"
+    },
+    {
+      "module": "ve.gemini.common.models",
+      "key": "_robin_detect_model_downgrade"
+    },
+    {
+      "module": "ve.gemini.common.models",
       "key": "_RobinDesktopIdentity"
     },
     {
@@ -7407,6 +7431,34 @@
     },
     {
       "module": "ve.gemini.common.store",
+      "key": "_DSH_FENCE_OPEN_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_SUBAGENT_SETTLED_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_SYS_REM_LINE_OPEN_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_SYS_REM_LINE_CLOSE_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_SYS_REM_TAG_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_scan_boundary_system_reminder_blocks"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_is_pure_system_injection_remainder"
+    },
+    {
+      "module": "ve.gemini.common.store",
       "key": "_dsh_split_user_text_and_context"
     },
     {
@@ -7967,11 +8019,19 @@
     },
     {
       "module": "ve.gemini.robin.state",
+      "key": "_robin_format_assistant_lineage_sig"
+    },
+    {
+      "module": "ve.gemini.robin.state",
       "key": "_robin_effective_assistant_sigs"
     },
     {
       "module": "ve.gemini.robin.state",
       "key": "_build_robin_caller_lineage_sig"
+    },
+    {
+      "module": "ve.gemini.robin.state",
+      "key": "_robin_caller_matches_run_assistant_lineage"
     },
     {
       "module": "ve.gemini.robin.state",
@@ -10518,6 +10578,22 @@
       "key": "test_gemini_exposed_models_and_legacy_suffix_compat"
     },
     {
+      "module": "ve.gemini.common.test.test_common",
+      "key": "test_user_message_system_reminder_not_stripped"
+    },
+    {
+      "module": "ve.gemini.common.test.test_common",
+      "key": "test_user_message_veh_injection_modes_preserved"
+    },
+    {
+      "module": "ve.gemini.common.test.test_common",
+      "key": "test_robin_model_downgrade_pure_text_fallback_and_multilingual"
+    },
+    {
+      "module": "ve.gemini.common.test.test_common",
+      "key": "test_robin_model_downgrade_normal_aliases_and_f27_boundary"
+    },
+    {
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_thought_segmentation_bug_repro_contract"
     },
@@ -10628,6 +10704,10 @@
     {
       "module": "ve.gemini.robin.test.test_robin",
       "key": "test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin",
+      "key": "test_robin_model_downgrade_tool_channel_and_rollback"
     },
     {
       "module": "ve.gemini.robin.test.test_actor_ports",
@@ -10972,6 +11052,34 @@
     {
       "module": "ve.gemini.robin.test.test_rollover_recovery",
       "key": "test_waiting_tools_unlimited_default_cooldown_skip_and_ssot_dynamic_patch"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "_rr_make_pq_announce_frame"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "_rr_make_ert_tool_frame"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "_rr_make_ert_connect_ack_frame"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "_RrQueuedErtResp"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "test_ert_planned_rollover_collision_zero_tool_loss_four_state_ledger"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "test_ert_planned_rollover_defers_while_pq_announced_unmatched"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_rollover_recovery",
+      "key": "test_ert_planned_rollover_failure_backoff_and_cas_safety"
     },
     {
       "module": "ve.gemini.robin.test.test_veh_modes",
@@ -11792,6 +11900,10 @@
     {
       "module": "ve.gemini.robin.test.test_robin_steer_subagents",
       "key": "test_robin_parked_registry_expand_resolve_and_caller_boot_key"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_steer_subagents",
+      "key": "test_robin_same_boot_key_multiturn_vs_turn1_isolation"
     },
     {
       "module": "ve.gemini.robin.test.test_robin_ert_ping_liveness",

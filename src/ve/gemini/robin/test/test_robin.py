@@ -27054,3 +27054,604 @@ def test_robin_ensure_ert_and_presence_refreshes_token_and_retries_401() -> None
     finally:
         _ve_patch_global("_robin_open_execute_remote_tools_stream", orig_open_ert)
         _ve_patch_global("_robin_send_report_presence", orig_send_pres)
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_model_downgrade_tool_channel_and_rollback() -> None:
+    """P3 BUG_REPRO: downgrade notice attaches once via ERT/Relay tool carrier, survives image rebuild, and rolls back cleanly."""
+
+    def _mk_pq_attr_frame(
+        attribution: str, *, is_completed: bool = False, answer_text: str = ""
+    ) -> bytes:
+        ids_msg = _pb_bytes_field(1, b"c_dg_tool") + _pb_bytes_field(2, b"r_dg_tool")
+        cand = _pb_bytes_field(1, b"rc_dg_tool")
+        if answer_text:
+            cand += _pb_bytes_field(2, _pb_bytes_field(1, answer_text.encode("utf-8")))
+        if is_completed:
+            cand += _pb_varint_field(19, 2)
+        cgr = _pb_bytes_field(1, cand) + _pb_bytes_field(2, ids_msg)
+        if attribution:
+            cgr += (
+                _pb_bytes_field(25, b"mode_dg_01")
+                + _pb_bytes_field(30, attribution.encode("utf-8"))
+                + _pb_varint_field(41, 1)
+            )
+        ext = _pb_bytes_field(1, cgr)
+        if is_completed:
+            ext += _pb_varint_field(2, 1)
+        return _pb_bytes_field(1003, ext)
+
+    class _SendControlErtResp:
+        def __init__(self, fail_indices: set[int]) -> None:
+            self.fail_indices = set(fail_indices)
+            self.sent_frames: list[bytes] = []
+            self._call_idx = 0
+            self.closed = False
+            self.keep_open = True
+
+        def set_write_guard(self, _guard: object) -> None:
+            return None
+
+        async def send_grpc_frames(
+            self, frames: list[bytes], *, end_stream: bool = False
+        ) -> None:
+            _ = end_stream
+            idx = self._call_idx
+            self._call_idx += 1
+            if idx in self.fail_indices:
+                raise RuntimeError("simulated ert send failure")
+            self.sent_frames.extend(frames)
+
+        def release(self) -> None:
+            self.closed = True
+
+        async def arelease(self, *, reset: bool = True) -> None:
+            _ = reset
+            self.closed = True
+
+    def _mk_actor(
+        run_id: str,
+        ert_resp: object | None,
+        *,
+        model_id: str = "gemini:app/gemini-4-carbon-high",
+    ) -> _RobinRunActor:
+        dsh_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "bash",
+                    "description": "Run shell command",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read",
+                    "description": "Read file",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_image",
+                    "description": "Read image file",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        ]
+        run = _RobinRunState(
+            run_id=run_id,
+            session_key=f"sk_{run_id}",
+            client_session_id=f"cs_{run_id}",
+            principal_id="p_dg_tool",
+            dsh_tools=dsh_tools,
+        )
+        dec = _RobinStreamDecoder(f"cmpl_{run_id}", 1700000000, model_id, run=run)
+        act = _RobinRunActor(
+            session_id=f"cs_{run_id}",
+            session_key=f"sk_{run_id}",
+            boot_key=f"bk_{run_id}",
+            full_key=f"fk_{run_id}",
+            http_session=cast(aiohttp.ClientSession, object()),
+            response=None,
+            iterator=None,
+            decoder=dec,
+            run=run,
+            conversation_id="c_dg_tool",
+            ert_response=ert_resp,
+            has_robin_tools=True,
+        )
+        return act
+
+    async def _run() -> None:
+        # 1) Multi-tool ERT batch: only first frame gets downgrade notice, coexists with spliced & step_notice,
+        #    and survives `_upload_and_patch_ert_image_frames` rebuild.
+        resp1 = _SendControlErtResp(set())
+        act1 = _mk_actor("dg_1", resp1)
+        act1.run.robin_step_count = max(
+            1, int(_m_ve_core_config._ROBIN_STEP_HIGH_WATERMARK_WARN_DEFAULT) - 1
+        )
+        act1.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+        assert act1.run.detected_model_downgrade is True
+        assert act1.run.model_downgrade_notice_delivered is False
+
+        act1.decoder._ingest_raw_tool_calls(
+            [
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_1a",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "read_image",
+                        "Arguments": {"file_path": "sample_img.png"},
+                    },
+                },
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_1b",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "read",
+                        "Arguments": {"file_path": "sample_doc.txt"},
+                    },
+                },
+            ]
+        )
+        tc_1a = str(act1.decoder.pending_tool_calls[0]["id"])
+        tc_1b = str(act1.decoder.pending_tool_calls[1]["id"])
+        act1.decoder.delivered_tool_call_ids.update({tc_1a, tc_1b})
+        act1.run.pending_spliced_user_notices.append("Existing dynamic hint")
+        msgs_1: list[dict[str, object]] = [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_1a,
+                        "type": "function",
+                        "function": {
+                            "name": "read_image",
+                            "arguments": '{"file_path": "sample_img.png"}',
+                        },
+                    },
+                    {
+                        "id": tc_1b,
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": '{"file_path": "sample_doc.txt"}',
+                        },
+                    },
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": tc_1a,
+                "name": "read_image",
+                "content": "image loaded",
+            },
+            {
+                "role": "tool",
+                "tool_call_id": tc_1b,
+                "name": "read",
+                "content": "tool 1b output",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                        },
+                    }
+                ],
+            },
+        ]
+        rec1 = act1._robin_reconcile_dsh_tool_outputs(msgs_1)
+        assert rec1.status == "ok" and len(rec1.frames) == 2
+        assert len(rec1.ert_image_frame_items) == 1
+        assert rec1.downgrade_notice_channel == "ert"
+        assert rec1.downgrade_notice_frame_idx == 0
+        assert b"Model Downgrade Detected" in rec1.frames[0]
+        assert b"Existing dynamic hint" in rec1.frames[0]
+        assert b"Model Downgrade Detected" not in rec1.frames[1]
+
+        # Simulate image upload & frame rebuild on frame 0: downgrade notice MUST survive!
+        act1.access_token = "tok_dg_1"
+
+        class _FakeUploadedObj:
+            blob_id = "/contrib_service/ttl_1d/selftest_dg_img_0001"
+            mime_type = "image/png"
+            file_name = "image_1.png"
+
+        async def _fake_upload(
+            _sess: object,
+            _tok: str,
+            _spec: object,
+            *,
+            device_id: str = "",
+            bard_mode_id: str | None = None,
+            server_token: str = "",
+            session_id: str = "",
+            run_process_file: bool = True,
+        ) -> _FakeUploadedObj:
+            _ = (device_id, bard_mode_id, server_token, session_id, run_process_file)
+            return _FakeUploadedObj()
+
+        orig_upload_fn = _ve_get_global("_robin_upload_and_process_single_file")
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_upload)
+        try:
+            await act1._upload_and_patch_ert_image_frames(rec1)
+        finally:
+            _ve_patch_global("_robin_upload_and_process_single_file", orig_upload_fn)
+        assert b"Model Downgrade Detected" in rec1.frames[0]
+        assert b"Existing dynamic hint" in rec1.frames[0]
+        assert b"selftest_dg_img_0001" in rec1.frames[0]
+
+        submit_res1 = await act1._finalize_ert_tool_submit(rec1)
+        assert submit_res1 == "ok"
+        assert act1.run.model_downgrade_notice_delivered is True
+        await act1.aclose_ert_resources()
+
+        # 2) Carrier frame fails -> rollback keeps delivered=False; retry delivers once;
+        #    carrier frame succeeds while sibling frame fails -> delivered=True prevents duplicate spam.
+        async def _no_reconnect_ert(*_a: object, **_kw: object) -> tuple[None, None]:
+            return None, None
+
+        orig_open_ert_dg = _ve_get_global("_robin_open_execute_remote_tools_stream")
+        _ve_patch_global("_robin_open_execute_remote_tools_stream", _no_reconnect_ert)
+        try:
+            resp2_fail = _SendControlErtResp({0, 1})
+            act2 = _mk_actor("dg_2", resp2_fail)
+            act2.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+            act2.decoder._ingest_raw_tool_calls(
+                [
+                    {
+                        "name": "client:execute_mcp",
+                        "id": "w_dg_2a",
+                        "args": {
+                            "ServerName": "veh",
+                            "ToolName": "bash",
+                            "Arguments": {"command": "echo 2a"},
+                        },
+                    },
+                    {
+                        "name": "client:execute_mcp",
+                        "id": "w_dg_2b",
+                        "args": {
+                            "ServerName": "veh",
+                            "ToolName": "read",
+                            "Arguments": {"file_path": "sample_doc.txt"},
+                        },
+                    },
+                ]
+            )
+            tc_2a = str(act2.decoder.pending_tool_calls[0]["id"])
+            tc_2b = str(act2.decoder.pending_tool_calls[1]["id"])
+            act2.decoder.delivered_tool_call_ids.update({tc_2a, tc_2b})
+            msgs_2: list[dict[str, object]] = [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": tc_2a}, {"id": tc_2b}],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_2a,
+                    "name": "bash",
+                    "content": "ok 2a",
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_2b,
+                    "name": "read",
+                    "content": "ok 2b",
+                },
+            ]
+            rec2_fail = act2._robin_reconcile_dsh_tool_outputs(msgs_2)
+            assert await act2._finalize_ert_tool_submit(rec2_fail) == "send_failed"
+            assert act2.run.model_downgrade_notice_delivered is False
+
+            # Partial failure: frame 0 succeeds, frame 1 fails -> delivered becomes True!
+            act2.ert_response = _SendControlErtResp({1, 2})
+            rec2_partial = act2._robin_reconcile_dsh_tool_outputs(msgs_2)
+            assert await act2._finalize_ert_tool_submit(rec2_partial) == "send_failed"
+            assert act2.run.model_downgrade_notice_delivered is True
+            await act2.aclose_ert_resources()
+        finally:
+            _ve_patch_global(
+                "_robin_open_execute_remote_tools_stream", orig_open_ert_dg
+            )
+
+        # 1b) Single-tool with image: step_notice + _spliced_user_notice + downgrade notice
+        #     all land on frame 0 and ALL THREE survive `_upload_and_patch_ert_image_frames`.
+        act1b = _mk_actor("dg_1b", _SendControlErtResp(set()))
+        act1b.run.robin_step_count = max(
+            1, int(_m_ve_core_config._ROBIN_STEP_HIGH_WATERMARK_WARN_DEFAULT) - 1
+        )
+        act1b.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+        act1b.decoder._ingest_raw_tool_calls(
+            [
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_1b_single",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "read_image",
+                        "Arguments": {"file_path": "sample_img.png"},
+                    },
+                }
+            ]
+        )
+        tc_1b_single = str(act1b.decoder.pending_tool_calls[0]["id"])
+        act1b.decoder.delivered_tool_call_ids.add(tc_1b_single)
+        act1b.run.pending_spliced_user_notices.append("Step dynamic hint 1b")
+        msgs_1b: list[dict[str, object]] = [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_1b_single,
+                        "type": "function",
+                        "function": {
+                            "name": "read_image",
+                            "arguments": '{"file_path": "sample_img.png"}',
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": tc_1b_single,
+                "name": "read_image",
+                "content": "image loaded 1b",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": "Background job job_1b finished [status: completed]. Read its output with job_output.",
+            },
+        ]
+        rec1b = act1b._robin_reconcile_dsh_tool_outputs(msgs_1b)
+        assert rec1b.status == "ok" and len(rec1b.frames) == 1
+        assert len(rec1b.ert_image_frame_items) == 1
+        assert bool(rec1b.ert_harness_notice_by_frame_idx.get(0))
+        assert b"[Step Budget Warning]" in rec1b.frames[0]
+        assert b"Step dynamic hint 1b" in rec1b.frames[0]
+        assert b"Background job job_1b finished" in rec1b.frames[0]
+        assert b"Model Downgrade Detected" in rec1b.frames[0]
+        act1b.access_token = "tok_dg_1b"
+        orig_upload_1b = _ve_get_global("_robin_upload_and_process_single_file")
+        _ve_patch_global("_robin_upload_and_process_single_file", _fake_upload)
+        try:
+            await act1b._upload_and_patch_ert_image_frames(rec1b)
+        finally:
+            _ve_patch_global("_robin_upload_and_process_single_file", orig_upload_1b)
+        assert bool(rec1b.ert_harness_notice_by_frame_idx.get(0))
+        assert b"[Step Budget Warning]" in rec1b.frames[0]
+        assert b"Step dynamic hint 1b" in rec1b.frames[0]
+        assert b"Background job job_1b finished" in rec1b.frames[0]
+        assert b"Model Downgrade Detected" in rec1b.frames[0]
+        assert b"selftest_dg_img_0001" in rec1b.frames[0]
+        await act1b.aclose_ert_resources()
+
+        # 1c) Mixed batch with no-carrier bg_completed ordered before regular tool:
+        #     downgrade notice must NOT be swallowed by bg_completed and must land on regular tool.
+        act1c = _mk_actor("dg_1c", _SendControlErtResp(set()))
+        act1c.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+        act1c.decoder._ingest_raw_tool_calls(
+            [
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_bg",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "bash",
+                        "Arguments": {"command": "echo bg"},
+                    },
+                },
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_reg",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "read",
+                        "Arguments": {"file_path": "sample_doc.txt"},
+                    },
+                },
+            ]
+        )
+        tc_bg = str(act1c.decoder.pending_tool_calls[0]["id"])
+        tc_reg = str(act1c.decoder.pending_tool_calls[1]["id"])
+        act1c.decoder.delivered_tool_call_ids.update({tc_bg, tc_reg})
+        inv_bg = act1c.run.tool_ledger.by_public_id.get(tc_bg)
+        assert inv_bg is not None
+        inv_bg.status = "BG_WAITING"
+        inv_bg.last_response_frame = b""
+        rec1c = act1c._robin_reconcile_dsh_tool_outputs(
+            [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": tc_bg}, {"id": tc_reg}],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_bg,
+                    "name": "bash",
+                    "content": "bg finished",
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_reg,
+                    "name": "read",
+                    "content": "reg output",
+                },
+            ]
+        )
+        assert rec1c.downgrade_notice_channel == "ert"
+        assert rec1c.downgrade_notice_frame_idx >= 0
+        assert (
+            b"Model Downgrade Detected"
+            in rec1c.frames[rec1c.downgrade_notice_frame_idx]
+        )
+        await act1c.aclose_ert_resources()
+
+        # 3) Relay channel: empty delivery does not mark delivered; settle returning False
+        #    keeps delivered=False; existing harness_user_notice merges with \n\n;
+        #    multi-tool Relay batch attaches notice to only one carrier.
+        act3 = _mk_actor("dg_3", None)
+        act3.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+        rec3_empty = type(rec1)(downgrade_notice_channel="relay")
+        act3._relay_finalize_tool_submit(rec3_empty)
+        assert act3.run.model_downgrade_notice_delivered is False
+
+        settled_payloads: list[dict[str, object]] = []
+        settle_return_flag = [False]
+
+        def _fake_settle(
+            job_id: str,
+            result_dict: dict[str, object],
+            *,
+            is_error: bool = False,
+            images: list[dict[str, str]] | None = None,
+        ) -> bool:
+            _ = (job_id, is_error, images)
+            settled_payloads.append(dict(result_dict))
+            return settle_return_flag[0]
+
+        orig_settle = _ve_get_global("_relay_settle")
+        _ve_patch_global("_relay_settle", _fake_settle)
+        try:
+            inv3a, _ = await act3._relay_dispatch_tool_call(
+                "bash",
+                {"command": "echo relay a"},
+                "relay_job_dg3a",
+                {"relay_job_id": "relay_job_dg3a", "relay_wire_call_id": "rw_dg3a"},
+            )
+            inv3b, _ = await act3._relay_dispatch_tool_call(
+                "read",
+                {"file_path": "sample_doc.txt"},
+                "relay_job_dg3b",
+                {"relay_job_id": "relay_job_dg3b", "relay_wire_call_id": "rw_dg3b"},
+            )
+            assert inv3a is not None and inv3b is not None
+            tc_3a = inv3a.public_tool_call_id
+            tc_3b = inv3b.public_tool_call_id
+            act3.decoder.delivered_tool_call_ids.update({tc_3a, tc_3b})
+            act3.run.pending_spliced_user_notices.append("Existing relay notice")
+            msgs_3: list[dict[str, object]] = [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": tc_3a}, {"id": tc_3b}],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_3a,
+                    "name": "bash",
+                    "content": "relay ok a",
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_3b,
+                    "name": "read",
+                    "content": "relay ok b",
+                },
+            ]
+            rec3 = act3._robin_reconcile_dsh_tool_outputs(msgs_3)
+            assert rec3.downgrade_notice_channel == "relay"
+            assert rec3.downgrade_notice_frame_idx == 0
+            # When _relay_settle returns False, delivered MUST remain False
+            act3._relay_finalize_tool_submit(rec3)
+            assert act3.run.model_downgrade_notice_delivered is False
+            assert len(settled_payloads) == 2
+            carrier_hn = str(settled_payloads[0].get("harness_user_notice") or "")
+            assert "Existing relay notice" in carrier_hn
+            assert "\n\n⚠️ [Model Downgrade Detected]" in carrier_hn
+            assert carrier_hn.count("--- [Harness Notice] ---") <= 1
+            assert "Model Downgrade Detected" not in str(
+                settled_payloads[1].get("harness_user_notice") or ""
+            )
+
+            # Retry with _relay_settle returning True -> marks delivered=True
+            settle_return_flag[0] = True
+            act3._relay_finalize_tool_submit(rec3)
+            assert act3.run.model_downgrade_notice_delivered is True
+        finally:
+            _ve_patch_global("_relay_settle", orig_settle)
+        await act3.aclose_ert_resources()
+
+        # 4) Single run: Step 1 normal (Carbon), Step 2 silent downgrade on pure-text final answer
+        act4 = _mk_actor("dg_4", None)
+        act4.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Carbon High model"))
+        assert act4.run.detected_model_downgrade is False
+        final_chunks = act4.decoder.feed_pq_frame(
+            _mk_pq_attr_frame(
+                "Used 4 Helium model", is_completed=True, answer_text="Step 2 final."
+            )
+        )
+        assert act4.run.detected_model_downgrade is True
+        assert act4.run.model_downgrade_notice_delivered is True
+        final_text = "".join(
+            str(c["choices"][0]["delta"].get("content") or "")
+            for c in final_chunks
+            if c.get("choices")
+        )
+        assert "Step 2 final.\n\n⚠️ [Model Downgrade Detected]" in final_text
+        await act4.aclose_ert_resources()
+
+        # 4b) Single run: Step 1 normal (Carbon), Step 2 silent downgrade via ERT tool carrier
+        act4b = _mk_actor("dg_4b", _SendControlErtResp(set()))
+        act4b.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Carbon High model"))
+        assert act4b.run.detected_model_downgrade is False
+        act4b.decoder.feed_pq_frame(_mk_pq_attr_frame("Used 4 Helium model"))
+        assert act4b.run.detected_model_downgrade is True
+        assert act4b.run.model_downgrade_notice_delivered is False
+        act4b.decoder._ingest_raw_tool_calls(
+            [
+                {
+                    "name": "client:execute_mcp",
+                    "id": "w_dg_4b",
+                    "args": {
+                        "ServerName": "veh",
+                        "ToolName": "bash",
+                        "Arguments": {"command": "echo step2"},
+                    },
+                }
+            ]
+        )
+        tc_4b = str(act4b.decoder.pending_tool_calls[0]["id"])
+        act4b.decoder.delivered_tool_call_ids.add(tc_4b)
+        rec4b = act4b._robin_reconcile_dsh_tool_outputs(
+            [
+                {"role": "assistant", "content": "", "tool_calls": [{"id": tc_4b}]},
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_4b,
+                    "name": "bash",
+                    "content": "step2 ok",
+                },
+            ]
+        )
+        assert rec4b.downgrade_notice_channel == "ert"
+        assert b"Model Downgrade Detected" in rec4b.frames[0]
+        assert await act4b._finalize_ert_tool_submit(rec4b) == "ok"
+        assert act4b.run.model_downgrade_notice_delivered is True
+        await act4b.aclose_ert_resources()
+
+    asyncio.run(_run())

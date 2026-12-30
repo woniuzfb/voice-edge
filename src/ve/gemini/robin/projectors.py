@@ -1647,6 +1647,9 @@ class _RobinRunState:
     )
     tool_ledger: _m_ve_gemini_robin_tool_ledger._RobinToolLedger = field(init=False)
     attribution: str = ""
+    detected_model_downgrade: bool = False
+    model_downgrade_notice: str = ""
+    model_downgrade_notice_delivered: bool = False
     identity_ready_event: asyncio.Event | None = None
     last_sse_delivered_answer_len: int = 0
 
