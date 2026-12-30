@@ -628,16 +628,15 @@ class _RobinRunActor:
         self._ert_connect_inflight = None
         if rec is not None:
             task = getattr(rec, "task", None)
-            if isinstance(task, asyncio.Task) and not task.done():
-                try:
-                    cur_task = asyncio.current_task()
-                except RuntimeError:
-                    cur_task = None
-                if task is not cur_task:
-                    task.cancel()
-                self._ert_inflight_tasks.add(task)
-                task.add_done_callback(self._ert_inflight_tasks.discard)
-                return task
+            try:
+                cur_task = asyncio.current_task()
+            except RuntimeError:
+                cur_task = None
+            return _m_ve_gemini_robin_state._robin_cancel_task_safely(
+                task,
+                cur_task=cur_task,
+                track_set=self._ert_inflight_tasks,
+            )
         return None
 
     def is_pq_pump_active(self) -> bool:
@@ -8426,6 +8425,7 @@ def _gemini_resolve_turn_steer_match(
         superseded_run = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
             lookup_keys,
             messages=messages,
+            caller_boot_key=boot_key,
             caller_full_key=distinct_caller_full_key,
             caller_sig=caller_sig,
         )

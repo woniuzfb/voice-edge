@@ -711,12 +711,14 @@ class GeminiHTTPClient:
         is_auxiliary_req: bool,
         new_conv_id: str,
         steer_lease: _SteerLease | None = None,
-        commit_lease_after_ack: bool = False,
+        commit_lease_after_post_handover: bool = False,
+        unconditional_ert_handover: bool = False,
         prev_steer_done_event: asyncio.Event | None = None,
         detach_even_if_opened_has_ert: bool = False,
         post_handover_before_drain: (
             Callable[[_RobinRunActor], Awaitable[None]] | None
         ) = None,
+        on_lease_committed_sync: Callable[[], None] | None = None,
         on_committed_sync: (Callable[[_SteerHandoverCommitResult], None] | None) = None,
         on_ert_detached: (
             Callable[[_RobinErtResponseProtocol | None, bool], None] | None
@@ -724,30 +726,53 @@ class GeminiHTTPClient:
         on_actor_built: Callable[[_RobinRunActor], None] | None = None,
     ) -> _SteerHandoverCommitResult:
         """Unified steer handover commit pipeline shared by external and internal steer paths."""
-        (
-            h_ert_resp,
-            h_ert_iter,
-            h_ert_buf,
-            h_ert_mono,
-            h_ert_conv,
-        ) = await self._maybe_handover_ert_channel(
-            superseded_actor,
-            opened_ert_response=(
-                None if detach_even_if_opened_has_ert else next_opened.ert_response
-            ),
-            has_robin_tools=has_robin_tools,
-            is_auxiliary_req=is_auxiliary_req,
-            new_conv=new_conv_id,
-        )
+        if unconditional_ert_handover and superseded_actor is not None:
+            h_ert_resp: _RobinErtResponseProtocol | None = None
+            h_ert_iter: _RobinErtByteIteratorProtocol | None = None
+            h_ert_buf = b""
+            h_ert_mono = 0.0
+            h_ert_conv = ""
+            handover = await superseded_actor.detach_ert_channel_for_handover()
+            if handover is not None:
+                h_ert_resp, h_ert_iter, h_ert_buf, h_ert_mono = handover
+                old_conv = str(
+                    superseded_actor.decoder.conversation_id
+                    or superseded_actor.conversation_id
+                    or superseded_actor.run.conversation_id
+                    or ""
+                ).strip()
+                h_ert_conv = new_conv_id or old_conv
+        else:
+            (
+                h_ert_resp,
+                h_ert_iter,
+                h_ert_buf,
+                h_ert_mono,
+                h_ert_conv,
+            ) = await self._maybe_handover_ert_channel(
+                superseded_actor,
+                opened_ert_response=(
+                    None if detach_even_if_opened_has_ert else next_opened.ert_response
+                ),
+                has_robin_tools=has_robin_tools,
+                is_auxiliary_req=is_auxiliary_req,
+                new_conv=new_conv_id,
+            )
         released_redundant_ert = False
-        if h_ert_resp is not None and next_opened.ert_response is not None:
+        if on_ert_detached is not None:
+            on_ert_detached(h_ert_resp, False)
+        if (
+            h_ert_resp is not None
+            and next_opened.ert_response is not None
+            and next_opened.ert_response is not h_ert_resp
+        ):
             redundant_ert = next_opened.ert_response
             next_opened.ert_response = None
             next_opened.ert_iterator = None
             await self._release_handover_ert_resp(redundant_ert)
             released_redundant_ert = True
-        if on_ert_detached is not None:
-            on_ert_detached(h_ert_resp, released_redundant_ert)
+            if on_ert_detached is not None:
+                on_ert_detached(h_ert_resp, released_redundant_ert)
 
         superseded_ids = self._collect_superseded_wire_call_ids(
             superseded_run, superseded_actor
@@ -813,8 +838,10 @@ class GeminiHTTPClient:
             await post_handover_before_drain(next_actor)
 
         # Zero-await synchronous commit section:
-        if commit_lease_after_ack and steer_lease is not None:
+        if commit_lease_after_post_handover and steer_lease is not None:
             steer_lease.mark_committed()
+            if on_lease_committed_sync is not None:
+                on_lease_committed_sync()
         if prev_steer_done_event is not None:
             prev_steer_done_event.set()
         steer_done_event: asyncio.Event | None = None
@@ -4251,7 +4278,10 @@ class GeminiHTTPClient:
                     for (
                         cand
                     ) in _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.find_candidates(
-                        pop_keys
+                        pop_keys,
+                        expand_keys=_m_ve_gemini_robin_state._robin_anon_multi_boot_keys(
+                            prep.boot_key, prep.full_key, prep.session_key
+                        ),
                     ):
                         if (
                             cand.run is not prep.superseded_run
@@ -4334,7 +4364,7 @@ class GeminiHTTPClient:
                     or run.parent_conv_id
                     or ""
                 ).strip(),
-                commit_lease_after_ack=False,
+                commit_lease_after_post_handover=False,
                 detach_even_if_opened_has_ert=False,
                 on_ert_detached=_on_external_ert_detached,
                 on_actor_built=_on_external_actor_built,
@@ -6778,6 +6808,7 @@ class GeminiHTTPClient:
                             next_steer_done_event: asyncio.Event | None = None
                             next_steer_drain_task: asyncio.Task[None] | None = None
                             released_redundant_ert = False
+                            steer_handover_committed = False
                             next_attempt_box: list[_RobinAttemptContext] = []
                             try:
                                 next_usage_abort_event = asyncio.Event()
@@ -6946,6 +6977,10 @@ class GeminiHTTPClient:
                                     state.event_loop_break = True
                                     attempt.actor_closed = True
 
+                                def _on_internal_lease_committed() -> None:
+                                    nonlocal steer_handover_committed
+                                    steer_handover_committed = True
+
                                 await self._commit_steer_handover(
                                     superseded_run=run,
                                     superseded_actor=actor,
@@ -6960,24 +6995,27 @@ class GeminiHTTPClient:
                                     is_auxiliary_req=state.is_auxiliary_req,
                                     new_conv_id=steer_conv_id,
                                     steer_lease=steer_lease,
-                                    commit_lease_after_ack=True,
+                                    commit_lease_after_post_handover=True,
+                                    unconditional_ert_handover=True,
                                     prev_steer_done_event=attempt.steer_done_event,
                                     detach_even_if_opened_has_ert=True,
                                     post_handover_before_drain=_post_handover_send_ok_ack,
+                                    on_lease_committed_sync=_on_internal_lease_committed,
                                     on_committed_sync=_on_internal_steer_committed,
                                     on_ert_detached=_on_internal_ert_detached,
                                     on_actor_built=_on_internal_actor_built,
                                 )
                             except BaseException as post_ack_exc:
-                                if not steer_ack_sent:
+                                if not steer_handover_committed:
                                     _rollback_veh_steer_count()
                                 else:
                                     _gemini_debug_log_event(
                                         attempt.session_id,
-                                        "robin_internal_veh_steer_post_ack_failed",
+                                        "robin_internal_veh_steer_post_commit_failed",
                                         {
                                             "run_id": run.run_id,
                                             "wire_call_id": steer_wire_call_id,
+                                            "steer_ack_sent": steer_ack_sent,
                                             "error_type": type(post_ack_exc).__name__,
                                             "error": str(post_ack_exc)[:200],
                                         },
@@ -7001,7 +7039,7 @@ class GeminiHTTPClient:
                                         registered_next_run.run_id, record_ended=False
                                     )
                                     _relay_clear_active_run(registered_next_run)
-                                if not steer_ack_sent:
+                                if not steer_handover_committed:
                                     steer_lease.revert_commit_to_opening()
                                     if (
                                         relay_rebound_from_old
@@ -7029,11 +7067,16 @@ class GeminiHTTPClient:
                                             )
                                         except (asyncio.TimeoutError, Exception):
                                             pass
-                                    if not steer_ack_sent and isinstance(
-                                        post_ack_exc, Exception
+                                    if (
+                                        not steer_handover_committed
+                                        and not steer_ack_sent
+                                        and isinstance(post_ack_exc, Exception)
                                     ):
                                         if h_ert_resp is not None:
-                                            actor._ert_handing_over = False
+                                            try:
+                                                h_ert_resp.set_write_guard(None)
+                                            except AttributeError:
+                                                pass
                                         await _send_veh_steer_ack(
                                             _m_ve_gemini_common_models.GEMINI_ROBIN_VEH_STEER_STATUS_ERROR,
                                             (
@@ -7052,8 +7095,12 @@ class GeminiHTTPClient:
                                             next_opened,
                                             skip_ert_resp=(
                                                 next_opened.ert_response
-                                                if released_redundant_ert
-                                                else h_ert_resp
+                                                if (
+                                                    released_redundant_ert
+                                                    or next_opened.ert_response
+                                                    is h_ert_resp
+                                                )
+                                                else None
                                             ),
                                         )
                                 raise

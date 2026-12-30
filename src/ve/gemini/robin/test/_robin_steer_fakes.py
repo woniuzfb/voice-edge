@@ -18,6 +18,7 @@ import ve.gemini.common.protobuf as _m_ve_gemini_common_protobuf
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
 import ve.gemini.robin.client as _m_ve_gemini_robin_client
 import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
+import ve.gemini.robin.state as _m_ve_gemini_robin_state
 import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
 
 _SF46_PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -249,7 +250,7 @@ class _RobinSteerFakeRunActor:
         self.recovery_event = recovery_event
         self._ert_closing = False
         self._ert_connect_inflight = ert_connect_inflight
-        self._ert_inflight_tasks: set[asyncio.Task[object]] = set()
+        self._ert_inflight_tasks: set[object] = set()
         self.relay_cancelled_reasons: list[str] = []
         self.mark_ert_closing_calls = 0
 
@@ -263,12 +264,15 @@ class _RobinSteerFakeRunActor:
         self._ert_connect_inflight = None
         if rec is not None:
             task = getattr(rec, "task", None)
-            if isinstance(task, asyncio.Task) and not task.done():
-                if task is not asyncio.current_task():
-                    task.cancel()
-                self._ert_inflight_tasks.add(task)
-                task.add_done_callback(self._ert_inflight_tasks.discard)
-                return task
+            try:
+                cur_task: asyncio.Task[object] | None = asyncio.current_task()
+            except RuntimeError:
+                cur_task = None
+            return _m_ve_gemini_robin_state._robin_cancel_task_safely(
+                task,
+                cur_task=cur_task,
+                track_set=self._ert_inflight_tasks,
+            )
         return None
 
 
@@ -383,6 +387,8 @@ class _RobinSteerFakeErtResp(_Sf46DummyResp):
         self, frames: list[bytes], *, end_stream: bool = False, **_kw: object
     ) -> None:
         _ = end_stream
+        if callable(self._write_guard) and not self._write_guard():
+            raise RuntimeError("write blocked by closing guard")
         if self._on_send_frames is not None:
             cb_res = self._on_send_frames(frames)
             if inspect.isawaitable(cb_res):
@@ -667,12 +673,14 @@ class _RobinSteerFakeOpenClient(_m_ve_gemini_robin_client.GeminiHTTPClient):
         is_auxiliary_req: bool,
         new_conv_id: str,
         steer_lease: _m_ve_gemini_robin_projectors._SteerLease | None = None,
-        commit_lease_after_ack: bool = False,
+        commit_lease_after_post_handover: bool = False,
+        unconditional_ert_handover: bool = False,
         prev_steer_done_event: asyncio.Event | None = None,
         detach_even_if_opened_has_ert: bool = False,
         post_handover_before_drain: (
             Callable[[_m_ve_gemini_robin_actor._RobinRunActor], Awaitable[None]] | None
         ) = None,
+        on_lease_committed_sync: Callable[[], None] | None = None,
         on_committed_sync: (
             Callable[[_m_ve_gemini_robin_client._SteerHandoverCommitResult], None]
             | None
@@ -704,10 +712,12 @@ class _RobinSteerFakeOpenClient(_m_ve_gemini_robin_client.GeminiHTTPClient):
             is_auxiliary_req=is_auxiliary_req,
             new_conv_id=new_conv_id,
             steer_lease=steer_lease,
-            commit_lease_after_ack=commit_lease_after_ack,
+            commit_lease_after_post_handover=commit_lease_after_post_handover,
+            unconditional_ert_handover=unconditional_ert_handover,
             prev_steer_done_event=prev_steer_done_event,
             detach_even_if_opened_has_ert=detach_even_if_opened_has_ert,
             post_handover_before_drain=post_handover_before_drain,
+            on_lease_committed_sync=on_lease_committed_sync,
             on_committed_sync=on_committed_sync,
             on_ert_detached=on_ert_detached,
             on_actor_built=on_actor_built,

@@ -380,10 +380,10 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L52105
 #    VE_OPENCODE_FREE                       "1"                                          L52143
 #    VE_OPENCODE_GO                         "0"                                          L52148
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L88331
-#    VE_GEMINI_API_KEYS                     ""                                           L88335
-#    VE_GEMINI_BACKEND                      "auto"                                       L88354
-#    VE_GEMINI_PROJECT_ID                   ""                                           L88361
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L88438
+#    VE_GEMINI_API_KEYS                     ""                                           L88442
+#    VE_GEMINI_BACKEND                      "auto"                                       L88461
+#    VE_GEMINI_PROJECT_ID                   ""                                           L88468
 #    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L60204
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2897
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2898
@@ -407,19 +407,19 @@ if sys.version_info < (3, 11):
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L89789
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L89793
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L89797
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L89819
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L89897
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L89901
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L89905
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L89927
 #    VE_RELAY_PEER_ENABLED                  "0"                                          L66761
 #    VE_RELAY_PEER_SOCKET_PATH              ""                                           L66767
 #    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L3369
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L89785
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L89893
 #    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L3373
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L89775
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L89763
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L89771
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L89767
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L89883
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L89871
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L89879
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L89875
 # 合计 235 个唯一环境变量。
 # ============================================================================
 
@@ -68426,6 +68426,7 @@ class _RobinParkedRegistry:
         self._by_run_id: dict[str, RobinRunActorProtocol] = {}
         self._by_key: dict[str, set[str]] = {}
         self._latest_for_key: dict[str, str] = {}
+        self._multi_bucket_keys: set[str] = set()
 
     @staticmethod
     def _actor_run_id(actor: RobinRunActorProtocol) -> str:
@@ -68464,31 +68465,63 @@ class _RobinParkedRegistry:
                     tc_ids.add(ks)
         return tc_ids
 
+    def _resolve_latest_rid(self, key: str) -> str | None:
+        latest = self._latest_for_key.get(key)
+        if latest is not None and latest in self._by_run_id:
+            return latest
+        if key not in self._multi_bucket_keys:
+            self._latest_for_key.pop(key, None)
+            self._by_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return None
+        bucket = self._by_key.get(key)
+        if not bucket:
+            self._by_key.pop(key, None)
+            self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return None
+        # Fallback to the last live run_id in `_by_run_id` first-insertion order.
+        remaining = [r for r in self._by_run_id if r in bucket]
+        if remaining:
+            chosen = remaining[-1]
+            self._latest_for_key[key] = chosen
+            return chosen
+        self._by_key.pop(key, None)
+        self._latest_for_key.pop(key, None)
+        self._multi_bucket_keys.discard(key)
+        return None
+
     def _remove_rid_from_key(self, key: str, rid: str) -> None:
         bucket = self._by_key.get(key)
         if bucket is None:
             self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return
+        if rid not in bucket:
             return
         bucket.discard(rid)
         if not bucket:
             self._by_key.pop(key, None)
             self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
             return
-        cur_latest = self._latest_for_key.get(key)
-        if cur_latest == rid or cur_latest not in self._by_run_id:
-            remaining = [r for r in self._by_run_id if r in bucket]
-            if remaining:
-                self._latest_for_key[key] = remaining[-1]
-            else:
-                self._by_key.pop(key, None)
-                self._latest_for_key.pop(key, None)
+        if self._latest_for_key.get(key) == rid:
+            self._latest_for_key.pop(key, None)
+        self._resolve_latest_rid(key)
 
     def _has_any_secondary_key(self, rid: str) -> bool:
         return any(rid in rids for rids in self._by_key.values())
 
-    def park(self, actor: RobinRunActorProtocol, keys: Iterable[str]) -> None:
+    def park(
+        self,
+        actor: RobinRunActorProtocol,
+        keys: Iterable[str],
+        *,
+        multi_keys: Iterable[str] = (),
+    ) -> None:
         rid = self._actor_run_id(actor)
         self._by_run_id[rid] = actor
+        multi_set = {k for k in multi_keys if k and not k.startswith("run::")}
         for raw_key in keys:
             if not raw_key:
                 continue
@@ -68496,11 +68529,14 @@ class _RobinParkedRegistry:
             if prefixed_rid:
                 self._by_run_id[prefixed_rid] = actor
                 continue
-            bucket = self._by_key.get(raw_key)
-            if bucket is None:
-                bucket = set()
-                self._by_key[raw_key] = bucket
-            bucket.add(rid)
+            if raw_key == "run::":
+                continue
+            if raw_key in multi_set:
+                self._multi_bucket_keys.add(raw_key)
+            if raw_key in self._multi_bucket_keys:
+                self._by_key.setdefault(raw_key, set()).add(rid)
+            else:
+                self._by_key[raw_key] = {rid}
             self._latest_for_key[raw_key] = rid
 
     def unique_actors(self) -> list[RobinRunActorProtocol]:
@@ -68519,9 +68555,11 @@ class _RobinParkedRegistry:
         probe_tc_ids: Iterable[str] | None = None,
         *,
         session_key: str = "",
+        expand_keys: Iterable[str] | None = None,
     ) -> list[RobinRunActorProtocol]:
         out: list[RobinRunActorProtocol] = []
         seen: set[int] = set()
+        expand_set = {k for k in expand_keys if k} if expand_keys is not None else set()
 
         def _add(cand: RobinRunActorProtocol | None) -> None:
             if cand is None:
@@ -68538,14 +68576,15 @@ class _RobinParkedRegistry:
             if prefixed_rid:
                 _add(self._by_run_id.get(prefixed_rid))
                 continue
-            latest_rid = self._latest_for_key.get(raw_key)
+            latest_rid = self._resolve_latest_rid(raw_key)
             if latest_rid is not None:
                 _add(self._by_run_id.get(latest_rid))
-            bucket = self._by_key.get(raw_key)
-            if bucket:
-                for rid in self._by_run_id:
-                    if rid in bucket:
-                        _add(self._by_run_id.get(rid))
+            if raw_key in expand_set:
+                bucket = self._by_key.get(raw_key)
+                if bucket:
+                    for rid in self._by_run_id:
+                        if rid in bucket:
+                            _add(self._by_run_id.get(rid))
 
         if probe_tc_ids is not None:
             probe_set = {str(tid).strip() for tid in probe_tc_ids if str(tid).strip()}
@@ -68606,7 +68645,9 @@ class _RobinParkedRegistry:
     ) -> list[RobinRunActorProtocol]:
         key_list = [k for k in keys if k]
         candidates = (
-            self.find_candidates(key_list) if key_list else self.unique_actors()
+            self.find_candidates(key_list, expand_keys=key_list)
+            if key_list
+            else self.unique_actors()
         )
         purged: list[RobinRunActorProtocol] = []
         seen: set[int] = set()
@@ -68620,18 +68661,18 @@ class _RobinParkedRegistry:
         return purged
 
     def keys(self) -> list[str]:
-        return [*self._by_key.keys(), *(f"run::{rid}" for rid in self._by_run_id)]
+        return list(self)
 
     def values(self) -> list[RobinRunActorProtocol]:
         return self.unique_actors()
 
     def items(self) -> list[tuple[str, RobinRunActorProtocol]]:
         out: list[tuple[str, RobinRunActorProtocol]] = []
-        for key in self._by_key:
-            rid = self._latest_for_key.get(key)
+        for key in list(self._by_key):
+            rid = self._resolve_latest_rid(key)
             if rid is not None and rid in self._by_run_id:
                 out.append((key, self._by_run_id[rid]))
-        for rid, actor in self._by_run_id.items():
+        for rid, actor in list(self._by_run_id.items()):
             out.append((f"run::{rid}", actor))
         return out
 
@@ -68642,8 +68683,10 @@ class _RobinParkedRegistry:
         return bool(self._by_run_id or self._by_key)
 
     def __iter__(self):
-        yield from self._by_key
-        for rid in self._by_run_id:
+        for key in list(self._by_key):
+            if self._resolve_latest_rid(key) is not None:
+                yield key
+        for rid in list(self._by_run_id):
             yield f"run::{rid}"
 
     def __contains__(self, key: object) -> bool:
@@ -68652,8 +68695,7 @@ class _RobinParkedRegistry:
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
             return prefixed_rid in self._by_run_id
-        rid = self._latest_for_key.get(key)
-        return rid is not None and rid in self._by_run_id
+        return self._resolve_latest_rid(key) is not None
 
     def __getitem__(self, key: str) -> RobinRunActorProtocol:
         prefixed_rid = self._parse_run_prefix(key)
@@ -68661,13 +68703,13 @@ class _RobinParkedRegistry:
             if prefixed_rid in self._by_run_id:
                 return self._by_run_id[prefixed_rid]
             raise KeyError(key)
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         if rid is not None and rid in self._by_run_id:
             return self._by_run_id[rid]
         raise KeyError(key)
 
     def __setitem__(self, key: str, actor: RobinRunActorProtocol) -> None:
-        if not key:
+        if not key or key == "run::":
             return
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
@@ -68675,11 +68717,10 @@ class _RobinParkedRegistry:
             return
         rid = self._actor_run_id(actor)
         self._by_run_id[rid] = actor
-        bucket = self._by_key.get(key)
-        if bucket is None:
-            bucket = set()
-            self._by_key[key] = bucket
-        bucket.add(rid)
+        if key in self._multi_bucket_keys:
+            self._by_key.setdefault(key, set()).add(rid)
+        else:
+            self._by_key[key] = {rid}
         self._latest_for_key[key] = rid
 
     def __delitem__(self, key: str) -> None:
@@ -68695,7 +68736,7 @@ class _RobinParkedRegistry:
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
             return self._by_run_id.get(prefixed_rid, default)
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         if rid is None:
             return default
         return self._by_run_id.get(rid, default)
@@ -68716,7 +68757,7 @@ class _RobinParkedRegistry:
                 raise KeyError(key)
             self.evict(actor)
             return actor
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         actor = self._by_run_id.get(rid) if rid is not None else None
         if rid is None or actor is None:
             if default:
@@ -68751,6 +68792,7 @@ class _RobinParkedRegistry:
         self._by_run_id.clear()
         self._by_key.clear()
         self._latest_for_key.clear()
+        self._multi_bucket_keys.clear()
 
 
 _RobinSession = _RobinSessionState
@@ -69353,6 +69395,7 @@ def _robin_find_active_steer_run_for_keys(
     lookup_keys: Sequence[str],
     *,
     messages: Sequence[object] | None = None,
+    caller_boot_key: str = "",
     caller_full_key: str = "",
     caller_sig: _RobinCallerLineageSig | None = None,
 ) -> RobinRunStateProtocol | None:
@@ -69441,7 +69484,7 @@ def _robin_find_active_steer_run_for_keys(
                     continue
             if not _is_same_anon_boot_lineage(
                 run_obj,
-                caller_boot_key=run_obj.boot_key,
+                caller_boot_key=str(caller_boot_key or "").strip(),
                 caller_full_key=caller_full_key_clean,
                 caller_sig=resolved_caller_sig,
                 require_both_anon=False,
@@ -72754,6 +72797,57 @@ def _robin_is_transient_pq_stream_error(err_text: str) -> bool:
     )
 
 
+def _robin_snapshot_inflight_tasks(tasks: set[object]) -> list[object]:
+    """Take an atomic snapshot of `_ert_inflight_tasks` safe against cross-thread mutation."""
+    return list(tasks.copy())
+
+
+def _robin_cancel_task_safely(
+    task: object,
+    *,
+    cur_task: asyncio.Task[object] | None = None,
+    track_set: set[object] | None = None,
+) -> asyncio.Task[object] | None:
+    """Cancel an asyncio.Task safely across threads and closed/closing loops."""
+    if not isinstance(task, asyncio.Task) or task.done():
+        return None
+    try:
+        task_loop = task.get_loop()
+    except RuntimeError:
+        return None
+    if task_loop.is_closed():
+        return None
+    try:
+        running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+    if running_loop is task_loop or not task_loop.is_running():
+        try:
+            if task is not cur_task:
+                task.cancel()
+            if track_set is not None:
+                task.add_done_callback(track_set.discard)
+                track_set.add(task)
+        except RuntimeError:
+            if track_set is not None:
+                track_set.discard(task)
+            return None
+        return task
+
+    def _cancel_on_loop() -> None:
+        if not task.done():
+            task.cancel()
+        if track_set is not None and not task.done():
+            task.add_done_callback(track_set.discard)
+            track_set.add(task)
+
+    try:
+        task_loop.call_soon_threadsafe(_cancel_on_loop)
+    except RuntimeError:
+        return None
+    return task
+
+
 @dataclass
 class _RobinRunActor:
     """Decoupled remote Gemini Task runtime actor holding upstream HTTP/2 streams and driver tasks across `TOOL_HANDOFF`."""
@@ -73297,16 +73391,15 @@ class _RobinRunActor:
         self._ert_connect_inflight = None
         if rec is not None:
             task = getattr(rec, "task", None)
-            if isinstance(task, asyncio.Task) and not task.done():
-                try:
-                    cur_task = asyncio.current_task()
-                except RuntimeError:
-                    cur_task = None
-                if task is not cur_task:
-                    task.cancel()
-                self._ert_inflight_tasks.add(task)
-                task.add_done_callback(self._ert_inflight_tasks.discard)
-                return task
+            try:
+                cur_task = asyncio.current_task()
+            except RuntimeError:
+                cur_task = None
+            return _robin_cancel_task_safely(
+                task,
+                cur_task=cur_task,
+                track_set=self._ert_inflight_tasks,
+            )
         return None
 
     def is_pq_pump_active(self) -> bool:
@@ -80398,6 +80491,19 @@ def _robin_is_independent_live_tool_actor(
     return True
 
 
+def _robin_anon_multi_boot_keys(
+    boot_key: str,
+    full_key: str,
+    session_key: str,
+) -> tuple[str, ...]:
+    bk = str(boot_key or "").strip()
+    fk = str(full_key or "").strip()
+    sk = str(session_key or "").strip()
+    if bk and "::fork::" not in sk and bk != fk:
+        return (bk,)
+    return ()
+
+
 def _robin_park_stream(
     session_id: str,
     parked: RobinRunActorProtocol,
@@ -80421,6 +80527,11 @@ def _robin_park_stream(
         )
         if k
     ]
+    multi_boot_keys = _robin_anon_multi_boot_keys(
+        parked.boot_key,
+        parked.full_key,
+        parked.session_key or session_id,
+    )
     parked_pending_ids = {
         str(tc.get("id") or "").strip()
         for tc in (parked.pending_tool_calls or parked.decoder.pending_tool_calls or [])
@@ -80435,7 +80546,10 @@ def _robin_park_stream(
     parked_caller_sig: _RobinCallerLineageSig | None = None
     old_to_release: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
-        for cand in _ROBIN_PARKED_STREAMS.find_candidates(keys):
+        for cand in _ROBIN_PARKED_STREAMS.find_candidates(
+            keys,
+            expand_keys=multi_boot_keys,
+        ):
             if cand is parked:
                 continue
             if not is_auxiliary:
@@ -80472,7 +80586,7 @@ def _robin_park_stream(
                 return
         for old in old_to_release:
             _ROBIN_PARKED_STREAMS.evict(old, extra_keys=keys)
-        _ROBIN_PARKED_STREAMS.park(parked, keys)
+        _ROBIN_PARKED_STREAMS.park(parked, keys, multi_keys=multi_boot_keys)
     for old in old_to_release:
         _robin_release_parked_stream_sync(old, abort_remote=True)
 
@@ -80660,6 +80774,7 @@ def _robin_resolve_parked_actor_for_turn(
             lookup_actor_keys,
             probe_tc_ids=probe_tc_ids or None,
             session_key=session_key,
+            expand_keys=_robin_anon_multi_boot_keys(boot_key, full_key, session_key),
         )
         cand_actors = [
             cand for cand in raw_cands if not _robin_is_dead_parked_actor(cand)
@@ -81436,7 +81551,9 @@ def _robin_release_parked_stream_sync(
             recovery_ev.set()
         except Exception:
             pass
-    inflight_tasks: list[object] = list(item._ert_inflight_tasks)
+    inflight_tasks: list[object] = _robin_snapshot_inflight_tasks(
+        item._ert_inflight_tasks
+    )
     if cancelled_inflight is not None and all(
         cancelled_inflight is not t for t in inflight_tasks
     ):
@@ -81446,21 +81563,11 @@ def _robin_release_parked_stream_sync(
     except RuntimeError:
         cur_t = None
     for inf_t in inflight_tasks:
-        if (
-            inf_t is not None
-            and isinstance(inf_t, asyncio.Task)
-            and inf_t is not cur_t
-            and not inf_t.done()
-        ):
-            inf_t.cancel()
+        if inf_t is cancelled_inflight:
+            continue
+        _robin_cancel_task_safely(inf_t, cur_task=cur_t)
     for t in (item.pq_pump_task, item.ert_pump_task, item.presence_task):
-        if (
-            t is not None
-            and isinstance(t, asyncio.Task)
-            and t is not cur_t
-            and not t.done()
-        ):
-            t.cancel()
+        _robin_cancel_task_safely(t, cur_task=cur_t)
     for r in (item.ert_response, item.response):
         if r is not None:
             close_robin_response_sync(r)
@@ -81527,7 +81634,7 @@ def _robin_release_parked_stream_sync(
                     seen_ert_ids: set[int] = set()
                     for t in (
                         cancelled_inflight,
-                        *list(_actor._ert_inflight_tasks),
+                        *_robin_snapshot_inflight_tasks(_actor._ert_inflight_tasks),
                         _actor.ert_pump_task,
                         _actor.presence_task,
                     ):
@@ -81541,7 +81648,7 @@ def _robin_release_parked_stream_sync(
                             seen_ert_ids.add(id(t))
                             pending_ert.append(t)
                     for pt in pending_ert:
-                        pt.cancel()
+                        _robin_cancel_task_safely(pt, cur_task=cur_t)
                     if pending_ert:
                         try:
                             await asyncio.wait_for(
@@ -81555,7 +81662,7 @@ def _robin_release_parked_stream_sync(
                     and not cancelled_inflight.done()
                     and cancelled_inflight is not cur_t
                 ):
-                    cancelled_inflight.cancel()
+                    _robin_cancel_task_safely(cancelled_inflight, cur_task=cur_t)
                     try:
                         await asyncio.wait_for(
                             asyncio.gather(cancelled_inflight, return_exceptions=True),
@@ -81570,7 +81677,7 @@ def _robin_release_parked_stream_sync(
                     and not pq_t.done()
                     and pq_t is not cur_t
                 ):
-                    pq_t.cancel()
+                    _robin_cancel_task_safely(pq_t, cur_task=cur_t)
                     try:
                         await asyncio.wait_for(
                             asyncio.gather(pq_t, return_exceptions=True),
@@ -89177,6 +89284,7 @@ def _gemini_resolve_turn_steer_match(
         superseded_run = _robin_find_active_steer_run_for_keys(
             lookup_keys,
             messages=messages,
+            caller_boot_key=boot_key,
             caller_full_key=distinct_caller_full_key,
             caller_sig=caller_sig,
         )
@@ -94464,12 +94572,14 @@ class GeminiHTTPClient:
         is_auxiliary_req: bool,
         new_conv_id: str,
         steer_lease: _SteerLease | None = None,
-        commit_lease_after_ack: bool = False,
+        commit_lease_after_post_handover: bool = False,
+        unconditional_ert_handover: bool = False,
         prev_steer_done_event: asyncio.Event | None = None,
         detach_even_if_opened_has_ert: bool = False,
         post_handover_before_drain: (
             Callable[[_RobinRunActor], Awaitable[None]] | None
         ) = None,
+        on_lease_committed_sync: Callable[[], None] | None = None,
         on_committed_sync: (Callable[[_SteerHandoverCommitResult], None] | None) = None,
         on_ert_detached: (
             Callable[[_RobinErtResponseProtocol | None, bool], None] | None
@@ -94477,30 +94587,53 @@ class GeminiHTTPClient:
         on_actor_built: Callable[[_RobinRunActor], None] | None = None,
     ) -> _SteerHandoverCommitResult:
         """Unified steer handover commit pipeline shared by external and internal steer paths."""
-        (
-            h_ert_resp,
-            h_ert_iter,
-            h_ert_buf,
-            h_ert_mono,
-            h_ert_conv,
-        ) = await self._maybe_handover_ert_channel(
-            superseded_actor,
-            opened_ert_response=(
-                None if detach_even_if_opened_has_ert else next_opened.ert_response
-            ),
-            has_robin_tools=has_robin_tools,
-            is_auxiliary_req=is_auxiliary_req,
-            new_conv=new_conv_id,
-        )
+        if unconditional_ert_handover and superseded_actor is not None:
+            h_ert_resp: _RobinErtResponseProtocol | None = None
+            h_ert_iter: _RobinErtByteIteratorProtocol | None = None
+            h_ert_buf = b""
+            h_ert_mono = 0.0
+            h_ert_conv = ""
+            handover = await superseded_actor.detach_ert_channel_for_handover()
+            if handover is not None:
+                h_ert_resp, h_ert_iter, h_ert_buf, h_ert_mono = handover
+                old_conv = str(
+                    superseded_actor.decoder.conversation_id
+                    or superseded_actor.conversation_id
+                    or superseded_actor.run.conversation_id
+                    or ""
+                ).strip()
+                h_ert_conv = new_conv_id or old_conv
+        else:
+            (
+                h_ert_resp,
+                h_ert_iter,
+                h_ert_buf,
+                h_ert_mono,
+                h_ert_conv,
+            ) = await self._maybe_handover_ert_channel(
+                superseded_actor,
+                opened_ert_response=(
+                    None if detach_even_if_opened_has_ert else next_opened.ert_response
+                ),
+                has_robin_tools=has_robin_tools,
+                is_auxiliary_req=is_auxiliary_req,
+                new_conv=new_conv_id,
+            )
         released_redundant_ert = False
-        if h_ert_resp is not None and next_opened.ert_response is not None:
+        if on_ert_detached is not None:
+            on_ert_detached(h_ert_resp, False)
+        if (
+            h_ert_resp is not None
+            and next_opened.ert_response is not None
+            and next_opened.ert_response is not h_ert_resp
+        ):
             redundant_ert = next_opened.ert_response
             next_opened.ert_response = None
             next_opened.ert_iterator = None
             await self._release_handover_ert_resp(redundant_ert)
             released_redundant_ert = True
-        if on_ert_detached is not None:
-            on_ert_detached(h_ert_resp, released_redundant_ert)
+            if on_ert_detached is not None:
+                on_ert_detached(h_ert_resp, released_redundant_ert)
 
         superseded_ids = self._collect_superseded_wire_call_ids(
             superseded_run, superseded_actor
@@ -94566,8 +94699,10 @@ class GeminiHTTPClient:
             await post_handover_before_drain(next_actor)
 
         # Zero-await synchronous commit section:
-        if commit_lease_after_ack and steer_lease is not None:
+        if commit_lease_after_post_handover and steer_lease is not None:
             steer_lease.mark_committed()
+            if on_lease_committed_sync is not None:
+                on_lease_committed_sync()
         if prev_steer_done_event is not None:
             prev_steer_done_event.set()
         steer_done_event: asyncio.Event | None = None
@@ -97968,7 +98103,12 @@ class GeminiHTTPClient:
                 caller_sig = prep.caller_sig
                 stale_actors_to_release: list[RobinRunActorProtocol] = []
                 with _ROBIN_PARKED_STREAMS_LOCK:
-                    for cand in _ROBIN_PARKED_STREAMS.find_candidates(pop_keys):
+                    for cand in _ROBIN_PARKED_STREAMS.find_candidates(
+                        pop_keys,
+                        expand_keys=_robin_anon_multi_boot_keys(
+                            prep.boot_key, prep.full_key, prep.session_key
+                        ),
+                    ):
                         if (
                             cand.run is not prep.superseded_run
                             and cand.run.steer_pending
@@ -98050,7 +98190,7 @@ class GeminiHTTPClient:
                     or run.parent_conv_id
                     or ""
                 ).strip(),
-                commit_lease_after_ack=False,
+                commit_lease_after_post_handover=False,
                 detach_even_if_opened_has_ert=False,
                 on_ert_detached=_on_external_ert_detached,
                 on_actor_built=_on_external_actor_built,
@@ -100484,6 +100624,7 @@ class GeminiHTTPClient:
                             next_steer_done_event: asyncio.Event | None = None
                             next_steer_drain_task: asyncio.Task[None] | None = None
                             released_redundant_ert = False
+                            steer_handover_committed = False
                             next_attempt_box: list[_RobinAttemptContext] = []
                             try:
                                 next_usage_abort_event = asyncio.Event()
@@ -100648,6 +100789,10 @@ class GeminiHTTPClient:
                                     state.event_loop_break = True
                                     attempt.actor_closed = True
 
+                                def _on_internal_lease_committed() -> None:
+                                    nonlocal steer_handover_committed
+                                    steer_handover_committed = True
+
                                 await self._commit_steer_handover(
                                     superseded_run=run,
                                     superseded_actor=actor,
@@ -100662,24 +100807,27 @@ class GeminiHTTPClient:
                                     is_auxiliary_req=state.is_auxiliary_req,
                                     new_conv_id=steer_conv_id,
                                     steer_lease=steer_lease,
-                                    commit_lease_after_ack=True,
+                                    commit_lease_after_post_handover=True,
+                                    unconditional_ert_handover=True,
                                     prev_steer_done_event=attempt.steer_done_event,
                                     detach_even_if_opened_has_ert=True,
                                     post_handover_before_drain=_post_handover_send_ok_ack,
+                                    on_lease_committed_sync=_on_internal_lease_committed,
                                     on_committed_sync=_on_internal_steer_committed,
                                     on_ert_detached=_on_internal_ert_detached,
                                     on_actor_built=_on_internal_actor_built,
                                 )
                             except BaseException as post_ack_exc:
-                                if not steer_ack_sent:
+                                if not steer_handover_committed:
                                     _rollback_veh_steer_count()
                                 else:
                                     _gemini_debug_log_event(
                                         attempt.session_id,
-                                        "robin_internal_veh_steer_post_ack_failed",
+                                        "robin_internal_veh_steer_post_commit_failed",
                                         {
                                             "run_id": run.run_id,
                                             "wire_call_id": steer_wire_call_id,
+                                            "steer_ack_sent": steer_ack_sent,
                                             "error_type": type(post_ack_exc).__name__,
                                             "error": str(post_ack_exc)[:200],
                                         },
@@ -100703,7 +100851,7 @@ class GeminiHTTPClient:
                                         registered_next_run.run_id, record_ended=False
                                     )
                                     _relay_clear_active_run(registered_next_run)
-                                if not steer_ack_sent:
+                                if not steer_handover_committed:
                                     steer_lease.revert_commit_to_opening()
                                     if (
                                         relay_rebound_from_old
@@ -100731,11 +100879,16 @@ class GeminiHTTPClient:
                                             )
                                         except (asyncio.TimeoutError, Exception):
                                             pass
-                                    if not steer_ack_sent and isinstance(
-                                        post_ack_exc, Exception
+                                    if (
+                                        not steer_handover_committed
+                                        and not steer_ack_sent
+                                        and isinstance(post_ack_exc, Exception)
                                     ):
                                         if h_ert_resp is not None:
-                                            actor._ert_handing_over = False
+                                            try:
+                                                h_ert_resp.set_write_guard(None)
+                                            except AttributeError:
+                                                pass
                                         await _send_veh_steer_ack(
                                             GEMINI_ROBIN_VEH_STEER_STATUS_ERROR,
                                             (
@@ -100754,8 +100907,12 @@ class GeminiHTTPClient:
                                             next_opened,
                                             skip_ert_resp=(
                                                 next_opened.ert_response
-                                                if released_redundant_ert
-                                                else h_ert_resp
+                                                if (
+                                                    released_redundant_ert
+                                                    or next_opened.ert_response
+                                                    is h_ert_resp
+                                                )
+                                                else None
                                             ),
                                         )
                                 raise
@@ -177347,7 +177504,7 @@ class _RobinSteerFakeRunActor:
         self.recovery_event = recovery_event
         self._ert_closing = False
         self._ert_connect_inflight = ert_connect_inflight
-        self._ert_inflight_tasks: set[asyncio.Task[object]] = set()
+        self._ert_inflight_tasks: set[object] = set()
         self.relay_cancelled_reasons: list[str] = []
         self.mark_ert_closing_calls = 0
 
@@ -177361,12 +177518,15 @@ class _RobinSteerFakeRunActor:
         self._ert_connect_inflight = None
         if rec is not None:
             task = getattr(rec, "task", None)
-            if isinstance(task, asyncio.Task) and not task.done():
-                if task is not asyncio.current_task():
-                    task.cancel()
-                self._ert_inflight_tasks.add(task)
-                task.add_done_callback(self._ert_inflight_tasks.discard)
-                return task
+            try:
+                cur_task: asyncio.Task[object] | None = asyncio.current_task()
+            except RuntimeError:
+                cur_task = None
+            return _robin_cancel_task_safely(
+                task,
+                cur_task=cur_task,
+                track_set=self._ert_inflight_tasks,
+            )
         return None
 
 
@@ -177481,6 +177641,8 @@ class _RobinSteerFakeErtResp(_Sf46DummyResp):
         self, frames: list[bytes], *, end_stream: bool = False, **_kw: object
     ) -> None:
         _ = end_stream
+        if callable(self._write_guard) and not self._write_guard():
+            raise RuntimeError("write blocked by closing guard")
         if self._on_send_frames is not None:
             cb_res = self._on_send_frames(frames)
             if inspect.isawaitable(cb_res):
@@ -177765,12 +177927,14 @@ class _RobinSteerFakeOpenClient(GeminiHTTPClient):
         is_auxiliary_req: bool,
         new_conv_id: str,
         steer_lease: _SteerLease | None = None,
-        commit_lease_after_ack: bool = False,
+        commit_lease_after_post_handover: bool = False,
+        unconditional_ert_handover: bool = False,
         prev_steer_done_event: asyncio.Event | None = None,
         detach_even_if_opened_has_ert: bool = False,
         post_handover_before_drain: (
             Callable[[_RobinRunActor], Awaitable[None]] | None
         ) = None,
+        on_lease_committed_sync: Callable[[], None] | None = None,
         on_committed_sync: (Callable[[_SteerHandoverCommitResult], None] | None) = None,
         on_ert_detached: (
             Callable[
@@ -177797,10 +177961,12 @@ class _RobinSteerFakeOpenClient(GeminiHTTPClient):
             is_auxiliary_req=is_auxiliary_req,
             new_conv_id=new_conv_id,
             steer_lease=steer_lease,
-            commit_lease_after_ack=commit_lease_after_ack,
+            commit_lease_after_post_handover=commit_lease_after_post_handover,
+            unconditional_ert_handover=unconditional_ert_handover,
             prev_steer_done_event=prev_steer_done_event,
             detach_even_if_opened_has_ert=detach_even_if_opened_has_ert,
             post_handover_before_drain=post_handover_before_drain,
+            on_lease_committed_sync=on_lease_committed_sync,
             on_committed_sync=on_committed_sync,
             on_ert_detached=on_ert_detached,
             on_actor_built=on_actor_built,
@@ -183596,6 +183762,551 @@ def test_robin_internal_veh_steer_ack_before_drain_and_bounded_cancel_reclaim() 
     asyncio.run(_run())
 
 
+def test_robin_internal_steer_ert_handover_dedup_guard_and_ack_fail() -> None:
+    """Rework r1 items 2 & 3: internal steer bypasses external gates, deduplicates ERT identity, clears old write_guard on pre-commit failure, and preserves commit when ACK fails."""
+
+    async def _run() -> None:
+        spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
+        assert spec is not None
+        fake_cred = GeminiOAuthCredential(
+            credential_id=_SF46_CRED_ID,
+            access_token="tok_r1_23",
+            refresh_token="rt_r1_23",
+            expiry=time.time() + 3600,
+        )
+        orig_drain = _ve_get_global("_drain_and_close_superseded_actor")
+
+        async def _noop_drain(
+            actor: object, done_ev: asyncio.Event | None = None
+        ) -> None:
+            _ = actor
+            if done_ev is not None:
+                done_ev.set()
+
+        def _make_actor(
+            run_id: str,
+            conv_id: str,
+            *,
+            has_tools: bool,
+            ert_resp: _RobinSteerFakeErtResp,
+        ) -> tuple[
+            _RobinRunState,
+            _RobinStreamDecoder,
+            _RobinRunActor,
+        ]:
+            run = _RobinRunState(
+                run_id=run_id,
+                session_key=f"sk_{run_id}",
+                client_session_id=f"sid_{run_id}",
+                principal_id=_SF46_CRED_ID,
+                conversation_id=conv_id,
+                request_id=f"r_{run_id}",
+                response_id=f"rc_{run_id}",
+                execution_state="RUNNING",
+                relay_enabled=has_tools,
+            )
+            dec = _RobinStreamDecoder(
+                completion_id=f"cmpl_{run_id}",
+                created=1,
+                model_id=spec.public_id,
+                run=run,
+            )
+            dec.conversation_id = conv_id
+            dec.request_id = f"r_{run_id}"
+            dec.response_id = f"rc_{run_id}"
+            act = _RobinRunActor(
+                session_id=f"sid_{run_id}",
+                session_key=f"sk_{run_id}",
+                boot_key=f"sk_{run_id}",
+                full_key="",
+                http_session=cast(aiohttp.ClientSession, _Sf46DummySession()),
+                response=_Sf46DummyResp(),
+                iterator=_Sf46GateIter(b""),
+                decoder=dec,
+                run=run,
+                conversation_id=conv_id,
+                request_id=f"r_{run_id}",
+                response_id=f"rc_{run_id}",
+                ert_response=ert_resp,
+                ert_iterator=_Sf46GateIter(b""),
+                mux_queue=asyncio.Queue(),
+                credential_id=_SF46_CRED_ID,
+                access_token="tok_r1_23",
+                device_id=_SF46_DEVICE_ID,
+                has_robin_tools=has_tools,
+            )
+            return run, dec, act
+
+        _ve_patch_global("_drain_and_close_superseded_actor", _noop_drain)
+        try:
+            # --- Group 1: internal steer bypasses external gates (has_robin_tools=False, is_auxiliary_req=True, old_conv != new_conv) ---
+            for tag, has_tools, is_aux, new_conv in (
+                ("no_tools", False, False, "c_old_1"),
+                ("aux", True, True, "c_old_2"),
+                ("diff_conv", True, False, "c_new_3"),
+            ):
+                ert_g = _RobinSteerFakeErtResp()
+                run_g, dec_g, act_g = _make_actor(
+                    f"run_r1_gate_{tag}",
+                    "c_old_1"
+                    if tag == "no_tools"
+                    else ("c_old_2" if tag == "aux" else "c_old_3"),
+                    has_tools=has_tools,
+                    ert_resp=ert_g,
+                )
+                next_run_g = _RobinRunState(
+                    run_id=f"run_r1_gate_next_{tag}",
+                    session_key=run_g.session_key,
+                    client_session_id=run_g.client_session_id,
+                    principal_id=_SF46_CRED_ID,
+                    conversation_id=new_conv,
+                    execution_state="RUNNING",
+                )
+                next_dec_g = _RobinStreamDecoder(
+                    completion_id=f"cmpl_gate_{tag}",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_g,
+                )
+                next_dec_g.conversation_id = new_conv
+                cli_g = _RobinSteerFakeOpenClient(credentials=[fake_cred])
+                res_g = await cli_g._commit_steer_handover(
+                    superseded_run=run_g,
+                    superseded_actor=act_g,
+                    next_run=next_run_g,
+                    next_opened=_RobinSteerFakeOpenedStream.build(
+                        frame=b"", access_token="tok_r1_23"
+                    ),
+                    next_decoder=next_dec_g,
+                    session_id=run_g.client_session_id,
+                    session_key=run_g.session_key,
+                    boot_key=run_g.session_key,
+                    full_key="",
+                    has_robin_tools=has_tools,
+                    is_auxiliary_req=is_aux,
+                    new_conv_id=new_conv,
+                    unconditional_ert_handover=True,
+                )
+                assert res_g.actor.ert_response is ert_g
+                assert res_g.actor.conversation_id == new_conv
+                assert act_g._ert_handing_over is True
+                assert ert_g.released is False
+                if res_g.steer_drain_task is not None:
+                    await asyncio.wait_for(
+                        asyncio.gather(res_g.steer_drain_task, return_exceptions=True),
+                        timeout=2.0,
+                    )
+                _relay_clear_active_run(next_run_g)
+                _robin_unregister_active_run(next_run_g.run_id, record_ended=False)
+
+            # Group 1B: drive production _consume_robin_attempt_events internal VEH steer with has_robin_tools=False & is_auxiliary_req=True
+            # so deleting unconditional_ert_handover=True at client.py:6999 fails immediately.
+            ert_g1_prod = _RobinSteerFakeErtResp()
+            run_g1p, dec_g1p, act_g1p = _make_actor(
+                "run_r1_gate_prod_01",
+                "c_gate_prod",
+                has_tools=False,
+                ert_resp=ert_g1_prod,
+            )
+            cli_g1p = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+            )
+            ls_g1p = cli_g1p._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_gate_prod_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g1p",
+                created_ts=1,
+                session_key=run_g1p.session_key,
+                boot_key=run_g1p.session_key,
+                full_key="",
+                robin_tools=[],
+                has_robin_tools=False,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=True,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g1p = _RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g1p,
+                decoder=dec_g1p,
+                run=run_g1p,
+                session_id=run_g1p.client_session_id,
+                session_key=run_g1p.session_key,
+                boot_key=run_g1p.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _robin_register_active_run(run_g1p)
+            await act_g1p.mux_queue.put(
+                (
+                    GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_gate_prod",
+                        "active_req_id": run_g1p.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g1p_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            try:
+                async for _ in cli_g1p._consume_robin_attempt_events(ls_g1p, att_g1p):
+                    pass
+                assert ls_g1p.next_attempt is not None
+                assert ls_g1p.next_attempt.actor.ert_response is ert_g1_prod
+                assert ls_g1p.next_attempt.actor.conversation_id == "c_gate_prod"
+                assert act_g1p._ert_handing_over is True
+                if ls_g1p.next_attempt.steer_drain_task is not None:
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            ls_g1p.next_attempt.steer_drain_task,
+                            return_exceptions=True,
+                        ),
+                        timeout=2.0,
+                    )
+            finally:
+                if ls_g1p.next_attempt is not None:
+                    _relay_clear_active_run(ls_g1p.next_attempt.run)
+                    _robin_unregister_active_run(
+                        ls_g1p.next_attempt.run.run_id, record_ended=False
+                    )
+                _robin_unregister_active_run(run_g1p.run_id, record_ended=False)
+
+            # --- Group 2: redundant ERT identity dedup (is h_ert_resp vs is not) ---
+            ert_same = _RobinSteerFakeErtResp()
+            run_s, dec_s, act_s = _make_actor(
+                "run_r1_same_ert", "c_same", has_tools=True, ert_resp=ert_same
+            )
+            next_run_s = _RobinRunState(
+                run_id="run_r1_same_ert_next",
+                session_key=run_s.session_key,
+                client_session_id=run_s.client_session_id,
+                principal_id=_SF46_CRED_ID,
+                conversation_id="c_same",
+                execution_state="RUNNING",
+            )
+            cli_s = _RobinSteerFakeOpenClient(credentials=[fake_cred])
+            res_s = await cli_s._commit_steer_handover(
+                superseded_run=run_s,
+                superseded_actor=act_s,
+                next_run=next_run_s,
+                next_opened=_RobinSteerFakeOpenedStream.build(
+                    frame=b"", ert_response=ert_same, access_token="tok_r1_23"
+                ),
+                next_decoder=_RobinStreamDecoder(
+                    completion_id="cmpl_same",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_s,
+                ),
+                session_id=run_s.client_session_id,
+                session_key=run_s.session_key,
+                boot_key=run_s.session_key,
+                full_key="",
+                has_robin_tools=True,
+                is_auxiliary_req=False,
+                new_conv_id="c_same",
+                unconditional_ert_handover=True,
+            )
+            assert res_s.released_redundant_ert is False
+            assert ert_same.released is False
+            if res_s.steer_drain_task is not None:
+                await asyncio.wait_for(
+                    asyncio.gather(res_s.steer_drain_task, return_exceptions=True),
+                    timeout=2.0,
+                )
+            _relay_clear_active_run(next_run_s)
+            _robin_unregister_active_run(next_run_s.run_id, record_ended=False)
+
+            ert_old = _RobinSteerFakeErtResp()
+            ert_redundant = _RobinSteerFakeErtResp()
+            run_d, dec_d, act_d = _make_actor(
+                "run_r1_diff_ert", "c_diff", has_tools=True, ert_resp=ert_old
+            )
+            next_run_d = _RobinRunState(
+                run_id="run_r1_diff_ert_next",
+                session_key=run_d.session_key,
+                client_session_id=run_d.client_session_id,
+                principal_id=_SF46_CRED_ID,
+                conversation_id="c_diff",
+                execution_state="RUNNING",
+            )
+            res_d = await cli_s._commit_steer_handover(
+                superseded_run=run_d,
+                superseded_actor=act_d,
+                next_run=next_run_d,
+                next_opened=_RobinSteerFakeOpenedStream.build(
+                    frame=b"", ert_response=ert_redundant, access_token="tok_r1_23"
+                ),
+                next_decoder=_RobinStreamDecoder(
+                    completion_id="cmpl_diff",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_d,
+                ),
+                session_id=run_d.client_session_id,
+                session_key=run_d.session_key,
+                boot_key=run_d.session_key,
+                full_key="",
+                has_robin_tools=True,
+                is_auxiliary_req=False,
+                new_conv_id="c_diff",
+                unconditional_ert_handover=True,
+            )
+            assert res_d.released_redundant_ert is True
+            assert ert_redundant.released is True
+            assert ert_old.released is False
+            if res_d.steer_drain_task is not None:
+                await asyncio.wait_for(
+                    asyncio.gather(res_d.steer_drain_task, return_exceptions=True),
+                    timeout=2.0,
+                )
+            _relay_clear_active_run(next_run_d)
+            _robin_unregister_active_run(next_run_d.run_id, record_ended=False)
+
+            # --- Group 3: pre-commit failure keeps _ert_handing_over=True, clears old write_guard so ERROR ACK sends, releases h_ert_resp once ---
+            ert_guard = _RobinSteerFakeErtResp()
+            guard_release_calls = 0
+            orig_guard_release = ert_guard.release
+
+            def _count_guard_release() -> None:
+                nonlocal guard_release_calls
+                guard_release_calls += 1
+                orig_guard_release()
+
+            release_attr = "release"
+            setattr(ert_guard, release_attr, _count_guard_release)
+            run_g3, dec_g3, act_g3 = _make_actor(
+                "run_r1_guard_01", "c_guard", has_tools=True, ert_resp=ert_guard
+            )
+            # Bind old actor closing guard: once _ert_handing_over becomes True, _is_ert_closing() is True so send_grpc_frames MUST fail unless production calls set_write_guard(None)
+            ert_guard.set_write_guard(lambda: not act_g3._is_ert_closing())
+            cli_g3 = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    ert_response=ert_guard,
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+                fail_collect_superseded_exc=RuntimeError("pre_commit_boom_r1"),
+            )
+            ls_g3 = cli_g3._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_guard_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g3",
+                created_ts=1,
+                session_key=run_g3.session_key,
+                boot_key=run_g3.session_key,
+                full_key="",
+                robin_tools=[],
+                has_robin_tools=True,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g3 = _RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g3,
+                decoder=dec_g3,
+                run=run_g3,
+                session_id=run_g3.client_session_id,
+                session_key=run_g3.session_key,
+                boot_key=run_g3.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _robin_register_active_run(run_g3)
+            await act_g3.mux_queue.put(
+                (
+                    GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_guard",
+                        "active_req_id": run_g3.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g3_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            got_g3_exc = False
+            try:
+                try:
+                    async for _ in cli_g3._consume_robin_attempt_events(ls_g3, att_g3):
+                        pass
+                except RuntimeError as exc_g3:
+                    got_g3_exc = "pre_commit_boom_r1" in str(exc_g3)
+                    if not got_g3_exc:
+                        raise
+                assert got_g3_exc is True
+                assert act_g3._ert_handing_over is True
+                assert len(ert_guard.sent_frames) == 1
+                assert guard_release_calls == 1
+                assert ert_guard.released is True
+            finally:
+                _robin_unregister_active_run(run_g3.run_id, record_ended=False)
+
+            # --- Group 4: ACK silent failure + post-commit exception preserves commit & reclaims drain task ---
+            drain_started_g4 = asyncio.Event()
+            drain_release_g4 = asyncio.Event()
+            drain_cancelled_g4 = False
+            captured_drain_g4: list[asyncio.Task[None] | None] = [None]
+
+            async def _fake_drain_g4(
+                actor: object, done_ev: asyncio.Event | None = None
+            ) -> None:
+                nonlocal drain_cancelled_g4
+                _ = (actor, done_ev)
+                drain_started_g4.set()
+                try:
+                    await drain_release_g4.wait()
+                except asyncio.CancelledError:
+                    drain_cancelled_g4 = True
+                    raise
+
+            ack_send_attempts_g4 = 0
+
+            def _count_ack_attempt_g4(frames: list[bytes]) -> None:
+                nonlocal ack_send_attempts_g4
+                _ = frames
+                ack_send_attempts_g4 += 1
+
+            _ve_patch_global("_drain_and_close_superseded_actor", _fake_drain_g4)
+            ert_g4 = _RobinSteerFakeErtResp(
+                on_send_frames=_count_ack_attempt_g4,
+                fail_send_exc=RuntimeError("ack_send_silent_fail"),
+            )
+            run_g4, dec_g4, act_g4 = _make_actor(
+                "run_r1_ack_fail_01", "c_ack_fail", has_tools=True, ert_resp=ert_g4
+            )
+            run_g4.dsh_tools = [{"type": "function", "function": {"name": "read"}}]
+            run_g4.veh_mention_steer_count = 1
+
+            async def _capture_g4(
+                commit_res: _SteerHandoverCommitResult,
+            ) -> None:
+                captured_drain_g4[0] = commit_res.steer_drain_task
+                await asyncio.wait_for(drain_started_g4.wait(), timeout=2.0)
+
+            cli_g4 = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+                on_after_commit=_capture_g4,
+                fail_after_commit_exc=RuntimeError("post_commit_boom_g4"),
+            )
+            ls_g4 = cli_g4._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_ack_fail_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g4",
+                created_ts=1,
+                session_key=run_g4.session_key,
+                boot_key=run_g4.session_key,
+                full_key="",
+                robin_tools=[{"type": "function", "function": {"name": "read"}}],
+                has_robin_tools=True,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g4 = _RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g4,
+                decoder=dec_g4,
+                run=run_g4,
+                session_id=run_g4.client_session_id,
+                session_key=run_g4.session_key,
+                boot_key=run_g4.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _robin_register_active_run(run_g4)
+            _relay_bind_active_run(run_g4, act_g4)
+            await act_g4.mux_queue.put(
+                (
+                    GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_ack_fail",
+                        "active_req_id": run_g4.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g4_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            got_g4_exc = False
+            try:
+                try:
+                    async for _ in cli_g4._consume_robin_attempt_events(ls_g4, att_g4):
+                        pass
+                except RuntimeError as exc_g4:
+                    got_g4_exc = "post_commit_boom_g4" in str(exc_g4)
+                    if not got_g4_exc:
+                        raise
+                assert got_g4_exc is True
+                # ACK silently failed, yet handover committed -> must stay committed, keep count=1, NOT rebind old run to relay, and NOT attempt ERROR ACK
+                assert run_g4.superseded_by_steer is True
+                assert run_g4.veh_mention_steer_count == 1
+                assert run_g4.run_id not in _RELAY_ACTIVE_RUNS
+                assert ack_send_attempts_g4 == 1
+                assert len(ert_g4.sent_frames) == 0
+                assert captured_drain_g4[0] is not None
+                assert captured_drain_g4[0].done() is True
+                assert drain_cancelled_g4 is True
+            finally:
+                drain_release_g4.set()
+                _relay_clear_active_run(run_g4)
+                _robin_unregister_active_run(run_g4.run_id, record_ended=False)
+        finally:
+            _ve_patch_global("_drain_and_close_superseded_actor", orig_drain)
+
+    asyncio.run(_run())
+
+
 def test_robin_superseded_active_drain_and_pre_identity_pause() -> None:
     """BUG_REPRO: active superseded old stream drains past grace without livelock, blocks rollover/EOF reconnect, and pauses new pre_identity_timeout."""
 
@@ -185837,6 +186548,196 @@ def test_robin_aclose_response_unified_cancel_and_dual_clear() -> None:
     asyncio.run(_run())
 
 
+def test_robin_loop_lifecycle_closed_cross_thread_and_toctou() -> None:
+    """Rework r1 item 1: real _RobinRunActor.mark_ert_closing and _robin_release_parked_stream_sync across closed loops, cross-thread running loops, and TOCTOU RuntimeError."""
+
+    def _make_real_actor(
+        run_id: str,
+        pq_resp: _RobinSteerFakeManagedResp,
+        ert_resp: _RobinSteerFakeManagedResp,
+        inflight_task: asyncio.Task[object],
+    ) -> _RobinRunActor:
+        run_obj = _RobinRunState(
+            run_id=run_id,
+            session_key=f"sk_{run_id}",
+            client_session_id=f"sid_{run_id}",
+            principal_id=_SF46_CRED_ID,
+            execution_state="RUNNING",
+        )
+        dec_obj = _RobinStreamDecoder(
+            completion_id=f"cmpl_{run_id}",
+            created=0,
+            model_id="gemini-3.1-pro",
+            run=run_obj,
+        )
+        actor_obj = _RobinRunActor(
+            session_id=f"sid_{run_id}",
+            session_key=f"sk_{run_id}",
+            boot_key=f"bk_{run_id}",
+            full_key=f"fk_{run_id}",
+            http_session=cast(aiohttp.ClientSession, _Sf46DummySession()),
+            response=cast(aiohttp.ClientResponse, pq_resp),
+            iterator=_Sf46GateIter(b""),
+            decoder=dec_obj,
+            run=run_obj,
+            ert_response=cast(
+                _RobinErtResponseProtocol,
+                ert_resp,
+            ),
+            credential_id=_SF46_CRED_ID,
+            access_token="",
+            device_id=_SF46_DEVICE_ID,
+        )
+        actor_obj._ert_connect_inflight = _RobinSteerFakeInflightConnect(inflight_task)
+        return actor_obj
+
+    # Group A: closed loop — start coroutine so it suspends, then close loop before cancel
+    orig_deferred_len_a = len(_ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_a = set(_ROBIN_BG_TASKS)
+    closed_loop = asyncio.new_event_loop()
+    closed_task: asyncio.Task[object] | None = None
+    try:
+
+        async def _suspended_on_closed() -> object:
+            await closed_loop.create_future()
+            return None
+
+        closed_task = closed_loop.create_task(_suspended_on_closed())
+        closed_loop.run_until_complete(asyncio.sleep(0))
+        assert not closed_task.done()
+        closed_loop.close()
+        log_destroy_attr = "_log_destroy_pending"
+        setattr(closed_task, log_destroy_attr, False)
+
+        resp_a = _RobinSteerFakeManagedResp()
+        ert_a = _RobinSteerFakeManagedResp()
+        actor_a = _make_real_actor("run_r1_closed_loop_01", resp_a, ert_a, closed_task)
+        ret_a = actor_a.mark_ert_closing()
+        assert ret_a is None
+        assert actor_a._ert_closing is True
+        assert actor_a._ert_connect_inflight is None
+        assert closed_task not in actor_a._ert_inflight_tasks
+
+        # Also exercise _robin_release_parked_stream_sync with a closed-loop inflight task
+        actor_a._ert_connect_inflight = _RobinSteerFakeInflightConnect(closed_task)
+        _robin_release_parked_stream_sync(actor_a)
+        assert ert_a.keep_open is False and ert_a.release_calls >= 1
+        assert resp_a.keep_open is False and resp_a.release_calls >= 1
+    finally:
+        del _ROBIN_DEFERRED_ABORT_CALLBACKS[orig_deferred_len_a:]
+        for t in set(_ROBIN_BG_TASKS) - orig_bg_a:
+            _ROBIN_BG_TASKS.discard(t)
+        if not closed_loop.is_closed():
+            closed_loop.close()
+
+    # Group B: cross-thread running loop — cancel from main thread and verify cancelled() + done_callback cleanup
+    orig_deferred_len_b = len(_ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_b = set(_ROBIN_BG_TASKS)
+    bg_loop = asyncio.new_event_loop()
+    bg_ready = threading.Event()
+    bg_task_holder: list[asyncio.Task[object] | None] = [None]
+
+    def _run_bg_loop() -> None:
+        asyncio.set_event_loop(bg_loop)
+
+        async def _bg_waiter() -> object:
+            await bg_loop.create_future()
+            return None
+
+        bg_task_holder[0] = bg_loop.create_task(_bg_waiter())
+        bg_loop.call_soon(bg_ready.set)
+        bg_loop.run_forever()
+
+    bg_thread = threading.Thread(target=_run_bg_loop, daemon=True)
+    bg_thread.start()
+    try:
+        assert bg_ready.wait(timeout=2.0)
+        bg_task = bg_task_holder[0]
+        assert bg_task is not None
+        resp_b = _RobinSteerFakeManagedResp()
+        ert_b = _RobinSteerFakeManagedResp()
+        actor_b = _make_real_actor("run_r1_xthread_01", resp_b, ert_b, bg_task)
+        ret_b = actor_b.mark_ert_closing()
+        assert ret_b is bg_task
+        actor_b._ert_connect_inflight = _RobinSteerFakeInflightConnect(bg_task)
+        _robin_release_parked_stream_sync(actor_b)
+        # Wait on main thread until background task settles cancelled
+        deadline = time.monotonic() + 2.0
+        while not bg_task.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bg_task.done() is True
+        assert bg_task.cancelled() is True
+        # Give done_callback a moment to run on bg_loop
+        drain_deadline = time.monotonic() + 1.0
+        while (
+            bg_task in actor_b._ert_inflight_tasks and time.monotonic() < drain_deadline
+        ):
+            time.sleep(0.01)
+        assert bg_task not in actor_b._ert_inflight_tasks
+        assert ert_b.release_calls >= 1
+        assert resp_b.release_calls >= 1
+    finally:
+        del _ROBIN_DEFERRED_ABORT_CALLBACKS[orig_deferred_len_b:]
+        for t in set(_ROBIN_BG_TASKS) - orig_bg_b:
+            _ROBIN_BG_TASKS.discard(t)
+        if bg_loop.is_running():
+            bg_loop.call_soon_threadsafe(bg_loop.stop)
+        bg_thread.join(timeout=2.0)
+        bg_task_fin = bg_task_holder[0]
+        if bg_task_fin is not None and not bg_task_fin.done():
+            bg_task_fin.cancel()
+            bg_loop.run_until_complete(
+                asyncio.gather(bg_task_fin, return_exceptions=True)
+            )
+        if not bg_loop.is_closed():
+            bg_loop.close()
+
+    # Group C: TOCTOU RuntimeError during cancel() — safe fallback, no track_set leak
+    orig_deferred_len_c = len(_ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_c = set(_ROBIN_BG_TASKS)
+    toctou_loop = asyncio.new_event_loop()
+    toctou_task: asyncio.Task[object] | None = None
+    orig_cancel: object = None
+    toctou_cancel_attr = "cancel"
+    try:
+
+        async def _toctou_waiter() -> object:
+            await toctou_loop.create_future()
+            return None
+
+        toctou_task = toctou_loop.create_task(_toctou_waiter())
+        orig_cancel = toctou_task.cancel
+
+        def _boom_cancel(msg: object = None) -> bool:
+            _ = msg
+            raise RuntimeError("TOCTOU loop closed during cancel")
+
+        setattr(toctou_task, toctou_cancel_attr, _boom_cancel)
+        resp_c = _RobinSteerFakeManagedResp()
+        ert_c = _RobinSteerFakeManagedResp()
+        actor_c = _make_real_actor("run_r1_toctou_01", resp_c, ert_c, toctou_task)
+        ret_c = actor_c.mark_ert_closing()
+        assert ret_c is None
+        assert toctou_task not in actor_c._ert_inflight_tasks
+        actor_c._ert_connect_inflight = _RobinSteerFakeInflightConnect(toctou_task)
+        _robin_release_parked_stream_sync(actor_c)
+        assert ert_c.release_calls >= 1
+        assert resp_c.release_calls >= 1
+    finally:
+        if toctou_task is not None and orig_cancel is not None:
+            setattr(toctou_task, toctou_cancel_attr, orig_cancel)
+        del _ROBIN_DEFERRED_ABORT_CALLBACKS[orig_deferred_len_c:]
+        for t in set(_ROBIN_BG_TASKS) - orig_bg_c:
+            _ROBIN_BG_TASKS.discard(t)
+        if toctou_task is not None and not toctou_task.done():
+            toctou_task.cancel()
+            toctou_loop.run_until_complete(
+                asyncio.gather(toctou_task, return_exceptions=True)
+            )
+        if not toctou_loop.is_closed():
+            toctou_loop.close()
+
+
 def test_robin_same_boot_key_concurrent_subagents_no_409() -> None:
     """Verify concurrent anonymous subagents sharing the same boot_key do not collide or evict each other, while single-session steer/recovery is preserved."""
     spec = GeminiModelSpec.from_public_id("gemini:app/gemini-4-neon")
@@ -186254,14 +187155,16 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
     reg.park(
         cast(RobinRunActorProtocol, actor_a),
         (shared_bk, "sid_reg_sub_a", "run::run_reg_sub_a"),
+        multi_keys=(shared_bk,),
     )
     reg.park(
         cast(RobinRunActorProtocol, actor_b),
         (shared_bk, "sid_reg_sub_b", "run::run_reg_sub_b"),
+        multi_keys=(shared_bk,),
     )
 
     # Multi-subagent visibility under the same boot_key
-    cands = reg.find_candidates((shared_bk,))
+    cands = reg.find_candidates((shared_bk,), expand_keys=(shared_bk,))
     assert len(cands) == 2
     assert actor_a in cands and actor_b in cands
 
@@ -186281,6 +187184,7 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
     reg.park(
         cast(RobinRunActorProtocol, actor_b),
         (shared_bk,),
+        multi_keys=(shared_bk,),
     )
     iter_keys = list(reg)
     assert "run::run_reg_sub_a" in iter_keys
@@ -186327,7 +187231,14 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
             prod_bk,
             cast(RobinRunActorProtocol, prod_actor_b),
         )
-        assert len(_ROBIN_PARKED_STREAMS.find_candidates((prod_bk,))) == 2
+        assert (
+            len(
+                _ROBIN_PARKED_STREAMS.find_candidates(
+                    (prod_bk,), expand_keys=(prod_bk,)
+                )
+            )
+            == 2
+        )
         for key in list(_ROBIN_PARKED_STREAMS):
             _robin_release_parked_stream_sync(_robin_pop_parked_stream(key))
         assert len(_ROBIN_PARKED_STREAMS) == 0
@@ -186382,6 +187293,612 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
         )
         is True
     )
+
+
+def test_robin_parked_registry_expand_resolve_and_caller_boot_key() -> None:
+    """BUG_REPRO (Rework r1 items 4 & 5): explicit expand_keys isolation, purge_dead non-latest eviction, _resolve_latest_rid symmetry, and caller_boot_key propagation."""
+    # Item 4A: Multi-bucket key expand_keys isolation vs non-multi-bucket single-slot overwrite/clear.
+    reg_iso = _RobinParkedRegistry()
+    shared_multi_key = "bk_shared_multi_iso_01"
+    shared_single_sid = "sid_shared_single_iso_01"
+    actor_old = _RobinSteerFakeRunActor(
+        run_id="run_iso_old",
+        session_id=shared_single_sid,
+        session_key="sk_iso_old",
+        boot_key=shared_multi_key,
+    )
+    actor_new = _RobinSteerFakeRunActor(
+        run_id="run_iso_new",
+        session_id=shared_single_sid,
+        session_key="sk_iso_new",
+        boot_key=shared_multi_key,
+    )
+    reg_iso.park(
+        cast(RobinRunActorProtocol, actor_old),
+        (shared_multi_key, shared_single_sid, "run::run_iso_old"),
+        multi_keys=(shared_multi_key,),
+    )
+    reg_iso.park(
+        cast(RobinRunActorProtocol, actor_new),
+        (shared_multi_key, shared_single_sid, "run::run_iso_new"),
+        multi_keys=(shared_multi_key,),
+    )
+    no_expand = reg_iso.find_candidates((shared_multi_key,))
+    assert no_expand == [actor_new]
+    with_expand = reg_iso.find_candidates(
+        (shared_multi_key,), expand_keys=(shared_multi_key,)
+    )
+    assert len(with_expand) == 2
+    assert actor_old in with_expand and actor_new in with_expand
+    # Non-multi-bucket single-slot key overwrites in place and never falls back to actor_old after pop
+    assert reg_iso.find_candidates(
+        (shared_single_sid,), expand_keys=(shared_single_sid,)
+    ) == [actor_new]
+    assert reg_iso.pop(shared_single_sid, None) is actor_new
+    assert reg_iso.get(shared_single_sid) is None
+    assert shared_single_sid not in reg_iso
+    assert reg_iso.get("run::run_iso_old") is actor_old
+
+    # Item 4B: purge_dead removes non-latest dead actor from same multi-bucket while keeping latest live.
+    reg_purge = _RobinParkedRegistry()
+    purge_bk = "bk_purge_non_latest_01"
+    dead_resp = _Sf46DummyResp()
+    live_resp = _Sf46DummyResp()
+    dead_old = _RobinSteerFakeRunActor(
+        run_id="run_purge_dead_old",
+        session_id="sid_purge_old",
+        session_key="sk_purge_old",
+        boot_key=purge_bk,
+        response=dead_resp,
+    )
+    live_new = _RobinSteerFakeRunActor(
+        run_id="run_purge_live_new",
+        session_id="sid_purge_new",
+        session_key="sk_purge_new",
+        boot_key=purge_bk,
+        response=live_resp,
+    )
+    reg_purge.park(
+        cast(RobinRunActorProtocol, dead_old),
+        (purge_bk, "run::run_purge_dead_old"),
+        multi_keys=(purge_bk,),
+    )
+    reg_purge.park(
+        cast(RobinRunActorProtocol, live_new),
+        (purge_bk, "run::run_purge_live_new"),
+        multi_keys=(purge_bk,),
+    )
+    purged = reg_purge.purge_dead(
+        is_dead=lambda item: item is dead_old, keys=(purge_bk,)
+    )
+    assert purged == [dead_old]
+    assert reg_purge.get("run::run_purge_dead_old") is None
+    assert reg_purge.get("run::run_purge_live_new") is live_new
+    assert reg_purge.get(purge_bk) is live_new
+    assert reg_purge.find_candidates((purge_bk,), expand_keys=(purge_bk,)) == [live_new]
+
+    # Item 4C: _resolve_latest_rid multi-bucket fallback symmetry across get/pop/__contains__/__getitem__/items/__iter__/find_candidates.
+    reg_sym = _RobinParkedRegistry()
+    sym_key = "bk_resolve_latest_sym_01"
+    sym_a = _RobinSteerFakeRunActor(
+        run_id="run_sym_a",
+        session_id="sid_sym_a",
+        session_key="sk_sym_a",
+        boot_key=sym_key,
+    )
+    sym_b = _RobinSteerFakeRunActor(
+        run_id="run_sym_b",
+        session_id="sid_sym_b",
+        session_key="sk_sym_b",
+        boot_key=sym_key,
+    )
+    reg_sym.park(
+        cast(RobinRunActorProtocol, sym_a),
+        (sym_key, "run::run_sym_a"),
+        multi_keys=(sym_key,),
+    )
+    reg_sym.park(
+        cast(RobinRunActorProtocol, sym_b),
+        (sym_key, "run::run_sym_b"),
+        multi_keys=(sym_key,),
+    )
+    # Invalidate the latest slot directly without touching sym_a in _by_run_id / _by_key.
+    # Re-poison _latest_for_key before each operation so every interface independently exercises _resolve_latest_rid fallback.
+    reg_sym._by_run_id.pop("run_sym_b", None)
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert sym_key in reg_sym
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym[sym_key] is sym_a
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.get(sym_key) is sym_a
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.find_candidates((sym_key,)) == [sym_a]
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert (sym_key, sym_a) in list(reg_sym.items())
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert sym_key in list(reg_sym)
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.pop(sym_key, None) is sym_a
+    assert sym_key not in reg_sym
+
+    # Item 5: dual-path caller_boot_key propagation regression (mutation-fail).
+    target_bk = "bk_run_target"
+    distinct_caller_bk = "bk_caller_distinct"
+    run_target = _RobinRunState(
+        run_id="run_caller_bk_target_01",
+        session_key="",
+        client_session_id="",
+        principal_id=_SF46_CRED_ID,
+        boot_key=target_bk,
+        full_key="",
+        conversation_id="conv_caller_bk_01",
+        request_id="req_caller_bk_01",
+        initial_messages=[],
+    )
+    captured_caller_bks: list[str] = []
+    orig_lineage_fn = _is_same_anon_boot_lineage
+
+    def _spy_lineage(
+        cand_run: RobinRunStateProtocol,
+        *,
+        caller_boot_key: str = "",
+        caller_full_key: str = "",
+        caller_session_id: str = "",
+        caller_session_key: str = "",
+        caller_sig: _RobinCallerLineageSig | None = None,
+        require_both_anon: bool = True,
+        default_same_when_unverifiable: bool = True,
+        cand_boot_key: str = "",
+        cand_full_key: str = "",
+        cand_session_id: str = "",
+        cand_session_key: str = "",
+    ) -> bool:
+        captured_caller_bks.append(caller_boot_key)
+        return orig_lineage_fn(
+            cand_run,
+            caller_boot_key=caller_boot_key,
+            caller_full_key=caller_full_key,
+            caller_session_id=caller_session_id,
+            caller_session_key=caller_session_key,
+            caller_sig=caller_sig,
+            require_both_anon=require_both_anon,
+            default_same_when_unverifiable=default_same_when_unverifiable,
+            cand_boot_key=cand_boot_key,
+            cand_full_key=cand_full_key,
+            cand_session_id=cand_session_id,
+            cand_session_key=cand_session_key,
+        )
+
+    _ROBIN_ACTIVE_RUNS[run_target.run_id] = run_target
+    _ve_patch_global("_is_same_anon_boot_lineage", _spy_lineage)
+    try:
+        # Path (a): direct _robin_find_active_steer_run_for_keys call.
+        found_direct = _robin_find_active_steer_run_for_keys(
+            (target_bk,),
+            caller_boot_key=distinct_caller_bk,
+        )
+        assert found_direct is run_target
+        assert captured_caller_bks[-1] == distinct_caller_bk
+
+        # Path (b): production _gemini_resolve_turn_steer_match call.
+        transcript_view = _gemini_parse_transcript(
+            [{"role": "user", "content": "steer ping"}]
+        )
+        _matched, resolved_kind, resolved_run = _gemini_resolve_turn_steer_match(
+            transcript_view,
+            matched_actor=None,
+            actor_kind="",
+            lookup_keys=(target_bk,),
+            boot_key=distinct_caller_bk,
+            full_key="",
+            fork_prompt_needed=False,
+            fork_cancelled=False,
+            post_notice_only=False,
+        )
+        assert resolved_run is run_target
+        assert resolved_kind == TurnRequestKind.CONCURRENT_MID_TURN_STEER
+        assert len(captured_caller_bks) == 2
+        assert captured_caller_bks[-1] == distinct_caller_bk
+    finally:
+        _ve_patch_global("_is_same_anon_boot_lineage", orig_lineage_fn)
+        _ROBIN_ACTIVE_RUNS.pop(run_target.run_id, None)
+
+    # Rework r2 Group 1: White-box single-slot _resolve_latest_rid no-fallback across all 8 read APIs (independent re-poisoning).
+    def _make_poisoned_single_slot() -> tuple[
+        _RobinParkedRegistry,
+        str,
+        _RobinSteerFakeRunActor,
+    ]:
+        reg_p = _RobinParkedRegistry()
+        key_p = "sk_single_slot_poison_01"
+        old_p = _RobinSteerFakeRunActor(
+            run_id="run_poison_old",
+            session_id="sid_poison_old",
+            session_key=key_p,
+            boot_key="bk_poison_old",
+        )
+        new_p = _RobinSteerFakeRunActor(
+            run_id="run_poison_new",
+            session_id="sid_poison_new",
+            session_key=key_p,
+            boot_key="bk_poison_new",
+        )
+        reg_p.park(
+            cast(RobinRunActorProtocol, old_p),
+            (key_p, "run::run_poison_old"),
+        )
+        reg_p.park(
+            cast(RobinRunActorProtocol, new_p),
+            (key_p, "run::run_poison_new"),
+        )
+        # Poison: non-multi-bucket key holds both rids in _by_key while latest rid is evicted from _by_run_id
+        reg_p._by_key[key_p] = {"run_poison_old", "run_poison_new"}
+        reg_p._latest_for_key[key_p] = "run_poison_new"
+        reg_p._by_run_id.pop("run_poison_new", None)
+        assert key_p not in reg_p._multi_bucket_keys
+        return reg_p, key_p, old_p
+
+    # 1) get(k)
+    reg_p1, k_p1, old_p1 = _make_poisoned_single_slot()
+    assert reg_p1.get(k_p1) is None
+    assert k_p1 not in reg_p1._by_key and k_p1 not in reg_p1._latest_for_key
+    assert reg_p1.get("run::run_poison_old") is old_p1
+
+    # 2) k in reg
+    reg_p2, k_p2, old_p2 = _make_poisoned_single_slot()
+    assert (k_p2 in reg_p2) is False
+    assert k_p2 not in reg_p2._by_key and k_p2 not in reg_p2._latest_for_key
+    assert reg_p2.get("run::run_poison_old") is old_p2
+
+    # 3) reg[k] -> KeyError
+    reg_p3, k_p3, old_p3 = _make_poisoned_single_slot()
+    got_key_err = False
+    try:
+        _ = reg_p3[k_p3]
+    except KeyError:
+        got_key_err = True
+    assert got_key_err is True
+    assert k_p3 not in reg_p3._by_key and k_p3 not in reg_p3._latest_for_key
+    assert reg_p3.get("run::run_poison_old") is old_p3
+
+    # 4) pop(k, None)
+    reg_p4, k_p4, old_p4 = _make_poisoned_single_slot()
+    assert reg_p4.pop(k_p4, None) is None
+    assert k_p4 not in reg_p4._by_key and k_p4 not in reg_p4._latest_for_key
+    assert reg_p4.get("run::run_poison_old") is old_p4
+
+    # 5) items()
+    reg_p5, k_p5, old_p5 = _make_poisoned_single_slot()
+    items_p5 = list(reg_p5.items())
+    assert all(k != k_p5 for k, _ in items_p5)
+    assert k_p5 not in reg_p5._by_key and k_p5 not in reg_p5._latest_for_key
+    assert reg_p5.get("run::run_poison_old") is old_p5
+
+    # 6) list(reg) (__iter__)
+    reg_p6, k_p6, old_p6 = _make_poisoned_single_slot()
+    iter_p6 = list(reg_p6)
+    assert k_p6 not in iter_p6
+    assert "run::run_poison_old" in iter_p6
+    assert k_p6 not in reg_p6._by_key and k_p6 not in reg_p6._latest_for_key
+    assert reg_p6.get("run::run_poison_old") is old_p6
+
+    # 7) keys()
+    reg_p7, k_p7, old_p7 = _make_poisoned_single_slot()
+    keys_p7 = reg_p7.keys()
+    assert k_p7 not in keys_p7
+    assert "run::run_poison_old" in keys_p7
+    assert k_p7 not in reg_p7._by_key and k_p7 not in reg_p7._latest_for_key
+    assert reg_p7.get("run::run_poison_old") is old_p7
+
+    # 8) find_candidates((k,), expand_keys=(k,))
+    reg_p8, k_p8, old_p8 = _make_poisoned_single_slot()
+    assert reg_p8.find_candidates((k_p8,), expand_keys=(k_p8,)) == []
+    assert k_p8 not in reg_p8._by_key and k_p8 not in reg_p8._latest_for_key
+    assert reg_p8.get("run::run_poison_old") is old_p8
+
+    # Rework r2 Group 2: Explicit-ID session single-slot protection + reverse evict(old_actor) protection.
+    exp_sid, exp_bk, exp_fk = _dsh_conversation_keys(
+        _SF46_CRED_ID,
+        [{"role": "user", "content": "explicit session hello"}],
+        body={"session_id": "sid_explicit_single_slot_01"},
+    )
+    assert exp_bk == exp_fk and bool(exp_bk)
+    assert _robin_anon_multi_boot_keys(exp_bk, exp_fk, exp_bk) == ()
+
+    # Group 2A: reverse evict(old_actor) must not disturb new_actor's single-slot bindings
+    exp_old_a = _RobinSteerFakeRunActor(
+        run_id="run_exp_rev_old",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    exp_old_a.run.steer_pending = True
+    exp_new_a = _RobinSteerFakeRunActor(
+        run_id="run_exp_rev_new",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    try:
+        _robin_park_stream(
+            exp_sid,
+            cast(RobinRunActorProtocol, exp_old_a),
+        )
+        _robin_park_stream(
+            exp_sid,
+            cast(RobinRunActorProtocol, exp_new_a),
+        )
+        _ROBIN_PARKED_STREAMS.evict(
+            cast(RobinRunActorProtocol, exp_old_a),
+            extra_keys=(exp_sid, exp_bk),
+        )
+        assert _ROBIN_PARKED_STREAMS.get(exp_sid) is exp_new_a
+        assert _ROBIN_PARKED_STREAMS.get(exp_bk) is exp_new_a
+        assert _ROBIN_PARKED_STREAMS.get(exp_fk) is exp_new_a
+        assert _ROBIN_PARKED_STREAMS.get("run::run_exp_rev_new") is exp_new_a
+    finally:
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, exp_old_a),
+            exp_sid,
+        )
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, exp_new_a),
+            exp_sid,
+        )
+
+    # Group 2B: pop/evict(new_actor) clears all four single-slot keys while old_actor survives via run::rid & unique_actors()
+    exp_old_b = _RobinSteerFakeRunActor(
+        run_id="run_exp_fwd_old",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    exp_old_b.run.steer_pending = True
+    exp_new_b = _RobinSteerFakeRunActor(
+        run_id="run_exp_fwd_new",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    try:
+        _robin_park_stream(
+            exp_sid,
+            cast(RobinRunActorProtocol, exp_old_b),
+        )
+        _robin_park_stream(
+            exp_sid,
+            cast(RobinRunActorProtocol, exp_new_b),
+        )
+        popped_new = _robin_pop_parked_stream(exp_sid)
+        assert popped_new is exp_new_b
+        _ROBIN_PARKED_STREAMS.evict(
+            cast(RobinRunActorProtocol, exp_new_b),
+            extra_keys=(exp_sid, exp_bk, exp_fk),
+        )
+        for check_k in (exp_sid, exp_bk, exp_fk):
+            assert _ROBIN_PARKED_STREAMS.get(check_k) is None
+            assert check_k not in _ROBIN_PARKED_STREAMS
+            assert (
+                _ROBIN_PARKED_STREAMS.find_candidates(
+                    (check_k,), expand_keys=(check_k,)
+                )
+                == []
+            )
+        assert _ROBIN_PARKED_STREAMS.get("run::run_exp_fwd_old") is exp_old_b
+        assert exp_old_b in _ROBIN_PARKED_STREAMS.unique_actors()
+    finally:
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, exp_old_b),
+            exp_sid,
+        )
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, exp_new_b),
+            exp_sid,
+        )
+
+    # Rework r2 Group 3: Anonymous Turn 1 (B) + Turn 2 (A) sibling coexistence + dual _robin_resolve_parked_actor_for_turn + ::fork:: negative.
+    anon_shared_bk = "bk_anon_r2_coexist_01"
+    anon_full_a = "full_anon_r2_sub_a_01"
+    tc_sub_b = "call_r2_coexist_sub_b"
+    tc_sub_a = "call_r2_coexist_sub_a"
+    actor_sub_b = _RobinSteerFakeRunActor(
+        run_id="run_r2_coexist_sub_b",
+        session_id=anon_shared_bk,
+        session_key=anon_shared_bk,
+        boot_key=anon_shared_bk,
+        full_key="",
+        response=_Sf46DummyResp(),
+    )
+    actor_sub_b.run.execution_state = "WAITING_TOOLS"
+    actor_sub_b.pending_tool_calls = [{"id": tc_sub_b, "type": "function"}]
+    actor_sub_a = _RobinSteerFakeRunActor(
+        run_id="run_r2_coexist_sub_a",
+        session_id=anon_full_a,
+        session_key=anon_full_a,
+        boot_key=anon_shared_bk,
+        full_key=anon_full_a,
+        response=_Sf46DummyResp(),
+    )
+    actor_sub_a.run.execution_state = "WAITING_TOOLS"
+    actor_sub_a.pending_tool_calls = [{"id": tc_sub_a, "type": "function"}]
+    try:
+        _robin_park_stream(
+            anon_shared_bk,
+            cast(RobinRunActorProtocol, actor_sub_b),
+        )
+        _robin_park_stream(
+            anon_full_a,
+            cast(RobinRunActorProtocol, actor_sub_a),
+        )
+        coexist_cands = _ROBIN_PARKED_STREAMS.find_candidates(
+            (anon_shared_bk,), expand_keys=(anon_shared_bk,)
+        )
+        assert actor_sub_b in coexist_cands and actor_sub_a in coexist_cands
+
+        msgs_b: list[dict[str, object]] = [
+            {"role": "user", "content": "shared subagent prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_sub_b,
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": tc_sub_b, "content": "ok_b"},
+        ]
+        tv_b = _gemini_parse_transcript(msgs_b)
+        matched_b, kind_b, _ = _robin_resolve_parked_actor_for_turn(
+            tv_b,
+            session_id=anon_shared_bk,
+            session_key=anon_shared_bk,
+            boot_key=anon_shared_bk,
+            full_key="",
+            pop_matched=False,
+            messages=msgs_b,
+        )
+        assert matched_b is actor_sub_b
+        assert kind_b == "IN_FLIGHT_TOOL_CONTINUATION"
+
+        msgs_a: list[dict[str, object]] = [
+            {"role": "user", "content": "shared subagent prompt"},
+            {"role": "assistant", "content": "turn 1 done"},
+            {"role": "user", "content": "turn 2 work"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_sub_a,
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": tc_sub_a, "content": "ok_a"},
+        ]
+        tv_a = _gemini_parse_transcript(msgs_a)
+        matched_a, kind_a, _ = _robin_resolve_parked_actor_for_turn(
+            tv_a,
+            session_id=anon_full_a,
+            session_key=anon_full_a,
+            boot_key=anon_shared_bk,
+            full_key=anon_full_a,
+            pop_matched=False,
+            messages=msgs_a,
+        )
+        assert matched_a is actor_sub_a
+        assert kind_a == "IN_FLIGHT_TOOL_CONTINUATION"
+
+        # Evict A: A's single-slot keys clear to None while shared boot_key falls back to B
+        _ROBIN_PARKED_STREAMS.evict(
+            cast(RobinRunActorProtocol, actor_sub_a),
+            extra_keys=(anon_full_a, anon_shared_bk),
+        )
+        assert _ROBIN_PARKED_STREAMS.get(anon_full_a) is None
+        assert anon_full_a not in _ROBIN_PARKED_STREAMS
+        assert _ROBIN_PARKED_STREAMS.get(anon_shared_bk) is actor_sub_b
+    finally:
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, actor_sub_b),
+            anon_shared_bk,
+        )
+        _robin_evict_specific_parked_actor(
+            cast(RobinRunActorProtocol, actor_sub_a),
+            anon_full_a,
+        )
+
+    # ::fork:: negative check: even when boot_key != full_key, fork returns ()
+    assert (
+        _robin_anon_multi_boot_keys(
+            "bk_fork_neg_01", "fk_fork_neg_01", "sk_parent::fork::f1"
+        )
+        == ()
+    )
+    assert (
+        _robin_anon_multi_boot_keys("bk_fork_neg_01", "", "sk_parent::fork::f2") == ()
+    )
+
+    # Rework r2 Group 4: __setitem__ / clear() / multi_keys intersection filtering & empty-bucket cleanup.
+    reg_g4 = _RobinParkedRegistry()
+    g4_single_k = "sk_r2_g4_single"
+    g4_multi_k = "bk_r2_g4_multi"
+    g4_a = _RobinSteerFakeRunActor(
+        run_id="run_r2_g4_a",
+        session_id="sid_r2_g4_a",
+        session_key=g4_single_k,
+        boot_key=g4_multi_k,
+    )
+    g4_b = _RobinSteerFakeRunActor(
+        run_id="run_r2_g4_b",
+        session_id="sid_r2_g4_b",
+        session_key=g4_single_k,
+        boot_key=g4_multi_k,
+    )
+    # park multi_keys filtering: only keys ∩ multi_set (non-empty, non-run::) enter _multi_bucket_keys
+    reg_g4.park(
+        cast(RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+        multi_keys=(g4_multi_k, "unlisted_key", "run::run_r2_g4_a"),
+    )
+    assert g4_multi_k in reg_g4._multi_bucket_keys
+    assert "unlisted_key" not in reg_g4._multi_bucket_keys
+    assert "run::run_r2_g4_a" not in reg_g4._multi_bucket_keys
+
+    # __setitem__ ignores empty key and bare "run::"
+    reg_g4[""] = cast(RobinRunActorProtocol, g4_a)
+    reg_g4["run::"] = cast(RobinRunActorProtocol, g4_a)
+    assert "" not in reg_g4._by_key
+    assert "run::" not in reg_g4._by_key
+
+    # __setitem__ on single-slot key overwrites in place without removing old rid from _by_run_id
+    reg_g4[g4_single_k] = cast(RobinRunActorProtocol, g4_a)
+    reg_g4[g4_single_k] = cast(RobinRunActorProtocol, g4_b)
+    assert reg_g4._by_key[g4_single_k] == {"run_r2_g4_b"}
+    assert reg_g4.get("run::run_r2_g4_a") is g4_a
+
+    # __setitem__ on registered multi-bucket key appends (preserves multi-bucket tier)
+    reg_g4[g4_multi_k] = cast(RobinRunActorProtocol, g4_b)
+    assert reg_g4._by_key[g4_multi_k] == {"run_r2_g4_a", "run_r2_g4_b"}
+    assert len(reg_g4.find_candidates((g4_multi_k,), expand_keys=(g4_multi_k,))) == 2
+
+    # Empty bucket clears _multi_bucket_keys
+    reg_g4.evict(cast(RobinRunActorProtocol, g4_a))
+    reg_g4.evict(cast(RobinRunActorProtocol, g4_b))
+    assert g4_multi_k not in reg_g4._multi_bucket_keys
+
+    # clear() wipes _multi_bucket_keys and reusing same key without multi_keys reverts to single-slot
+    reg_g4.park(
+        cast(RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+        multi_keys=(g4_multi_k,),
+    )
+    assert g4_multi_k in reg_g4._multi_bucket_keys
+    reg_g4.clear()
+    assert not reg_g4._multi_bucket_keys
+    reg_g4.park(
+        cast(RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+    )
+    reg_g4.park(
+        cast(RobinRunActorProtocol, g4_b),
+        (g4_multi_k, "run::run_r2_g4_b"),
+    )
+    assert g4_multi_k not in reg_g4._multi_bucket_keys
+    assert reg_g4._by_key[g4_multi_k] == {"run_r2_g4_b"}
+    assert reg_g4.pop(g4_multi_k, None) is g4_b
+    assert reg_g4.get(g4_multi_k) is None
 
 
 def test_robin_h2_mux_draining_ping_4states_and_actor_preservation() -> None:
@@ -189431,6 +190948,7 @@ def run_self_tests() -> None:
         test_robin_handover_preserve_before_clear_on_error,
         test_robin_activate_veh_mcp_server_atomic_ack,
         test_robin_internal_veh_steer_ack_before_drain_and_bounded_cancel_reclaim,
+        test_robin_internal_steer_ert_handover_dedup_guard_and_ack_fail,
         test_robin_superseded_active_drain_and_pre_identity_pause,
         test_robin_steer_pending_window_and_open_stream_observability,
         test_robin_retry_after_naive_utc_and_bounded_cap,
@@ -189440,8 +190958,10 @@ def run_self_tests() -> None:
         test_robin_handover_release_protocol_and_debug_log,
         test_robin_release_parked_stream_sync_uses_protocol_and_cancels_inflight,
         test_robin_aclose_response_unified_cancel_and_dual_clear,
+        test_robin_loop_lifecycle_closed_cross_thread_and_toctou,
         test_robin_same_boot_key_concurrent_subagents_no_409,
         test_robin_parked_registry_multi_subagent_and_compat_drain,
+        test_robin_parked_registry_expand_resolve_and_caller_boot_key,
         test_robin_h2_mux_draining_ping_4states_and_actor_preservation,
         test_ert_ping_two_stage_debounce_singleflight_and_four_way_status,
         test_relay_peer_default_disabled_no_socket_created,

@@ -10,6 +10,7 @@ import aiohttp
 import ve.core.config as _m_ve_core_config
 import ve.gemini.common.contracts as _m_ve_gemini_common_contracts
 import ve.gemini.common.models as _m_ve_gemini_common_models
+import ve.gemini.common.store as _m_ve_gemini_common_store
 import ve.gemini.robin.actor as _m_ve_gemini_robin_actor
 import ve.gemini.robin.client as _m_ve_gemini_robin_client
 import ve.gemini.robin.payload as _m_ve_gemini_robin_payload
@@ -17,6 +18,7 @@ import ve.gemini.robin.projectors as _m_ve_gemini_robin_projectors
 import ve.gemini.robin.state as _m_ve_gemini_robin_state
 import ve.gemini.robin.stream_decoder as _m_ve_gemini_robin_stream_decoder
 import ve.gemini.robin.tool_ledger as _m_ve_gemini_robin_tool_ledger
+from ve.core.paths import _ve_patch_global
 from ve.gemini.robin.test._robin_steer_fakes import (
     _SF46_CRED_ID,
     _RobinSteerFakeErtResp,
@@ -485,14 +487,16 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
     reg.park(
         cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_a),
         (shared_bk, "sid_reg_sub_a", "run::run_reg_sub_a"),
+        multi_keys=(shared_bk,),
     )
     reg.park(
         cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_b),
         (shared_bk, "sid_reg_sub_b", "run::run_reg_sub_b"),
+        multi_keys=(shared_bk,),
     )
 
     # Multi-subagent visibility under the same boot_key
-    cands = reg.find_candidates((shared_bk,))
+    cands = reg.find_candidates((shared_bk,), expand_keys=(shared_bk,))
     assert len(cands) == 2
     assert actor_a in cands and actor_b in cands
 
@@ -512,6 +516,7 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
     reg.park(
         cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_b),
         (shared_bk,),
+        multi_keys=(shared_bk,),
     )
     iter_keys = list(reg)
     assert "run::run_reg_sub_a" in iter_keys
@@ -561,7 +566,7 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
         assert (
             len(
                 _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.find_candidates(
-                    (prod_bk,)
+                    (prod_bk,), expand_keys=(prod_bk,)
                 )
             )
             == 2
@@ -622,3 +627,640 @@ def test_robin_parked_registry_multi_subagent_and_compat_drain() -> None:
         )
         is True
     )
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_parked_registry_expand_resolve_and_caller_boot_key() -> None:
+    """BUG_REPRO (Rework r1 items 4 & 5): explicit expand_keys isolation, purge_dead non-latest eviction, _resolve_latest_rid symmetry, and caller_boot_key propagation."""
+    # Item 4A: Multi-bucket key expand_keys isolation vs non-multi-bucket single-slot overwrite/clear.
+    reg_iso = _m_ve_gemini_common_models._RobinParkedRegistry()
+    shared_multi_key = "bk_shared_multi_iso_01"
+    shared_single_sid = "sid_shared_single_iso_01"
+    actor_old = _RobinSteerFakeRunActor(
+        run_id="run_iso_old",
+        session_id=shared_single_sid,
+        session_key="sk_iso_old",
+        boot_key=shared_multi_key,
+    )
+    actor_new = _RobinSteerFakeRunActor(
+        run_id="run_iso_new",
+        session_id=shared_single_sid,
+        session_key="sk_iso_new",
+        boot_key=shared_multi_key,
+    )
+    reg_iso.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_old),
+        (shared_multi_key, shared_single_sid, "run::run_iso_old"),
+        multi_keys=(shared_multi_key,),
+    )
+    reg_iso.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_new),
+        (shared_multi_key, shared_single_sid, "run::run_iso_new"),
+        multi_keys=(shared_multi_key,),
+    )
+    no_expand = reg_iso.find_candidates((shared_multi_key,))
+    assert no_expand == [actor_new]
+    with_expand = reg_iso.find_candidates(
+        (shared_multi_key,), expand_keys=(shared_multi_key,)
+    )
+    assert len(with_expand) == 2
+    assert actor_old in with_expand and actor_new in with_expand
+    # Non-multi-bucket single-slot key overwrites in place and never falls back to actor_old after pop
+    assert reg_iso.find_candidates(
+        (shared_single_sid,), expand_keys=(shared_single_sid,)
+    ) == [actor_new]
+    assert reg_iso.pop(shared_single_sid, None) is actor_new
+    assert reg_iso.get(shared_single_sid) is None
+    assert shared_single_sid not in reg_iso
+    assert reg_iso.get("run::run_iso_old") is actor_old
+
+    # Item 4B: purge_dead removes non-latest dead actor from same multi-bucket while keeping latest live.
+    reg_purge = _m_ve_gemini_common_models._RobinParkedRegistry()
+    purge_bk = "bk_purge_non_latest_01"
+    dead_resp = _Sf46DummyResp()
+    live_resp = _Sf46DummyResp()
+    dead_old = _RobinSteerFakeRunActor(
+        run_id="run_purge_dead_old",
+        session_id="sid_purge_old",
+        session_key="sk_purge_old",
+        boot_key=purge_bk,
+        response=dead_resp,
+    )
+    live_new = _RobinSteerFakeRunActor(
+        run_id="run_purge_live_new",
+        session_id="sid_purge_new",
+        session_key="sk_purge_new",
+        boot_key=purge_bk,
+        response=live_resp,
+    )
+    reg_purge.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, dead_old),
+        (purge_bk, "run::run_purge_dead_old"),
+        multi_keys=(purge_bk,),
+    )
+    reg_purge.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, live_new),
+        (purge_bk, "run::run_purge_live_new"),
+        multi_keys=(purge_bk,),
+    )
+    purged = reg_purge.purge_dead(
+        is_dead=lambda item: item is dead_old, keys=(purge_bk,)
+    )
+    assert purged == [dead_old]
+    assert reg_purge.get("run::run_purge_dead_old") is None
+    assert reg_purge.get("run::run_purge_live_new") is live_new
+    assert reg_purge.get(purge_bk) is live_new
+    assert reg_purge.find_candidates((purge_bk,), expand_keys=(purge_bk,)) == [live_new]
+
+    # Item 4C: _resolve_latest_rid multi-bucket fallback symmetry across get/pop/__contains__/__getitem__/items/__iter__/find_candidates.
+    reg_sym = _m_ve_gemini_common_models._RobinParkedRegistry()
+    sym_key = "bk_resolve_latest_sym_01"
+    sym_a = _RobinSteerFakeRunActor(
+        run_id="run_sym_a",
+        session_id="sid_sym_a",
+        session_key="sk_sym_a",
+        boot_key=sym_key,
+    )
+    sym_b = _RobinSteerFakeRunActor(
+        run_id="run_sym_b",
+        session_id="sid_sym_b",
+        session_key="sk_sym_b",
+        boot_key=sym_key,
+    )
+    reg_sym.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, sym_a),
+        (sym_key, "run::run_sym_a"),
+        multi_keys=(sym_key,),
+    )
+    reg_sym.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, sym_b),
+        (sym_key, "run::run_sym_b"),
+        multi_keys=(sym_key,),
+    )
+    # Invalidate the latest slot directly without touching sym_a in _by_run_id / _by_key.
+    # Re-poison _latest_for_key before each operation so every interface independently exercises _resolve_latest_rid fallback.
+    reg_sym._by_run_id.pop("run_sym_b", None)
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert sym_key in reg_sym
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym[sym_key] is sym_a
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.get(sym_key) is sym_a
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.find_candidates((sym_key,)) == [sym_a]
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert (sym_key, sym_a) in list(reg_sym.items())
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert sym_key in list(reg_sym)
+    reg_sym._latest_for_key[sym_key] = "run_sym_b"
+    assert reg_sym.pop(sym_key, None) is sym_a
+    assert sym_key not in reg_sym
+
+    # Item 5: dual-path caller_boot_key propagation regression (mutation-fail).
+    target_bk = "bk_run_target"
+    distinct_caller_bk = "bk_caller_distinct"
+    run_target = _m_ve_gemini_robin_projectors._RobinRunState(
+        run_id="run_caller_bk_target_01",
+        session_key="",
+        client_session_id="",
+        principal_id=_SF46_CRED_ID,
+        boot_key=target_bk,
+        full_key="",
+        conversation_id="conv_caller_bk_01",
+        request_id="req_caller_bk_01",
+        initial_messages=[],
+    )
+    captured_caller_bks: list[str] = []
+    orig_lineage_fn = _m_ve_gemini_robin_state._is_same_anon_boot_lineage
+
+    def _spy_lineage(
+        cand_run: _m_ve_gemini_common_contracts.RobinRunStateProtocol,
+        *,
+        caller_boot_key: str = "",
+        caller_full_key: str = "",
+        caller_session_id: str = "",
+        caller_session_key: str = "",
+        caller_sig: _m_ve_gemini_robin_state._RobinCallerLineageSig | None = None,
+        require_both_anon: bool = True,
+        default_same_when_unverifiable: bool = True,
+        cand_boot_key: str = "",
+        cand_full_key: str = "",
+        cand_session_id: str = "",
+        cand_session_key: str = "",
+    ) -> bool:
+        captured_caller_bks.append(caller_boot_key)
+        return orig_lineage_fn(
+            cand_run,
+            caller_boot_key=caller_boot_key,
+            caller_full_key=caller_full_key,
+            caller_session_id=caller_session_id,
+            caller_session_key=caller_session_key,
+            caller_sig=caller_sig,
+            require_both_anon=require_both_anon,
+            default_same_when_unverifiable=default_same_when_unverifiable,
+            cand_boot_key=cand_boot_key,
+            cand_full_key=cand_full_key,
+            cand_session_id=cand_session_id,
+            cand_session_key=cand_session_key,
+        )
+
+    _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS[run_target.run_id] = run_target
+    _ve_patch_global("_is_same_anon_boot_lineage", _spy_lineage)
+    try:
+        # Path (a): direct _robin_find_active_steer_run_for_keys call.
+        found_direct = _m_ve_gemini_robin_state._robin_find_active_steer_run_for_keys(
+            (target_bk,),
+            caller_boot_key=distinct_caller_bk,
+        )
+        assert found_direct is run_target
+        assert captured_caller_bks[-1] == distinct_caller_bk
+
+        # Path (b): production _gemini_resolve_turn_steer_match call.
+        transcript_view = _m_ve_gemini_robin_payload._gemini_parse_transcript(
+            [{"role": "user", "content": "steer ping"}]
+        )
+        _matched, resolved_kind, resolved_run = (
+            _m_ve_gemini_robin_actor._gemini_resolve_turn_steer_match(
+                transcript_view,
+                matched_actor=None,
+                actor_kind="",
+                lookup_keys=(target_bk,),
+                boot_key=distinct_caller_bk,
+                full_key="",
+                fork_prompt_needed=False,
+                fork_cancelled=False,
+                post_notice_only=False,
+            )
+        )
+        assert resolved_run is run_target
+        assert (
+            resolved_kind
+            == _m_ve_gemini_robin_actor.TurnRequestKind.CONCURRENT_MID_TURN_STEER
+        )
+        assert len(captured_caller_bks) == 2
+        assert captured_caller_bks[-1] == distinct_caller_bk
+    finally:
+        _ve_patch_global("_is_same_anon_boot_lineage", orig_lineage_fn)
+        _m_ve_gemini_robin_state._ROBIN_ACTIVE_RUNS.pop(run_target.run_id, None)
+
+    # Rework r2 Group 1: White-box single-slot _resolve_latest_rid no-fallback across all 8 read APIs (independent re-poisoning).
+    def _make_poisoned_single_slot() -> tuple[
+        _m_ve_gemini_common_models._RobinParkedRegistry,
+        str,
+        _RobinSteerFakeRunActor,
+    ]:
+        reg_p = _m_ve_gemini_common_models._RobinParkedRegistry()
+        key_p = "sk_single_slot_poison_01"
+        old_p = _RobinSteerFakeRunActor(
+            run_id="run_poison_old",
+            session_id="sid_poison_old",
+            session_key=key_p,
+            boot_key="bk_poison_old",
+        )
+        new_p = _RobinSteerFakeRunActor(
+            run_id="run_poison_new",
+            session_id="sid_poison_new",
+            session_key=key_p,
+            boot_key="bk_poison_new",
+        )
+        reg_p.park(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, old_p),
+            (key_p, "run::run_poison_old"),
+        )
+        reg_p.park(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, new_p),
+            (key_p, "run::run_poison_new"),
+        )
+        # Poison: non-multi-bucket key holds both rids in _by_key while latest rid is evicted from _by_run_id
+        reg_p._by_key[key_p] = {"run_poison_old", "run_poison_new"}
+        reg_p._latest_for_key[key_p] = "run_poison_new"
+        reg_p._by_run_id.pop("run_poison_new", None)
+        assert key_p not in reg_p._multi_bucket_keys
+        return reg_p, key_p, old_p
+
+    # 1) get(k)
+    reg_p1, k_p1, old_p1 = _make_poisoned_single_slot()
+    assert reg_p1.get(k_p1) is None
+    assert k_p1 not in reg_p1._by_key and k_p1 not in reg_p1._latest_for_key
+    assert reg_p1.get("run::run_poison_old") is old_p1
+
+    # 2) k in reg
+    reg_p2, k_p2, old_p2 = _make_poisoned_single_slot()
+    assert (k_p2 in reg_p2) is False
+    assert k_p2 not in reg_p2._by_key and k_p2 not in reg_p2._latest_for_key
+    assert reg_p2.get("run::run_poison_old") is old_p2
+
+    # 3) reg[k] -> KeyError
+    reg_p3, k_p3, old_p3 = _make_poisoned_single_slot()
+    got_key_err = False
+    try:
+        _ = reg_p3[k_p3]
+    except KeyError:
+        got_key_err = True
+    assert got_key_err is True
+    assert k_p3 not in reg_p3._by_key and k_p3 not in reg_p3._latest_for_key
+    assert reg_p3.get("run::run_poison_old") is old_p3
+
+    # 4) pop(k, None)
+    reg_p4, k_p4, old_p4 = _make_poisoned_single_slot()
+    assert reg_p4.pop(k_p4, None) is None
+    assert k_p4 not in reg_p4._by_key and k_p4 not in reg_p4._latest_for_key
+    assert reg_p4.get("run::run_poison_old") is old_p4
+
+    # 5) items()
+    reg_p5, k_p5, old_p5 = _make_poisoned_single_slot()
+    items_p5 = list(reg_p5.items())
+    assert all(k != k_p5 for k, _ in items_p5)
+    assert k_p5 not in reg_p5._by_key and k_p5 not in reg_p5._latest_for_key
+    assert reg_p5.get("run::run_poison_old") is old_p5
+
+    # 6) list(reg) (__iter__)
+    reg_p6, k_p6, old_p6 = _make_poisoned_single_slot()
+    iter_p6 = list(reg_p6)
+    assert k_p6 not in iter_p6
+    assert "run::run_poison_old" in iter_p6
+    assert k_p6 not in reg_p6._by_key and k_p6 not in reg_p6._latest_for_key
+    assert reg_p6.get("run::run_poison_old") is old_p6
+
+    # 7) keys()
+    reg_p7, k_p7, old_p7 = _make_poisoned_single_slot()
+    keys_p7 = reg_p7.keys()
+    assert k_p7 not in keys_p7
+    assert "run::run_poison_old" in keys_p7
+    assert k_p7 not in reg_p7._by_key and k_p7 not in reg_p7._latest_for_key
+    assert reg_p7.get("run::run_poison_old") is old_p7
+
+    # 8) find_candidates((k,), expand_keys=(k,))
+    reg_p8, k_p8, old_p8 = _make_poisoned_single_slot()
+    assert reg_p8.find_candidates((k_p8,), expand_keys=(k_p8,)) == []
+    assert k_p8 not in reg_p8._by_key and k_p8 not in reg_p8._latest_for_key
+    assert reg_p8.get("run::run_poison_old") is old_p8
+
+    # Rework r2 Group 2: Explicit-ID session single-slot protection + reverse evict(old_actor) protection.
+    exp_sid, exp_bk, exp_fk = _m_ve_gemini_common_store._dsh_conversation_keys(
+        _SF46_CRED_ID,
+        [{"role": "user", "content": "explicit session hello"}],
+        body={"session_id": "sid_explicit_single_slot_01"},
+    )
+    assert exp_bk == exp_fk and bool(exp_bk)
+    assert (
+        _m_ve_gemini_robin_state._robin_anon_multi_boot_keys(exp_bk, exp_fk, exp_bk)
+        == ()
+    )
+
+    # Group 2A: reverse evict(old_actor) must not disturb new_actor's single-slot bindings
+    exp_old_a = _RobinSteerFakeRunActor(
+        run_id="run_exp_rev_old",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    exp_old_a.run.steer_pending = True
+    exp_new_a = _RobinSteerFakeRunActor(
+        run_id="run_exp_rev_new",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    try:
+        _m_ve_gemini_robin_state._robin_park_stream(
+            exp_sid,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_old_a),
+        )
+        _m_ve_gemini_robin_state._robin_park_stream(
+            exp_sid,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_new_a),
+        )
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.evict(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_old_a),
+            extra_keys=(exp_sid, exp_bk),
+        )
+        assert _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(exp_sid) is exp_new_a
+        assert _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(exp_bk) is exp_new_a
+        assert _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(exp_fk) is exp_new_a
+        assert (
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get("run::run_exp_rev_new")
+            is exp_new_a
+        )
+    finally:
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_old_a),
+            exp_sid,
+        )
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_new_a),
+            exp_sid,
+        )
+
+    # Group 2B: pop/evict(new_actor) clears all four single-slot keys while old_actor survives via run::rid & unique_actors()
+    exp_old_b = _RobinSteerFakeRunActor(
+        run_id="run_exp_fwd_old",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    exp_old_b.run.steer_pending = True
+    exp_new_b = _RobinSteerFakeRunActor(
+        run_id="run_exp_fwd_new",
+        session_id=exp_sid,
+        session_key=exp_bk,
+        boot_key=exp_bk,
+        full_key=exp_fk,
+        response=_Sf46DummyResp(),
+    )
+    try:
+        _m_ve_gemini_robin_state._robin_park_stream(
+            exp_sid,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_old_b),
+        )
+        _m_ve_gemini_robin_state._robin_park_stream(
+            exp_sid,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_new_b),
+        )
+        popped_new = _m_ve_gemini_robin_state._robin_pop_parked_stream(exp_sid)
+        assert popped_new is exp_new_b
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.evict(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_new_b),
+            extra_keys=(exp_sid, exp_bk, exp_fk),
+        )
+        for check_k in (exp_sid, exp_bk, exp_fk):
+            assert _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(check_k) is None
+            assert check_k not in _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS
+            assert (
+                _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.find_candidates(
+                    (check_k,), expand_keys=(check_k,)
+                )
+                == []
+            )
+        assert (
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get("run::run_exp_fwd_old")
+            is exp_old_b
+        )
+        assert (
+            exp_old_b in _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.unique_actors()
+        )
+    finally:
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_old_b),
+            exp_sid,
+        )
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, exp_new_b),
+            exp_sid,
+        )
+
+    # Rework r2 Group 3: Anonymous Turn 1 (B) + Turn 2 (A) sibling coexistence + dual _robin_resolve_parked_actor_for_turn + ::fork:: negative.
+    anon_shared_bk = "bk_anon_r2_coexist_01"
+    anon_full_a = "full_anon_r2_sub_a_01"
+    tc_sub_b = "call_r2_coexist_sub_b"
+    tc_sub_a = "call_r2_coexist_sub_a"
+    actor_sub_b = _RobinSteerFakeRunActor(
+        run_id="run_r2_coexist_sub_b",
+        session_id=anon_shared_bk,
+        session_key=anon_shared_bk,
+        boot_key=anon_shared_bk,
+        full_key="",
+        response=_Sf46DummyResp(),
+    )
+    actor_sub_b.run.execution_state = "WAITING_TOOLS"
+    actor_sub_b.pending_tool_calls = [{"id": tc_sub_b, "type": "function"}]
+    actor_sub_a = _RobinSteerFakeRunActor(
+        run_id="run_r2_coexist_sub_a",
+        session_id=anon_full_a,
+        session_key=anon_full_a,
+        boot_key=anon_shared_bk,
+        full_key=anon_full_a,
+        response=_Sf46DummyResp(),
+    )
+    actor_sub_a.run.execution_state = "WAITING_TOOLS"
+    actor_sub_a.pending_tool_calls = [{"id": tc_sub_a, "type": "function"}]
+    try:
+        _m_ve_gemini_robin_state._robin_park_stream(
+            anon_shared_bk,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_sub_b),
+        )
+        _m_ve_gemini_robin_state._robin_park_stream(
+            anon_full_a,
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_sub_a),
+        )
+        coexist_cands = _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.find_candidates(
+            (anon_shared_bk,), expand_keys=(anon_shared_bk,)
+        )
+        assert actor_sub_b in coexist_cands and actor_sub_a in coexist_cands
+
+        msgs_b: list[dict[str, object]] = [
+            {"role": "user", "content": "shared subagent prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_sub_b,
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": tc_sub_b, "content": "ok_b"},
+        ]
+        tv_b = _m_ve_gemini_robin_payload._gemini_parse_transcript(msgs_b)
+        matched_b, kind_b, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                tv_b,
+                session_id=anon_shared_bk,
+                session_key=anon_shared_bk,
+                boot_key=anon_shared_bk,
+                full_key="",
+                pop_matched=False,
+                messages=msgs_b,
+            )
+        )
+        assert matched_b is actor_sub_b
+        assert kind_b == "IN_FLIGHT_TOOL_CONTINUATION"
+
+        msgs_a: list[dict[str, object]] = [
+            {"role": "user", "content": "shared subagent prompt"},
+            {"role": "assistant", "content": "turn 1 done"},
+            {"role": "user", "content": "turn 2 work"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": tc_sub_a,
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": tc_sub_a, "content": "ok_a"},
+        ]
+        tv_a = _m_ve_gemini_robin_payload._gemini_parse_transcript(msgs_a)
+        matched_a, kind_a, _ = (
+            _m_ve_gemini_robin_state._robin_resolve_parked_actor_for_turn(
+                tv_a,
+                session_id=anon_full_a,
+                session_key=anon_full_a,
+                boot_key=anon_shared_bk,
+                full_key=anon_full_a,
+                pop_matched=False,
+                messages=msgs_a,
+            )
+        )
+        assert matched_a is actor_sub_a
+        assert kind_a == "IN_FLIGHT_TOOL_CONTINUATION"
+
+        # Evict A: A's single-slot keys clear to None while shared boot_key falls back to B
+        _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.evict(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_sub_a),
+            extra_keys=(anon_full_a, anon_shared_bk),
+        )
+        assert _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(anon_full_a) is None
+        assert anon_full_a not in _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS
+        assert (
+            _m_ve_gemini_robin_state._ROBIN_PARKED_STREAMS.get(anon_shared_bk)
+            is actor_sub_b
+        )
+    finally:
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_sub_b),
+            anon_shared_bk,
+        )
+        _m_ve_gemini_robin_state._robin_evict_specific_parked_actor(
+            cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, actor_sub_a),
+            anon_full_a,
+        )
+
+    # ::fork:: negative check: even when boot_key != full_key, fork returns ()
+    assert (
+        _m_ve_gemini_robin_state._robin_anon_multi_boot_keys(
+            "bk_fork_neg_01", "fk_fork_neg_01", "sk_parent::fork::f1"
+        )
+        == ()
+    )
+    assert (
+        _m_ve_gemini_robin_state._robin_anon_multi_boot_keys(
+            "bk_fork_neg_01", "", "sk_parent::fork::f2"
+        )
+        == ()
+    )
+
+    # Rework r2 Group 4: __setitem__ / clear() / multi_keys intersection filtering & empty-bucket cleanup.
+    reg_g4 = _m_ve_gemini_common_models._RobinParkedRegistry()
+    g4_single_k = "sk_r2_g4_single"
+    g4_multi_k = "bk_r2_g4_multi"
+    g4_a = _RobinSteerFakeRunActor(
+        run_id="run_r2_g4_a",
+        session_id="sid_r2_g4_a",
+        session_key=g4_single_k,
+        boot_key=g4_multi_k,
+    )
+    g4_b = _RobinSteerFakeRunActor(
+        run_id="run_r2_g4_b",
+        session_id="sid_r2_g4_b",
+        session_key=g4_single_k,
+        boot_key=g4_multi_k,
+    )
+    # park multi_keys filtering: only keys ∩ multi_set (non-empty, non-run::) enter _multi_bucket_keys
+    reg_g4.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+        multi_keys=(g4_multi_k, "unlisted_key", "run::run_r2_g4_a"),
+    )
+    assert g4_multi_k in reg_g4._multi_bucket_keys
+    assert "unlisted_key" not in reg_g4._multi_bucket_keys
+    assert "run::run_r2_g4_a" not in reg_g4._multi_bucket_keys
+
+    # __setitem__ ignores empty key and bare "run::"
+    reg_g4[""] = cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a)
+    reg_g4["run::"] = cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a)
+    assert "" not in reg_g4._by_key
+    assert "run::" not in reg_g4._by_key
+
+    # __setitem__ on single-slot key overwrites in place without removing old rid from _by_run_id
+    reg_g4[g4_single_k] = cast(
+        _m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a
+    )
+    reg_g4[g4_single_k] = cast(
+        _m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_b
+    )
+    assert reg_g4._by_key[g4_single_k] == {"run_r2_g4_b"}
+    assert reg_g4.get("run::run_r2_g4_a") is g4_a
+
+    # __setitem__ on registered multi-bucket key appends (preserves multi-bucket tier)
+    reg_g4[g4_multi_k] = cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_b)
+    assert reg_g4._by_key[g4_multi_k] == {"run_r2_g4_a", "run_r2_g4_b"}
+    assert len(reg_g4.find_candidates((g4_multi_k,), expand_keys=(g4_multi_k,))) == 2
+
+    # Empty bucket clears _multi_bucket_keys
+    reg_g4.evict(cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a))
+    reg_g4.evict(cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_b))
+    assert g4_multi_k not in reg_g4._multi_bucket_keys
+
+    # clear() wipes _multi_bucket_keys and reusing same key without multi_keys reverts to single-slot
+    reg_g4.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+        multi_keys=(g4_multi_k,),
+    )
+    assert g4_multi_k in reg_g4._multi_bucket_keys
+    reg_g4.clear()
+    assert not reg_g4._multi_bucket_keys
+    reg_g4.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_a),
+        (g4_multi_k, "run::run_r2_g4_a"),
+    )
+    reg_g4.park(
+        cast(_m_ve_gemini_common_contracts.RobinRunActorProtocol, g4_b),
+        (g4_multi_k, "run::run_r2_g4_b"),
+    )
+    assert g4_multi_k not in reg_g4._multi_bucket_keys
+    assert reg_g4._by_key[g4_multi_k] == {"run_r2_g4_b"}
+    assert reg_g4.pop(g4_multi_k, None) is g4_b
+    assert reg_g4.get(g4_multi_k) is None

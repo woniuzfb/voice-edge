@@ -1,5 +1,5 @@
 {
-  "total_nodes": 2992,
+  "total_nodes": 2998,
   "nodes": [
     {
       "module": "ve.core.compat",
@@ -8150,6 +8150,14 @@
       "key": "_robin_is_transient_pq_stream_error"
     },
     {
+      "module": "ve.gemini.robin.state",
+      "key": "_robin_snapshot_inflight_tasks"
+    },
+    {
+      "module": "ve.gemini.robin.state",
+      "key": "_robin_cancel_task_safely"
+    },
+    {
       "module": "ve.gemini.robin.actor",
       "key": "_RobinRunActor"
     },
@@ -8168,6 +8176,10 @@
     {
       "module": "ve.gemini.robin.state",
       "key": "_robin_is_independent_live_tool_actor"
+    },
+    {
+      "module": "ve.gemini.robin.state",
+      "key": "_robin_anon_multi_boot_keys"
     },
     {
       "module": "ve.gemini.robin.state",
@@ -11726,6 +11738,10 @@
       "key": "test_robin_internal_veh_steer_ack_before_drain_and_bounded_cancel_reclaim"
     },
     {
+      "module": "ve.gemini.robin.test.test_robin_steer_handover",
+      "key": "test_robin_internal_steer_ert_handover_dedup_guard_and_ack_fail"
+    },
+    {
       "module": "ve.gemini.robin.test.test_robin_steer_cleanup",
       "key": "test_robin_superseded_active_drain_and_pre_identity_pause"
     },
@@ -11762,12 +11778,20 @@
       "key": "test_robin_aclose_response_unified_cancel_and_dual_clear"
     },
     {
+      "module": "ve.gemini.robin.test.test_robin_steer_cleanup",
+      "key": "test_robin_loop_lifecycle_closed_cross_thread_and_toctou"
+    },
+    {
       "module": "ve.gemini.robin.test.test_robin_steer_subagents",
       "key": "test_robin_same_boot_key_concurrent_subagents_no_409"
     },
     {
       "module": "ve.gemini.robin.test.test_robin_steer_subagents",
       "key": "test_robin_parked_registry_multi_subagent_and_compat_drain"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_steer_subagents",
+      "key": "test_robin_parked_registry_expand_resolve_and_caller_boot_key"
     },
     {
       "module": "ve.gemini.robin.test.test_robin_ert_ping_liveness",

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import logging
 import os
+import threading
 import time
 from collections.abc import Awaitable
 from typing import cast
@@ -2466,3 +2467,200 @@ def test_robin_aclose_response_unified_cancel_and_dual_clear() -> None:
         assert r_sync_clear.release_calls == 1
 
     asyncio.run(_run())
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_loop_lifecycle_closed_cross_thread_and_toctou() -> None:
+    """Rework r1 item 1: real _RobinRunActor.mark_ert_closing and _robin_release_parked_stream_sync across closed loops, cross-thread running loops, and TOCTOU RuntimeError."""
+
+    def _make_real_actor(
+        run_id: str,
+        pq_resp: _RobinSteerFakeManagedResp,
+        ert_resp: _RobinSteerFakeManagedResp,
+        inflight_task: asyncio.Task[object],
+    ) -> _m_ve_gemini_robin_actor._RobinRunActor:
+        run_obj = _m_ve_gemini_robin_projectors._RobinRunState(
+            run_id=run_id,
+            session_key=f"sk_{run_id}",
+            client_session_id=f"sid_{run_id}",
+            principal_id=_SF46_CRED_ID,
+            execution_state="RUNNING",
+        )
+        dec_obj = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+            completion_id=f"cmpl_{run_id}",
+            created=0,
+            model_id="gemini-3.1-pro",
+            run=run_obj,
+        )
+        actor_obj = _m_ve_gemini_robin_actor._RobinRunActor(
+            session_id=f"sid_{run_id}",
+            session_key=f"sk_{run_id}",
+            boot_key=f"bk_{run_id}",
+            full_key=f"fk_{run_id}",
+            http_session=cast(aiohttp.ClientSession, _Sf46DummySession()),
+            response=cast(aiohttp.ClientResponse, pq_resp),
+            iterator=_Sf46GateIter(b""),
+            decoder=dec_obj,
+            run=run_obj,
+            ert_response=cast(
+                _m_ve_gemini_common_contracts._RobinErtResponseProtocol,
+                ert_resp,
+            ),
+            credential_id=_SF46_CRED_ID,
+            access_token="",
+            device_id=_SF46_DEVICE_ID,
+        )
+        actor_obj._ert_connect_inflight = _RobinSteerFakeInflightConnect(inflight_task)
+        return actor_obj
+
+    # Group A: closed loop — start coroutine so it suspends, then close loop before cancel
+    orig_deferred_len_a = len(_m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_a = set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS)
+    closed_loop = asyncio.new_event_loop()
+    closed_task: asyncio.Task[object] | None = None
+    try:
+
+        async def _suspended_on_closed() -> object:
+            await closed_loop.create_future()
+            return None
+
+        closed_task = closed_loop.create_task(_suspended_on_closed())
+        closed_loop.run_until_complete(asyncio.sleep(0))
+        assert not closed_task.done()
+        closed_loop.close()
+        log_destroy_attr = "_log_destroy_pending"
+        setattr(closed_task, log_destroy_attr, False)
+
+        resp_a = _RobinSteerFakeManagedResp()
+        ert_a = _RobinSteerFakeManagedResp()
+        actor_a = _make_real_actor("run_r1_closed_loop_01", resp_a, ert_a, closed_task)
+        ret_a = actor_a.mark_ert_closing()
+        assert ret_a is None
+        assert actor_a._ert_closing is True
+        assert actor_a._ert_connect_inflight is None
+        assert closed_task not in actor_a._ert_inflight_tasks
+
+        # Also exercise _robin_release_parked_stream_sync with a closed-loop inflight task
+        actor_a._ert_connect_inflight = _RobinSteerFakeInflightConnect(closed_task)
+        _m_ve_gemini_robin_state._robin_release_parked_stream_sync(actor_a)
+        assert ert_a.keep_open is False and ert_a.release_calls >= 1
+        assert resp_a.keep_open is False and resp_a.release_calls >= 1
+    finally:
+        del _m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS[
+            orig_deferred_len_a:
+        ]
+        for t in set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS) - orig_bg_a:
+            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard(t)
+        if not closed_loop.is_closed():
+            closed_loop.close()
+
+    # Group B: cross-thread running loop — cancel from main thread and verify cancelled() + done_callback cleanup
+    orig_deferred_len_b = len(_m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_b = set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS)
+    bg_loop = asyncio.new_event_loop()
+    bg_ready = threading.Event()
+    bg_task_holder: list[asyncio.Task[object] | None] = [None]
+
+    def _run_bg_loop() -> None:
+        asyncio.set_event_loop(bg_loop)
+
+        async def _bg_waiter() -> object:
+            await bg_loop.create_future()
+            return None
+
+        bg_task_holder[0] = bg_loop.create_task(_bg_waiter())
+        bg_loop.call_soon(bg_ready.set)
+        bg_loop.run_forever()
+
+    bg_thread = threading.Thread(target=_run_bg_loop, daemon=True)
+    bg_thread.start()
+    try:
+        assert bg_ready.wait(timeout=2.0)
+        bg_task = bg_task_holder[0]
+        assert bg_task is not None
+        resp_b = _RobinSteerFakeManagedResp()
+        ert_b = _RobinSteerFakeManagedResp()
+        actor_b = _make_real_actor("run_r1_xthread_01", resp_b, ert_b, bg_task)
+        ret_b = actor_b.mark_ert_closing()
+        assert ret_b is bg_task
+        actor_b._ert_connect_inflight = _RobinSteerFakeInflightConnect(bg_task)
+        _m_ve_gemini_robin_state._robin_release_parked_stream_sync(actor_b)
+        # Wait on main thread until background task settles cancelled
+        deadline = time.monotonic() + 2.0
+        while not bg_task.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bg_task.done() is True
+        assert bg_task.cancelled() is True
+        # Give done_callback a moment to run on bg_loop
+        drain_deadline = time.monotonic() + 1.0
+        while (
+            bg_task in actor_b._ert_inflight_tasks and time.monotonic() < drain_deadline
+        ):
+            time.sleep(0.01)
+        assert bg_task not in actor_b._ert_inflight_tasks
+        assert ert_b.release_calls >= 1
+        assert resp_b.release_calls >= 1
+    finally:
+        del _m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS[
+            orig_deferred_len_b:
+        ]
+        for t in set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS) - orig_bg_b:
+            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard(t)
+        if bg_loop.is_running():
+            bg_loop.call_soon_threadsafe(bg_loop.stop)
+        bg_thread.join(timeout=2.0)
+        bg_task_fin = bg_task_holder[0]
+        if bg_task_fin is not None and not bg_task_fin.done():
+            bg_task_fin.cancel()
+            bg_loop.run_until_complete(
+                asyncio.gather(bg_task_fin, return_exceptions=True)
+            )
+        if not bg_loop.is_closed():
+            bg_loop.close()
+
+    # Group C: TOCTOU RuntimeError during cancel() — safe fallback, no track_set leak
+    orig_deferred_len_c = len(_m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS)
+    orig_bg_c = set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS)
+    toctou_loop = asyncio.new_event_loop()
+    toctou_task: asyncio.Task[object] | None = None
+    orig_cancel: object = None
+    toctou_cancel_attr = "cancel"
+    try:
+
+        async def _toctou_waiter() -> object:
+            await toctou_loop.create_future()
+            return None
+
+        toctou_task = toctou_loop.create_task(_toctou_waiter())
+        orig_cancel = toctou_task.cancel
+
+        def _boom_cancel(msg: object = None) -> bool:
+            _ = msg
+            raise RuntimeError("TOCTOU loop closed during cancel")
+
+        setattr(toctou_task, toctou_cancel_attr, _boom_cancel)
+        resp_c = _RobinSteerFakeManagedResp()
+        ert_c = _RobinSteerFakeManagedResp()
+        actor_c = _make_real_actor("run_r1_toctou_01", resp_c, ert_c, toctou_task)
+        ret_c = actor_c.mark_ert_closing()
+        assert ret_c is None
+        assert toctou_task not in actor_c._ert_inflight_tasks
+        actor_c._ert_connect_inflight = _RobinSteerFakeInflightConnect(toctou_task)
+        _m_ve_gemini_robin_state._robin_release_parked_stream_sync(actor_c)
+        assert ert_c.release_calls >= 1
+        assert resp_c.release_calls >= 1
+    finally:
+        if toctou_task is not None and orig_cancel is not None:
+            setattr(toctou_task, toctou_cancel_attr, orig_cancel)
+        del _m_ve_gemini_robin_state._ROBIN_DEFERRED_ABORT_CALLBACKS[
+            orig_deferred_len_c:
+        ]
+        for t in set(_m_ve_gemini_robin_state._ROBIN_BG_TASKS) - orig_bg_c:
+            _m_ve_gemini_robin_state._ROBIN_BG_TASKS.discard(t)
+        if toctou_task is not None and not toctou_task.done():
+            toctou_task.cancel()
+            toctou_loop.run_until_complete(
+                asyncio.gather(toctou_task, return_exceptions=True)
+            )
+        if not toctou_loop.is_closed():
+            toctou_loop.close()

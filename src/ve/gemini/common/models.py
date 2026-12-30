@@ -1832,6 +1832,7 @@ class _RobinParkedRegistry:
         self._by_run_id: dict[str, RobinRunActorProtocol] = {}
         self._by_key: dict[str, set[str]] = {}
         self._latest_for_key: dict[str, str] = {}
+        self._multi_bucket_keys: set[str] = set()
 
     @staticmethod
     def _actor_run_id(actor: RobinRunActorProtocol) -> str:
@@ -1870,31 +1871,63 @@ class _RobinParkedRegistry:
                     tc_ids.add(ks)
         return tc_ids
 
+    def _resolve_latest_rid(self, key: str) -> str | None:
+        latest = self._latest_for_key.get(key)
+        if latest is not None and latest in self._by_run_id:
+            return latest
+        if key not in self._multi_bucket_keys:
+            self._latest_for_key.pop(key, None)
+            self._by_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return None
+        bucket = self._by_key.get(key)
+        if not bucket:
+            self._by_key.pop(key, None)
+            self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return None
+        # Fallback to the last live run_id in `_by_run_id` first-insertion order.
+        remaining = [r for r in self._by_run_id if r in bucket]
+        if remaining:
+            chosen = remaining[-1]
+            self._latest_for_key[key] = chosen
+            return chosen
+        self._by_key.pop(key, None)
+        self._latest_for_key.pop(key, None)
+        self._multi_bucket_keys.discard(key)
+        return None
+
     def _remove_rid_from_key(self, key: str, rid: str) -> None:
         bucket = self._by_key.get(key)
         if bucket is None:
             self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
+            return
+        if rid not in bucket:
             return
         bucket.discard(rid)
         if not bucket:
             self._by_key.pop(key, None)
             self._latest_for_key.pop(key, None)
+            self._multi_bucket_keys.discard(key)
             return
-        cur_latest = self._latest_for_key.get(key)
-        if cur_latest == rid or cur_latest not in self._by_run_id:
-            remaining = [r for r in self._by_run_id if r in bucket]
-            if remaining:
-                self._latest_for_key[key] = remaining[-1]
-            else:
-                self._by_key.pop(key, None)
-                self._latest_for_key.pop(key, None)
+        if self._latest_for_key.get(key) == rid:
+            self._latest_for_key.pop(key, None)
+        self._resolve_latest_rid(key)
 
     def _has_any_secondary_key(self, rid: str) -> bool:
         return any(rid in rids for rids in self._by_key.values())
 
-    def park(self, actor: RobinRunActorProtocol, keys: Iterable[str]) -> None:
+    def park(
+        self,
+        actor: RobinRunActorProtocol,
+        keys: Iterable[str],
+        *,
+        multi_keys: Iterable[str] = (),
+    ) -> None:
         rid = self._actor_run_id(actor)
         self._by_run_id[rid] = actor
+        multi_set = {k for k in multi_keys if k and not k.startswith("run::")}
         for raw_key in keys:
             if not raw_key:
                 continue
@@ -1902,11 +1935,14 @@ class _RobinParkedRegistry:
             if prefixed_rid:
                 self._by_run_id[prefixed_rid] = actor
                 continue
-            bucket = self._by_key.get(raw_key)
-            if bucket is None:
-                bucket = set()
-                self._by_key[raw_key] = bucket
-            bucket.add(rid)
+            if raw_key == "run::":
+                continue
+            if raw_key in multi_set:
+                self._multi_bucket_keys.add(raw_key)
+            if raw_key in self._multi_bucket_keys:
+                self._by_key.setdefault(raw_key, set()).add(rid)
+            else:
+                self._by_key[raw_key] = {rid}
             self._latest_for_key[raw_key] = rid
 
     def unique_actors(self) -> list[RobinRunActorProtocol]:
@@ -1925,9 +1961,11 @@ class _RobinParkedRegistry:
         probe_tc_ids: Iterable[str] | None = None,
         *,
         session_key: str = "",
+        expand_keys: Iterable[str] | None = None,
     ) -> list[RobinRunActorProtocol]:
         out: list[RobinRunActorProtocol] = []
         seen: set[int] = set()
+        expand_set = {k for k in expand_keys if k} if expand_keys is not None else set()
 
         def _add(cand: RobinRunActorProtocol | None) -> None:
             if cand is None:
@@ -1944,14 +1982,15 @@ class _RobinParkedRegistry:
             if prefixed_rid:
                 _add(self._by_run_id.get(prefixed_rid))
                 continue
-            latest_rid = self._latest_for_key.get(raw_key)
+            latest_rid = self._resolve_latest_rid(raw_key)
             if latest_rid is not None:
                 _add(self._by_run_id.get(latest_rid))
-            bucket = self._by_key.get(raw_key)
-            if bucket:
-                for rid in self._by_run_id:
-                    if rid in bucket:
-                        _add(self._by_run_id.get(rid))
+            if raw_key in expand_set:
+                bucket = self._by_key.get(raw_key)
+                if bucket:
+                    for rid in self._by_run_id:
+                        if rid in bucket:
+                            _add(self._by_run_id.get(rid))
 
         if probe_tc_ids is not None:
             probe_set = {str(tid).strip() for tid in probe_tc_ids if str(tid).strip()}
@@ -2012,7 +2051,9 @@ class _RobinParkedRegistry:
     ) -> list[RobinRunActorProtocol]:
         key_list = [k for k in keys if k]
         candidates = (
-            self.find_candidates(key_list) if key_list else self.unique_actors()
+            self.find_candidates(key_list, expand_keys=key_list)
+            if key_list
+            else self.unique_actors()
         )
         purged: list[RobinRunActorProtocol] = []
         seen: set[int] = set()
@@ -2026,18 +2067,18 @@ class _RobinParkedRegistry:
         return purged
 
     def keys(self) -> list[str]:
-        return [*self._by_key.keys(), *(f"run::{rid}" for rid in self._by_run_id)]
+        return list(self)
 
     def values(self) -> list[RobinRunActorProtocol]:
         return self.unique_actors()
 
     def items(self) -> list[tuple[str, RobinRunActorProtocol]]:
         out: list[tuple[str, RobinRunActorProtocol]] = []
-        for key in self._by_key:
-            rid = self._latest_for_key.get(key)
+        for key in list(self._by_key):
+            rid = self._resolve_latest_rid(key)
             if rid is not None and rid in self._by_run_id:
                 out.append((key, self._by_run_id[rid]))
-        for rid, actor in self._by_run_id.items():
+        for rid, actor in list(self._by_run_id.items()):
             out.append((f"run::{rid}", actor))
         return out
 
@@ -2048,8 +2089,10 @@ class _RobinParkedRegistry:
         return bool(self._by_run_id or self._by_key)
 
     def __iter__(self):
-        yield from self._by_key
-        for rid in self._by_run_id:
+        for key in list(self._by_key):
+            if self._resolve_latest_rid(key) is not None:
+                yield key
+        for rid in list(self._by_run_id):
             yield f"run::{rid}"
 
     def __contains__(self, key: object) -> bool:
@@ -2058,8 +2101,7 @@ class _RobinParkedRegistry:
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
             return prefixed_rid in self._by_run_id
-        rid = self._latest_for_key.get(key)
-        return rid is not None and rid in self._by_run_id
+        return self._resolve_latest_rid(key) is not None
 
     def __getitem__(self, key: str) -> RobinRunActorProtocol:
         prefixed_rid = self._parse_run_prefix(key)
@@ -2067,13 +2109,13 @@ class _RobinParkedRegistry:
             if prefixed_rid in self._by_run_id:
                 return self._by_run_id[prefixed_rid]
             raise KeyError(key)
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         if rid is not None and rid in self._by_run_id:
             return self._by_run_id[rid]
         raise KeyError(key)
 
     def __setitem__(self, key: str, actor: RobinRunActorProtocol) -> None:
-        if not key:
+        if not key or key == "run::":
             return
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
@@ -2081,11 +2123,10 @@ class _RobinParkedRegistry:
             return
         rid = self._actor_run_id(actor)
         self._by_run_id[rid] = actor
-        bucket = self._by_key.get(key)
-        if bucket is None:
-            bucket = set()
-            self._by_key[key] = bucket
-        bucket.add(rid)
+        if key in self._multi_bucket_keys:
+            self._by_key.setdefault(key, set()).add(rid)
+        else:
+            self._by_key[key] = {rid}
         self._latest_for_key[key] = rid
 
     def __delitem__(self, key: str) -> None:
@@ -2101,7 +2142,7 @@ class _RobinParkedRegistry:
         prefixed_rid = self._parse_run_prefix(key)
         if prefixed_rid:
             return self._by_run_id.get(prefixed_rid, default)
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         if rid is None:
             return default
         return self._by_run_id.get(rid, default)
@@ -2122,7 +2163,7 @@ class _RobinParkedRegistry:
                 raise KeyError(key)
             self.evict(actor)
             return actor
-        rid = self._latest_for_key.get(key)
+        rid = self._resolve_latest_rid(key)
         actor = self._by_run_id.get(rid) if rid is not None else None
         if rid is None or actor is None:
             if default:
@@ -2157,6 +2198,7 @@ class _RobinParkedRegistry:
         self._by_run_id.clear()
         self._by_key.clear()
         self._latest_for_key.clear()
+        self._multi_bucket_keys.clear()
 
 
 _ROBIN_SESSION_STATE_LOCK = threading.RLock()

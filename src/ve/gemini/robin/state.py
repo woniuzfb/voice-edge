@@ -478,6 +478,7 @@ def _robin_find_active_steer_run_for_keys(
     lookup_keys: Sequence[str],
     *,
     messages: Sequence[object] | None = None,
+    caller_boot_key: str = "",
     caller_full_key: str = "",
     caller_sig: _RobinCallerLineageSig | None = None,
 ) -> RobinRunStateProtocol | None:
@@ -566,7 +567,7 @@ def _robin_find_active_steer_run_for_keys(
                     continue
             if not _is_same_anon_boot_lineage(
                 run_obj,
-                caller_boot_key=run_obj.boot_key,
+                caller_boot_key=str(caller_boot_key or "").strip(),
                 caller_full_key=caller_full_key_clean,
                 caller_sig=resolved_caller_sig,
                 require_both_anon=False,
@@ -871,6 +872,19 @@ def _robin_is_independent_live_tool_actor(
     return True
 
 
+def _robin_anon_multi_boot_keys(
+    boot_key: str,
+    full_key: str,
+    session_key: str,
+) -> tuple[str, ...]:
+    bk = str(boot_key or "").strip()
+    fk = str(full_key or "").strip()
+    sk = str(session_key or "").strip()
+    if bk and "::fork::" not in sk and bk != fk:
+        return (bk,)
+    return ()
+
+
 def _robin_park_stream(
     session_id: str,
     parked: RobinRunActorProtocol,
@@ -894,6 +908,11 @@ def _robin_park_stream(
         )
         if k
     ]
+    multi_boot_keys = _robin_anon_multi_boot_keys(
+        parked.boot_key,
+        parked.full_key,
+        parked.session_key or session_id,
+    )
     parked_pending_ids = {
         str(tc.get("id") or "").strip()
         for tc in (parked.pending_tool_calls or parked.decoder.pending_tool_calls or [])
@@ -908,7 +927,10 @@ def _robin_park_stream(
     parked_caller_sig: _RobinCallerLineageSig | None = None
     old_to_release: list[RobinRunActorProtocol] = []
     with _ROBIN_PARKED_STREAMS_LOCK:
-        for cand in _ROBIN_PARKED_STREAMS.find_candidates(keys):
+        for cand in _ROBIN_PARKED_STREAMS.find_candidates(
+            keys,
+            expand_keys=multi_boot_keys,
+        ):
             if cand is parked:
                 continue
             if not is_auxiliary:
@@ -945,7 +967,7 @@ def _robin_park_stream(
                 return
         for old in old_to_release:
             _ROBIN_PARKED_STREAMS.evict(old, extra_keys=keys)
-        _ROBIN_PARKED_STREAMS.park(parked, keys)
+        _ROBIN_PARKED_STREAMS.park(parked, keys, multi_keys=multi_boot_keys)
     for old in old_to_release:
         _robin_release_parked_stream_sync(old, abort_remote=True)
 
@@ -1133,6 +1155,7 @@ def _robin_resolve_parked_actor_for_turn(
             lookup_actor_keys,
             probe_tc_ids=probe_tc_ids or None,
             session_key=session_key,
+            expand_keys=_robin_anon_multi_boot_keys(boot_key, full_key, session_key),
         )
         cand_actors = [
             cand for cand in raw_cands if not _robin_is_dead_parked_actor(cand)
@@ -1854,6 +1877,57 @@ async def _robin_flush_deferred_aborts() -> None:
             pass
 
 
+def _robin_snapshot_inflight_tasks(tasks: set[object]) -> list[object]:
+    """Take an atomic snapshot of `_ert_inflight_tasks` safe against cross-thread mutation."""
+    return list(tasks.copy())
+
+
+def _robin_cancel_task_safely(
+    task: object,
+    *,
+    cur_task: asyncio.Task[object] | None = None,
+    track_set: set[object] | None = None,
+) -> asyncio.Task[object] | None:
+    """Cancel an asyncio.Task safely across threads and closed/closing loops."""
+    if not isinstance(task, asyncio.Task) or task.done():
+        return None
+    try:
+        task_loop = task.get_loop()
+    except RuntimeError:
+        return None
+    if task_loop.is_closed():
+        return None
+    try:
+        running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+    if running_loop is task_loop or not task_loop.is_running():
+        try:
+            if task is not cur_task:
+                task.cancel()
+            if track_set is not None:
+                task.add_done_callback(track_set.discard)
+                track_set.add(task)
+        except RuntimeError:
+            if track_set is not None:
+                track_set.discard(task)
+            return None
+        return task
+
+    def _cancel_on_loop() -> None:
+        if not task.done():
+            task.cancel()
+        if track_set is not None and not task.done():
+            task.add_done_callback(track_set.discard)
+            track_set.add(task)
+
+    try:
+        task_loop.call_soon_threadsafe(_cancel_on_loop)
+    except RuntimeError:
+        return None
+    return task
+
+
 def _robin_release_parked_stream_sync(
     item: RobinRunActorProtocol | None,
     *,
@@ -1917,7 +1991,9 @@ def _robin_release_parked_stream_sync(
             recovery_ev.set()
         except Exception:
             pass
-    inflight_tasks: list[object] = list(item._ert_inflight_tasks)
+    inflight_tasks: list[object] = _robin_snapshot_inflight_tasks(
+        item._ert_inflight_tasks
+    )
     if cancelled_inflight is not None and all(
         cancelled_inflight is not t for t in inflight_tasks
     ):
@@ -1927,21 +2003,11 @@ def _robin_release_parked_stream_sync(
     except RuntimeError:
         cur_t = None
     for inf_t in inflight_tasks:
-        if (
-            inf_t is not None
-            and isinstance(inf_t, asyncio.Task)
-            and inf_t is not cur_t
-            and not inf_t.done()
-        ):
-            inf_t.cancel()
+        if inf_t is cancelled_inflight:
+            continue
+        _robin_cancel_task_safely(inf_t, cur_task=cur_t)
     for t in (item.pq_pump_task, item.ert_pump_task, item.presence_task):
-        if (
-            t is not None
-            and isinstance(t, asyncio.Task)
-            and t is not cur_t
-            and not t.done()
-        ):
-            t.cancel()
+        _robin_cancel_task_safely(t, cur_task=cur_t)
     for r in (item.ert_response, item.response):
         if r is not None:
             _m_ve_gemini_robin_h2_mux.close_robin_response_sync(r)
@@ -2010,7 +2076,7 @@ def _robin_release_parked_stream_sync(
                     seen_ert_ids: set[int] = set()
                     for t in (
                         cancelled_inflight,
-                        *list(_actor._ert_inflight_tasks),
+                        *_robin_snapshot_inflight_tasks(_actor._ert_inflight_tasks),
                         _actor.ert_pump_task,
                         _actor.presence_task,
                     ):
@@ -2024,7 +2090,7 @@ def _robin_release_parked_stream_sync(
                             seen_ert_ids.add(id(t))
                             pending_ert.append(t)
                     for pt in pending_ert:
-                        pt.cancel()
+                        _robin_cancel_task_safely(pt, cur_task=cur_t)
                     if pending_ert:
                         try:
                             await asyncio.wait_for(
@@ -2038,7 +2104,7 @@ def _robin_release_parked_stream_sync(
                     and not cancelled_inflight.done()
                     and cancelled_inflight is not cur_t
                 ):
-                    cancelled_inflight.cancel()
+                    _robin_cancel_task_safely(cancelled_inflight, cur_task=cur_t)
                     try:
                         await asyncio.wait_for(
                             asyncio.gather(cancelled_inflight, return_exceptions=True),
@@ -2053,7 +2119,7 @@ def _robin_release_parked_stream_sync(
                     and not pq_t.done()
                     and pq_t is not cur_t
                 ):
-                    pq_t.cancel()
+                    _robin_cancel_task_safely(pq_t, cur_task=cur_t)
                     try:
                         await asyncio.wait_for(
                             asyncio.gather(pq_t, return_exceptions=True),

@@ -3038,3 +3038,568 @@ def test_robin_internal_veh_steer_ack_before_drain_and_bounded_cancel_reclaim() 
             )
 
     asyncio.run(_run())
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_internal_steer_ert_handover_dedup_guard_and_ack_fail() -> None:
+    """Rework r1 items 2 & 3: internal steer bypasses external gates, deduplicates ERT identity, clears old write_guard on pre-commit failure, and preserves commit when ACK fails."""
+
+    async def _run() -> None:
+        spec = _m_ve_gemini_common_models.GeminiModelSpec.from_public_id(
+            "gemini:app/gemini-4-neon"
+        )
+        assert spec is not None
+        fake_cred = _m_ve_gemini_common_models.GeminiOAuthCredential(
+            credential_id=_SF46_CRED_ID,
+            access_token="tok_r1_23",
+            refresh_token="rt_r1_23",
+            expiry=time.time() + 3600,
+        )
+        orig_drain = _ve_get_global("_drain_and_close_superseded_actor")
+
+        async def _noop_drain(
+            actor: object, done_ev: asyncio.Event | None = None
+        ) -> None:
+            _ = actor
+            if done_ev is not None:
+                done_ev.set()
+
+        def _make_actor(
+            run_id: str,
+            conv_id: str,
+            *,
+            has_tools: bool,
+            ert_resp: _RobinSteerFakeErtResp,
+        ) -> tuple[
+            _m_ve_gemini_robin_projectors._RobinRunState,
+            _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder,
+            _m_ve_gemini_robin_actor._RobinRunActor,
+        ]:
+            run = _m_ve_gemini_robin_projectors._RobinRunState(
+                run_id=run_id,
+                session_key=f"sk_{run_id}",
+                client_session_id=f"sid_{run_id}",
+                principal_id=_SF46_CRED_ID,
+                conversation_id=conv_id,
+                request_id=f"r_{run_id}",
+                response_id=f"rc_{run_id}",
+                execution_state="RUNNING",
+                relay_enabled=has_tools,
+            )
+            dec = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                completion_id=f"cmpl_{run_id}",
+                created=1,
+                model_id=spec.public_id,
+                run=run,
+            )
+            dec.conversation_id = conv_id
+            dec.request_id = f"r_{run_id}"
+            dec.response_id = f"rc_{run_id}"
+            act = _m_ve_gemini_robin_actor._RobinRunActor(
+                session_id=f"sid_{run_id}",
+                session_key=f"sk_{run_id}",
+                boot_key=f"sk_{run_id}",
+                full_key="",
+                http_session=cast(aiohttp.ClientSession, _Sf46DummySession()),
+                response=_Sf46DummyResp(),
+                iterator=_Sf46GateIter(b""),
+                decoder=dec,
+                run=run,
+                conversation_id=conv_id,
+                request_id=f"r_{run_id}",
+                response_id=f"rc_{run_id}",
+                ert_response=ert_resp,
+                ert_iterator=_Sf46GateIter(b""),
+                mux_queue=asyncio.Queue(),
+                credential_id=_SF46_CRED_ID,
+                access_token="tok_r1_23",
+                device_id=_SF46_DEVICE_ID,
+                has_robin_tools=has_tools,
+            )
+            return run, dec, act
+
+        _ve_patch_global("_drain_and_close_superseded_actor", _noop_drain)
+        try:
+            # --- Group 1: internal steer bypasses external gates (has_robin_tools=False, is_auxiliary_req=True, old_conv != new_conv) ---
+            for tag, has_tools, is_aux, new_conv in (
+                ("no_tools", False, False, "c_old_1"),
+                ("aux", True, True, "c_old_2"),
+                ("diff_conv", True, False, "c_new_3"),
+            ):
+                ert_g = _RobinSteerFakeErtResp()
+                run_g, dec_g, act_g = _make_actor(
+                    f"run_r1_gate_{tag}",
+                    "c_old_1"
+                    if tag == "no_tools"
+                    else ("c_old_2" if tag == "aux" else "c_old_3"),
+                    has_tools=has_tools,
+                    ert_resp=ert_g,
+                )
+                next_run_g = _m_ve_gemini_robin_projectors._RobinRunState(
+                    run_id=f"run_r1_gate_next_{tag}",
+                    session_key=run_g.session_key,
+                    client_session_id=run_g.client_session_id,
+                    principal_id=_SF46_CRED_ID,
+                    conversation_id=new_conv,
+                    execution_state="RUNNING",
+                )
+                next_dec_g = _m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    completion_id=f"cmpl_gate_{tag}",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_g,
+                )
+                next_dec_g.conversation_id = new_conv
+                cli_g = _RobinSteerFakeOpenClient(credentials=[fake_cred])
+                res_g = await cli_g._commit_steer_handover(
+                    superseded_run=run_g,
+                    superseded_actor=act_g,
+                    next_run=next_run_g,
+                    next_opened=_RobinSteerFakeOpenedStream.build(
+                        frame=b"", access_token="tok_r1_23"
+                    ),
+                    next_decoder=next_dec_g,
+                    session_id=run_g.client_session_id,
+                    session_key=run_g.session_key,
+                    boot_key=run_g.session_key,
+                    full_key="",
+                    has_robin_tools=has_tools,
+                    is_auxiliary_req=is_aux,
+                    new_conv_id=new_conv,
+                    unconditional_ert_handover=True,
+                )
+                assert res_g.actor.ert_response is ert_g
+                assert res_g.actor.conversation_id == new_conv
+                assert act_g._ert_handing_over is True
+                assert ert_g.released is False
+                if res_g.steer_drain_task is not None:
+                    await asyncio.wait_for(
+                        asyncio.gather(res_g.steer_drain_task, return_exceptions=True),
+                        timeout=2.0,
+                    )
+                _m_ve_gemini_robin_relay_client._relay_clear_active_run(next_run_g)
+                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                    next_run_g.run_id, record_ended=False
+                )
+
+            # Group 1B: drive production _consume_robin_attempt_events internal VEH steer with has_robin_tools=False & is_auxiliary_req=True
+            # so deleting unconditional_ert_handover=True at client.py:6999 fails immediately.
+            ert_g1_prod = _RobinSteerFakeErtResp()
+            run_g1p, dec_g1p, act_g1p = _make_actor(
+                "run_r1_gate_prod_01",
+                "c_gate_prod",
+                has_tools=False,
+                ert_resp=ert_g1_prod,
+            )
+            cli_g1p = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=_m_ve_core_config.GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+            )
+            ls_g1p = cli_g1p._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_gate_prod_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g1p",
+                created_ts=1,
+                session_key=run_g1p.session_key,
+                boot_key=run_g1p.session_key,
+                full_key="",
+                robin_tools=[],
+                has_robin_tools=False,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=True,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g1p = _m_ve_gemini_robin_state._RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g1p,
+                decoder=dec_g1p,
+                run=run_g1p,
+                session_id=run_g1p.client_session_id,
+                session_key=run_g1p.session_key,
+                boot_key=run_g1p.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _m_ve_gemini_robin_state._robin_register_active_run(run_g1p)
+            await act_g1p.mux_queue.put(
+                (
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_gate_prod",
+                        "active_req_id": run_g1p.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g1p_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            try:
+                async for _ in cli_g1p._consume_robin_attempt_events(ls_g1p, att_g1p):
+                    pass
+                assert ls_g1p.next_attempt is not None
+                assert ls_g1p.next_attempt.actor.ert_response is ert_g1_prod
+                assert ls_g1p.next_attempt.actor.conversation_id == "c_gate_prod"
+                assert act_g1p._ert_handing_over is True
+                if ls_g1p.next_attempt.steer_drain_task is not None:
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            ls_g1p.next_attempt.steer_drain_task,
+                            return_exceptions=True,
+                        ),
+                        timeout=2.0,
+                    )
+            finally:
+                if ls_g1p.next_attempt is not None:
+                    _m_ve_gemini_robin_relay_client._relay_clear_active_run(
+                        ls_g1p.next_attempt.run
+                    )
+                    _m_ve_gemini_robin_state._robin_unregister_active_run(
+                        ls_g1p.next_attempt.run.run_id, record_ended=False
+                    )
+                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                    run_g1p.run_id, record_ended=False
+                )
+
+            # --- Group 2: redundant ERT identity dedup (is h_ert_resp vs is not) ---
+            ert_same = _RobinSteerFakeErtResp()
+            run_s, dec_s, act_s = _make_actor(
+                "run_r1_same_ert", "c_same", has_tools=True, ert_resp=ert_same
+            )
+            next_run_s = _m_ve_gemini_robin_projectors._RobinRunState(
+                run_id="run_r1_same_ert_next",
+                session_key=run_s.session_key,
+                client_session_id=run_s.client_session_id,
+                principal_id=_SF46_CRED_ID,
+                conversation_id="c_same",
+                execution_state="RUNNING",
+            )
+            cli_s = _RobinSteerFakeOpenClient(credentials=[fake_cred])
+            res_s = await cli_s._commit_steer_handover(
+                superseded_run=run_s,
+                superseded_actor=act_s,
+                next_run=next_run_s,
+                next_opened=_RobinSteerFakeOpenedStream.build(
+                    frame=b"", ert_response=ert_same, access_token="tok_r1_23"
+                ),
+                next_decoder=_m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    completion_id="cmpl_same",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_s,
+                ),
+                session_id=run_s.client_session_id,
+                session_key=run_s.session_key,
+                boot_key=run_s.session_key,
+                full_key="",
+                has_robin_tools=True,
+                is_auxiliary_req=False,
+                new_conv_id="c_same",
+                unconditional_ert_handover=True,
+            )
+            assert res_s.released_redundant_ert is False
+            assert ert_same.released is False
+            if res_s.steer_drain_task is not None:
+                await asyncio.wait_for(
+                    asyncio.gather(res_s.steer_drain_task, return_exceptions=True),
+                    timeout=2.0,
+                )
+            _m_ve_gemini_robin_relay_client._relay_clear_active_run(next_run_s)
+            _m_ve_gemini_robin_state._robin_unregister_active_run(
+                next_run_s.run_id, record_ended=False
+            )
+
+            ert_old = _RobinSteerFakeErtResp()
+            ert_redundant = _RobinSteerFakeErtResp()
+            run_d, dec_d, act_d = _make_actor(
+                "run_r1_diff_ert", "c_diff", has_tools=True, ert_resp=ert_old
+            )
+            next_run_d = _m_ve_gemini_robin_projectors._RobinRunState(
+                run_id="run_r1_diff_ert_next",
+                session_key=run_d.session_key,
+                client_session_id=run_d.client_session_id,
+                principal_id=_SF46_CRED_ID,
+                conversation_id="c_diff",
+                execution_state="RUNNING",
+            )
+            res_d = await cli_s._commit_steer_handover(
+                superseded_run=run_d,
+                superseded_actor=act_d,
+                next_run=next_run_d,
+                next_opened=_RobinSteerFakeOpenedStream.build(
+                    frame=b"", ert_response=ert_redundant, access_token="tok_r1_23"
+                ),
+                next_decoder=_m_ve_gemini_robin_stream_decoder._RobinStreamDecoder(
+                    completion_id="cmpl_diff",
+                    created=1,
+                    model_id=spec.public_id,
+                    run=next_run_d,
+                ),
+                session_id=run_d.client_session_id,
+                session_key=run_d.session_key,
+                boot_key=run_d.session_key,
+                full_key="",
+                has_robin_tools=True,
+                is_auxiliary_req=False,
+                new_conv_id="c_diff",
+                unconditional_ert_handover=True,
+            )
+            assert res_d.released_redundant_ert is True
+            assert ert_redundant.released is True
+            assert ert_old.released is False
+            if res_d.steer_drain_task is not None:
+                await asyncio.wait_for(
+                    asyncio.gather(res_d.steer_drain_task, return_exceptions=True),
+                    timeout=2.0,
+                )
+            _m_ve_gemini_robin_relay_client._relay_clear_active_run(next_run_d)
+            _m_ve_gemini_robin_state._robin_unregister_active_run(
+                next_run_d.run_id, record_ended=False
+            )
+
+            # --- Group 3: pre-commit failure keeps _ert_handing_over=True, clears old write_guard so ERROR ACK sends, releases h_ert_resp once ---
+            ert_guard = _RobinSteerFakeErtResp()
+            guard_release_calls = 0
+            orig_guard_release = ert_guard.release
+
+            def _count_guard_release() -> None:
+                nonlocal guard_release_calls
+                guard_release_calls += 1
+                orig_guard_release()
+
+            release_attr = "release"
+            setattr(ert_guard, release_attr, _count_guard_release)
+            run_g3, dec_g3, act_g3 = _make_actor(
+                "run_r1_guard_01", "c_guard", has_tools=True, ert_resp=ert_guard
+            )
+            # Bind old actor closing guard: once _ert_handing_over becomes True, _is_ert_closing() is True so send_grpc_frames MUST fail unless production calls set_write_guard(None)
+            ert_guard.set_write_guard(lambda: not act_g3._is_ert_closing())
+            cli_g3 = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=_m_ve_core_config.GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    ert_response=ert_guard,
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+                fail_collect_superseded_exc=RuntimeError("pre_commit_boom_r1"),
+            )
+            ls_g3 = cli_g3._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_guard_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g3",
+                created_ts=1,
+                session_key=run_g3.session_key,
+                boot_key=run_g3.session_key,
+                full_key="",
+                robin_tools=[],
+                has_robin_tools=True,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g3 = _m_ve_gemini_robin_state._RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g3,
+                decoder=dec_g3,
+                run=run_g3,
+                session_id=run_g3.client_session_id,
+                session_key=run_g3.session_key,
+                boot_key=run_g3.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _m_ve_gemini_robin_state._robin_register_active_run(run_g3)
+            await act_g3.mux_queue.put(
+                (
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_guard",
+                        "active_req_id": run_g3.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g3_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            got_g3_exc = False
+            try:
+                try:
+                    async for _ in cli_g3._consume_robin_attempt_events(ls_g3, att_g3):
+                        pass
+                except RuntimeError as exc_g3:
+                    got_g3_exc = "pre_commit_boom_r1" in str(exc_g3)
+                    if not got_g3_exc:
+                        raise
+                assert got_g3_exc is True
+                assert act_g3._ert_handing_over is True
+                assert len(ert_guard.sent_frames) == 1
+                assert guard_release_calls == 1
+                assert ert_guard.released is True
+            finally:
+                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                    run_g3.run_id, record_ended=False
+                )
+
+            # --- Group 4: ACK silent failure + post-commit exception preserves commit & reclaims drain task ---
+            drain_started_g4 = asyncio.Event()
+            drain_release_g4 = asyncio.Event()
+            drain_cancelled_g4 = False
+            captured_drain_g4: list[asyncio.Task[None] | None] = [None]
+
+            async def _fake_drain_g4(
+                actor: object, done_ev: asyncio.Event | None = None
+            ) -> None:
+                nonlocal drain_cancelled_g4
+                _ = (actor, done_ev)
+                drain_started_g4.set()
+                try:
+                    await drain_release_g4.wait()
+                except asyncio.CancelledError:
+                    drain_cancelled_g4 = True
+                    raise
+
+            ack_send_attempts_g4 = 0
+
+            def _count_ack_attempt_g4(frames: list[bytes]) -> None:
+                nonlocal ack_send_attempts_g4
+                _ = frames
+                ack_send_attempts_g4 += 1
+
+            _ve_patch_global("_drain_and_close_superseded_actor", _fake_drain_g4)
+            ert_g4 = _RobinSteerFakeErtResp(
+                on_send_frames=_count_ack_attempt_g4,
+                fail_send_exc=RuntimeError("ack_send_silent_fail"),
+            )
+            run_g4, dec_g4, act_g4 = _make_actor(
+                "run_r1_ack_fail_01", "c_ack_fail", has_tools=True, ert_resp=ert_g4
+            )
+            run_g4.dsh_tools = [{"type": "function", "function": {"name": "read"}}]
+            run_g4.veh_mention_steer_count = 1
+
+            async def _capture_g4(
+                commit_res: _m_ve_gemini_robin_client._SteerHandoverCommitResult,
+            ) -> None:
+                captured_drain_g4[0] = commit_res.steer_drain_task
+                await asyncio.wait_for(drain_started_g4.wait(), timeout=2.0)
+
+            cli_g4 = _RobinSteerFakeOpenClient(
+                credentials=[fake_cred],
+                backend=_m_ve_core_config.GEMINI_BACKEND_ROBIN,
+                opened_stream=_RobinSteerFakeOpenedStream.build(
+                    frame=b"",
+                    access_token="tok_r1_23",
+                    mux_queue=asyncio.Queue(),
+                ),
+                on_after_commit=_capture_g4,
+                fail_after_commit_exc=RuntimeError("post_commit_boom_g4"),
+            )
+            ls_g4 = cli_g4._StreamLoopState(
+                spec=spec,
+                base_payload={"_ve_session_id": "sid_run_r1_ack_fail_01"},
+                messages=[{"role": "user", "content": "hi"}],
+                request=None,
+                completion_id="cmpl_g4",
+                created_ts=1,
+                session_key=run_g4.session_key,
+                boot_key=run_g4.session_key,
+                full_key="",
+                robin_tools=[{"type": "function", "function": {"name": "read"}}],
+                has_robin_tools=True,
+                prompt_context="",
+                dsh_sandbox_mode="workspace-write",
+                dsh_approval_policy="ask",
+                active_principal=_SF46_CRED_ID,
+                is_auxiliary_req=False,
+                is_compaction_req=False,
+                mid_turn_compacted=False,
+                tail_human_user_texts=[],
+                tail_human_attachments=[],
+                idle_reminder_interval=60.0,
+                pre_identity_timeout=60.0,
+                poll_wait_timeout=0.1,
+            )
+            att_g4 = _m_ve_gemini_robin_state._RobinAttemptContext(
+                attempt_index=0,
+                actor=act_g4,
+                decoder=dec_g4,
+                run=run_g4,
+                session_id=run_g4.client_session_id,
+                session_key=run_g4.session_key,
+                boot_key=run_g4.session_key,
+                full_key="",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+            _m_ve_gemini_robin_state._robin_register_active_run(run_g4)
+            _m_ve_gemini_robin_relay_client._relay_bind_active_run(run_g4, act_g4)
+            await act_g4.mux_queue.put(
+                (
+                    _m_ve_gemini_common_models.GEMINI_ROBIN_INTERNAL_VEH_STEER_EVENT,
+                    {
+                        "conv_id": "c_ack_fail",
+                        "active_req_id": run_g4.request_id,
+                        "fallback_ert_chunks": [],
+                        "wire_call_id": "call_g4_1",
+                        "wire_call_id_present": True,
+                    },
+                )
+            )
+            got_g4_exc = False
+            try:
+                try:
+                    async for _ in cli_g4._consume_robin_attempt_events(ls_g4, att_g4):
+                        pass
+                except RuntimeError as exc_g4:
+                    got_g4_exc = "post_commit_boom_g4" in str(exc_g4)
+                    if not got_g4_exc:
+                        raise
+                assert got_g4_exc is True
+                # ACK silently failed, yet handover committed -> must stay committed, keep count=1, NOT rebind old run to relay, and NOT attempt ERROR ACK
+                assert run_g4.superseded_by_steer is True
+                assert run_g4.veh_mention_steer_count == 1
+                assert (
+                    run_g4.run_id
+                    not in _m_ve_gemini_robin_relay_client._RELAY_ACTIVE_RUNS
+                )
+                assert ack_send_attempts_g4 == 1
+                assert len(ert_g4.sent_frames) == 0
+                assert captured_drain_g4[0] is not None
+                assert captured_drain_g4[0].done() is True
+                assert drain_cancelled_g4 is True
+            finally:
+                drain_release_g4.set()
+                _m_ve_gemini_robin_relay_client._relay_clear_active_run(run_g4)
+                _m_ve_gemini_robin_state._robin_unregister_active_run(
+                    run_g4.run_id, record_ended=False
+                )
+        finally:
+            _ve_patch_global("_drain_and_close_superseded_actor", orig_drain)
+
+    asyncio.run(_run())
