@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import struct
+import tempfile
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
 import aiohttp
@@ -25,6 +29,50 @@ from ve.testing.registry import selftest
 _RUG_EPOCH = 1700000000
 _RUG_CRED_ID = "cred_selftest_usage_01"
 _RUG_CRED_ID_B = "cred_selftest_usage_02"
+_RUG_USAGE_ENV_KEYS: tuple[str, ...] = (
+    "GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO",
+    "GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO",
+)
+
+
+class _RugIsolatedUsageEnv:
+    def __init__(self, overrides: dict[str, str | None] | None = None) -> None:
+        self._overrides = overrides
+        self._saved: dict[str, str | None] = {}
+
+    def __enter__(self) -> None:
+        self._saved = {k: os.environ.get(k) for k in _RUG_USAGE_ENV_KEYS}
+        for k in _RUG_USAGE_ENV_KEYS:
+            os.environ.pop(k, None)
+        if self._overrides:
+            for k, v in self._overrides.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+        for k, prev in self._saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
+def _rug_isolated_usage_env(
+    overrides: dict[str, str | None] | None = None,
+) -> _RugIsolatedUsageEnv:
+    return _RugIsolatedUsageEnv(overrides)
+
+
+def _rug_with_clean_usage_env(fn: Callable[[], None]) -> Callable[[], None]:
+    def _wrapped() -> None:
+        with _rug_isolated_usage_env():
+            fn()
+
+    _wrapped.__name__ = fn.__name__
+    _wrapped.__doc__ = fn.__doc__
+    return _wrapped
 
 
 def _rug_pb_float32_field(field_number: int, value: float) -> bytes:
@@ -85,6 +133,7 @@ def _rug_make_usage_client(
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_parse_usage_info_response_order_independent() -> None:
     """BUG_REPRO: GetUsageInfo parses out-of-order buckets, Proto3 zero omissions, and rejects NaN/Inf."""
     b1 = _rug_build_usage_bucket_pb(
@@ -142,6 +191,7 @@ def test_robin_parse_usage_info_response_order_independent() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_throttle_single_flight_and_retries() -> None:
     """BUG_REPRO & PRESERVATION: adaptive turn throttling, single-flight, bounded retries, and no-token skip."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -241,6 +291,7 @@ def test_robin_usage_guard_throttle_single_flight_and_retries() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_safe_zone_blocks_new_turn() -> None:
     """BUG_REPRO: >=90% safe zone blocks new turns, force-refreshes when reset_at<=0, and clears after reset."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -383,6 +434,7 @@ def test_robin_usage_guard_safe_zone_blocks_new_turn() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_100pct_aborts_post_cutoff_run() -> None:
     """BUG_REPRO: 100% exhaustion computes conservative T_cutoff and only aborts runs with opened_mono > T_cutoff."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -475,6 +527,7 @@ def test_robin_usage_guard_100pct_aborts_post_cutoff_run() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_fallback_non_streaming_and_shutdown() -> None:
     """BUG_REPRO & PRESERVATION: fallback bidirectional re-check, chat_completion 429, and shutdown cleanup."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -624,6 +677,7 @@ def _rug_build_pq_frame(
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_poll_coalesce_and_cleanup_abort() -> None:
     """BUG_REPRO: _poll_robin_mux_event, _handle_mux_pq_event coalesce, and _cleanup_robin_attempt abort path."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -866,6 +920,7 @@ def test_robin_usage_guard_poll_coalesce_and_cleanup_abort() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_retry_preserves_anchor_and_record_ended() -> None:
     """BUG_REPRO: retry 1-2 fail -> retry 3 100% keeps original query_anchor_mono; unregister(record_ended=True) writes ended_run_monos."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -931,6 +986,7 @@ def test_robin_usage_guard_retry_preserves_anchor_and_record_ended() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_nonblocking_slow_fetch_and_aux_exempt() -> None:
     """PRESERVATION: slow _fetch_usage_info never blocks chat_stream first chunk; AUX requests are exempt from safe-zone and 100% abort."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -1093,6 +1149,7 @@ def test_robin_usage_guard_nonblocking_slow_fetch_and_aux_exempt() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_parked_actor_and_chained_followup_safe_zone() -> None:
     """BUG_REPRO: parked actor pre-check skips submit_tool_results with 429; chained followup safe-zone emits single [DONE]."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -1329,6 +1386,7 @@ def test_robin_usage_guard_parked_actor_and_chained_followup_safe_zone() -> None
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_fetch_usage_info_wire_contract() -> None:
     """BUG_REPRO: GeminiHTTPClient._fetch_usage_info verifies URL, headers, 25B body, grpc-status, and release()."""
     orig_post = _ve_get_global("_robin_post_http2_grpc")
@@ -1485,6 +1543,7 @@ def test_robin_fetch_usage_info_wire_contract() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_reset_concurrent_runner_no_ghost_state() -> None:
     """BUG_REPRO: reset() while _runner is in-flight prevents stale snapshots or retry failures from writing ghost state."""
     guard = _m_ve_gemini_robin_state._RobinUsageGuard()
@@ -1538,6 +1597,7 @@ def test_robin_usage_guard_reset_concurrent_runner_no_ghost_state() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_coalesce_live_abort_single_done() -> None:
     """BUG_REPRO: usage_abort_event firing mid-coalesce wakes immediately, resets completion flags, and emits exactly 1 error SSE + 1 [DONE]."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -1690,6 +1750,7 @@ def test_robin_usage_guard_coalesce_live_abort_single_done() -> None:
 
 
 @selftest("gemini.robin", inline=True)
+@_rug_with_clean_usage_env
 def test_robin_usage_guard_action_card_fallback_reconciliation() -> None:
     """BUG_REPRO: Action Card retry reconciles fallback account with UsageGuard, cleans up blocked streams, and isolates new runs."""
     guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
@@ -1983,5 +2044,305 @@ def test_robin_usage_guard_action_card_fallback_reconciliation() -> None:
 
     try:
         asyncio.run(_scenario())
+    finally:
+        guard.reset()
+
+
+@selftest("gemini.robin", inline=True)
+def test_robin_usage_safe_zone_env_thresholds_and_telemetry() -> None:
+    """P5: independent 5h/weekly thresholds, NaN/Inf fallback, low-threshold required_gap_turns, dual-window text, and JSONL telemetry."""
+    guard = _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD
+    guard.reset()
+    try:
+        # 1. Independent 5h vs weekly thresholds + invalid NaN/Inf fallback + low-threshold required_gap_turns
+        with _rug_isolated_usage_env(
+            {
+                "GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO": "0.50",
+                "GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO": "0.85",
+            }
+        ):
+            assert _m_ve_core_config._robin_usage_5h_safe_zone_ratio() == 0.50
+            assert _m_ve_core_config._robin_usage_weekly_safe_zone_ratio() == 0.85
+            w_5h = _m_ve_gemini_common_models._RobinUsageWindow(
+                bucket_id=1,
+                ratio=0.52,
+                reset_at_epoch=float(_RUG_EPOCH + 3600),
+                label="current_usage",
+            )
+            w_wk = _m_ve_gemini_common_models._RobinUsageWindow(
+                bucket_id=2,
+                ratio=0.40,
+                reset_at_epoch=float(_RUG_EPOCH + 86400),
+                label="weekly_limit",
+            )
+            assert w_5h.is_safe_zone is True
+            assert w_wk.is_safe_zone is False
+            snap_low = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                current_usage=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=1, ratio=0.48, label="current_usage"
+                ),
+                weekly_limit=w_wk,
+                fetched_mono=1.0,
+                fetched_epoch=float(_RUG_EPOCH),
+            )
+            guard._apply_snapshot(
+                _RUG_CRED_ID,
+                snap_low,
+                query_anchor_mono=1.0,
+                query_anchor_turn_seq=1,
+                done_mono=1.1,
+            )
+            assert guard.required_gap_turns(_RUG_CRED_ID) == 1
+
+            # Weekly-only snapshot (not has_5h) uses weekly threshold for required_gap_turns
+            snap_wk_only_gap = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                current_usage=None,
+                weekly_limit=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=2, ratio=0.40, label="weekly_limit"
+                ),
+                fetched_mono=1.2,
+                fetched_epoch=float(_RUG_EPOCH),
+            )
+            guard._apply_snapshot(
+                _RUG_CRED_ID,
+                snap_wk_only_gap,
+                query_anchor_mono=1.2,
+                query_anchor_turn_seq=1,
+                done_mono=1.3,
+            )
+            assert guard.required_gap_turns(_RUG_CRED_ID) == 1
+
+        for bad_val in ("NaN", "inf", "-inf", "not_a_float", ""):
+            with _rug_isolated_usage_env(
+                {
+                    "GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO": bad_val,
+                    "GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO": bad_val,
+                }
+            ):
+                assert (
+                    _m_ve_core_config._robin_usage_5h_safe_zone_ratio()
+                    == _m_ve_core_config._ROBIN_USAGE_SAFE_ZONE_RATIO
+                )
+                assert (
+                    _m_ve_core_config._robin_usage_weekly_safe_zone_ratio()
+                    == _m_ve_core_config._ROBIN_USAGE_SAFE_ZONE_RATIO
+                )
+
+        # 2. Dual-window error message + independent weekly threshold & reset auto-refresh
+        with _rug_isolated_usage_env(
+            {
+                "GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO": "0.90",
+                "GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO": "0.95",
+            }
+        ):
+            # Weekly 92% below custom 0.95 threshold + 5h 25% -> allowed
+            snap_under_custom_wk = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                current_usage=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=1,
+                    ratio=0.25,
+                    reset_at_epoch=float(_RUG_EPOCH + 3600),
+                    label="current_usage",
+                ),
+                weekly_limit=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=2,
+                    ratio=0.92,
+                    reset_at_epoch=float(_RUG_EPOCH + 86400),
+                    label="weekly_limit",
+                ),
+                fetched_mono=2.0,
+                fetched_epoch=float(_RUG_EPOCH),
+            )
+            assert snap_under_custom_wk.blocking_safe_zone_windows == ()
+            assert snap_under_custom_wk.is_safe_zone is False
+
+            # 5h 95% exceeds 0.90 + weekly 92% below 0.95 -> blocked with dual-window text, auto-clears after 5h reset
+            snap_5h_hit = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                current_usage=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=1,
+                    ratio=0.95,
+                    reset_at_epoch=float(_RUG_EPOCH + 1800),
+                    label="current_usage",
+                ),
+                weekly_limit=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=2,
+                    ratio=0.92,
+                    reset_at_epoch=float(_RUG_EPOCH + 86400),
+                    label="weekly_limit",
+                ),
+                fetched_mono=2.0,
+                fetched_epoch=float(_RUG_EPOCH),
+            )
+            assert len(snap_5h_hit.blocking_safe_zone_windows) == 1
+            assert snap_5h_hit.blocking_safe_zone_windows[0].bucket_id == 1
+            guard._apply_snapshot(
+                _RUG_CRED_ID,
+                snap_5h_hit,
+                query_anchor_mono=2.0,
+                query_anchor_turn_seq=2,
+                done_mono=2.1,
+            )
+            ok_before, reason_before, refresh_before = guard.check_new_turn_allowed(
+                _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH + 100)
+            )
+            assert ok_before is False
+            assert refresh_before is False
+            assert "safe zone" in reason_before.lower()
+            assert "quota" in reason_before.lower()
+            assert "current_usage: 95.0%" in reason_before
+            assert "weekly_limit: 92.0%" in reason_before
+            assert "resets at" in reason_before
+
+            ok_after, reason_after, refresh_after = guard.check_new_turn_allowed(
+                _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH + 1801)
+            )
+            assert ok_after is True
+            assert reason_after == ""
+            assert refresh_after is True
+
+            # R7 P2-1: when both 5h and weekly windows exceed thresholds, resets at must show the latest reset time
+            snap_both_hit = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                current_usage=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=1,
+                    ratio=0.95,
+                    reset_at_epoch=float(_RUG_EPOCH + 1800),
+                    label="current_usage",
+                ),
+                weekly_limit=_m_ve_gemini_common_models._RobinUsageWindow(
+                    bucket_id=2,
+                    ratio=0.96,
+                    reset_at_epoch=float(_RUG_EPOCH + 86400),
+                    label="weekly_limit",
+                ),
+                fetched_mono=2.5,
+                fetched_epoch=float(_RUG_EPOCH),
+            )
+            guard._apply_snapshot(
+                _RUG_CRED_ID,
+                snap_both_hit,
+                query_anchor_mono=2.5,
+                query_anchor_turn_seq=2,
+                done_mono=2.6,
+            )
+            ok_both, reason_both, refresh_both = guard.check_new_turn_allowed(
+                _RUG_CRED_ID, now_epoch=float(_RUG_EPOCH + 100)
+            )
+            assert ok_both is False
+            assert refresh_both is False
+            expected_latest_reset = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(_RUG_EPOCH + 86400))
+            )
+            assert f"resets at {expected_latest_reset}" in reason_both
+
+        # 3. Real JSONL debug telemetry for snapshot applied & 429 safe-zone block (dual-mode)
+        orig_dbg_dir = _ve_get_global("_GEMINI_DEBUG_DIR_PATH")
+        orig_log_dbg = os.environ.get("VE_GEMINI_LOG_DEBUG")
+        with tempfile.TemporaryDirectory(prefix="ve_rug_telemetry_") as td:
+            dbg_path = Path(td)
+            _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", dbg_path)
+            os.environ["VE_GEMINI_LOG_DEBUG"] = "1"
+            try:
+                with _rug_isolated_usage_env(
+                    {
+                        "GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO": "0.80",
+                        "GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO": "0.88",
+                    }
+                ):
+                    now_tel = time.time()
+                    snap_tel = _m_ve_gemini_common_models._RobinUsageSnapshot(
+                        current_usage=_m_ve_gemini_common_models._RobinUsageWindow(
+                            bucket_id=1,
+                            ratio=0.35,
+                            reset_at_epoch=float(now_tel + 3600.0),
+                            remaining=65,
+                            total=100,
+                            label="current_usage",
+                        ),
+                        weekly_limit=_m_ve_gemini_common_models._RobinUsageWindow(
+                            bucket_id=2,
+                            ratio=0.91,
+                            reset_at_epoch=float(now_tel + 86400.0),
+                            remaining=9,
+                            total=100,
+                            label="weekly_limit",
+                        ),
+                        fetched_mono=3.0,
+                        fetched_epoch=float(now_tel),
+                    )
+                    guard._apply_snapshot(
+                        _RUG_CRED_ID,
+                        snap_tel,
+                        query_anchor_mono=3.0,
+                        query_anchor_turn_seq=3,
+                        done_mono=3.1,
+                    )
+                    client, spec_tel = _rug_make_usage_client()
+                    open_called_tel = 0
+
+                    async def _forbid_open_tel(
+                        s: _m_ve_gemini_common_models.GeminiModelSpec,
+                        p: dict[str, object],
+                    ) -> tuple[object, object]:
+                        nonlocal open_called_tel
+                        _ = (s, p)
+                        open_called_tel += 1
+                        return None, None
+
+                    client.__dict__["_open_stream"] = _forbid_open_tel
+
+                    async def _invoke_new_turn_429() -> tuple[
+                        object | None, object | None
+                    ]:
+                        return await client.chat_stream(
+                            spec_tel,
+                            {
+                                "_ve_session_id": "sess_rug_tel",
+                                "_ve_query_text": "hello telemetry",
+                                "_ve_robin_connected_folders": ["/w/workspace"],
+                            },
+                            [{"role": "user", "content": "hello telemetry"}],
+                        )
+
+                    gen_tel, err_tel = asyncio.run(_invoke_new_turn_429())
+                    assert gen_tel is None and err_tel is not None
+                    assert getattr(err_tel, "status_code", None) == 429
+                    raw_tel_body = bytes(getattr(err_tel, "body", b"")).decode("utf-8")
+                    assert "robin_usage_limit_safe_zone" in raw_tel_body
+                    assert open_called_tel == 0
+                    # Verify real JSONL events were persisted on disk
+                    events: list[dict[str, object]] = []
+                    for jl in sorted(dbg_path.glob("*.jsonl")):
+                        for line in jl.read_text(encoding="utf-8").splitlines():
+                            line_s = line.strip()
+                            if line_s:
+                                events.append(
+                                    cast(dict[str, object], json.loads(line_s))
+                                )
+                    snap_evs = [
+                        e
+                        for e in events
+                        if e.get("event") == "robin_usage_snapshot_applied"
+                    ]
+                    blk_evs = [
+                        e
+                        for e in events
+                        if e.get("event") == "robin_usage_safe_zone_blocked"
+                    ]
+                    assert len(snap_evs) >= 1, events
+                    snap_data = cast(dict[str, object], snap_evs[-1].get("data") or {})
+                    assert snap_data.get("safe_zone_5h_ratio") == 0.80
+                    assert snap_data.get("safe_zone_weekly_ratio") == 0.88
+                    assert snap_data.get("snapshot_in_safe_zone") is True
+                    assert snap_data.get("snapshot_exhausted") is False
+                    assert len(blk_evs) >= 1, events
+                    blk_data = cast(dict[str, object], blk_evs[-1].get("data") or {})
+                    assert blk_data.get("site") == "new_turn_entry"
+                    assert blk_data.get("code") == "robin_usage_limit_safe_zone"
+                    assert blk_data.get("safe_zone_weekly_ratio") == 0.88
+            finally:
+                if orig_log_dbg is None:
+                    os.environ.pop("VE_GEMINI_LOG_DEBUG", None)
+                else:
+                    os.environ["VE_GEMINI_LOG_DEBUG"] = orig_log_dbg
+                _ve_patch_global("_GEMINI_DEBUG_DIR_PATH", orig_dbg_dir)
     finally:
         guard.reset()

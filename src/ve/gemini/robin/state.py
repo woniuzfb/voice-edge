@@ -131,12 +131,65 @@ class _RobinUsageGuard:
         if st.snapshot is None:
             return 1
         u = st.snapshot.max_ratio
-        high_freq = _m_ve_core_config._ROBIN_USAGE_HIGH_FREQ_RATIO
+        ratio_5h = _m_ve_core_config._robin_usage_5h_safe_zone_ratio()
+        ratio_wk = _m_ve_core_config._robin_usage_weekly_safe_zone_ratio()
+        has_5h = any(w.bucket_id == 1 for w in st.snapshot.windows)
+        has_wk = any(w.bucket_id == 2 for w in st.snapshot.windows)
+        if has_5h and has_wk:
+            effective_safe_zone = min(ratio_5h, ratio_wk)
+        elif has_wk:
+            effective_safe_zone = ratio_wk
+        else:
+            effective_safe_zone = ratio_5h
+        high_freq = min(
+            _m_ve_core_config._ROBIN_USAGE_HIGH_FREQ_RATIO, effective_safe_zone
+        )
         eps = _m_ve_core_config._ROBIN_USAGE_RATIO_EPS
         if u >= high_freq - eps:
             return 1
         step = _m_ve_core_config._ROBIN_USAGE_MAX_TURN_DELTA_RATIO
         return max(1, int((high_freq - u + eps) // step))
+
+    def build_debug_usage_payload(
+        self,
+        account_key: str,
+        *,
+        snapshot: _m_ve_gemini_common_models._RobinUsageSnapshot | None = None,
+    ) -> dict[str, object]:
+        """Build a structured telemetry payload describing usage windows and effective thresholds."""
+        norm = _robin_usage_account_key(account_key)
+        snap = snapshot if snapshot is not None else self._get_state(norm).snapshot
+
+        def _win_dict(
+            w: _m_ve_gemini_common_models._RobinUsageWindow | None,
+        ) -> dict[str, object] | None:
+            if w is None:
+                return None
+            return {
+                "bucket_id": w.bucket_id,
+                "ratio": round(float(w.ratio), 6),
+                "remaining": w.remaining,
+                "total": w.total,
+                "reset_at_epoch": float(w.reset_at_epoch),
+                "is_safe_zone": bool(w.is_safe_zone),
+                "is_exhausted": bool(w.is_exhausted),
+            }
+
+        return {
+            "account_key": norm,
+            "current_usage": _win_dict(
+                snap.current_usage if snap is not None else None
+            ),
+            "weekly_limit": _win_dict(snap.weekly_limit if snap is not None else None),
+            "safe_zone_5h_ratio": _m_ve_core_config._robin_usage_5h_safe_zone_ratio(),
+            "safe_zone_weekly_ratio": _m_ve_core_config._robin_usage_weekly_safe_zone_ratio(),
+            "snapshot_in_safe_zone": bool(snap.is_safe_zone)
+            if snap is not None
+            else False,
+            "snapshot_exhausted": bool(snap.is_exhausted)
+            if snap is not None
+            else False,
+        }
 
     def check_new_turn_allowed(
         self, account_key: str, *, now_epoch: float | None = None
@@ -149,7 +202,7 @@ class _RobinUsageGuard:
         snap = st.snapshot
         if snap is None or not snap.is_safe_zone:
             return True, "", False
-        blocked_wins = [w for w in snap.windows if w.is_safe_zone]
+        blocked_wins = list(snap.blocking_safe_zone_windows)
         if not blocked_wins:
             return True, "", False
         now_ts = time.time() if now_epoch is None else float(now_epoch)
@@ -159,22 +212,37 @@ class _RobinUsageGuard:
             st.snapshot = None
             st.last_exhausted_cutoff_mono = None
             return True, "", True
-        for w in blocked_wins:
-            if w.reset_at_epoch > 0.0 and now_ts < w.reset_at_epoch:
-                pct = min(100.0, max(0.0, w.ratio * 100.0))
-                label = w.label or f"bucket_{w.bucket_id}"
-                return (
-                    False,
-                    f"Robin usage quota reached safe zone ({label}: {pct:.1f}%); "
-                    f"refusing new turn until reset.",
-                    False,
+        win_parts: list[str] = []
+        for win in snap.windows:
+            w_pct = min(100.0, max(0.0, win.ratio * 100.0))
+            w_label = win.label or (
+                "current_usage"
+                if win.bucket_id == 1
+                else (
+                    "weekly_limit" if win.bucket_id == 2 else f"bucket_{win.bucket_id}"
                 )
-        w0 = blocked_wins[0]
-        pct0 = min(100.0, max(0.0, w0.ratio * 100.0))
-        label0 = w0.label or f"bucket_{w0.bucket_id}"
+            )
+            win_parts.append(f"{w_label}: {w_pct:.1f}%")
+        wins_summary = ", ".join(win_parts)
+        pending_resets = [
+            w
+            for w in blocked_wins
+            if w.reset_at_epoch > 0.0 and now_ts < w.reset_at_epoch
+        ]
+        if pending_resets:
+            latest_win = max(pending_resets, key=lambda w: w.reset_at_epoch)
+            reset_str = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(latest_win.reset_at_epoch)
+            )
+            return (
+                False,
+                f"Robin usage quota reached safe zone ({wins_summary}; resets at {reset_str}); "
+                f"refusing new turn until reset.",
+                False,
+            )
         return (
             False,
-            f"Robin usage quota reached safe zone ({label0}: {pct0:.1f}%); "
+            f"Robin usage quota reached safe zone ({wins_summary}); "
             f"awaiting usage refresh.",
             True,
         )
@@ -206,6 +274,14 @@ class _RobinUsageGuard:
         st.snapshot = snap
         if query_anchor_turn_seq > st.last_query_anchor_turn_seq:
             st.last_query_anchor_turn_seq = query_anchor_turn_seq
+        try:
+            _m_ve_gemini_common_flight_recorder._gemini_debug_log_event(
+                f"usage_{norm}",
+                "robin_usage_snapshot_applied",
+                self.build_debug_usage_payload(norm, snapshot=snap),
+            )
+        except Exception:
+            pass
         if not snap.is_exhausted:
             st.last_exhausted_cutoff_mono = None
             return

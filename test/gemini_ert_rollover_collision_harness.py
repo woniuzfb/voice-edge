@@ -1171,10 +1171,16 @@ async def _run_dry_run(
     finally:
         try:
             await h2_server.aclose()
-            for active_actor in list(models_mod._ROBIN_ACTIVE_RUNS.values()):
-                aclose_ert = getattr(active_actor, "aclose_ert_resources", None)
+            seen_actor_ids: set[int] = set()
+            for parked_actor in list(state_mod._ROBIN_PARKED_STREAMS.values()):
+                aid = id(parked_actor)
+                if aid in seen_actor_ids:
+                    continue
+                seen_actor_ids.add(aid)
+                aclose_ert = getattr(parked_actor, "aclose_ert_resources", None)
                 if callable(aclose_ert):
                     await cast(Callable[[], asyncio.Future[object]], aclose_ert)()
+            state_mod._ROBIN_PARKED_STREAMS.clear()
             close_client_fn = getattr(client, "close", None)
             if callable(close_client_fn):
                 close_res = close_client_fn()
@@ -1366,10 +1372,16 @@ async def _run_live(
         )
     finally:
         try:
-            for active_actor in list(models_mod._ROBIN_ACTIVE_RUNS.values()):
-                aclose_ert = getattr(active_actor, "aclose_ert_resources", None)
+            seen_live_actor_ids: set[int] = set()
+            for parked_actor in list(state_mod._ROBIN_PARKED_STREAMS.values()):
+                aid = id(parked_actor)
+                if aid in seen_live_actor_ids:
+                    continue
+                seen_live_actor_ids.add(aid)
+                aclose_ert = getattr(parked_actor, "aclose_ert_resources", None)
                 if callable(aclose_ert):
                     await cast(Callable[[], asyncio.Future[object]], aclose_ert)()
+            state_mod._ROBIN_PARKED_STREAMS.clear()
             if client is not None:
                 close_client_fn = getattr(client, "close", None)
                 if callable(close_client_fn):

@@ -2844,6 +2844,32 @@ class GeminiHTTPClient:
             account_key, _do_fetch, force=force
         )
 
+    def _log_usage_safe_zone_blocked(
+        self,
+        *,
+        session_id: str,
+        site: str,
+        account_key: str,
+        code: str,
+        reason: str,
+    ) -> None:
+        try:
+            payload = (
+                _m_ve_gemini_robin_state._ROBIN_USAGE_GUARD.build_debug_usage_payload(
+                    account_key
+                )
+            )
+            payload["site"] = site
+            payload["code"] = code
+            payload["reason"] = reason
+            _gemini_debug_log_event(
+                session_id,
+                "robin_usage_safe_zone_blocked",
+                payload,
+            )
+        except Exception:
+            pass
+
     def _reconcile_post_open_usage_guard(
         self,
         run: _RobinRunState,
@@ -3495,6 +3521,27 @@ class GeminiHTTPClient:
                     str(getattr(actor.run, "usage_abort_reason", "") or "").strip()
                     or "Robin usage quota exhausted (100%); aborting parked turn."
                 )
+                abort_code = (
+                    "robin_usage_limit_safe_zone"
+                    if (
+                        "safe zone" in abort_msg.lower()
+                        and "100%" not in abort_msg
+                        and "exhausted" not in abort_msg.lower()
+                    )
+                    else "robin_usage_limit_exhausted"
+                )
+                self._log_usage_safe_zone_blocked(
+                    session_id=prep.session_id,
+                    site="parked_actor_continuation",
+                    account_key=str(
+                        getattr(actor.run, "usage_account_key", "")
+                        or getattr(actor.run, "principal_id", "")
+                        or prep.usage_acct_key
+                        or ""
+                    ),
+                    code=abort_code,
+                    reason=abort_msg,
+                )
                 _robin_release_parked_stream_sync(actor, abort_remote=True)
                 return None, (
                     None,
@@ -3503,7 +3550,7 @@ class GeminiHTTPClient:
                             "error": {
                                 "message": abort_msg,
                                 "type": "gemini_upstream_error",
-                                "code": "robin_usage_limit_exhausted",
+                                "code": abort_code,
                             }
                         },
                         status_code=429,
@@ -3841,13 +3888,23 @@ class GeminiHTTPClient:
             if not usage_allowed:
                 if usage_needs_refresh:
                     self._maybe_trigger_usage_query(prep.usage_acct_key, force=True)
+                block_msg = (
+                    usage_block_reason
+                    or "Robin usage quota reached safe zone; refusing new turn."
+                )
+                self._log_usage_safe_zone_blocked(
+                    session_id=prep.session_id,
+                    site="new_turn_entry",
+                    account_key=prep.usage_acct_key,
+                    code="robin_usage_limit_safe_zone",
+                    reason=block_msg,
+                )
                 return None, (
                     None,
                     JSONResponse(
                         {
                             "error": {
-                                "message": usage_block_reason
-                                or "Robin usage quota reached safe zone; refusing new turn.",
+                                "message": block_msg,
                                 "type": "gemini_upstream_error",
                                 "code": "robin_usage_limit_safe_zone",
                             }
@@ -5480,6 +5537,17 @@ class GeminiHTTPClient:
                     )
                     else "robin_usage_limit_exhausted"
                 )
+                self._log_usage_safe_zone_blocked(
+                    session_id=attempt.session_id,
+                    site="sse_poll_entry",
+                    account_key=str(
+                        getattr(attempt.run, "usage_account_key", "")
+                        or getattr(attempt.run, "principal_id", "")
+                        or ""
+                    ),
+                    code=abort_code,
+                    reason=abort_msg,
+                )
                 err_payload: dict[str, dict[str, str]] = {
                     "error": {
                         "message": abort_msg,
@@ -5569,6 +5637,17 @@ class GeminiHTTPClient:
                             and "exhausted" not in abort_msg.lower()
                         )
                         else "robin_usage_limit_exhausted"
+                    )
+                    self._log_usage_safe_zone_blocked(
+                        session_id=attempt.session_id,
+                        site="sse_poll_wait",
+                        account_key=str(
+                            getattr(attempt.run, "usage_account_key", "")
+                            or getattr(attempt.run, "principal_id", "")
+                            or ""
+                        ),
+                        code=abort_code,
+                        reason=abort_msg,
                     )
                     err_payload = {
                         "error": {
@@ -7429,6 +7508,18 @@ class GeminiHTTPClient:
                             or "exhausted" in card_abort_msg.lower()
                             else "robin_usage_limit_safe_zone"
                         )
+                        self._log_usage_safe_zone_blocked(
+                            session_id=session_id,
+                            site="action_card_fallback",
+                            account_key=str(
+                                getattr(next_run_card, "usage_account_key", "")
+                                or actor.credential_id
+                                or state.active_principal
+                                or ""
+                            ),
+                            code=card_abort_code,
+                            reason=card_abort_msg,
+                        )
                         card_err_payload: dict[str, dict[str, str]] = {
                             "error": {
                                 "message": card_abort_msg,
@@ -7974,9 +8065,19 @@ class GeminiHTTPClient:
                             messages=state.messages,
                             mid_turn_compacted=state.mid_turn_compacted,
                         )
+                        chained_block_msg = (
+                            next_usage_reason
+                            or "Robin usage quota reached safe zone; refusing chained follow-up turn."
+                        )
+                        self._log_usage_safe_zone_blocked(
+                            session_id=session_id,
+                            site="chained_followup",
+                            account_key=next_usage_acct,
+                            code="robin_usage_limit_safe_zone",
+                            reason=chained_block_msg,
+                        )
                         err_obj_safe_zone: dict[str, str] = {
-                            "message": next_usage_reason
-                            or "Robin usage quota reached safe zone; refusing chained follow-up turn.",
+                            "message": chained_block_msg,
                             "type": "gemini_upstream_error",
                             "code": "robin_usage_limit_safe_zone",
                         }

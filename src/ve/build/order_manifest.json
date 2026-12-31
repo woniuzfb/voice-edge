@@ -1,5 +1,5 @@
 {
-  "total_nodes": 3026,
+  "total_nodes": 3033,
   "nodes": [
     {
       "module": "ve.core.compat",
@@ -1416,6 +1416,14 @@
     {
       "module": "ve.core.config",
       "key": "_ROBIN_USAGE_SAFE_ZONE_RATIO"
+    },
+    {
+      "module": "ve.core.config",
+      "key": "_robin_usage_5h_safe_zone_ratio"
+    },
+    {
+      "module": "ve.core.config",
+      "key": "_robin_usage_weekly_safe_zone_ratio"
     },
     {
       "module": "ve.core.config",
@@ -11499,6 +11507,22 @@
     },
     {
       "module": "ve.gemini.robin.test.test_robin_usage_guard",
+      "key": "_RUG_USAGE_ENV_KEYS"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_usage_guard",
+      "key": "_RugIsolatedUsageEnv"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_usage_guard",
+      "key": "_rug_isolated_usage_env"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_usage_guard",
+      "key": "_rug_with_clean_usage_env"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_usage_guard",
       "key": "_rug_pb_float32_field"
     },
     {
@@ -11564,6 +11588,10 @@
     {
       "module": "ve.gemini.robin.test.test_robin_usage_guard",
       "key": "test_robin_usage_guard_action_card_fallback_reconciliation"
+    },
+    {
+      "module": "ve.gemini.robin.test.test_robin_usage_guard",
+      "key": "test_robin_usage_safe_zone_env_thresholds_and_telemetry"
     },
     {
       "module": "ve.gemini.robin.test.test_robin_read_image_ert",

@@ -2491,6 +2491,8 @@ def test_robin_model_downgrade_pure_text_fallback_and_multilingual() -> None:
         assert dec.run.model_downgrade_notice_delivered is True
         assert "Final answer body.\n\n⚠️ [Model Downgrade Detected]" in joined
         assert srv_attr in joined
+        assert dec.emitted_answer_text == joined
+        assert dec.emitted_answer_chars == len(joined)
 
         # Re-feeding completion must not append a duplicate notice
         dup_chunks = dec.feed_pq_frame(
@@ -2624,6 +2626,16 @@ def test_robin_model_downgrade_normal_aliases_and_f27_boundary() -> None:
         ("gemini:app/gemini-4-neon", ""),
         ("", "Used 4 Helium model"),
         ("gemini:app/gemini-4-neon", "Used Experimental Nova model"),
+        # Reasoning effort differences within the same model family must NEVER trigger model downgrade
+        ("gemini:app/gemini-4-neon-high", "Used 4 Neon Low model"),
+        ("gemini:app/gemini-4-neon-high", "Used 4 Neon Medium model"),
+        ("gemini:app/gemini-4-neon-high", "Used 4 Neon model"),
+        ("gemini:app/gemini-4-carbon-high", "Used 4 Carbon Low model"),
+        ("gemini:app/gemini-4-carbon-medium", "Used 4 Carbon Low model"),
+        ("gemini:app/gemini-3.1-pro-high", "Used 3.1 Pro model"),
+        # Date suffixes (-MM-DD / -YYYY-MM-DD) must not be mistaken for model versions
+        ("gemini:app/gemini-pro-preview-05-06", "Used 2.5 Pro model"),
+        ("gemini:app/gemini-pro-preview-2025-05-06", "Used 2.5 Pro model"),
     ]
     for req_m, srv_a in valid_pairs:
         is_dg, reason = _robin_detect_model_downgrade(req_m, srv_a)

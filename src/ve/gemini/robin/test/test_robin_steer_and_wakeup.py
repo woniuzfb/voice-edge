@@ -628,7 +628,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("error") or "")
 
-    # 4. execute_mcp non-shell (read): backward-compat dual-write in output + top-level, no triple-write in error
+    # 4. execute_mcp non-shell (read): single top-level harness_user_notice, clean output and error
     read_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "execute_mcp",
@@ -638,7 +638,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
         }
     )
     assert notice in str(read_proj.get("harness_user_notice") or "")
-    assert "--- [Harness Notice] ---" in str(read_proj.get("output") or "")
+    assert "--- [Harness Notice] ---" not in str(read_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(read_proj.get("error") or "")
 
     # 5. Generic else branch: clean output + top-level harness_user_notice

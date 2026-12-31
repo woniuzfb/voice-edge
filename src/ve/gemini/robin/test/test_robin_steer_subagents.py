@@ -1832,6 +1832,39 @@ def test_robin_same_boot_key_multiturn_vs_turn1_isolation() -> None:
                 expected_owner_pairs=[(st_f1.parent_request_id, st_f1.owner_epoch)],
             )
             assert st_f1_cas is not None and st_f1_cas.conversation_id == "conv_f1"
+
+            # P1-1 regression: anonymous Turn 1 with same boot_key must NOT inherit sibling title/compacted/owner_epoch
+            # and anonymous provisional must NOT overwrite sibling's interrupted_req_id
+            bk_f1 = st_f1.boot_key
+            st_f1.title = "Sibling Secret Title"
+            st_f1.compacted = True
+            st_f1.owner_epoch = 7
+            st_f1.interrupted_req_id = ""
+            _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE[bk_f1] = st_f1
+            st_anon_t1 = _m_ve_gemini_robin_payload._robin_store_continuation(
+                bk_f1,
+                m_t1_only,
+                "conv_anon_t1",
+                "req_anon_t1",
+                "resp_anon_t1",
+                credential_id=_SF46_CRED_ID,
+                binding_state="committed",
+            )
+            assert st_anon_t1 is not None and st_anon_t1 is not st_f1
+            assert st_anon_t1.title != "Sibling Secret Title"
+            assert st_anon_t1.compacted is False
+            assert st_anon_t1.owner_epoch == 1
+            st_anon_prov = _m_ve_gemini_robin_payload._robin_store_continuation(
+                bk_f1,
+                m_t1_only,
+                "conv_anon_prov",
+                "req_anon_prov",
+                "resp_anon_prov",
+                credential_id=_SF46_CRED_ID,
+                binding_state="provisional",
+            )
+            assert st_anon_prov is not None and st_anon_prov is not st_f1
+            assert st_f1.interrupted_req_id == ""
         finally:
             _m_ve_gemini_common_store.set_dsh_store(prev_st)
             _m_ve_gemini_common_models._ROBIN_SESSION_STATE_CACHE.clear()

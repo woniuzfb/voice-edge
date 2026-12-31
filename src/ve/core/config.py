@@ -9,6 +9,7 @@ import asyncio
 import concurrent.futures
 import json
 import logging
+import math
 import mmap
 import numpy as np
 import os
@@ -1220,6 +1221,31 @@ _ROBIN_USAGE_QUERY_MAX_RETRIES: int = 2
 _ROBIN_USAGE_RETRY_BASE_DELAY_S: float = 0.5
 
 _ROBIN_USAGE_SAFE_ZONE_RATIO: float = 0.90
+
+
+def _robin_usage_5h_safe_zone_ratio() -> float:
+    raw = os.getenv("GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if math.isfinite(val):
+                return max(0.0, min(1.0, val))
+        except ValueError:
+            pass
+    return _ROBIN_USAGE_SAFE_ZONE_RATIO
+
+
+def _robin_usage_weekly_safe_zone_ratio() -> float:
+    raw = os.getenv("GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if math.isfinite(val):
+                return max(0.0, min(1.0, val))
+        except ValueError:
+            pass
+    return _ROBIN_USAGE_SAFE_ZONE_RATIO
+
 
 _ROBIN_USAGE_HIGH_FREQ_RATIO: float = 0.70
 

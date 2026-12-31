@@ -602,9 +602,10 @@ class _RobinStreamDecoder:
                 if dg_notice_text:
                     self.run.model_downgrade_notice_delivered = True
                     dg_prefix = "\n\n" if self.emitted_answer_text else ""
-                    out.append(
-                        self._make_chunk({"content": f"{dg_prefix}{dg_notice_text}"})
-                    )
+                    dg_chunk = f"{dg_prefix}{dg_notice_text}"
+                    self.emitted_answer_chars += len(dg_chunk)
+                    self.emitted_answer_text += dg_chunk
+                    out.append(self._make_chunk({"content": dg_chunk}))
             self.is_completed = True
             self.run.execution_state = "TERMINAL"
             self.run.outcome_state = "SUCCEEDED"

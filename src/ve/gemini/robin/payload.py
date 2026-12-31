@@ -677,9 +677,6 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     out_str = _robin_truncate_tool_output(_dsh_stringify_tool_output(raw_out))
     is_err = _dsh_is_tool_error(out_str)
     spliced_notice = str(item.get("_spliced_user_notice") or "").strip()
-    notice_suffix = (
-        f"\n\n--- [Harness Notice] ---\n{spliced_notice}" if spliced_notice else ""
-    )
     raw_orig_args = item.get("_orig_args")
     orig_args: dict[str, Any] = raw_orig_args if isinstance(raw_orig_args, dict) else {}
     mcp_server = str(item.get("_mcp_server") or "").strip()
@@ -690,8 +687,6 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
         mcp_out_str = (
             _robin_truncate_command_output(out_str) if is_shell_mcp else out_str
         )
-        if notice_suffix and not is_shell_mcp:
-            mcp_out_str = f"{mcp_out_str}{notice_suffix}"
         struct_dict: dict[str, Any] = {
             "server": mcp_server
             or _m_ve_gemini_common_models.GEMINI_ROBIN_MCP_SERVER_NAME,
@@ -3213,7 +3208,15 @@ def _robin_store_continuation(
             if bool(conversation_id) and bool(st_conv) and st_conv == conversation_id:
                 return False
             if full_key:
-                if st_skey == primary_key or st_fk == full_key:
+                if st_skey == primary_key or (
+                    st_fk == full_key
+                    and (
+                        not conversation_id
+                        or not st_conv
+                        or st_conv == conversation_id
+                        or (bool(parent_conv_id) and st_conv == parent_conv_id)
+                    )
+                ):
                     return False
                 if not st_fk and (
                     not conversation_id or not st_conv or st_conv == conversation_id
@@ -3221,19 +3224,52 @@ def _robin_store_continuation(
                     return False
                 return True
             if (
-                (bool(st_fk) or st_synced >= 2)
-                and bool(st_conv)
+                bool(st_conv)
                 and bool(conversation_id)
                 and st_conv != conversation_id
+                and (not parent_conv_id or st_conv != parent_conv_id)
+                and (
+                    bool(st_fk)
+                    or st_synced >= 2
+                    or (bool(primary_key) and st_skey != primary_key)
+                    or bool(parent_conv_id)
+                )
             ):
                 return True
             return False
+
+        def _is_forbidden_cross_session_existing(
+            cand_st: _m_ve_gemini_common_models._RobinSessionState,
+        ) -> bool:
+            if bool(cand_st.full_key) and (
+                primary_key == cand_st.full_key or session_id == cand_st.full_key
+            ):
+                return False
+            if _is_unrelated_sibling_slot(
+                cand_st.session_key,
+                cand_st.full_key,
+                cand_st.conversation_id,
+                int(cand_st.synced_turn_count or 0),
+            ):
+                return True
+            if (
+                prior_cnt == 0
+                and not parent_conv_id
+                and bool(cand_st.conversation_id)
+                and cand_st.conversation_id != conversation_id
+            ):
+                return True
+            return False
+
+        if existing is not None and _is_forbidden_cross_session_existing(existing):
+            existing = None
 
         if existing is None and "::fork::" not in primary_key:
             non_fork_cands = [
                 c
                 for c in candidates
                 if "::fork::" not in c.session_key
+                and not _is_forbidden_cross_session_existing(c)
                 and not (
                     bool(c.full_key)
                     and bool(full_key)
@@ -3272,6 +3308,7 @@ def _robin_store_continuation(
                 if (
                     cand_mem is not None
                     and (not credential_id or cand_mem.principal_id == principal)
+                    and not _is_forbidden_cross_session_existing(cand_mem)
                     and not (
                         bool(cand_mem.full_key)
                         and bool(full_key)
@@ -3413,6 +3450,10 @@ def _robin_store_continuation(
             )
             and existing.binding_state == "committed"
             and existing.conversation_id
+            and (
+                existing.conversation_id == conversation_id
+                or (bool(parent_conv_id) and existing.conversation_id == parent_conv_id)
+            )
             and existing.parent_request_id
             and existing.parent_response_id
         )

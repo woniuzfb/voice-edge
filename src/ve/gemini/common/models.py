@@ -205,12 +205,15 @@ class _RobinUsageWindow:
 
     @property
     def is_safe_zone(self) -> bool:
-        return bool(
-            self.is_exhausted
-            or self.ratio
-            >= _m_ve_core_config._ROBIN_USAGE_SAFE_ZONE_RATIO
-            - _m_ve_core_config._ROBIN_USAGE_RATIO_EPS
-        )
+        if self.is_exhausted:
+            return True
+        if self.bucket_id == 1:
+            threshold = _m_ve_core_config._robin_usage_5h_safe_zone_ratio()
+        elif self.bucket_id == 2:
+            threshold = _m_ve_core_config._robin_usage_weekly_safe_zone_ratio()
+        else:
+            threshold = _m_ve_core_config._ROBIN_USAGE_SAFE_ZONE_RATIO
+        return bool(self.ratio >= threshold - _m_ve_core_config._ROBIN_USAGE_RATIO_EPS)
 
 
 @dataclass
@@ -243,8 +246,12 @@ class _RobinUsageSnapshot:
         return any(w.is_exhausted for w in self.windows)
 
     @property
+    def blocking_safe_zone_windows(self) -> tuple[_RobinUsageWindow, ...]:
+        return tuple(w for w in self.windows if w.is_safe_zone)
+
+    @property
     def is_safe_zone(self) -> bool:
-        return any(w.is_safe_zone for w in self.windows)
+        return bool(self.blocking_safe_zone_windows)
 
 
 GEMINI_ROBIN_UPLOAD_URL = "https://push.clients6.google.com/upload/"
@@ -876,7 +883,12 @@ def _robin_extract_model_family_and_version(text: str) -> tuple[str, str]:
             family = fam_name
             break
     ver = ""
-    m_ver = _ROBIN_MODEL_VERSION_RE.search(s)
+    s_for_ver = re.sub(
+        r"(?<![a-z0-9])(?:20\d{2}-)?\d{2}-\d{2}(?![a-z0-9])",
+        " ",
+        s.lower(),
+    )
+    m_ver = _ROBIN_MODEL_VERSION_RE.search(s_for_ver)
     if m_ver is not None:
         raw_ver = m_ver.group(1)
         parts = raw_ver.split(".", 1)
