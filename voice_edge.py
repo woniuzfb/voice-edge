@@ -380,11 +380,11 @@ if sys.version_info < (3, 11):
 #    VE_OPENCODE_API_KEYS                   ""                                           L52137
 #    VE_OPENCODE_FREE                       "1"                                          L52175
 #    VE_OPENCODE_GO                         "0"                                          L52180
-#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L91168
-#    VE_GEMINI_API_KEYS                     ""                                           L91172
-#    VE_GEMINI_BACKEND                      "auto"                                       L91191
-#    VE_GEMINI_PROJECT_ID                   ""                                           L91198
-#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L60321
+#    VE_GEMINI_OAUTH_TOKENS                 ""                                           L92001
+#    VE_GEMINI_API_KEYS                     ""                                           L92005
+#    VE_GEMINI_BACKEND                      "auto"                                       L92024
+#    VE_GEMINI_PROJECT_ID                   ""                                           L92031
+#    VE_GEMINI_STATE_DB                     "~/.voice-edge/gemini_dsh_state.sqlite3"     L60346
 #    VE_GEMINI_APP_CLIENT_ID                ""                                           L2904
 #    VE_GEMINI_APP_CLIENT_SECRET            ""                                           L2905
 #    VE_GEMINI_AGY_HUB_CLIENT_ID            ""                                           L2906
@@ -400,28 +400,28 @@ if sys.version_info < (3, 11):
 #    GEMINI_PQ_WAITING_TOOLS_TOTAL_SECONDS  "0.0"                                        L3138
 #    GEMINI_PQ_NO_PROGRESS_REMIND_INTERVAL  "3"                                          L3142
 #    GEMINI_ROBIN_EXT_EXPERIMENTS_B64       ""                                           L56426
-#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L57972
-#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L57977
-#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L57983
-#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L57989
+#    GEMINI_ROBIN_STEP_LIMIT                "120"                                        L57997
+#    GEMINI_ROBIN_STEP_WAIT_AGENT_WARN      "95"                                         L58002
+#    GEMINI_ROBIN_STEP_HIGH_WATERMARK_WARN  "105"                                        L58008
+#    GEMINI_ROBIN_STEP_WARN_INTERVAL        "5"                                          L58014
 #    GEMINI_ROBIN_USAGE_5H_SAFE_ZONE_RATIO     "0.90"                                    L3315
 #    GEMINI_ROBIN_USAGE_WEEKLY_SAFE_ZONE_RATIO "0.90"                                    L3327
 #
 #
 #  【用户端工具 Relay (VE_USER_TOOL_RELAY_* / VE_RELAY_*)】
-#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L92627
-#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L92631
-#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L92635
-#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L92657
-#    VE_RELAY_PEER_ENABLED                  "0"                                          L67232
-#    VE_RELAY_PEER_SOCKET_PATH              ""                                           L67238
+#    VE_RELAY_OAUTH_CLIENT_ID               ""                                           L93471
+#    VE_RELAY_OAUTH_CLIENT_SECRET           ""                                           L93475
+#    VE_RELAY_OAUTH_REDIRECT_URI            ""                                           L93479
+#    VE_RELAY_OAUTH_DB                      "~/.voice-edge/relay_oauth.sqlite3"          L93501
+#    VE_RELAY_PEER_ENABLED                  "0"                                          L67843
+#    VE_RELAY_PEER_SOCKET_PATH              ""                                           L67849
 #    VE_RELAY_PQ_WAIT_SECONDS               "1.5"                                        L3401
-#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L92623
+#    VE_RELAY_PUBLIC_BASE_URL               ""                                           L93467
 #    VE_RELAY_TOOL_WAIT_MAX_SECONDS         "180.0"                                      L3405
-#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L92613
-#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L92601
-#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L92609
-#    VE_USER_TOOL_RELAY_URL                 ""                                           L92605
+#    VE_USER_TOOL_RELAY_EDGE_ID             ""                                           L93457
+#    VE_USER_TOOL_RELAY_ENABLED             "0"                                          L93445
+#    VE_USER_TOOL_RELAY_TOKEN               ""                                           L93453
+#    VE_USER_TOOL_RELAY_URL                 ""                                           L93449
 # 合计 237 个唯一环境变量。
 # ============================================================================
 
@@ -57739,15 +57739,40 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     orig_args: dict[str, Any] = raw_orig_args if isinstance(raw_orig_args, dict) else {}
     mcp_server = str(item.get("_mcp_server") or "").strip()
     mcp_tool = str(item.get("_mcp_tool") or "").strip()
+    notice_embedded_in_output = False
 
     if orig_name == "execute_mcp" or mcp_tool:
-        is_shell_mcp = mcp_tool in ("bash", "pwsh", "run_command", "command_status")
+        eff_mcp_tool = mcp_tool or str(item.get("name") or "").strip()
+        eff_mcp_tool_norm = eff_mcp_tool
+        if (
+            eff_mcp_tool_norm.lower().startswith("custom_mcp__")
+            and ":" in eff_mcp_tool_norm
+        ):
+            eff_mcp_tool_norm = eff_mcp_tool_norm.split(":", 1)[1].strip()
+        for prefix in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
+            if eff_mcp_tool_norm.lower().startswith(prefix):
+                eff_mcp_tool_norm = eff_mcp_tool_norm[len(prefix) :].strip()
+                break
+        is_shell_mcp = eff_mcp_tool_norm.lower() in (
+            "bash",
+            "pwsh",
+            "run_command",
+            "command_status",
+        )
         mcp_out_str = (
             _robin_truncate_command_output(out_str) if is_shell_mcp else out_str
         )
+        if not is_shell_mcp and spliced_notice:
+            notice_block = f"--- [Harness Notice] ---\n{spliced_notice}"
+            mcp_out_str = (
+                f"{mcp_out_str}\n\n{notice_block}"
+                if mcp_out_str.strip()
+                else notice_block
+            )
+            notice_embedded_in_output = True
         struct_dict: dict[str, Any] = {
             "server": mcp_server or GEMINI_ROBIN_MCP_SERVER_NAME,
-            "tool": mcp_tool or str(item.get("name") or ""),
+            "tool": eff_mcp_tool,
             "output": mcp_out_str,
         }
         if is_err:
@@ -57889,7 +57914,7 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
             struct_dict["output"] = out_str
             if is_err:
                 struct_dict["error"] = out_str
-    if spliced_notice and orig_name != "list_mcp":
+    if spliced_notice and orig_name != "list_mcp" and not notice_embedded_in_output:
         struct_dict["harness_user_notice"] = (
             f"--- [Harness Notice] ---\n{spliced_notice}"
         )
@@ -61543,8 +61568,10 @@ def _dsh_reminder_replace_key(blk: str) -> str | None:
     if m_blk is None:
         return None
     inner = m_blk.group(1)
-    inner_raw_low = inner.lower()
-    if "<system-reminder>" in inner_raw_low or "</system-reminder>" in inner_raw_low:
+    if _DSH_SYSTEM_REMINDER_BLOCK_RE.search(inner) is not None or any(
+        ln.strip().lower() in ("<system-reminder>", "</system-reminder>")
+        for ln in inner.splitlines()
+    ):
         return None
     if _dsh_is_static_or_runtime_reminder_block(blk):
         return None
@@ -61586,7 +61613,7 @@ def _dsh_upsert_reminder_block(reminder_blocks: list[str], c_blk: str) -> None:
         reminder_blocks.append(c_blk)
 
 
-_DSH_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_DSH_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 _DSH_SUBAGENT_SETTLED_RE = re.compile(
     r"<subagent-settled>[\s\S]*?</subagent-settled>",
@@ -61616,14 +61643,91 @@ def _dsh_scan_boundary_system_reminder_blocks(
     candidates: list[tuple[int, int, str]] = []
     fenced_blocks: list[tuple[int, int, str]] = []
     lines = text.splitlines(keepends=True)
+    n_lines = len(lines)
+
+    def _parse_close_fence(ln_no_eol: str) -> tuple[str, int] | None:
+        if ln_no_eol.startswith("\t"):
+            return None
+        lead_spaces = len(ln_no_eol) - len(ln_no_eol.lstrip(" "))
+        if lead_spaces > 3:
+            return None
+        rest_after_lead = ln_no_eol[lead_spaces:]
+        if not rest_after_lead:
+            return None
+        ch = rest_after_lead[0]
+        if ch not in ("`", "~"):
+            return None
+        run_len = len(rest_after_lead) - len(rest_after_lead.lstrip(ch))
+        if run_len < 3:
+            return None
+        if rest_after_lead[run_len:].strip(" \t"):
+            return None
+        return ch, run_len
+
+    max_close_bt = [0] * (n_lines + 1)
+    max_close_tl = [0] * (n_lines + 1)
+    for r_idx in range(n_lines - 1, -1, -1):
+        r_no_eol = lines[r_idx].rstrip("\r\n")
+        bt_val = max_close_bt[r_idx + 1]
+        tl_val = max_close_tl[r_idx + 1]
+        parsed_close = _parse_close_fence(r_no_eol)
+        if parsed_close is not None:
+            c_ch, c_len = parsed_close
+            if c_ch == "`" and c_len > bt_val:
+                bt_val = c_len
+            elif c_ch == "~" and c_len > tl_val:
+                tl_val = c_len
+        max_close_bt[r_idx] = bt_val
+        max_close_tl[r_idx] = tl_val
+
+    in_fence = [False] * n_lines
+    pre_fc = ""
+    pre_fl = 0
+    for p_idx in range(n_lines):
+        p_no_eol = lines[p_idx].rstrip("\r\n")
+        if pre_fc:
+            in_fence[p_idx] = True
+            parsed_pc = _parse_close_fence(p_no_eol)
+            if (
+                parsed_pc is not None
+                and parsed_pc[0] == pre_fc
+                and parsed_pc[1] >= pre_fl
+            ):
+                pre_fc = ""
+                pre_fl = 0
+            continue
+        m_pf = _DSH_FENCE_OPEN_RE.match(p_no_eol)
+        if m_pf is not None:
+            p_marker = m_pf.group(1)
+            p_info = m_pf.group(2)
+            if p_marker[0] != "`" or "`" not in p_info:
+                p_flen = len(p_marker)
+                p_arr = max_close_bt if p_marker[0] == "`" else max_close_tl
+                if p_idx + 1 < n_lines and p_arr[p_idx + 1] >= p_flen:
+                    pre_fc = p_marker[0]
+                    pre_fl = p_flen
+                    in_fence[p_idx] = True
+
+    last_close_rem_idx = -1
+    for r_idx in range(n_lines - 1, -1, -1):
+        if (
+            not in_fence[r_idx]
+            and lines[r_idx].rstrip("\r\n").strip().lower() == "</system-reminder>"
+        ):
+            last_close_rem_idx = r_idx
+            break
+
     pos = 0
     fence_char = ""
     fence_len = 0
     fence_start = -1
     block_start = -1
+    inner_fence_char = ""
+    inner_fence_len = 0
+    inner_fence_start = -1
+    pending_inner_fences: list[tuple[int, int, str]] = []
 
     idx = 0
-    n_lines = len(lines)
     while idx < n_lines:
         line = lines[idx]
         line_no_eol = line.rstrip("\r\n")
@@ -61631,41 +61735,115 @@ def _dsh_scan_boundary_system_reminder_blocks(
         line_end = pos + len(line)
 
         if fence_char:
-            stripped = line_no_eol.lstrip(" \t")
-            if stripped.startswith(fence_char * fence_len):
-                rest = stripped.lstrip(fence_char)
-                if not rest.strip(" \t"):
-                    fenced_blocks.append(
-                        (fence_start, line_end, text[fence_start:line_end])
-                    )
-                    fence_char = ""
-                    fence_len = 0
-                    fence_start = -1
+            parsed_close = _parse_close_fence(line_no_eol)
+            if (
+                parsed_close is not None
+                and parsed_close[0] == fence_char
+                and parsed_close[1] >= fence_len
+            ):
+                fenced_blocks.append(
+                    (fence_start, line_end, text[fence_start:line_end])
+                )
+                fence_char = ""
+                fence_len = 0
+                fence_start = -1
             pos = line_end
             idx += 1
             continue
 
         if block_start >= 0:
-            low_line = line_no_eol.lower()
-            if "<system-reminder>" in low_line:
-                block_start = -1
-                continue
-            if "</system-reminder>" in low_line:
+            if inner_fence_char:
+                parsed_ic = _parse_close_fence(line_no_eol)
                 if (
-                    _DSH_SYS_REM_LINE_CLOSE_RE.search(line_no_eol) is not None
-                    and low_line.count("</system-reminder>") == 1
+                    parsed_ic is not None
+                    and parsed_ic[0] == inner_fence_char
+                    and parsed_ic[1] >= inner_fence_len
                 ):
-                    candidates.append(
+                    pending_inner_fences.append(
                         (
-                            block_start,
-                            line_end_no_eol,
-                            text[block_start:line_end_no_eol],
+                            inner_fence_start,
+                            line_end,
+                            text[inner_fence_start:line_end],
                         )
                     )
+                    inner_fence_char = ""
+                    inner_fence_len = 0
+                    inner_fence_start = -1
+                pos = line_end
+                idx += 1
+                continue
+            m_inner_fence = _DSH_FENCE_OPEN_RE.match(line_no_eol)
+            if m_inner_fence is not None:
+                im_marker = m_inner_fence.group(1)
+                im_info = m_inner_fence.group(2)
+                if im_marker[0] != "`" or "`" not in im_info:
+                    im_flen = len(im_marker)
+                    im_arr = max_close_bt if im_marker[0] == "`" else max_close_tl
+                    if idx + 1 < n_lines and im_arr[idx + 1] >= im_flen:
+                        inner_fence_char = im_marker[0]
+                        inner_fence_len = im_flen
+                        inner_fence_start = pos
+                        pos = line_end
+                        idx += 1
+                        continue
+            stripped_low = line_no_eol.strip().lower()
+            if stripped_low == "</system-reminder>":
+                candidates.append(
+                    (
+                        block_start,
+                        line_end_no_eol,
+                        text[block_start:line_end_no_eol],
+                    )
+                )
+                pending_inner_fences.clear()
                 block_start = -1
                 pos = line_end
                 idx += 1
                 continue
+            if stripped_low == "<system-reminder>":
+                if pending_inner_fences:
+                    fenced_blocks.extend(pending_inner_fences)
+                    pending_inner_fences.clear()
+                block_start = pos if idx < last_close_rem_idx else -1
+                pos = line_end
+                idx += 1
+                continue
+            m_inline_open = _DSH_SYS_REM_LINE_OPEN_RE.match(line_no_eol)
+            if m_inline_open is not None:
+                after_in_open = line_no_eol[m_inline_open.end() :]
+                m_inline_close = _DSH_SYS_REM_LINE_CLOSE_RE.search(after_in_open)
+                if (
+                    m_inline_close is not None
+                    and _DSH_SYS_REM_TAG_RE.search(
+                        after_in_open[: m_inline_close.start()]
+                    )
+                    is None
+                ):
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = -1
+                    continue
+                if (
+                    m_inline_close is None
+                    and "<system-reminder>" not in after_in_open.lower()
+                    and "</system-reminder>" not in after_in_open.lower()
+                ):
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = pos if idx < last_close_rem_idx else -1
+                    pos = line_end
+                    idx += 1
+                    continue
+                else:
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = -1
+                    pos = line_end
+                    idx += 1
+                    continue
             pos = line_end
             idx += 1
             continue
@@ -61675,12 +61853,15 @@ def _dsh_scan_boundary_system_reminder_blocks(
             marker = m_fence.group(1)
             info = m_fence.group(2)
             if marker[0] != "`" or "`" not in info:
-                fence_char = marker[0]
-                fence_len = len(marker)
-                fence_start = pos
-                pos = line_end
-                idx += 1
-                continue
+                flen = len(marker)
+                max_close_arr = max_close_bt if marker[0] == "`" else max_close_tl
+                if idx + 1 < n_lines and max_close_arr[idx + 1] >= flen:
+                    fence_char = marker[0]
+                    fence_len = flen
+                    fence_start = pos
+                    pos = line_end
+                    idx += 1
+                    continue
 
         m_open = _DSH_SYS_REM_LINE_OPEN_RE.match(line_no_eol)
         if m_open is not None:
@@ -61693,13 +61874,15 @@ def _dsh_scan_boundary_system_reminder_blocks(
                     if _DSH_SYS_REM_TAG_RE.search(inner) is None:
                         candidates.append((pos, line_end_no_eol, line_no_eol))
             elif "<system-reminder>" not in after_low:
-                block_start = pos
+                if idx < last_close_rem_idx:
+                    block_start = pos
 
         pos = line_end
         idx += 1
 
-    if fence_char and fence_start >= 0:
-        fenced_blocks.append((fence_start, len(text), text[fence_start:]))
+    if pending_inner_fences:
+        fenced_blocks.extend(pending_inner_fences)
+        fenced_blocks.sort(key=lambda item: item[0])
 
     return candidates, fenced_blocks
 
@@ -61708,6 +61891,60 @@ def _dsh_is_pure_system_injection_remainder(
     text: str, candidates: Sequence[tuple[int, int, str]]
 ) -> bool:
     """Return True when removing candidate `<system-reminder>` blocks leaves only VEH runtime/job notices."""
+    time_hdr_re = re.compile(
+        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
+        flags=re.IGNORECASE,
+    )
+
+    def _is_rt_header_line(line: str) -> bool:
+        s = line.lstrip(" \t")
+        low = s.lower()
+        if low.startswith(
+            (
+                "current runtime context.",
+                "the following information describes your current session",
+                "current working directory:",
+                "current veh file policy:",
+                "current dsh file policy:",
+                "current sandbox mode:",
+                "approval policy:",
+                "approval prompts are disabled in this session",
+                "approval prompts are enabled in this session",
+            )
+        ):
+            return True
+        if time_hdr_re.match(s) is not None:
+            return True
+        return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
+
+    def _is_rt_aux_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return True
+        low = stripped.lower()
+        if low == "user:":
+            return True
+        return low.startswith(
+            (
+                "browser time zone for this request:",
+                "elapsed since the preceding model-visible message:",
+                "elapsed since the preceding step context:",
+            )
+        )
+
+    def _is_pure_rt_block(block_text: str) -> bool:
+        has_header = False
+        for ln in block_text.splitlines():
+            if not ln.strip():
+                continue
+            if _is_rt_header_line(ln):
+                has_header = True
+            elif _is_rt_aux_line(ln):
+                continue
+            else:
+                return False
+        return has_header
+
     parts: list[str] = []
     cursor = 0
     for start, end, _ in candidates:
@@ -61721,8 +61958,14 @@ def _dsh_is_pure_system_injection_remainder(
     if _dsh_is_job_notice_text(rem_stripped):
         return True
     rem_test = _DSH_SUBAGENT_SETTLED_RE.sub("\n\n", rem_text)
-    rem_test = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", rem_test)
-    rem_test = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", rem_test)
+    kept_paras: list[str] = []
+    for para in re.split(r"\r?\n[ \t]*\r?\n", rem_test):
+        if not para.strip():
+            continue
+        if _is_pure_rt_block(para):
+            continue
+        kept_paras.append(para)
+    rem_test = "\n\n".join(kept_paras)
     rem_test = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", rem_test).strip()
     if rem_test.startswith("User: "):
         rem_test = rem_test[len("User: ") :].strip()
@@ -61750,6 +61993,89 @@ def _dsh_split_user_text_and_context(
     if text.startswith("User: "):
         text = text[len("User: ") :].lstrip()
 
+    time_hdr_re = re.compile(
+        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
+        flags=re.IGNORECASE,
+    )
+
+    def _is_persistent_protocol_reminder_block(blk: str) -> bool:
+        key = _dsh_reminder_replace_key(blk)
+        if key is None:
+            return False
+        if key == "ve-impl-rework":
+            return True
+        if key.startswith("header:"):
+            hdr = key[len("header:") :]
+            return (
+                hdr.startswith(("ve ", "veh "))
+                and "protocol" in hdr
+                and not any(
+                    tok in hdr
+                    for tok in (
+                        "redline",
+                        "failure",
+                        "notice",
+                        "budget",
+                        "warning",
+                        "alert",
+                    )
+                )
+            )
+        return False
+
+    def _is_rt_header_line(line: str, *, include_approval_changed: bool) -> bool:
+        s = line.lstrip(" \t")
+        low = s.lower()
+        if low.startswith(
+            (
+                "current runtime context.",
+                "the following information describes your current session",
+                "current working directory:",
+                "current veh file policy:",
+                "current dsh file policy:",
+                "current sandbox mode:",
+                "approval policy:",
+                "approval prompts are disabled in this session",
+                "approval prompts are enabled in this session",
+            )
+        ):
+            return True
+        if time_hdr_re.match(s) is not None:
+            return True
+        if include_approval_changed:
+            return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
+        return False
+
+    def _is_rt_aux_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return True
+        low = stripped.lower()
+        if low == "user:":
+            return True
+        return low.startswith(
+            (
+                "browser time zone for this request:",
+                "elapsed since the preceding model-visible message:",
+                "elapsed since the preceding step context:",
+            )
+        )
+
+    def _is_pure_rt_block(block_text: str, *, include_approval_changed: bool) -> bool:
+        has_header = False
+        for ln in block_text.splitlines():
+            if not ln.strip():
+                continue
+            if _is_rt_header_line(
+                ln, include_approval_changed=include_approval_changed
+            ):
+                has_header = True
+            elif _is_rt_aux_line(ln):
+                continue
+            else:
+                return False
+        return has_header
+
     extracted: list[str] = []
     candidates, fenced_blocks = _dsh_scan_boundary_system_reminder_blocks(text)
     is_pure_injection = bool(candidates) and (
@@ -61760,7 +62086,6 @@ def _dsh_split_user_text_and_context(
     while f"\x00VE_PROT_{nonce}_" in text:
         nonce += 1
     prot_prefix = f"\x00VE_PROT_{nonce}_"
-    prot_re = re.compile(rf"\x00VE_PROT_{nonce}_\d+\x00")
     protected_blocks: list[tuple[str, str]] = []
 
     span_ops: list[tuple[int, int, str, str]] = []
@@ -61769,66 +62094,226 @@ def _dsh_split_user_text_and_context(
 
     cursor = 0
     in_leading = True
+    leading_rt_spans: list[tuple[int, int]] = []
     # Detect whether trailing static/runtime `<system-reminder>` blocks sit directly
     # before a trailing bare runtime/time context footer appended by DSH (including
     # blocks concatenated without a preceding/following newline).
     trailing_bare_rt_idx = len(candidates)
+    if (
+        not candidates
+        and not fenced_blocks
+        and text.strip()
+        and _is_pure_rt_block(text, include_approval_changed=True)
+    ):
+        return "", [text.strip()]
     if not is_pure_injection:
+        # 1) Leading pure bare runtime paragraph cluster before first human text.
+        occupied_lead: list[tuple[int, int, bool, str]] = sorted(
+            [(fs, fe, True, fr) for fs, fe, fr in fenced_blocks]
+            + [(cs, ce, False, cr) for cs, ce, cr in candidates],
+            key=lambda item: item[0],
+        )
+        lead_gap_cur = 0
+        stop_leading_rt = False
+        for occ_s, occ_e, occ_is_fence, occ_raw in occupied_lead:
+            if occ_s > lead_gap_cur:
+                seg_cur = lead_gap_cur
+                cluster_s = -1
+                cluster_e = -1
+                for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[lead_gap_cur:occ_s]):
+                    p_end = lead_gap_cur + m_sep.start()
+                    seg_str = text[seg_cur:p_end]
+                    seg_stripped = seg_str.strip()
+                    if seg_stripped and seg_stripped.lower() != "user:":
+                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                            if cluster_s < 0:
+                                cluster_s = seg_cur
+                            cluster_e = p_end
+                        else:
+                            stop_leading_rt = True
+                            break
+                    seg_cur = lead_gap_cur + m_sep.end()
+                if not stop_leading_rt and occ_s > seg_cur:
+                    seg_str = text[seg_cur:occ_s]
+                    seg_stripped = seg_str.strip()
+                    if seg_stripped and seg_stripped.lower() != "user:":
+                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                            if cluster_s < 0:
+                                cluster_s = seg_cur
+                            cluster_e = occ_s
+                        else:
+                            stop_leading_rt = True
+                if cluster_s >= 0:
+                    leading_rt_spans.append((cluster_s, cluster_e))
+            if stop_leading_rt:
+                break
+            if occ_is_fence:
+                stop_leading_rt = True
+                break
+            occ_blk = occ_raw.strip()
+            occ_strips = (
+                not occ_blk
+                or _dsh_is_static_or_runtime_reminder_block(occ_blk)
+                or (
+                    not preserve_dynamic_reminders
+                    and _is_persistent_protocol_reminder_block(occ_blk)
+                )
+            )
+            if not occ_strips:
+                stop_leading_rt = True
+                break
+            if occ_e > lead_gap_cur:
+                lead_gap_cur = occ_e
+        if not stop_leading_rt and lead_gap_cur < len(text):
+            seg_cur = lead_gap_cur
+            cluster_s = -1
+            cluster_e = -1
+            for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[lead_gap_cur:]):
+                p_end = lead_gap_cur + m_sep.start()
+                seg_str = text[seg_cur:p_end]
+                seg_stripped = seg_str.strip()
+                if seg_stripped and seg_stripped.lower() != "user:":
+                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if cluster_s < 0:
+                            cluster_s = seg_cur
+                        cluster_e = p_end
+                    else:
+                        stop_leading_rt = True
+                        break
+                seg_cur = lead_gap_cur + m_sep.end()
+            if not stop_leading_rt and len(text) > seg_cur:
+                seg_str = text[seg_cur:]
+                seg_stripped = seg_str.strip()
+                if seg_stripped and seg_stripped.lower() != "user:":
+                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if cluster_s < 0:
+                            cluster_s = seg_cur
+                        cluster_e = len(text)
+            if cluster_s >= 0:
+                leading_rt_spans.append((cluster_s, cluster_e))
+        for ls, le in leading_rt_spans:
+            span_ops.append((ls, le, "strip", text[ls:le]))
+
+        min_tail_pos = leading_rt_spans[-1][1] if leading_rt_spans else 0
+        # Cross trailing contiguous static/runtime `<system-reminder>` blocks so
+        # "human text + trailing bare runtime + trailing static/time reminder" is caught.
+        tail_static_start_idx = len(candidates)
+        next_tail_bound = len(text)
+        k_tail = len(candidates) - 1
+        while k_tail >= 0:
+            c_s_t, c_e_t, c_raw_t = candidates[k_tail]
+            if c_s_t < min_tail_pos:
+                break
+            if not _dsh_is_static_or_runtime_reminder_block(c_raw_t.strip()):
+                break
+            if text[c_e_t:next_tail_bound].strip():
+                break
+            if any(
+                not (next_tail_bound <= fs or c_s_t >= fe)
+                for fs, fe, _ in fenced_blocks
+            ):
+                break
+            tail_static_start_idx = k_tail
+            next_tail_bound = c_s_t
+            k_tail -= 1
+        tail_scan_end_pos = (
+            candidates[tail_static_start_idx][0]
+            if tail_static_start_idx < len(candidates)
+            else len(text)
+        )
+        prefix_candidates = candidates[:tail_static_start_idx]
+
         rt_matches: list[int] = []
-        for pat in (_DSH_RUNTIME_CONTEXT_HEADER_RE, _DSH_TIME_CONTEXT_BLOCK_RE):
-            for m_tail in pat.finditer(text):
-                m_pos = m_tail.start()
-                if any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) or any(
-                    cs <= m_pos < ce for cs, ce, _ in candidates
+        # 2) Trailing bare runtime/time lines (single `\n`, `\n\n`, or multi-line).
+        t_lines = text.splitlines(keepends=True)
+        line_offsets: list[int] = []
+        off = 0
+        for t_ln in t_lines:
+            line_offsets.append(off)
+            off += len(t_ln)
+        tail_rt_start: int | None = None
+        for li in range(len(t_lines) - 1, -1, -1):
+            l_start = line_offsets[li]
+            if l_start >= tail_scan_end_pos:
+                continue
+            l_end = min(l_start + len(t_lines[li]), tail_scan_end_pos)
+            if l_start < min_tail_pos:
+                break
+            if any(
+                not (l_end <= fs or l_start >= fe) for fs, fe, _ in fenced_blocks
+            ) or any(
+                not (l_end <= cs or l_start >= ce) for cs, ce, _ in prefix_candidates
+            ):
+                break
+            ln_no_eol = text[l_start:l_end].rstrip("\r\n")
+            if not ln_no_eol.strip():
+                continue
+            if _is_rt_header_line(ln_no_eol, include_approval_changed=False):
+                tail_rt_start = l_start
+                continue
+            if _is_rt_aux_line(ln_no_eol):
+                if (
+                    tail_rt_start is not None
+                    and ln_no_eol.strip()
+                    and ln_no_eol.strip().lower() != "user:"
                 ):
-                    continue
-                tail_slice = text[m_pos:]
-                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
-                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
-                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
-                if not tail_rem:
-                    rt_matches.append(m_pos)
-                    break
-        m_glued_rt = re.search(
-            r"</system-reminder>[ \t]*(Current\s+runtime\s+context\.|Current\s+(?:VEH|DSH)\s+file\s+policy:|Approval\s+policy:|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session)",
-            text,
+                    tail_rt_start = l_start
+                continue
+            break
+        if tail_rt_start is not None and _is_pure_rt_block(
+            text[tail_rt_start:tail_scan_end_pos], include_approval_changed=False
+        ):
+            rt_matches.append(tail_rt_start)
+
+        glued_rt_re = re.compile(
+            r"</system-reminder>[ \t]*("
+            r"Current\s+runtime\s+context\."
+            r"|The\s+following\s+information\s+describes\s+your\s+current\s+session"
+            r"|Current\s+working\s+directory:"
+            r"|Current\s+(?:VEH|DSH)\s+file\s+policy:"
+            r"|Current\s+sandbox\s+mode:"
+            r"|Approval\s+policy:"
+            r"|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session"
+            r"|Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:"
+            r")",
             flags=re.IGNORECASE,
         )
-        if m_glued_rt is not None:
+        for m_glued_rt in glued_rt_re.finditer(text):
             m_pos = m_glued_rt.start(1)
-            if not any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) and not any(
-                cs <= m_pos < ce for cs, ce, _ in candidates
+            if m_pos < min_tail_pos or m_pos >= tail_scan_end_pos:
+                continue
+            if any(
+                fe > m_pos and fs < tail_scan_end_pos for fs, fe, _ in fenced_blocks
+            ) or any(ce > m_pos for _, ce, _ in prefix_candidates):
+                continue
+            if _is_pure_rt_block(
+                text[m_pos:tail_scan_end_pos], include_approval_changed=False
             ):
-                tail_slice = "\n\n" + text[m_pos:]
-                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
-                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
-                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
-                if not tail_rem:
-                    rt_matches.append(m_pos)
+                rt_matches.append(m_pos)
+
         if rt_matches:
             rt_pos = min(rt_matches)
+            text_low = text.lower()
             glued_candidates: list[tuple[int, int, str]] = []
             scan_end = rt_pos
             close_tag = "</system-reminder>"
             open_tag = "<system-reminder>"
-            while scan_end > 0:
+            while scan_end > min_tail_pos:
                 trimmed_end = scan_end
-                while trimmed_end > 0 and text[trimmed_end - 1].isspace():
+                while trimmed_end > min_tail_pos and text[trimmed_end - 1].isspace():
                     trimmed_end -= 1
-                if trimmed_end < len(close_tag):
+                if trimmed_end - min_tail_pos < len(close_tag):
                     break
-                if (
-                    text[trimmed_end - len(close_tag) : trimmed_end].lower()
-                    != close_tag
-                ):
+                if text_low[trimmed_end - len(close_tag) : trimmed_end] != close_tag:
                     break
                 if any(cs <= trimmed_end - 1 < ce for cs, ce, _ in candidates) or any(
                     fs <= trimmed_end - 1 < fe for fs, fe, _ in fenced_blocks
                 ):
                     break
-                prefix_low = text[: trimmed_end - len(close_tag)].lower()
-                open_idx = prefix_low.rfind(open_tag)
-                if open_idx < 0:
+                open_idx = text_low.rfind(
+                    open_tag, min_tail_pos, trimmed_end - len(close_tag)
+                )
+                if open_idx < min_tail_pos:
                     break
                 if any(
                     not (trimmed_end <= fs or open_idx >= fe)
@@ -61852,14 +62337,15 @@ def _dsh_split_user_text_and_context(
                 candidates = sorted(
                     [*candidates, *glued_candidates], key=lambda item: item[0]
                 )
-            trailing_bare_rt_idx = len(candidates)
-            if candidates:
-                k = len(candidates) - 1
+            tail_after_rt_idx = tail_static_start_idx + len(glued_candidates)
+            trailing_bare_rt_idx = tail_after_rt_idx
+            if tail_after_rt_idx > 0:
+                k = tail_after_rt_idx - 1
                 while k >= 0:
                     c_blk_k = candidates[k][2].strip()
                     if not _dsh_is_static_or_runtime_reminder_block(c_blk_k):
                         break
-                    if k == len(candidates) - 1:
+                    if k == tail_after_rt_idx - 1:
                         if candidates[k][1] > rt_pos:
                             break
                         gap_to_rt = text[candidates[k][1] : rt_pos].strip()
@@ -61871,10 +62357,84 @@ def _dsh_split_user_text_and_context(
                             break
                     trailing_bare_rt_idx = k
                     k -= 1
+            span_ops.append(
+                (
+                    rt_pos,
+                    tail_scan_end_pos,
+                    "strip",
+                    text[rt_pos:tail_scan_end_pos],
+                )
+            )
+    else:
+        base_occupied_pure = sorted(
+            [(fs, fe) for fs, fe, _ in fenced_blocks]
+            + [(cs, ce) for cs, ce, _ in candidates],
+            key=lambda item: item[0],
+        )
+        sub_settled_spans: list[tuple[int, int]] = []
+        for m_sub in _DSH_SUBAGENT_SETTLED_RE.finditer(text):
+            ms, me = m_sub.start(), m_sub.end()
+            if not any(ms < be and me > bs for bs, be in base_occupied_pure):
+                sub_settled_spans.append((ms, me))
+        occupied_pure = sorted(
+            base_occupied_pure + sub_settled_spans,
+            key=lambda item: item[0],
+        )
+        gap_cur = 0
+        pure_gaps: list[tuple[int, int]] = []
+        for occ_s, occ_e in occupied_pure:
+            if occ_s > gap_cur:
+                pure_gaps.append((gap_cur, occ_s))
+            if occ_e > gap_cur:
+                gap_cur = occ_e
+        if gap_cur < len(text):
+            pure_gaps.append((gap_cur, len(text)))
+        for g_start, g_end in pure_gaps:
+            seg_cur = g_start
+            cluster_s = -1
+            cluster_e = -1
+            for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[g_start:g_end]):
+                p_end = g_start + m_sep.start()
+                if p_end > seg_cur and _is_pure_rt_block(
+                    text[seg_cur:p_end], include_approval_changed=True
+                ):
+                    if cluster_s < 0:
+                        cluster_s = seg_cur
+                    cluster_e = p_end
+                elif text[seg_cur:p_end].strip():
+                    if cluster_s >= 0:
+                        span_ops.append(
+                            (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
+                        )
+                        cluster_s = -1
+                        cluster_e = -1
+                seg_cur = g_start + m_sep.end()
+            if g_end > seg_cur and _is_pure_rt_block(
+                text[seg_cur:g_end], include_approval_changed=True
+            ):
+                if cluster_s < 0:
+                    cluster_s = seg_cur
+                cluster_e = g_end
+            if cluster_s >= 0:
+                span_ops.append(
+                    (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
+                )
 
     for idx_c, (c_start, c_end, c_raw) in enumerate(candidates):
         if not is_pure_injection and in_leading:
-            between = text[cursor:c_start]
+            between_parts: list[str] = []
+            b_cur = cursor
+            for ls, le in leading_rt_spans:
+                if le <= b_cur:
+                    continue
+                if ls >= c_start:
+                    break
+                if ls > b_cur:
+                    between_parts.append(text[b_cur:ls])
+                b_cur = max(b_cur, min(le, c_start))
+            if b_cur < c_start:
+                between_parts.append(text[b_cur:c_start])
+            between = "".join(between_parts)
             between_clean = re.sub(
                 r"(?:^|\n)[ \t]*User:[ \t]*(?=\n|$)", "", between
             ).strip()
@@ -61884,26 +62444,18 @@ def _dsh_split_user_text_and_context(
         should_strip = False
         if not blk:
             should_strip = True
-        elif is_pure_injection:
-            if preserve_dynamic_reminders:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
-            else:
-                should_strip = True
-        elif in_leading:
-            if preserve_dynamic_reminders:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
-            else:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk) or (
-                    _dsh_reminder_replace_key(blk) is not None
-                )
+        elif is_pure_injection or in_leading:
+            should_strip = _dsh_is_static_or_runtime_reminder_block(blk) or (
+                not preserve_dynamic_reminders
+                and _is_persistent_protocol_reminder_block(blk)
+            )
         elif idx_c >= trailing_bare_rt_idx:
             should_strip = True
         if should_strip:
-            if blk:
-                extracted.append(blk)
             span_ops.append((c_start, c_end, "strip", c_raw))
         else:
             span_ops.append((c_start, c_end, "protect", c_raw))
+            in_leading = False
         cursor = c_end
 
     if span_ops:
@@ -61913,6 +62465,9 @@ def _dsh_split_user_text_and_context(
         for op_start, op_end, op_kind, op_raw in span_ops:
             rebuilt.append(text[pos:op_start])
             if op_kind == "strip":
+                op_stripped = op_raw.strip()
+                if op_stripped:
+                    extracted.append(op_stripped)
                 rebuilt.append("\n\n")
             else:
                 placeholder = f"{prot_prefix}{len(protected_blocks)}\x00"
@@ -61921,21 +62476,6 @@ def _dsh_split_user_text_and_context(
             pos = op_end
         rebuilt.append(text[pos:])
         text = "".join(rebuilt)
-
-    m_rt = _DSH_RUNTIME_CONTEXT_HEADER_RE.search(text)
-    if m_rt is not None:
-        rt_raw = text[m_rt.start() :]
-        rescued_placeholders = prot_re.findall(rt_raw) if protected_blocks else []
-        rt_blk = prot_re.sub("", rt_raw).strip() if protected_blocks else rt_raw.strip()
-        if rt_blk:
-            extracted.append(rt_blk)
-        text = text[: m_rt.start()]
-        if rescued_placeholders:
-            text = (
-                f"{text}\n\n" + "\n\n".join(rescued_placeholders)
-                if text.strip()
-                else "\n\n".join(rescued_placeholders)
-            )
 
     for m_tc in _DSH_TIME_CONTEXT_BLOCK_RE.finditer(text):
         tc_blk = m_tc.group(0).strip()
@@ -62009,6 +62549,18 @@ def _dsh_normalize_first_user_fingerprint(
         is_comp, _, _, trailing_u = _dsh_parse_compaction_user_text(clean_u)
         if is_comp and trailing_u:
             clean_u, _ = _dsh_split_user_text_and_context(trailing_u)
+    clean_u_fp = clean_u.strip()
+    cands_fp, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_fp)
+    if cands_fp:
+        parts_fp: list[str] = []
+        cur_fp = 0
+        for cs_fp, ce_fp, _ in cands_fp:
+            parts_fp.append(clean_u_fp[cur_fp:cs_fp])
+            cur_fp = ce_fp
+        parts_fp.append(clean_u_fp[cur_fp:])
+        u_no_rem_fp = "\n\n".join(parts_fp).strip()
+        if u_no_rem_fp:
+            clean_u = u_no_rem_fp
     cleaned = _ZERO_WIDTH_CHARS_RE.sub("", clean_u)
     cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
     cleaned = _dsh_canonicalize_file_content_for_identity(cleaned)
@@ -62095,7 +62647,19 @@ def _dsh_has_prior_turn(messages: Sequence[Any]) -> bool:
                 pending_compaction_summary = sum_inner
             else:
                 pending_compaction_summary = ""
-                if clean_u.strip() and not _dsh_is_job_notice_text(clean_u):
+                clean_u_hp = clean_u.strip()
+                cands_hp, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_hp)
+                if cands_hp:
+                    parts_hp: list[str] = []
+                    cur_hp = 0
+                    for cs_hp, ce_hp, _ in cands_hp:
+                        parts_hp.append(clean_u_hp[cur_hp:cs_hp])
+                        cur_hp = ce_hp
+                    parts_hp.append(clean_u_hp[cur_hp:])
+                    u_no_rem_hp = "\n\n".join(parts_hp).strip()
+                else:
+                    u_no_rem_hp = clean_u_hp
+                if u_no_rem_hp and not _dsh_is_job_notice_text(u_no_rem_hp):
                     if seen_post_user_runtime_ctx:
                         return True
                     seen_human_user = True
@@ -62426,10 +62990,27 @@ def _dsh_extract_notice_job_id(text: str) -> str:
 
 def _dsh_is_job_notice_text(text: str) -> bool:
     """Return True when `text` consists solely of DSH background job completion or runtime reset notice(s)."""
-    s = str(text or "").strip().lower()
-    if s.startswith("program environment reset; retained variables cleared."):
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    cands, _ = _dsh_scan_boundary_system_reminder_blocks(raw)
+    if cands:
+        parts: list[str] = []
+        cur = 0
+        for cs, ce, _ in cands:
+            parts.append(raw[cur:cs])
+            cur = ce
+        parts.append(raw[cur:])
+        stripped = "\n\n".join(parts).strip()
+    else:
+        stripped = raw
+    if not stripped:
+        return False
+    if stripped.lower().startswith(
+        "program environment reset; retained variables cleared."
+    ):
         return True
-    return bool(_dsh_extract_notice_job_id(text))
+    return bool(_dsh_extract_notice_job_id(stripped))
 
 
 def _dsh_is_bg_job_still_running_output(text: str) -> bool:
@@ -62523,18 +63104,30 @@ def _dsh_extract_first_turn_identity(
         if role == "user":
             raw_txt = _dsh_extract_message_plain_text(msg)
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
+            clean_u_s = clean_u.strip()
+            cands_ft, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_s)
+            if cands_ft:
+                rem_parts_ft: list[str] = []
+                rem_cur_ft = 0
+                for cs_ft, ce_ft, _ in cands_ft:
+                    rem_parts_ft.append(clean_u_s[rem_cur_ft:cs_ft])
+                    rem_cur_ft = ce_ft
+                rem_parts_ft.append(clean_u_s[rem_cur_ft:])
+                u_no_rem_ft = "\n\n".join(rem_parts_ft).strip()
+            else:
+                u_no_rem_ft = clean_u_s
             if (
                 seen_first_user
                 and seen_turn1_assistant
                 and any(_dsh_is_turn_boundary_context_block(c) for c in ctx_list)
             ):
                 turn1_boundary_passed = True
-            if not clean_u:
+            if not clean_u_s:
                 continue
-            if _dsh_is_job_notice_text(clean_u):
+            if bool(u_no_rem_ft) and _dsh_is_job_notice_text(u_no_rem_ft):
                 if not fallback_notice_user_norm:
                     fallback_notice_user_norm = _dsh_normalize_first_user_fingerprint(
-                        clean_u, strip_compaction=strip_compaction
+                        u_no_rem_ft, strip_compaction=strip_compaction
                     )
                 continue
             if (
@@ -62554,8 +63147,22 @@ def _dsh_extract_first_turn_identity(
                         )
                     if trailing_u:
                         clean_trailing, _ = _dsh_split_user_text_and_context(trailing_u)
-                        if clean_trailing and not _dsh_is_job_notice_text(
-                            clean_trailing
+                        clean_tr_s = clean_trailing.strip()
+                        cands_tr, _ = _dsh_scan_boundary_system_reminder_blocks(
+                            clean_tr_s
+                        )
+                        if cands_tr:
+                            rem_parts_tr: list[str] = []
+                            rem_cur_tr = 0
+                            for cs_tr, ce_tr, _ in cands_tr:
+                                rem_parts_tr.append(clean_tr_s[rem_cur_tr:cs_tr])
+                                rem_cur_tr = ce_tr
+                            rem_parts_tr.append(clean_tr_s[rem_cur_tr:])
+                            tr_no_rem = "\n\n".join(rem_parts_tr).strip()
+                        else:
+                            tr_no_rem = clean_tr_s
+                        if clean_tr_s and not (
+                            bool(tr_no_rem) and _dsh_is_job_notice_text(tr_no_rem)
                         ):
                             seen_first_user = True
                             first_user_norm = _dsh_normalize_first_user_fingerprint(
@@ -62566,6 +63173,8 @@ def _dsh_extract_first_turn_identity(
                     pending_compaction_summary = sum_inner
                     continue
             if not seen_turn1_assistant and not turn1_boundary_passed:
+                if seen_first_user and not u_no_rem_ft and bool(cands_ft):
+                    continue
                 seen_first_user = True
                 first_user_norm = _dsh_normalize_first_user_fingerprint(
                     clean_u, strip_compaction=strip_compaction
@@ -63052,10 +63661,11 @@ def _dsh_partition_messages(
             ):
                 att_specs = _robin_extract_message_attachments(msg)
                 clean_u = att_specs[0].file_name if att_specs else "[attachment]"
+            clean_u_s = clean_u.strip()
             if (
                 not clean_u
                 or msg_idx in mid_turn_user_indices
-                or _dsh_is_job_notice_text(clean_u)
+                or _dsh_is_job_notice_text(clean_u_s)
             ):
                 continue
             clean_u = _dsh_strip_job_notice_prefix(clean_u)
@@ -63854,10 +64464,11 @@ def _robin_synced_turns_end_msg_index(
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
             if any(_dsh_is_turn_boundary_context_block(c) for c in ctx_list):
                 can_merge_user = False
+            clean_u_s = clean_u.strip()
             if (
                 not clean_u
                 or msg_idx in mid_turn_user_indices
-                or _dsh_is_job_notice_text(clean_u)
+                or _dsh_is_job_notice_text(clean_u_s)
             ):
                 continue
             clean_u = _dsh_strip_job_notice_prefix(clean_u)
@@ -70933,6 +71544,7 @@ def _gemini_parse_transcript(
                 tags.append(TranscriptMsgTag.UNCOMPACT_MARKER)
                 continue
             clean_u, _ = _dsh_split_user_text_and_context(raw_u)
+            clean_u_s = clean_u.strip()
             is_comp, _, sum_in, trail_u = _dsh_parse_compaction_user_text(clean_u)
             if is_comp:
                 pending_comp_sum = "" if trail_u else sum_in
@@ -70940,7 +71552,7 @@ def _gemini_parse_transcript(
             elif idx in mid_turn_indices:
                 tags.append(TranscriptMsgTag.MID_TURN_SPLICED_USER)
             elif _dsh_is_job_notice_text(
-                clean_u
+                clean_u_s
             ) and not _dsh_user_msg_has_media_blocks(m):
                 tags.append(TranscriptMsgTag.BG_JOB_NOTICE)
             elif not clean_u.strip() and not _dsh_user_msg_has_media_blocks(m):
@@ -70957,6 +71569,7 @@ def _gemini_parse_transcript(
         else ""
     )
     effective_last_role = ""
+    pending_pure_rem_tail_user = False
     saw_ve_fork_tool_reply = False
     last_asst_msg_for_hop: dict[str, Any] | None = None
     last_asst_hop_key = ""
@@ -70988,9 +71601,25 @@ def _gemini_parse_transcript(
             tail_user_msg_indices.append(rev_idx)
             raw_u = _dsh_extract_message_plain_text(rev_m)
             u_clean, _ = _dsh_split_user_text_and_context(raw_u)
+            u_clean_s = u_clean.strip()
             has_u_media = _dsh_user_msg_has_media_blocks(rev_m)
-            if not effective_last_role and (u_clean or has_u_media):
-                effective_last_role = r
+            if not effective_last_role and (u_clean_s or has_u_media):
+                is_pure_rem_u = False
+                if not has_u_media and u_clean_s:
+                    cands_rev, _ = _dsh_scan_boundary_system_reminder_blocks(u_clean_s)
+                    if cands_rev:
+                        parts_rev: list[str] = []
+                        cur_rev = 0
+                        for cs_rv, ce_rv, _ in cands_rev:
+                            parts_rev.append(u_clean_s[cur_rev:cs_rv])
+                            cur_rev = ce_rv
+                        parts_rev.append(u_clean_s[cur_rev:])
+                        if not "\n\n".join(parts_rev).strip():
+                            is_pure_rem_u = True
+                if is_pure_rem_u:
+                    pending_pure_rem_tail_user = True
+                else:
+                    effective_last_role = r
         elif r == "assistant":
             if _dsh_is_ve_fork_assistant_msg(rev_m) or _dsh_is_empty_assistant_stub(
                 rev_m
@@ -71006,6 +71635,11 @@ def _gemini_parse_transcript(
                     if tid:
                         last_asst_tc_ids.add(tid)
             break
+    is_tool_cont_ctx = bool(tail_tool_outputs) or (
+        backend == "aistudio" and bool(last_asst_tc_ids)
+    )
+    if pending_pure_rem_tail_user and not is_tool_cont_ctx:
+        effective_last_role = "user"
     if not effective_last_role:
         effective_last_role = last_role
     tail_tool_outputs.reverse()
@@ -71039,6 +71673,17 @@ def _gemini_parse_transcript(
         raw_u_m = _dsh_extract_message_plain_text(um)
         u_clean_m, u_ctx_m = _dsh_split_user_text_and_context(raw_u_m)
         u_clean_m = u_clean_m.strip()
+        cands_m, _ = _dsh_scan_boundary_system_reminder_blocks(u_clean_m)
+        if cands_m:
+            rem_parts_m: list[str] = []
+            rem_cur_m = 0
+            for cs_m, ce_m, _ in cands_m:
+                rem_parts_m.append(u_clean_m[rem_cur_m:cs_m])
+                rem_cur_m = ce_m
+            rem_parts_m.append(u_clean_m[rem_cur_m:])
+            u_no_rem_m = "\n\n".join(rem_parts_m).strip()
+        else:
+            u_no_rem_m = u_clean_m
         has_u_media_m = _dsh_user_msg_has_media_blocks(um)
         if any(
             _dsh_is_turn_boundary_context_block(
@@ -71055,8 +71700,31 @@ def _gemini_parse_transcript(
             ):
                 tail_notice_user_count += 1
             continue
-        if _dsh_is_job_notice_text(u_clean_m) and not has_u_media_m:
-            tail_spliced_user_texts.append(u_clean_m)
+        elif (
+            is_tool_cont_ctx
+            and not tail_has_aborted_tool
+            and not tail_has_crashed_tool
+            and not has_u_media_m
+            and not seen_turn_boundary
+            and not tail_human_user_texts
+            and not tail_human_attachments
+            and not u_no_rem_m
+            and bool(cands_m)
+        ):
+            tail_notice_user_count += 1
+            continue
+        if (
+            bool(u_no_rem_m)
+            and _dsh_is_job_notice_text(u_no_rem_m)
+            and not has_u_media_m
+        ):
+            tail_spliced_user_texts.append(
+                u_no_rem_m
+                if (
+                    seen_turn_boundary or tail_has_crashed_tool or tail_has_aborted_tool
+                )
+                else u_clean_m
+            )
             tail_notice_user_count += 1
             continue
         if (
@@ -71093,6 +71761,13 @@ def _gemini_parse_transcript(
             tail_human_user_texts.append(u_after_notice)
         elif not msg_specs and _dsh_user_msg_has_media_blocks(um):
             tail_human_user_texts.append("[attachment]")
+
+    if pending_pure_rem_tail_user and (
+        bool(tail_human_user_texts)
+        or bool(tail_human_attachments)
+        or seen_turn_boundary
+    ):
+        effective_last_role = "user"
 
     is_ve_fork_tool_reply = bool(
         (fork_id and is_immediate_fork_answer)
@@ -71192,6 +71867,9 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
     human_indices: list[int] = []
     last_asst_msg: dict[str, object] | None = None
     injected_media_rem = 0
+    seg_has_tool_outputs = False
+    seg_has_crashed_or_aborted_tool = False
+    seg_seen_human = False
     seen_turn_boundary = False
     has_prior_turn = False
     for pos, (orig_idx, m) in enumerate(norm_msgs):
@@ -71202,6 +71880,7 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
             last_asst_msg = m
             has_prior_turn = True
             seen_turn_boundary = False
+            seg_seen_human = False
             seg_tool_outputs: list[dict[str, object]] = []
             for _, next_m in norm_msgs[pos + 1 :]:
                 next_role = str(next_m.get("role") or "")
@@ -71216,6 +71895,16 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
                 if _dsh_extract_ve_fork_choice_from_tool_msg(next_m)[0]:
                     continue
                 seg_tool_outputs.append(next_m)
+            seg_has_tool_outputs = bool(seg_tool_outputs)
+            seg_has_crashed_or_aborted_tool = any(
+                _dsh_is_crashed_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                or _dsh_is_aborted_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                for tm in seg_tool_outputs
+            )
             injected_media_rem = _dsh_count_tool_injected_media_quota(
                 last_asst_msg, seg_tool_outputs
             )
@@ -71225,6 +71914,17 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
         raw_u = _dsh_extract_message_plain_text(m)
         u_clean, u_ctx = _dsh_split_user_text_and_context(raw_u)
         u_clean = u_clean.strip()
+        cands_u, _ = _dsh_scan_boundary_system_reminder_blocks(u_clean)
+        if cands_u:
+            rem_parts_u: list[str] = []
+            rem_cur_u = 0
+            for cs_u, ce_u, _ in cands_u:
+                rem_parts_u.append(u_clean[rem_cur_u:cs_u])
+                rem_cur_u = ce_u
+            rem_parts_u.append(u_clean[rem_cur_u:])
+            u_no_rem = "\n\n".join(rem_parts_u).strip()
+        else:
+            u_no_rem = u_clean
         has_media = _dsh_user_msg_has_media_blocks(m)
         if any(
             _dsh_is_turn_boundary_context_block(c, allow_turn1_step1=has_prior_turn)
@@ -71233,7 +71933,17 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
             seen_turn_boundary = True
         if not u_clean and not has_media:
             continue
-        if _dsh_is_job_notice_text(u_clean) and not has_media:
+        if bool(u_no_rem) and _dsh_is_job_notice_text(u_no_rem) and not has_media:
+            continue
+        if (
+            seg_has_tool_outputs
+            and not seg_has_crashed_or_aborted_tool
+            and not has_media
+            and not seen_turn_boundary
+            and not seg_seen_human
+            and not u_no_rem
+            and bool(cands_u)
+        ):
             continue
         if (
             injected_media_rem > 0
@@ -71242,6 +71952,7 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
         ):
             injected_media_rem -= 1
             continue
+        seg_seen_human = True
         human_indices.append(orig_idx)
     return human_indices
 
@@ -71299,6 +72010,8 @@ def _robin_extract_concurrent_steer_delta(
 
     if delta_start is not None:
         last_asst_msg = cur_msgs[last_asst_idx] if last_asst_idx >= 0 else None
+        has_tail_tools = False
+        has_tail_crashed_or_aborted_tool = False
         if last_asst_idx >= 0:
             tail_tool_outputs = []
             for tm in cur_msgs[last_asst_idx + 1 :]:
@@ -71307,6 +72020,16 @@ def _robin_extract_concurrent_steer_delta(
                 if _dsh_extract_ve_fork_choice_from_tool_msg(tm)[0]:
                     continue
                 tail_tool_outputs.append(tm)
+            has_tail_tools = bool(tail_tool_outputs)
+            has_tail_crashed_or_aborted_tool = any(
+                _dsh_is_crashed_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                or _dsh_is_aborted_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                for tm in tail_tool_outputs
+            )
             injected_media_rem = _dsh_count_tool_injected_media_quota(
                 last_asst_msg, tail_tool_outputs
             )
@@ -71319,6 +72042,7 @@ def _robin_extract_concurrent_steer_delta(
         delta_attachments: list[_RobinAttachmentSpec] = []
         seen_att_keys: set[tuple[str, str]] = set()
         seen_turn_boundary = False
+        seen_human_in_tail = False
         allow_turn1_step1 = bool(
             transcript.has_prior_turn or bool(transcript.last_asst_tc_ids)
         )
@@ -71329,6 +72053,17 @@ def _robin_extract_concurrent_steer_delta(
             raw_u_m = _dsh_extract_message_plain_text(um)
             u_clean_m, u_ctx_m = _dsh_split_user_text_and_context(raw_u_m)
             u_clean_m = u_clean_m.strip()
+            cands_m, _ = _dsh_scan_boundary_system_reminder_blocks(u_clean_m)
+            if cands_m:
+                rem_parts_m: list[str] = []
+                rem_cur_m = 0
+                for cs_m, ce_m, _ in cands_m:
+                    rem_parts_m.append(u_clean_m[rem_cur_m:cs_m])
+                    rem_cur_m = ce_m
+                rem_parts_m.append(u_clean_m[rem_cur_m:])
+                u_no_rem_m = "\n\n".join(rem_parts_m).strip()
+            else:
+                u_no_rem_m = u_clean_m
             has_u_media_m = _dsh_user_msg_has_media_blocks(um)
             if any(
                 _dsh_is_turn_boundary_context_block(
@@ -71339,7 +72074,21 @@ def _robin_extract_concurrent_steer_delta(
                 seen_turn_boundary = True
             if not u_clean_m and not has_u_media_m:
                 continue
-            if _dsh_is_job_notice_text(u_clean_m) and not has_u_media_m:
+            if (
+                bool(u_no_rem_m)
+                and _dsh_is_job_notice_text(u_no_rem_m)
+                and not has_u_media_m
+            ):
+                continue
+            if (
+                has_tail_tools
+                and not has_tail_crashed_or_aborted_tool
+                and not has_u_media_m
+                and not seen_turn_boundary
+                and not seen_human_in_tail
+                and not u_no_rem_m
+                and bool(cands_m)
+            ):
                 continue
             if (
                 injected_media_rem > 0
@@ -71348,6 +72097,7 @@ def _robin_extract_concurrent_steer_delta(
             ):
                 injected_media_rem -= 1
                 continue
+            seen_human_in_tail = True
             if idx < delta_start:
                 continue
             u_after_notice = _dsh_strip_job_notice_prefix(u_clean_m)
@@ -76483,7 +77233,6 @@ class _RobinRunActor:
                         rec.downgrade_notice_channel = "ert"
                         rec.downgrade_notice_frame_idx = t_idx
                 else:
-                    relay_dg_idx: int | None = None
                     relay_dg_target = next(
                         (
                             entry
@@ -76494,19 +77243,103 @@ class _RobinRunActor:
                         None,
                     )
                     if relay_dg_target is not None:
-                        relay_dg_idx = relay_dg_target[1]
+                        _t_chan, relay_dg_idx, _t_inv, t_out_item, _ = relay_dg_target
+                        existing_spliced = str(
+                            t_out_item.get("_spliced_user_notice") or ""
+                        ).strip()
+                        merged_spliced = (
+                            f"{existing_spliced}\n\n{dg_notice}"
+                            if existing_spliced
+                            else dg_notice
+                        )
+                        t_out_item["_spliced_user_notice"] = merged_spliced
+                        patched_item = dict(t_out_item)
+                        existing_hn = str(
+                            rec.relay_deliveries[relay_dg_idx].result_dict.get(
+                                "harness_notice"
+                            )
+                            or ""
+                        ).strip()
+                        if (
+                            existing_hn
+                            and not str(
+                                patched_item.get("_robin_harness_notice") or ""
+                            ).strip()
+                        ):
+                            patched_item["_robin_harness_notice"] = existing_hn
+                        rec.relay_deliveries[
+                            relay_dg_idx
+                        ].result_dict = _robin_project_tool_result_dict(patched_item)
+                        rec.downgrade_notice_channel = "relay"
+                        rec.downgrade_notice_frame_idx = relay_dg_idx
                     elif not state.regular_targets and rec.relay_deliveries:
                         relay_dg_idx = len(rec.relay_deliveries) - 1
-                    if relay_dg_idx is not None:
-                        r_dict = rec.relay_deliveries[relay_dg_idx].result_dict
-                        existing_hn = str(
-                            r_dict.get("harness_user_notice") or ""
-                        ).strip()
-                        r_dict["harness_user_notice"] = (
-                            f"{existing_hn}\n\n{dg_notice}"
-                            if existing_hn
-                            else f"--- [Harness Notice] ---\n{dg_notice}"
+                        r_delivery = rec.relay_deliveries[relay_dg_idx]
+                        r_dict = r_delivery.result_dict
+                        r_inv = r_delivery.inv
+
+                        def _norm_relay_tool_name(raw_name: object) -> str:
+                            s_n = str(raw_name or "").strip()
+                            if s_n.lower().startswith("custom_mcp__") and ":" in s_n:
+                                s_n = s_n.split(":", 1)[1].strip()
+                            for pfx in (
+                                "client:",
+                                "dsh:",
+                                "veh:",
+                                "client/",
+                                "dsh/",
+                                "veh/",
+                            ):
+                                if s_n.lower().startswith(pfx):
+                                    s_n = s_n[len(pfx) :].strip()
+                                    break
+                            return s_n.lower()
+
+                        r_orig = _norm_relay_tool_name(r_inv.orig_call_name)
+                        r_dsh = _norm_relay_tool_name(r_inv.dsh_tool_name)
+                        r_tool_field = _norm_relay_tool_name(r_dict.get("tool"))
+                        r_eff_tool = r_tool_field or r_dsh
+                        is_non_shell_mcp_fb = (
+                            not r_delivery.carrier
+                            and (
+                                r_orig == "execute_mcp"
+                                or ("server" in r_dict and "tool" in r_dict)
+                            )
+                            and r_eff_tool
+                            not in (
+                                "bash",
+                                "pwsh",
+                                "run_command",
+                                "command_status",
+                            )
                         )
+                        if is_non_shell_mcp_fb:
+                            prior_hn = str(
+                                r_dict.pop("harness_user_notice", "") or ""
+                            ).strip()
+                            if prior_hn.startswith("--- [Harness Notice] ---"):
+                                prior_hn = prior_hn[
+                                    len("--- [Harness Notice] ---") :
+                                ].strip()
+                            combined_dg = (
+                                f"{prior_hn}\n\n{dg_notice}" if prior_hn else dg_notice
+                            )
+                            existing_out = str(r_dict.get("output") or "")
+                            notice_block = f"--- [Harness Notice] ---\n{combined_dg}"
+                            r_dict["output"] = (
+                                f"{existing_out.rstrip()}\n\n{notice_block}"
+                                if existing_out.strip()
+                                else notice_block
+                            )
+                        else:
+                            existing_hn = str(
+                                r_dict.get("harness_user_notice") or ""
+                            ).strip()
+                            r_dict["harness_user_notice"] = (
+                                f"{existing_hn}\n\n{dg_notice}"
+                                if existing_hn
+                                else f"--- [Harness Notice] ---\n{dg_notice}"
+                            )
                         rec.downgrade_notice_channel = "relay"
                         rec.downgrade_notice_frame_idx = relay_dg_idx
 
@@ -91460,11 +92293,22 @@ def _robin_extract_delta_tool_outputs(
             continue
         if seen_turn_boundary or has_crashed_or_aborted_tool:
             plain_u_s = _dsh_split_user_text_and_context(raw_u)[0].strip()
-            if plain_u_s and _dsh_is_job_notice_text(plain_u_s):
-                if plain_u_s not in notice_counts:
-                    notice_order.append(plain_u_s)
-                    notice_counts[plain_u_s] = 1
-                silent_dedup_notices.add(plain_u_s)
+            cands_u, _ = _dsh_scan_boundary_system_reminder_blocks(plain_u_s)
+            if cands_u:
+                parts_u: list[str] = []
+                cur_u = 0
+                for cs_u, ce_u, _ in cands_u:
+                    parts_u.append(plain_u_s[cur_u:cs_u])
+                    cur_u = ce_u
+                parts_u.append(plain_u_s[cur_u:])
+                u_no_rem = "\n\n".join(parts_u).strip()
+            else:
+                u_no_rem = plain_u_s
+            if u_no_rem and _dsh_is_job_notice_text(u_no_rem):
+                if u_no_rem not in notice_counts:
+                    notice_order.append(u_no_rem)
+                    notice_counts[u_no_rem] = 1
+                silent_dedup_notices.add(u_no_rem)
             continue
         clean_u_s = clean_u.strip()
         if clean_u_s:
@@ -106803,9 +107647,10 @@ def _dsh_scan_tool_hop_mid_turn_indices(
         is_comp_engine = _dsh_is_compaction_engine_prompt(clean_u)
         if has_new_turn_snapshot or has_user_attachment or is_comp or is_comp_engine:
             break
+        clean_u_4639_s = clean_u.strip()
         if (
             has_crashed_or_aborted_tool_output
-            and not _dsh_is_job_notice_text(clean_u)
+            and not _dsh_is_job_notice_text(clean_u_4639_s)
             and not is_injected_media
         ):
             break
@@ -106826,6 +107671,20 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
     n = len(msg_list)
     idx = 0
     turn_seen_attribution = False
+
+    def _strip_rem_rob(s: str) -> tuple[str, bool]:
+        s_s = s.strip()
+        cands_r, _ = _dsh_scan_boundary_system_reminder_blocks(s_s)
+        if not cands_r:
+            return s_s, False
+        parts_r: list[str] = []
+        cur_r = 0
+        for cs_r, ce_r, _ in cands_r:
+            parts_r.append(s_s[cur_r:cs_r])
+            cur_r = ce_r
+        parts_r.append(s_s[cur_r:])
+        return "\n\n".join(parts_r).strip(), True
+
     while idx < n:
         m = msg_list[idx]
         if not isinstance(m, dict):
@@ -106841,8 +107700,9 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                 u_clean_outer, _ = _dsh_split_user_text_and_context(
                     _dsh_extract_message_plain_text(m)
                 )
+                u_outer_no_rem, _ = _strip_rem_rob(u_clean_outer)
                 if (
-                    u_clean_outer.strip() and not _dsh_is_job_notice_text(u_clean_outer)
+                    bool(u_outer_no_rem) and not _dsh_is_job_notice_text(u_outer_no_rem)
                 ) or _dsh_user_msg_has_media_blocks(m):
                     turn_seen_attribution = False
             idx += 1
@@ -106900,16 +107760,24 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                     u_c_clean, _ = _dsh_split_user_text_and_context(
                         _dsh_extract_message_plain_text(um_c)
                     )
+                    u_c_clean_s = u_c_clean.strip()
+                    u_c_no_rem, has_cands_c = _strip_rem_rob(u_c_clean_s)
+                    has_media_c = _dsh_user_msg_has_media_blocks(um_c)
                     if rem_quota > 0 and _dsh_is_tool_injected_media_user_msg(um_c, m):
                         rem_quota -= 1
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
-                    elif _dsh_is_job_notice_text(u_c_clean):
+                    elif (
+                        bool(u_c_no_rem)
+                        and _dsh_is_job_notice_text(u_c_no_rem)
+                        and not has_media_c
+                    ):
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
-                    elif not u_c_clean.strip() and not _dsh_user_msg_has_media_blocks(
-                        um_c
-                    ):
+                    elif not u_c_clean_s and not has_media_c:
+                        mid_turn.add(u_i)
+                        notice_prefix_cnt += 1
+                    elif not u_c_no_rem and has_cands_c and not has_media_c:
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
                     else:
@@ -106930,9 +107798,10 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                         scan_u_clean, _ = _dsh_split_user_text_and_context(
                             _dsh_extract_message_plain_text(scan_m)
                         )
+                        scan_u_no_rem, _ = _strip_rem_rob(scan_u_clean)
                         if (
-                            scan_u_clean.strip()
-                            and not _dsh_is_job_notice_text(scan_u_clean)
+                            bool(scan_u_no_rem)
+                            and not _dsh_is_job_notice_text(scan_u_no_rem)
                         ) or _dsh_user_msg_has_media_blocks(scan_m):
                             break
                     elif scan_r == "assistant":
@@ -106953,6 +107822,12 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
             last_u_clean, _ = _dsh_split_user_text_and_context(
                 _dsh_extract_message_plain_text(last_um)
             )
+            last_u_no_rem, last_has_cands = _strip_rem_rob(last_u_clean)
+            last_has_media = _dsh_user_msg_has_media_blocks(last_um)
+            last_is_notice_or_pure_rem = not last_has_media and (
+                (not last_u_no_rem and (not last_u_clean.strip() or last_has_cands))
+                or (bool(last_u_no_rem) and _dsh_is_job_notice_text(last_u_no_rem))
+            )
             injected_before_last = sum(
                 1
                 for prev_u_i in candidate_u[:-1]
@@ -106965,7 +107840,7 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
             if (
                 next_started_new_turn
                 and not last_is_injected_media
-                and not _dsh_is_job_notice_text(last_u_clean)
+                and not last_is_notice_or_pure_rem
             ):
                 for u_i in candidate_u[:-1]:
                     mid_turn.add(u_i)
@@ -106998,6 +107873,20 @@ def _ais_identify_mid_turn_user_indices(
     n = len(msg_list)
     idx = 0
     turn_seen_attribution = False
+
+    def _strip_rem_ais(s: str) -> tuple[str, bool]:
+        s_s = s.strip()
+        cands_r, _ = _dsh_scan_boundary_system_reminder_blocks(s_s)
+        if not cands_r:
+            return s_s, False
+        parts_r: list[str] = []
+        cur_r = 0
+        for cs_r, ce_r, _ in cands_r:
+            parts_r.append(s_s[cur_r:cs_r])
+            cur_r = ce_r
+        parts_r.append(s_s[cur_r:])
+        return "\n\n".join(parts_r).strip(), True
+
     while idx < n:
         m = msg_list[idx]
         if not isinstance(m, dict):
@@ -107013,8 +107902,9 @@ def _ais_identify_mid_turn_user_indices(
                 u_clean_outer, _ = _dsh_split_user_text_and_context(
                     _dsh_extract_message_plain_text(m)
                 )
+                u_outer_no_rem, _ = _strip_rem_ais(u_clean_outer)
                 if (
-                    u_clean_outer.strip() and not _dsh_is_job_notice_text(u_clean_outer)
+                    bool(u_outer_no_rem) and not _dsh_is_job_notice_text(u_outer_no_rem)
                 ) or _dsh_user_msg_has_media_blocks(m):
                     turn_seen_attribution = False
             idx += 1
@@ -107087,9 +107977,10 @@ def _ais_identify_mid_turn_user_indices(
                         scan_u_clean, _ = _dsh_split_user_text_and_context(
                             _dsh_extract_message_plain_text(scan_m)
                         )
+                        scan_u_no_rem, _ = _strip_rem_ais(scan_u_clean)
                         if (
-                            scan_u_clean.strip()
-                            and not _dsh_is_job_notice_text(scan_u_clean)
+                            bool(scan_u_no_rem)
+                            and not _dsh_is_job_notice_text(scan_u_no_rem)
                         ) or _dsh_user_msg_has_media_blocks(scan_m):
                             break
                     elif scan_r == "assistant":
@@ -107110,6 +108001,12 @@ def _ais_identify_mid_turn_user_indices(
             last_u_clean, _ = _dsh_split_user_text_and_context(
                 _dsh_extract_message_plain_text(last_um)
             )
+            last_u_no_rem, last_has_cands = _strip_rem_ais(last_u_clean)
+            last_has_media = _dsh_user_msg_has_media_blocks(last_um)
+            last_is_notice_or_pure_rem = not last_has_media and (
+                (not last_u_no_rem and (not last_u_clean.strip() or last_has_cands))
+                or (bool(last_u_no_rem) and _dsh_is_job_notice_text(last_u_no_rem))
+            )
             injected_before_last = sum(
                 1
                 for prev_u_i in candidate_u[:-1]
@@ -107122,7 +108019,7 @@ def _ais_identify_mid_turn_user_indices(
             if (
                 next_started_new_turn
                 and not last_is_injected_media
-                and not _dsh_is_job_notice_text(last_u_clean)
+                and not last_is_notice_or_pure_rem
             ):
                 for u_i in candidate_u[:-1]:
                     mid_turn.add(u_i)
@@ -134319,7 +135216,7 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         {"role": "assistant", "content": "Ack 2."},
         {
             "role": "user",
-            "content": f"{custom_v2}\n\n{rework_new}\n\n{runtime_ctx}\n\nTurn 3",
+            "content": f"{rework_new}\n\n{runtime_ctx}\n\n{custom_v2}\n\nTurn 3",
         },
     ]
 
@@ -134333,14 +135230,12 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         str(part[1]) for part in sys_wire[0] if isinstance(part, list) and len(part) > 1
     ]
     assert static_agents in sys_texts
-    assert review_neg in sys_texts
-    assert custom_v2 in sys_texts
+    assert review_neg not in sys_texts
+    assert custom_v2 not in sys_texts
     assert rework_new in sys_texts
     assert runtime_ctx in sys_texts
     assert rework_old not in sys_texts
     assert custom_v1 not in sys_texts
-    assert sys_texts.index(review_neg) < sys_texts.index(custom_v2)
-    assert sys_texts.index(custom_v2) < sys_texts.index(rework_new)
     assert sys_texts.index(rework_new) < sys_texts.index(runtime_ctx)
 
     contents_wire = req_wire[1]
@@ -134352,6 +135247,42 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         if isinstance(part, list) and len(part) > 1 and isinstance(part[1], str)
     ]
     assert all("New rework text." not in t for t in all_user_texts)
+    assert any("Custom v1." in t for t in all_user_texts)
+    assert any("Custom v2." in t for t in all_user_texts)
+    assert any("Non-VE word boundary block." in t for t in all_user_texts)
+
+    # AI Studio channel: job_notice + dynamic reminder must not leak into merged_user_buffer; non-mid-turn pure dynamic reminder stays delivered
+    ais_jn_text = (
+        "Background job job_512 finished [status: completed]. "
+        "Read its output with job_output."
+    )
+    ais_dyn_rem = (
+        "<system-reminder>[VE Subagent Failure Redline (impl-lead)]\n"
+        "Inspect failure.\n"
+        "</system-reminder>"
+    )
+    ais_jn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Start work"},
+        {"role": "assistant", "content": "Work done."},
+        {"role": "user", "content": f"{ais_jn_text}\n\n{ais_dyn_rem}"},
+        {"role": "user", "content": ais_dyn_rem},
+    ]
+    ais_turns, _, _ = _ais_rebuild_history_turns_from_messages(
+        ais_jn_msgs,
+        cur_user_text="",
+        cur_reasoning_text="",
+        cur_answer_text="",
+        in_tok=10,
+        reason_tok=1,
+        out_tok=1,
+    )
+    jn_user_texts = [
+        str(chunk[0] or "")
+        for chunk in ais_turns
+        if isinstance(chunk, list) and len(chunk) > 8 and chunk[8] == "user"
+    ]
+    assert all("job_512" not in t for t in jn_user_texts)
+    assert any("Inspect failure." in t for t in jn_user_texts)
     assert all("Old rework text." not in t for t in all_user_texts)
 
 
@@ -148011,6 +148942,138 @@ def test_user_message_system_reminder_not_stripped() -> None:
     assert clean_p0 == msg_p0_repro
     assert ctx_p0 == []
 
+    # 9. Standalone user-pasted block, leading [Header] paste, and in_leading=False after retained block
+    pasted_single = (
+        "<system-reminder>\n"
+        "[My Custom Note]\n"
+        "User pasted a single block only.\n"
+        "</system-reminder>"
+    )
+    clean_ps, ctx_ps = split_fn(pasted_single, preserve_dynamic_reminders=False)
+    assert clean_ps == pasted_single
+    assert ctx_ps == []
+
+    retained_then_static = (
+        "<system-reminder>\n"
+        "[My Custom Note]\n"
+        "Retained first block.\n"
+        "</system-reminder>\n\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Quoted workspace instruction after retained block.\n"
+        "</system-reminder>\n\n"
+        "Follow-up question"
+    )
+    clean_rts, ctx_rts = split_fn(
+        retained_then_static, preserve_dynamic_reminders=False
+    )
+    assert "Retained first block." in clean_rts
+    assert "Quoted workspace instruction after retained block." in clean_rts
+    assert ctx_rts == []
+
+    # 10. CommonMark fence indentation (tab / 4 spaces ignored; 3 spaces closes) & 500-line unclosed fence O(N)
+    scan_fn = _dsh_scan_boundary_system_reminder_blocks
+    tab_and_4sp = (
+        "\t```python\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Rule after tab fence.\n"
+        "</system-reminder>\n"
+        "    ```\n"
+        "Human after indented fences"
+    )
+    cands_t4, fences_t4 = scan_fn(tab_and_4sp)
+    assert fences_t4 == []
+    assert len(cands_t4) == 1 and "Rule after tab fence." in cands_t4[0][2]
+
+    four_sp_no_close = (
+        "```python\n"
+        "code line\n"
+        "    ```\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Still inside unclosed fence unless 0-3 space close exists.\n"
+        "</system-reminder>\n"
+        "```\n"
+    )
+    cands_4nc, fences_4nc = scan_fn(four_sp_no_close)
+    assert len(fences_4nc) == 1 and cands_4nc == []
+
+    three_sp_close = (
+        "```md\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Inside 3-space closed fence.\n"
+        "</system-reminder>\n"
+        "   ```\n\n"
+        "Human question"
+    )
+    clean_3sp, ctx_3sp = split_fn(three_sp_close, preserve_dynamic_reminders=False)
+    assert "Inside 3-space closed fence." in clean_3sp
+    assert ctx_3sp == []
+
+    unclosed_500 = (
+        "```python\n" * 500
+        + "Human question after unclosed fences\n\n"
+        + "<system-reminder>\n"
+        + "The following information describes your current session:\n"
+        + "Current working directory: /w/workspace\n"
+        + "</system-reminder>\n"
+        + "Current VEH file policy: danger-full-access."
+    )
+    t0_scan = time.monotonic()
+    clean_u500, ctx_u500 = split_fn(unclosed_500, preserve_dynamic_reminders=False)
+    elapsed_u500 = time.monotonic() - t0_scan
+    assert elapsed_u500 < 0.1, f"unclosed fence scan too slow: {elapsed_u500:.4f}s"
+    assert "Human question after unclosed fences" in clean_u500
+    assert any("Current working directory: /w/workspace" in c for c in ctx_u500)
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_u500)
+
+    # 11. Inline/EOL tag mention inside static block, standalone open reset, and unclosed open before single-line Time sampled
+    inline_mention_static = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Never emit a bare </system-reminder>\n"
+        "Second rule line.\n"
+        "</system-reminder>\n\n"
+        "User prompt"
+    )
+    clean_ims, ctx_ims = split_fn(
+        inline_mention_static, preserve_dynamic_reminders=False
+    )
+    assert clean_ims == "User prompt"
+    assert len(ctx_ims) == 1 and "Second rule line." in ctx_ims[0]
+
+    reset_open_static = (
+        "<system-reminder>\n"
+        "Stray unclosed open line\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Reset static body.\n"
+        "</system-reminder>\n"
+        "Current VEH file policy: danger-full-access."
+    )
+    cands_ros, _ = scan_fn(reset_open_static)
+    assert len(cands_ros) == 1 and "Reset static body." in cands_ros[0][2]
+    assert "Stray unclosed open line" not in cands_ros[0][2]
+    clean_ros, ctx_ros = split_fn(reset_open_static, preserve_dynamic_reminders=False)
+    assert "Stray unclosed open line" in clean_ros
+    assert "Reset static body." not in clean_ros
+    assert any("Reset static body." in c for c in ctx_ros)
+
+    for suffix_close in ("", "\n</system-reminder>"):
+        unclosed_before_time = (
+            "<system-reminder>\n"
+            "Stray user text\n"
+            "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>"
+            f"{suffix_close}\n"
+            "Current VEH file policy: danger-full-access."
+        )
+        cands_ubt, _ = scan_fn(unclosed_before_time)
+        assert len(cands_ubt) == 1
+        assert "Time sampled while preparing turn 2, step 1:" in cands_ubt[0][2]
+        assert "Stray user text" not in cands_ubt[0][2]
+
 
 def test_user_message_veh_injection_modes_preserved() -> None:
     """P2 PRESERVATION: pure VEH injections, User: normalization, bare runtime, job_notice, and leading slots stay intact."""
@@ -148054,9 +149117,9 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert all("\x00VE_PROT_" not in c for c in ctx_rt_true)
 
     clean_rt_false, ctx_rt_false = split_fn(bare_rt, preserve_dynamic_reminders=False)
-    assert clean_rt_false == ""
+    assert clean_rt_false == dyn_tail
     assert any("Current VEH file policy" in c for c in ctx_rt_false)
-    assert any("Dynamic note after bare runtime" in c for c in ctx_rt_false)
+    assert all("Dynamic note after bare runtime" not in c for c in ctx_rt_false)
     assert "\x00VE_PROT_" not in clean_rt_false
     assert all("\x00VE_PROT_" not in c for c in ctx_rt_false)
 
@@ -148083,7 +149146,7 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert job_notice in aborted_notice
     assert "Abort secret must stay hidden" not in aborted_notice
 
-    # 5. Leading [Header] slot block differentiates preserve_dynamic_reminders=True vs False
+    # 5. Leading non-persistent [Header] block stays in user text under both modes
     slot_msg = (
         "<system-reminder>\n"
         "[Custom Slot Header]\n"
@@ -148094,8 +149157,9 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     clean_slot_false, ctx_slot_false = split_fn(
         slot_msg, preserve_dynamic_reminders=False
     )
-    assert clean_slot_false == "Real human prompt"
-    assert len(ctx_slot_false) == 1 and "[Custom Slot Header]" in ctx_slot_false[0]
+    assert "[Custom Slot Header]" in clean_slot_false
+    assert "Real human prompt" in clean_slot_false
+    assert ctx_slot_false == []
 
     clean_slot_true, ctx_slot_true = split_fn(slot_msg, preserve_dynamic_reminders=True)
     assert "[Custom Slot Header]" in clean_slot_true
@@ -148116,8 +149180,8 @@ def test_user_message_veh_injection_modes_preserved() -> None:
         subagent_fenced_msg, preserve_dynamic_reminders=False
     )
     assert "print('hello')" in clean_sub_false
-    assert "Dynamic subagent follow-up hint" not in clean_sub_false
-    assert any("Dynamic subagent follow-up hint" in c for c in ctx_sub_false)
+    assert "Dynamic subagent follow-up hint" in clean_sub_false
+    assert all("Dynamic subagent follow-up hint" not in c for c in ctx_sub_false)
 
     clean_sub_true, ctx_sub_true = split_fn(
         subagent_fenced_msg, preserve_dynamic_reminders=True
@@ -148125,6 +149189,327 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert "print('hello')" in clean_sub_true
     assert "Dynamic subagent follow-up hint" in clean_sub_true
     assert ctx_sub_true == []
+
+    # 7. Leading bare runtime + human text & leading bare runtime + subsequent static block ordering
+    lead_rt_old = "Current VEH file policy: read-only.\nApproval policy: on-request"
+    lead_rt_human = f"{lead_rt_old}\n\nShared subagent boot prompt"
+    clean_lrh, ctx_lrh = split_fn(lead_rt_human, preserve_dynamic_reminders=False)
+    assert clean_lrh == "Shared subagent boot prompt"
+    assert len(ctx_lrh) == 1 and "Current VEH file policy: read-only." in ctx_lrh[0]
+
+    new_policy_blk = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+    lead_rt_order = f"{lead_rt_old}\n\n{new_policy_blk}\n\nActual task"
+    clean_lro, ctx_lro = split_fn(lead_rt_order, preserve_dynamic_reminders=False)
+    assert clean_lro == "Actual task"
+    assert len(ctx_lro) == 2
+    assert "Current VEH file policy: read-only." in ctx_lro[0]
+    assert "Current VEH file policy: danger-full-access." in ctx_lro[1]
+
+    # 8. Single-newline trailing bare runtime, fenced glued decoy + real glued tail, and mid-body protection
+    single_nl_rt = (
+        "Please summarize this.\n"
+        "Current working directory: /w/workspace\n"
+        "Current VEH file policy: danger-full-access."
+    )
+    clean_snl, ctx_snl = split_fn(single_nl_rt, preserve_dynamic_reminders=False)
+    assert clean_snl == "Please summarize this."
+    assert len(ctx_snl) == 1 and "Current working directory: /w/workspace" in ctx_snl[0]
+
+    decoy_and_glued = (
+        "```md\n"
+        "</system-reminder>Current VEH file policy: read-only.\n"
+        "```\n\n"
+        "Real body question\n\n"
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current working directory: /w/workspace\n"
+        "</system-reminder>Current VEH file policy: danger-full-access."
+    )
+    clean_dag, ctx_dag = split_fn(decoy_and_glued, preserve_dynamic_reminders=False)
+    assert "```md" in clean_dag and "Real body question" in clean_dag
+    assert "Current VEH file policy: read-only." in clean_dag
+    assert "Current VEH file policy: danger-full-access." not in clean_dag
+    assert "\x00VE_PROT_" not in clean_dag
+    assert all("\x00VE_PROT_" not in c for c in ctx_dag)
+    assert any("Current working directory: /w/workspace" in c for c in ctx_dag)
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_dag)
+
+    # 9. Mixed reminder + bare policy header + human line must not trigger is_pure_injection
+    mixed_rem_and_human = (
+        "<system-reminder>\n"
+        "[VE Subagent Failure Redline (impl-lead)]\n"
+        "Check failure.\n"
+        "</system-reminder>\n\n"
+        "Approval policy: strict\n"
+        "我的真实问题"
+    )
+    clean_mrh, ctx_mrh = split_fn(mixed_rem_and_human, preserve_dynamic_reminders=False)
+    assert "[VE Subagent Failure Redline (impl-lead)]" in clean_mrh
+    assert "Approval policy: strict" in clean_mrh
+    assert "我的真实问题" in clean_mrh
+    assert ctx_mrh == []
+
+    mid_body_policy = "前半句说明\n\nApproval policy: strict\n我的真实问题"
+    clean_mbp, ctx_mbp = split_fn(mid_body_policy, preserve_dynamic_reminders=False)
+    assert clean_mbp == mid_body_policy
+    assert ctx_mbp == []
+
+    # 10. Unclosed <system-reminder> before fenced </system-reminder> & valid AGENTS.md block containing ```bash```
+    unclosed_then_fence = (
+        "<system-reminder>\n"
+        "User typed unclosed open tag\n"
+        "```xml\n"
+        "</system-reminder>\n"
+        "```\n\n"
+        "Keep this body text intact"
+    )
+    clean_utf, ctx_utf = split_fn(unclosed_then_fence, preserve_dynamic_reminders=False)
+    assert "User typed unclosed open tag" in clean_utf
+    assert "```xml\n</system-reminder>\n```" in clean_utf
+    assert "Keep this body text intact" in clean_utf
+    assert ctx_utf == []
+
+    agents_with_fence = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "```bash\n"
+        "uv run ruff check src/\n"
+        "```\n"
+        "End of rules.\n"
+        "</system-reminder>\n\n"
+        "Actual question"
+    )
+    clean_awf, ctx_awf = split_fn(agents_with_fence, preserve_dynamic_reminders=False)
+    assert clean_awf == "Actual question"
+    assert len(ctx_awf) == 1 and "uv run ruff check src/" in ctx_awf[0]
+    assert "End of rules." in ctx_awf[0]
+
+    # 10b. pending_inner_fences flush on standalone open reset, inline single-line reminder, and EOF; inline-body reopen; ~~~ fence indent
+    scan_fn2 = _dsh_scan_boundary_system_reminder_blocks
+    flush_standalone = (
+        "<system-reminder>\n"
+        "Unclosed opening\n"
+        "```py\n"
+        "x = 1\n"
+        "```\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Valid second block\n"
+        "</system-reminder>"
+    )
+    c_fs, f_fs = scan_fn2(flush_standalone)
+    assert len(f_fs) == 1 and "x = 1" in f_fs[0][2]
+    assert len(c_fs) == 1 and "Valid second block" in c_fs[0][2]
+
+    flush_inline = (
+        "<system-reminder>\n"
+        "Unclosed before inline\n"
+        "```py\n"
+        "y = 2\n"
+        "```\n"
+        "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>\n"
+        "</system-reminder>"
+    )
+    c_fi, f_fi = scan_fn2(flush_inline)
+    assert len(f_fi) == 1 and "y = 2" in f_fi[0][2]
+    assert (
+        len(c_fi) == 1 and "Time sampled while preparing turn 2, step 1:" in c_fi[0][2]
+    )
+
+    flush_eof = (
+        "<system-reminder>\n"
+        "Unclosed block with inner fence\n"
+        "```py\n"
+        "z = 3\n"
+        "```\n"
+        "<system-reminder>Single line</system-reminder>\n"
+        "<system-reminder>\n"
+        "Stray tail unclosed\n"
+        "```py\n"
+        "w = 4\n"
+        "```\n"
+    )
+    c_fe, f_fe = scan_fn2(flush_eof)
+    assert len(c_fe) == 1 and "Single line" in c_fe[0][2]
+    assert any("z = 3" in fb[2] for fb in f_fe)
+    assert any("w = 4" in fb[2] for fb in f_fe)
+
+    inline_body_reopen = (
+        "<system-reminder>\n"
+        "Stray user text must not be swallowed\n"
+        "<system-reminder>Instructions from: /w/workspace/AGENTS.md\n"
+        "Real rule line\n"
+        "</system-reminder>"
+    )
+    c_ibr, _ = scan_fn2(inline_body_reopen)
+    assert len(c_ibr) == 1
+    assert "Stray user text must not be swallowed" not in c_ibr[0][2]
+    assert "Real rule line" in c_ibr[0][2]
+
+    tilde_indent = (
+        "\t~~~txt\n"
+        "<system-reminder>Visible after tab tilde</system-reminder>\n"
+        "    ~~~\n"
+        "~~~txt\n"
+        "<system-reminder>Protected inside 3-space closed tilde</system-reminder>\n"
+        "   ~~~\n"
+    )
+    c_ti, f_ti = scan_fn2(tilde_indent)
+    assert len(f_ti) == 1 and "Protected inside 3-space closed tilde" in f_ti[0][2]
+    assert len(c_ti) == 1 and "Visible after tab tilde" in c_ti[0][2]
+
+    # 11. Human text + trailing bare runtime + trailing static/time <system-reminder>
+    human_rt_static = (
+        "Please check the build status.\n\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: never\n\n"
+        "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>"
+    )
+    clean_hrs, ctx_hrs = split_fn(human_rt_static, preserve_dynamic_reminders=False)
+    assert clean_hrs == "Please check the build status."
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_hrs)
+    assert any("Time sampled while preparing turn 2, step 1:" in c for c in ctx_hrs)
+
+    # 12. Turn 1 first user prompt followed by pure dynamic <system-reminder> preserves first_user_norm
+    ft_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Original turn 1 question"},
+        {
+            "role": "user",
+            "content": "<system-reminder>[Step Budget Notice]\nBe concise.\n</system-reminder>",
+        },
+        {"role": "assistant", "content": "Turn 1 answer."},
+    ]
+    ft_norm, _ = _dsh_extract_first_turn_identity(ft_msgs)
+    assert "original turn 1 question" in ft_norm.lower()
+    assert "step budget notice" not in ft_norm.lower()
+
+    # 13. Historical tool hop (next_started_new_turn=True) keeps job_notice+dynamic and pure dynamic in mid_turn
+    hist_jn = (
+        "Background job job_301 finished [status: completed]. "
+        "Read its output with job_output.\n\n"
+        "<system-reminder>[Step Budget Notice]\nNote.\n</system-reminder>"
+    )
+    hist_dyn = (
+        "<system-reminder>[VE Subagent Progress]\nStill running.\n</system-reminder>"
+    )
+    for tail_u_content in (hist_jn, hist_dyn):
+        hist_msgs: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1"},
+            {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+                "tool_calls": [
+                    {
+                        "id": "tc_hist_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_hist_1",
+                "name": "bash",
+                "content": "ok",
+            },
+            {"role": "user", "content": tail_u_content},
+            {
+                "role": "assistant",
+                "content": "Next turn reply.",
+                "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+            },
+        ]
+        rob_mid = _robin_identify_mid_turn_user_indices(hist_msgs)
+        ais_mid = _ais_identify_mid_turn_user_indices(hist_msgs)
+        assert 3 in rob_mid, f"Robin historical hop missed mid-turn user: {rob_mid!r}"
+        assert 3 in ais_mid, f"AIS historical hop missed mid-turn user: {ais_mid!r}"
+
+    # 14. Unclosed outer <system-reminder> containing non-EOL </system-reminder> aborts outer block
+    non_eol_inner = (
+        "<system-reminder>\n"
+        "important human line\n"
+        "<system-reminder>Current runtime context.</system-reminder> user text on same line\n"
+        "</system-reminder>"
+    )
+    c_nei, _ = scan_fn2(non_eol_inner)
+    assert c_nei == []
+    clean_nei, ctx_nei = split_fn(non_eol_inner, preserve_dynamic_reminders=False)
+    assert "important human line" in clean_nei
+    assert "user text on same line" in clean_nei
+    assert ctx_nei == []
+
+    # 15. Pure injection with <subagent-settled> single-newline before bare runtime lines
+    sub_bare_rt = (
+        "<subagent-settled>Worker finished cleanly.</subagent-settled>\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: never\n\n"
+        "<system-reminder>Dynamic hint</system-reminder>"
+    )
+    clean_sbr, ctx_sbr = split_fn(sub_bare_rt, preserve_dynamic_reminders=True)
+    assert "<subagent-settled>Worker finished cleanly.</subagent-settled>" in clean_sbr
+    assert "<system-reminder>Dynamic hint</system-reminder>" in clean_sbr
+    assert "Current VEH file policy: danger-full-access." not in clean_sbr
+    assert "Approval policy: never" not in clean_sbr
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_sbr)
+
+    # 16. Bare runtime + Approval policy changed without <system-reminder> wrapper strips cleanly
+    bare_rt_apc = (
+        "Current VEH file policy: danger-full-access.\n"
+        'The approval policy changed from "on-request" to "never".'
+    )
+    clean_bapc, ctx_bapc = split_fn(bare_rt_apc, preserve_dynamic_reminders=False)
+    assert clean_bapc == ""
+    assert any(
+        'The approval policy changed from "on-request" to "never".' in c
+        for c in ctx_bapc
+    )
+    bare_rt_apc_human = (
+        "Please continue with the build.\n"
+        "Current VEH file policy: danger-full-access.\n"
+        'The approval policy changed from "on-request" to "never".'
+    )
+    clean_bapc_h, ctx_bapc_h = split_fn(
+        bare_rt_apc_human, preserve_dynamic_reminders=False
+    )
+    assert "Please continue with the build." in clean_bapc_h
+    assert ctx_bapc_h == []
+
+    # 17. Trailing bare runtime preceded by aux line strips aux line too; standalone aux line is preserved
+    aux_before_tail_rt = (
+        "User question.\n\n"
+        "Browser time zone for this request: America/Los_Angeles\n"
+        "Current working directory: /w/workspace"
+    )
+    clean_aux_rt, ctx_aux_rt = split_fn(
+        aux_before_tail_rt, preserve_dynamic_reminders=False
+    )
+    assert clean_aux_rt == "User question."
+    assert any(
+        "Browser time zone for this request: America/Los_Angeles" in c
+        and "Current working directory: /w/workspace" in c
+        for c in ctx_aux_rt
+    )
+    standalone_aux = (
+        "User question.\n\nBrowser time zone for this request: America/Los_Angeles"
+    )
+    clean_sa, ctx_sa = split_fn(standalone_aux, preserve_dynamic_reminders=False)
+    assert "Browser time zone for this request: America/Los_Angeles" in clean_sa
+    assert ctx_sa == []
+
+    # 18. Unwrapped approval policy changed + trailing bare runtime preserves exact document order
+    apc_then_cwd = (
+        'The approval policy changed from "on-request" to "never".\n\n'
+        "Current working directory: /w/workspace"
+    )
+    clean_ac, ctx_ac = split_fn(apc_then_cwd, preserve_dynamic_reminders=False)
+    assert clean_ac == ""
+    assert ctx_ac == [apc_then_cwd]
 
 
 def test_robin_model_downgrade_pure_text_fallback_and_multilingual() -> None:
@@ -158124,6 +159509,428 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             f"bg_parent_inv.result_str not rolled back: {bg_parent.result_str!r}"
         )
 
+        # Part 3: Relay Path A (execute_mcp reprojection preserves harness_notice & single output) & Path B
+        def _run_reconcile_with_outputs(
+            target_actor: _RobinRunActor,
+            batch_outputs: list[dict[str, object]],
+        ) -> _RobinToolOutputReconcile:
+            def _fake_ext(
+                _msgs: object, pending_tool_calls: object = None
+            ) -> list[dict[str, object]]:
+                _ = (_msgs, pending_tool_calls)
+                return [dict(o) for o in batch_outputs]
+
+            orig_ext = _robin_extract_delta_tool_outputs
+            _ve_patch_global("_robin_extract_delta_tool_outputs", _fake_ext)
+            try:
+                return target_actor._robin_reconcile_dsh_tool_outputs([])
+            finally:
+                _ve_patch_global("_robin_extract_delta_tool_outputs", orig_ext)
+
+        actor4 = _dr_make_submit_actor("run_dyn_relay_4")
+        actor4.run.detected_model_downgrade = True
+        actor4.run.model_downgrade_notice = "Relay downgrade notice."
+        actor4.run.model_downgrade_notice_delivered = False
+        ledger4 = actor4.run.tool_ledger
+        assert ledger4 is not None
+
+        inv_rel_read = _RobinToolInvocation(
+            invocation_id="inv_rel_read",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_read",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_read",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="DISPATCHED",
+        )
+        ledger4.invocations[inv_rel_read.invocation_id] = inv_rel_read
+        ledger4.by_public_id[inv_rel_read.public_tool_call_id] = inv_rel_read
+        actor4.run.robin_step_count = 999
+        rec_rel_a = _run_reconcile_with_outputs(
+            actor4,
+            [
+                {
+                    "tool_call_id": "tc_rel_read",
+                    "id": "tc_rel_read",
+                    "name": "read",
+                    "output": "relay file content",
+                    "_orig_call_name": "client:execute_mcp",
+                    "_mcp_tool": "read",
+                    "_spliced_user_notice": "Existing relay notice",
+                }
+            ],
+        )
+        assert rec_rel_a.downgrade_notice_channel == "relay"
+        assert len(rec_rel_a.relay_deliveries) == 1
+        rel_a_dict = rec_rel_a.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in rel_a_dict
+        assert (
+            str(rel_a_dict.get("output") or "").count("--- [Harness Notice] ---") == 1
+        )
+        assert "Existing relay notice" in str(rel_a_dict.get("output") or "")
+        assert "Relay downgrade notice." in str(rel_a_dict.get("output") or "")
+        assert str(rel_a_dict.get("harness_notice") or "").strip(), (
+            "step governance harness_notice must survive Relay Path A reprojection"
+        )
+
+        # Relay Path B (end-to-end via _robin_reconcile_dsh_tool_outputs):
+        # B1: carrier/bg-only delivery without prior harness_user_notice
+        inv_rel_bg1 = _RobinToolInvocation(
+            invocation_id="inv_rel_bg1",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_bg1",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_bg1",
+            orig_call_name="client:run_command",
+            dsh_tool_name="bash",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="BACKGROUNDED",
+            bg_command_id="cmd_rel_bg1",
+            bg_job_id="job_rel_bg1",
+            carrier_call_name="client:command_status",
+            carrier_call_id="rc_car_bg1",
+        )
+        ledger4.invocations[inv_rel_bg1.invocation_id] = inv_rel_bg1
+        ledger4.by_public_id[inv_rel_bg1.public_tool_call_id] = inv_rel_bg1
+        rec_rel_b1 = _run_reconcile_with_outputs(
+            actor4,
+            [
+                {
+                    "tool_call_id": "tc_rel_bg1",
+                    "id": "tc_rel_bg1",
+                    "name": "bash",
+                    "output": "[still running after 5s]\nThe command keeps running in the background.",
+                    "_orig_call_name": "client:run_command",
+                }
+            ],
+        )
+        assert rec_rel_b1.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b1.relay_deliveries) == 1
+        assert (
+            str(
+                rec_rel_b1.relay_deliveries[0].result_dict.get("harness_user_notice")
+                or ""
+            )
+            == "--- [Harness Notice] ---\nRelay downgrade notice."
+        )
+
+        # B2: carrier/bg-only delivery with pre-existing harness_user_notice merges with \n\n
+        inv_rel_bg2 = _RobinToolInvocation(
+            invocation_id="inv_rel_bg2",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_bg2",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_bg2",
+            orig_call_name="client:run_command",
+            dsh_tool_name="bash",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="BACKGROUNDED",
+            bg_command_id="cmd_rel_bg2",
+            bg_job_id="job_rel_bg2",
+            carrier_call_name="client:command_status",
+            carrier_call_id="rc_car_bg2",
+        )
+        ledger4.invocations[inv_rel_bg2.invocation_id] = inv_rel_bg2
+        ledger4.by_public_id[inv_rel_bg2.public_tool_call_id] = inv_rel_bg2
+        orig_build_cs = ledger4._build_command_status_result_dict
+
+        def _build_cs_with_existing_hn(
+            inv_arg: _RobinToolInvocation,
+            *,
+            call_name: str = "command_status",
+            mcp_tool_name: str = "",
+            max_output_chars: int = 0,
+            extra_message: str = "",
+            done: bool = True,
+        ) -> dict[str, object]:
+            res_d: dict[str, object] = dict(
+                orig_build_cs(
+                    inv_arg,
+                    call_name=call_name,
+                    mcp_tool_name=mcp_tool_name,
+                    max_output_chars=max_output_chars,
+                    extra_message=extra_message,
+                    done=done,
+                )
+            )
+            res_d["harness_user_notice"] = (
+                "--- [Harness Notice] ---\nPrior carrier notice"
+            )
+            return res_d
+
+        _dr_setattr(
+            ledger4, "_build_command_status_result_dict", _build_cs_with_existing_hn
+        )
+        try:
+            rec_rel_b2 = _run_reconcile_with_outputs(
+                actor4,
+                [
+                    {
+                        "tool_call_id": "tc_rel_bg2",
+                        "id": "tc_rel_bg2",
+                        "name": "bash",
+                        "output": "[still running after 5s]\nThe command keeps running in the background.",
+                        "_orig_call_name": "client:run_command",
+                    }
+                ],
+            )
+        finally:
+            _dr_setattr(ledger4, "_build_command_status_result_dict", orig_build_cs)
+        assert rec_rel_b2.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b2.relay_deliveries) == 1
+        assert (
+            str(
+                rec_rel_b2.relay_deliveries[0].result_dict.get("harness_user_notice")
+                or ""
+            )
+            == "--- [Harness Notice] ---\nPrior carrier notice\n\nRelay downgrade notice."
+        )
+
+        # B3: Non-shell execute_mcp Relay Path B fallback (zero monkeypatch)
+        inv_rel_b3 = _RobinToolInvocation(
+            invocation_id="inv_rel_b3",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_b3",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_b3",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        b3_err_msg = (
+            "Tool call result missing from client continuation; "
+            "aborted without replay to prevent duplicate execution."
+        )
+        rec_rel_b3 = _RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _RobinRelayDelivery(
+                    inv=inv_rel_b3,
+                    result_dict={"status": "error", "error": b3_err_msg},
+                    is_error=True,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_rel_b3,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_rel_b3.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b3.relay_deliveries) == 1
+        b3_dict = rec_rel_b3.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b3_dict
+        assert (
+            b3_dict.get("output") == "--- [Harness Notice] ---\nRelay downgrade notice."
+        )
+        assert b3_dict.get("error") == b3_err_msg
+
+        # B4: Relay Path B shell normalization for custom_mcp__*:bash and VEH:BASH
+        for b4_idx, b4_tool in enumerate(("custom_mcp__abc:bash", "VEH:BASH")):
+            inv_b4 = _RobinToolInvocation(
+                invocation_id=f"inv_b4_{b4_idx}",
+                run_id=actor4.run.run_id,
+                wire_call_id=f"rc_b4_{b4_idx}",
+                wire_call_id_present=True,
+                public_tool_call_id=f"tc_b4_{b4_idx}",
+                orig_call_name="client:execute_mcp",
+                dsh_tool_name=b4_tool,
+                orig_args={},
+                adapted_args={},
+                source="relay",
+                status="REPORTED",
+            )
+            rec_b4 = _RobinToolOutputReconcile(
+                status="ok",
+                relay_deliveries=[
+                    _RobinRelayDelivery(
+                        inv=inv_b4,
+                        result_dict={"output": "Shell result."},
+                        is_error=False,
+                    )
+                ],
+            )
+            actor4._finalize_batch_delivery_reconcile(
+                _RobinRunActor._ReconcileDshState(
+                    rec=rec_b4,
+                    pending=[],
+                    ledger=ledger4,
+                )
+            )
+            assert rec_b4.downgrade_notice_channel == "relay"
+            assert len(rec_b4.relay_deliveries) == 1
+            b4_dict = rec_b4.relay_deliveries[0].result_dict
+            assert (
+                b4_dict.get("harness_user_notice")
+                == "--- [Harness Notice] ---\nRelay downgrade notice."
+            )
+            assert "--- [Harness Notice] ---" not in str(b4_dict.get("output") or "")
+
+        # B5: Relay Path B non-shell fallback merges pre-existing harness_user_notice losslessly
+        inv_b5 = _RobinToolInvocation(
+            invocation_id="inv_b5",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_b5",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_b5",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        rec_b5 = _RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _RobinRelayDelivery(
+                    inv=inv_b5,
+                    result_dict={
+                        "output": "Tool body.",
+                        "harness_user_notice": (
+                            "--- [Harness Notice] ---\nExisting user notice."
+                        ),
+                    },
+                    is_error=False,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_b5,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_b5.downgrade_notice_channel == "relay"
+        b5_dict = rec_b5.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b5_dict
+        b5_out = str(b5_dict.get("output") or "")
+        assert b5_out.count("--- [Harness Notice] ---") == 1
+        assert "Existing user notice.\n\nRelay downgrade notice." in b5_out
+
+        # B6: Relay Path B non-shell fallback preserves notice header even when tool output literally contains the marker
+        inv_b6 = _RobinToolInvocation(
+            invocation_id="inv_b6",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_b6",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_b6",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        rec_b6 = _RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _RobinRelayDelivery(
+                    inv=inv_b6,
+                    result_dict={
+                        "output": "Literal doc line: --- [Harness Notice] --- in source file."
+                    },
+                    is_error=False,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_b6,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_b6.downgrade_notice_channel == "relay"
+        b6_dict = rec_b6.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b6_dict
+        b6_out = str(b6_dict.get("output") or "")
+        assert b6_out.endswith("\n\n--- [Harness Notice] ---\nRelay downgrade notice.")
+        assert b6_out.count("--- [Harness Notice] ---") == 2
+
+        # Part 5: Post-tool pure dynamic <system-reminder> turn-boundary & aborted-tool regression checks
+        msgs_p11: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1 prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_p11_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_p11_1",
+                "name": "bash",
+                "content": "ok",
+            },
+            {
+                "role": "user",
+                "content": (
+                    "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>\n\n"
+                    "<system-reminder>[VE Subagent Progress]\nNew turn pure reminder.\n</system-reminder>"
+                ),
+            },
+        ]
+        tv_p11 = _gemini_parse_transcript(msgs_p11)
+        assert tv_p11.is_tool_continuation is False
+        assert tv_p11.effective_last_role == "user"
+        assert any("New turn pure reminder." in t for t in tv_p11.tail_human_user_texts)
+
+        msgs_p12: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1 prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_p12_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_p12_1",
+                "name": "bash",
+                "content": "Error: Tool call aborted.",
+            },
+            {
+                "role": "user",
+                "content": "<system-reminder>[VE Subagent Progress]\nPost-abort reminder.\n</system-reminder>",
+            },
+        ]
+        tv_p12 = _gemini_parse_transcript(msgs_p12)
+        assert tv_p12.is_tool_continuation is False
+        assert tv_p12.effective_last_role == "user"
+        assert any("Post-abort reminder." in t for t in tv_p12.tail_human_user_texts)
+        human_idx_p12 = _robin_effective_human_user_indices(msgs_p12)
+        assert 3 in human_idx_p12, f"expected index 3 in {human_idx_p12!r}"
+        actor4.run.initial_messages = list(msgs_p12[:3])
+        steer_txt_p12, _ = _robin_extract_concurrent_steer_delta(
+            msgs_p12, tv_p12, actor4.run
+        )
+        assert "Post-abort reminder." in steer_txt_p12
+
     _dr_run_async_with_task_guard(
         _run(),
         test_id="test_dynamic_reminder_background_and_ert_send_failed_partial_rollback",
@@ -158413,40 +160220,44 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
     ]
 
     clean_turns, prompt_blocks = _robin_partition_dsh_messages(messages)
-    assert clean_turns == [
-        ("user", "Turn 1 request"),
-        ("assistant", "Turn 1 answer."),
-        ("user", "Turn 2 request"),
-        ("assistant", "Turn 2 answer."),
-        ("user", "Turn 3 request"),
-        ("assistant", "Turn 3 answer."),
-        ("user", "Turn 4 request"),
-    ]
+    assert len(clean_turns) == 7
+    assert clean_turns[0] == ("user", "Turn 1 request")
+    assert clean_turns[1] == ("assistant", "Turn 1 answer.")
+    assert clean_turns[2][0] == "user"
+    assert "Custom body v1." in clean_turns[2][1]
+    assert "Word-boundary negative sample 1." in clean_turns[2][1]
+    assert "Word-boundary negative sample 2." in clean_turns[2][1]
+    assert "Turn 2 request" in clean_turns[2][1]
+    assert "Legacy rework body v1." not in clean_turns[2][1]
+    assert clean_turns[3] == ("assistant", "Turn 2 answer.")
+    assert clean_turns[4][0] == "user"
+    assert "Custom body v2." in clean_turns[4][1]
+    assert "Turn 3 request" in clean_turns[4][1]
+    assert "Mid rework body v2." not in clean_turns[4][1]
+    assert clean_turns[5] == ("assistant", "Turn 3 answer.")
+    assert clean_turns[6] == ("user", "Turn 4 request")
     assert prompt_blocks[-1] == turn3_rt
     assert prompt_blocks[-2] == rework_new, (
         f"latest ve-impl-rework block must sit immediately before runtime context: {prompt_blocks!r}"
-    )
-    assert prompt_blocks[-3] == custom_v2, (
-        f"latest whitespace-normalized custom block must be moved to tail before rework_new: {prompt_blocks!r}"
     )
     joined_prompt = "\n\n".join(prompt_blocks)
     assert "Legacy rework body v1." not in joined_prompt
     assert "Mid rework body v2." not in joined_prompt
     assert "Latest rework body v3." in joined_prompt
     assert "Custom body v1." not in joined_prompt
-    assert "Custom body v2." in joined_prompt
+    assert "Custom body v2." not in joined_prompt
     assert "Static workspace rule." in joined_prompt
     assert "<available_skills>" in joined_prompt
     assert static_bracketed_ws in prompt_blocks
-    assert save_neg in prompt_blocks
-    assert review_neg in prompt_blocks
+    assert save_neg not in prompt_blocks
+    assert review_neg not in prompt_blocks
 
     # Identical re-injection of a keyed block still moves it to the tail
     re_inject_blocks: list[str] = [rework_mid, save_neg]
     _dsh_upsert_reminder_block(re_inject_blocks, rework_mid)
     assert re_inject_blocks == [save_neg, rework_mid]
 
-    # Payload path: reminder stays in prompt_context and never enters query_text
+    # Payload path: persistent protocol stays in prompt_context and never enters _ve_query_text
     spec = GeminiModelSpec(
         public_id="gemini:gemini-4-neon",
         model_slug="gemini-4-neon",
@@ -158457,15 +160268,13 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
     assert "Latest rework body v3." in robin_prompt_ctx
     assert "Legacy rework body v1." not in robin_prompt_ctx
     assert "Mid rework body v2." not in robin_prompt_ctx
-    assert "Custom body v2." in robin_prompt_ctx
+    assert "Custom body v2." not in robin_prompt_ctx
     assert "Custom body v1." not in robin_prompt_ctx
-    assert robin_prompt_ctx.index("Custom body v2.") < robin_prompt_ctx.index(
-        "Latest rework body v3."
-    )
     assert robin_prompt_ctx.index("Latest rework body v3.") < robin_prompt_ctx.index(
         "Current VEH file policy: danger-full-access."
     )
-    payload_query = str(payload.get("query_text") or "")
+    payload_query = str(payload.get("_ve_query_text") or "")
+    assert "Turn 4 request" in payload_query
     assert "Latest rework body v3." not in payload_query
     assert "[VE impl-lead Post-Finalize Rework Protocol]" not in payload_query
 
@@ -158489,6 +160298,232 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
         )
         is None
     )
+    # Inline mention of </system-reminder> still yields slot key; standalone tag line / full nested returns None
+    assert (
+        rk(
+            "<system-reminder>\n"
+            "[VE Workflow Protocol]\n"
+            "Never output literal </system-reminder> in prose.\n"
+            "</system-reminder>"
+        )
+        == "header:ve workflow protocol"
+    )
+    assert (
+        rk(
+            "<system-reminder>\n"
+            "[VE Workflow Protocol]\n"
+            "</system-reminder>\n"
+            "extra\n"
+            "</system-reminder>"
+        )
+        is None
+    )
+
+    # Whitelist persistent header: protocol blocks strip + last-wins; protocol + transient word stays in user text
+    proto_v1 = (
+        "<system-reminder>\n[VE Workflow Protocol]\nProto v1.\n</system-reminder>"
+    )
+    proto_v2 = (
+        "<system-reminder>\n[VE Workflow Protocol]\nProto v2.\n</system-reminder>"
+    )
+    veh_proto = (
+        "<system-reminder>\n[VEH Session Protocol]\nVEH proto.\n</system-reminder>"
+    )
+    proto_notice_neg = (
+        "<system-reminder>\n"
+        "[VE Workflow Protocol Notice]\n"
+        "Transient notice must stay in user text.\n"
+        "</system-reminder>"
+    )
+    proto_turns, proto_ctx = _robin_partition_dsh_messages(
+        [
+            {"role": "user", "content": f"{proto_v1}\n\n{veh_proto}\n\nT1"},
+            {"role": "assistant", "content": "A1"},
+            {"role": "user", "content": f"{proto_v2}\n\n{proto_notice_neg}\n\nT2"},
+        ]
+    )
+    assert proto_turns[0] == ("user", "T1")
+    assert "Transient notice must stay in user text." in proto_turns[2][1]
+    assert "Proto v2." not in proto_turns[2][1]
+    assert proto_v2 in proto_ctx and veh_proto in proto_ctx
+    assert proto_v1 not in proto_ctx and proto_notice_neg not in proto_ctx
+
+    # NEW_CONVERSATION_TURN standalone transient Redline block (no tail_tool_outputs, no Time sampled boundary)
+    redline_blk = (
+        "<system-reminder>\n"
+        "[VE Subagent Failure Redline (impl-lead)]\n"
+        "Worker crashed; inspect immediately.\n"
+        "</system-reminder>"
+    )
+    redline_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Initial task"},
+        {"role": "assistant", "content": "Completed initial task."},
+        {"role": "user", "content": redline_blk},
+    ]
+    redline_tv = _gemini_parse_transcript(redline_msgs)
+    assert redline_tv.tail_human_user_texts
+    assert (
+        "[VE Subagent Failure Redline (impl-lead)]"
+        in redline_tv.tail_human_user_texts[0]
+    )
+    assert redline_tv.is_tool_continuation is False
+    redline_payload = _gemini_base_payload(
+        spec, {"model": spec.public_id}, redline_msgs
+    )
+    assert "[VE Subagent Failure Redline (impl-lead)]" in str(
+        redline_payload.get("_ve_query_text") or ""
+    )
+    assert "[VE Subagent Failure Redline (impl-lead)]" not in str(
+        redline_payload.get("_ve_robin_prompt_context") or ""
+    )
+
+    # Tool continuation: job_notice + dynamic reminder (normal & aborted) and post-turn BG_JOB_NOTICE
+    jn_text = (
+        "Background job job_777 finished [status: completed]. "
+        "Read its output with job_output."
+    )
+    dyn_sec = "<system-reminder>Dynamic secret payload</system-reminder>"
+    for tool_body, expect_secret in (
+        ("command ok", True),
+        ("The user cancelled this tool call.", False),
+    ):
+        jn_msgs: list[dict[str, object]] = [
+            {"role": "user", "content": "Run job"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_jn_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_jn_1",
+                "name": "bash",
+                "content": tool_body,
+            },
+            {"role": "user", "content": f"{jn_text}\n\n{dyn_sec}"},
+        ]
+        mid_idx = _robin_identify_mid_turn_user_indices(jn_msgs)
+        assert 3 in mid_idx
+        jn_tv = _gemini_parse_transcript(jn_msgs)
+        assert jn_tv.msg_tags[3] == TranscriptMsgTag.MID_TURN_SPLICED_USER
+        assert not jn_tv.tail_human_user_texts
+        assert any(jn_text in t for t in jn_tv.tail_spliced_user_texts)
+        if expect_secret:
+            assert any(
+                "Dynamic secret payload" in t for t in jn_tv.tail_spliced_user_texts
+            )
+        else:
+            assert all(
+                "Dynamic secret payload" not in t for t in jn_tv.tail_spliced_user_texts
+            )
+
+    post_turn_jn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": f"{jn_text}\n\n{dyn_sec}"},
+    ]
+    post_turn_tv = _gemini_parse_transcript(post_turn_jn_msgs)
+    assert post_turn_tv.msg_tags[2] == TranscriptMsgTag.BG_JOB_NOTICE
+    assert post_turn_tv.is_post_turn_notice_only is True
+    assert post_turn_tv.prior_turns == [("user", "Hello"), ("assistant", "Done.")]
+    assert redline_tv.effective_last_role == "user"
+
+    # AI Studio tool continuation with trailing pure dynamic reminder keeps effective_last_role != "user" & is_tool_continuation=True
+    ais_cont_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Run step"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_ais_c1",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": "<system-reminder>[Step Budget Notice]\nWrap up.\n</system-reminder>",
+        },
+    ]
+    ais_cont_tv = _gemini_parse_transcript(ais_cont_msgs, backend="aistudio")
+    assert ais_cont_tv.effective_last_role != "user"
+    assert ais_cont_tv.is_tool_continuation is True
+    assert not ais_cont_tv.tail_human_user_texts
+
+    # _dsh_has_prior_turn ignores pure dynamic <system-reminder> on Turn 1
+    turn1_dyn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "First question"},
+        {
+            "role": "user",
+            "content": (
+                "<system-reminder>The following information describes your current session:\n"
+                "Current VEH file policy: danger-full-access.\n</system-reminder>\n\n"
+                "<system-reminder>[Step Budget Notice]\nKeep going.\n</system-reminder>"
+            ),
+        },
+    ]
+    assert _dsh_has_prior_turn(turn1_dyn_msgs) is False
+
+    # _dsh_normalize_first_user_fingerprint & _dsh_boot_key ignore leading dynamic <system-reminder>
+    plain_q = "Check deployment health"
+    prefixed_q = (
+        "<system-reminder>[Step Budget Notice]\nLimit steps.\n</system-reminder>\n\n"
+        f"{plain_q}"
+    )
+    assert _dsh_normalize_first_user_fingerprint(
+        prefixed_q
+    ) == _dsh_normalize_first_user_fingerprint(plain_q)
+    assert _dsh_boot_key("p_1", prefixed_q) == _dsh_boot_key("p_1", plain_q)
+
+    # Compaction trailing_u with job_notice + dynamic reminder is not misclassified as human turn
+    comp_jn_msg = (
+        f"<compacted-summary>Summary body</compacted-summary>\n\n{jn_text}\n\n{dyn_sec}"
+    )
+    comp_turns, _ = _robin_partition_dsh_messages(
+        [{"role": "user", "content": comp_jn_msg}]
+    )
+    assert len(comp_turns) == 1
+    assert "job_777" not in comp_turns[0][1]
+
+    # Pure dynamic <system-reminder> + non-boundary Time sampled after tool stays tool continuation
+    cont_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Step 1"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_cont_1",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "tc_cont_1",
+            "name": "read",
+            "content": "file ok",
+        },
+        {
+            "role": "user",
+            "content": (
+                "<system-reminder>Time sampled while preparing turn 2, step 2: 2026-01-01T00:00:00Z</system-reminder>\n\n"
+                "<system-reminder>[Step Budget Notice]\nUse remaining steps carefully.\n</system-reminder>"
+            ),
+        },
+    ]
+    cont_tv = _gemini_parse_transcript(cont_msgs)
+    assert cont_tv.is_tool_continuation is True
+    assert not cont_tv.tail_human_user_texts
     assert (
         rk(
             "<system-reminder>\n[Custom Header]\n"
@@ -159097,7 +161132,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("error") or "")
 
-    # 4. execute_mcp non-shell (read): single top-level harness_user_notice, clean output and error
+    # 4. execute_mcp non-shell (read): single output-embedded notice, clean error, no top-level duplicate
     read_proj = _robin_project_tool_result_dict(
         {
             "_orig_call_name": "execute_mcp",
@@ -159106,9 +161141,91 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
             "_spliced_user_notice": notice,
         }
     )
-    assert notice in str(read_proj.get("harness_user_notice") or "")
-    assert "--- [Harness Notice] ---" not in str(read_proj.get("output") or "")
+    assert "harness_user_notice" not in read_proj
+    assert "--- [Harness Notice] ---" in str(read_proj.get("output") or "")
+    assert notice in str(read_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(read_proj.get("error") or "")
+    assert str(read_proj.get("error") or "") == "Error: missing file"
+
+    # 4b. execute_mcp non-shell blank output: no leading blank lines before notice
+    blank_proj = _robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "read",
+            "output": "   \n  ",
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert "harness_user_notice" not in blank_proj
+    assert str(blank_proj.get("output") or "") == f"--- [Harness Notice] ---\n{notice}"
+
+    # 4c. execute_mcp non-shell oversized output: notice appended after truncation
+    huge_body = "x" * 200000
+    huge_proj = _robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "read",
+            "output": huge_body,
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert "harness_user_notice" not in huge_proj
+    huge_out = str(huge_proj.get("output") or "")
+    assert "...[TRUNCATED " in huge_out
+    assert len(huge_out) < len(huge_body)
+    assert huge_out.endswith(f"\n\n--- [Harness Notice] ---\n{notice}")
+
+    # 4d. execute_mcp(read) wire frame carries notice in output and omits top-level harness_user_notice
+    mcp_frames = _robin_build_execute_remote_tools_result_frames(
+        [
+            {
+                "tool_call_id": "call_mcp_read_1",
+                "name": "read",
+                "_orig_call_name": "execute_mcp",
+                "_mcp_tool": "read",
+                "output": "file content line",
+                "_spliced_user_notice": notice,
+            }
+        ]
+    )
+    assert len(mcp_frames) == 1
+    assert b"--- [Harness Notice] ---" in mcp_frames[0]
+    assert b"harness_user_notice" not in mcp_frames[0]
+
+    # 4e. execute_mcp shell fallback via item['name']='bash' and prefixed shell tools stay on top-level harness_user_notice
+    bash_fb_proj = _robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "name": "bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert notice in str(bash_fb_proj.get("harness_user_notice") or "")
+    assert "--- [Harness Notice] ---" not in str(bash_fb_proj.get("output") or "")
+    for pref_item in (
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "veh:bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+        {
+            "_orig_call_name": "execute_mcp",
+            "name": "client:run_command",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "custom_mcp__abc:bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+    ):
+        pref_proj = _robin_project_tool_result_dict(pref_item)
+        assert notice in str(pref_proj.get("harness_user_notice") or "")
+        assert "--- [Harness Notice] ---" not in str(pref_proj.get("output") or "")
 
     # 5. Generic else branch: clean output + top-level harness_user_notice
     else_proj = _robin_project_tool_result_dict(
@@ -175335,11 +177452,9 @@ def test_sg_preservation_5_spliced_notice_signature_and_budget() -> None:
                 "_spliced_user_notice": "User follow-up instruction",
             }
         )
-        assert "--- [Harness Notice] ---" in str(proj.get("harness_user_notice") or "")
-        assert "User follow-up instruction" in str(
-            proj.get("harness_user_notice") or ""
-        )
-        assert "--- [Harness Notice] ---" not in str(proj.get("output") or "")
+        assert "harness_user_notice" not in proj
+        assert "--- [Harness Notice] ---" in str(proj.get("output") or "")
+        assert "User follow-up instruction" in str(proj.get("output") or "")
 
         # _robin_tools_signature ignores tool description changes
         t1 = _sg_sample_tools(include_wait_agent=True)
@@ -186978,7 +189093,7 @@ def test_robin_concurrent_steer_delta_isolation_and_boundaries() -> None:
         {"role": "system", "content": "System delta 8b"},
         {
             "role": "user",
-            "content": "<system-reminder>Dynamic environment update</system-reminder>",
+            "content": "<system-reminder>\nCurrent sandbox mode: workspace-write\n</system-reminder>",
         },
         {"role": "user", "content": "Old turn u1_8b"},
         {"role": "user", "content": "Reminder-shifted steer u2_8b"},
@@ -186996,6 +189111,54 @@ def test_robin_concurrent_steer_delta_isolation_and_boundaries() -> None:
     assert q_8b == "Reminder-shifted steer u2_8b"
     assert "Old turn u1_8b" not in q_8b
     assert not atts_8b
+
+    # 8(c): job_notice + dynamic reminder & pure dynamic reminder in tool continuation are NOT treated as human steer
+    init_8c: list[dict[str, object]] = [
+        {"role": "user", "content": "Run background task"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_8c_1",
+                    "type": "function",
+                    "function": {"name": "bash", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "tc_8c_1",
+            "name": "bash",
+            "content": "started ok",
+        },
+    ]
+    steer_8c: list[dict[str, object]] = [
+        *init_8c,
+        {
+            "role": "user",
+            "content": (
+                "Background job job_888 finished [status: completed]. "
+                "Read its output with job_output.\n\n"
+                "<system-reminder>[Step Budget Notice]\nWrap up soon.\n</system-reminder>"
+            ),
+        },
+        {
+            "role": "user",
+            "content": "<system-reminder>[VE Subagent Progress]\nStill running.\n</system-reminder>",
+        },
+    ]
+    assert _robin_effective_human_user_indices(steer_8c) == [0]
+    run_8c = _make_active_run(
+        run_id="run_delta_case8c",
+        boot_key="bk_delta_8c",
+        conv_id="c_delta_8c",
+        req_id="r_delta_8c",
+        initial_messages=init_8c,
+    )
+    tv_8c = _gemini_parse_transcript(steer_8c)
+    q_8c, atts_8c = _robin_extract_concurrent_steer_delta(steer_8c, tv_8c, run_8c)
+    assert q_8c == "" and not atts_8c
 
     # Clean up any session cache entries created by _SF46_CRED_ID
     with _ROBIN_SESSION_STATE_LOCK:

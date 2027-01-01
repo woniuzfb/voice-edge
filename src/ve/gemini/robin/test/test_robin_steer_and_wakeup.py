@@ -628,7 +628,7 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(bash_proj.get("error") or "")
 
-    # 4. execute_mcp non-shell (read): single top-level harness_user_notice, clean output and error
+    # 4. execute_mcp non-shell (read): single output-embedded notice, clean error, no top-level duplicate
     read_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
         {
             "_orig_call_name": "execute_mcp",
@@ -637,9 +637,95 @@ def test_spliced_notice_structured_top_level_and_runtime_rule() -> None:
             "_spliced_user_notice": notice,
         }
     )
-    assert notice in str(read_proj.get("harness_user_notice") or "")
-    assert "--- [Harness Notice] ---" not in str(read_proj.get("output") or "")
+    assert "harness_user_notice" not in read_proj
+    assert "--- [Harness Notice] ---" in str(read_proj.get("output") or "")
+    assert notice in str(read_proj.get("output") or "")
     assert "--- [Harness Notice] ---" not in str(read_proj.get("error") or "")
+    assert str(read_proj.get("error") or "") == "Error: missing file"
+
+    # 4b. execute_mcp non-shell blank output: no leading blank lines before notice
+    blank_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "read",
+            "output": "   \n  ",
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert "harness_user_notice" not in blank_proj
+    assert str(blank_proj.get("output") or "") == f"--- [Harness Notice] ---\n{notice}"
+
+    # 4c. execute_mcp non-shell oversized output: notice appended after truncation
+    huge_body = "x" * 200000
+    huge_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "read",
+            "output": huge_body,
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert "harness_user_notice" not in huge_proj
+    huge_out = str(huge_proj.get("output") or "")
+    assert "...[TRUNCATED " in huge_out
+    assert len(huge_out) < len(huge_body)
+    assert huge_out.endswith(f"\n\n--- [Harness Notice] ---\n{notice}")
+
+    # 4d. execute_mcp(read) wire frame carries notice in output and omits top-level harness_user_notice
+    mcp_frames = (
+        _m_ve_gemini_robin_payload._robin_build_execute_remote_tools_result_frames(
+            [
+                {
+                    "tool_call_id": "call_mcp_read_1",
+                    "name": "read",
+                    "_orig_call_name": "execute_mcp",
+                    "_mcp_tool": "read",
+                    "output": "file content line",
+                    "_spliced_user_notice": notice,
+                }
+            ]
+        )
+    )
+    assert len(mcp_frames) == 1
+    assert b"--- [Harness Notice] ---" in mcp_frames[0]
+    assert b"harness_user_notice" not in mcp_frames[0]
+
+    # 4e. execute_mcp shell fallback via item['name']='bash' and prefixed shell tools stay on top-level harness_user_notice
+    bash_fb_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+        {
+            "_orig_call_name": "execute_mcp",
+            "name": "bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        }
+    )
+    assert notice in str(bash_fb_proj.get("harness_user_notice") or "")
+    assert "--- [Harness Notice] ---" not in str(bash_fb_proj.get("output") or "")
+    for pref_item in (
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "veh:bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+        {
+            "_orig_call_name": "execute_mcp",
+            "name": "client:run_command",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+        {
+            "_orig_call_name": "execute_mcp",
+            "_mcp_tool": "custom_mcp__abc:bash",
+            "output": "ok\n[exit code: 0]",
+            "_spliced_user_notice": notice,
+        },
+    ):
+        pref_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+            pref_item
+        )
+        assert notice in str(pref_proj.get("harness_user_notice") or "")
+        assert "--- [Harness Notice] ---" not in str(pref_proj.get("output") or "")
 
     # 5. Generic else branch: clean output + top-level harness_user_notice
     else_proj = _m_ve_gemini_robin_payload._robin_project_tool_result_dict(

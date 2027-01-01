@@ -2308,6 +2308,138 @@ def test_user_message_system_reminder_not_stripped() -> None:
     assert clean_p0 == msg_p0_repro
     assert ctx_p0 == []
 
+    # 9. Standalone user-pasted block, leading [Header] paste, and in_leading=False after retained block
+    pasted_single = (
+        "<system-reminder>\n"
+        "[My Custom Note]\n"
+        "User pasted a single block only.\n"
+        "</system-reminder>"
+    )
+    clean_ps, ctx_ps = split_fn(pasted_single, preserve_dynamic_reminders=False)
+    assert clean_ps == pasted_single
+    assert ctx_ps == []
+
+    retained_then_static = (
+        "<system-reminder>\n"
+        "[My Custom Note]\n"
+        "Retained first block.\n"
+        "</system-reminder>\n\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Quoted workspace instruction after retained block.\n"
+        "</system-reminder>\n\n"
+        "Follow-up question"
+    )
+    clean_rts, ctx_rts = split_fn(
+        retained_then_static, preserve_dynamic_reminders=False
+    )
+    assert "Retained first block." in clean_rts
+    assert "Quoted workspace instruction after retained block." in clean_rts
+    assert ctx_rts == []
+
+    # 10. CommonMark fence indentation (tab / 4 spaces ignored; 3 spaces closes) & 500-line unclosed fence O(N)
+    scan_fn = _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks
+    tab_and_4sp = (
+        "\t```python\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Rule after tab fence.\n"
+        "</system-reminder>\n"
+        "    ```\n"
+        "Human after indented fences"
+    )
+    cands_t4, fences_t4 = scan_fn(tab_and_4sp)
+    assert fences_t4 == []
+    assert len(cands_t4) == 1 and "Rule after tab fence." in cands_t4[0][2]
+
+    four_sp_no_close = (
+        "```python\n"
+        "code line\n"
+        "    ```\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Still inside unclosed fence unless 0-3 space close exists.\n"
+        "</system-reminder>\n"
+        "```\n"
+    )
+    cands_4nc, fences_4nc = scan_fn(four_sp_no_close)
+    assert len(fences_4nc) == 1 and cands_4nc == []
+
+    three_sp_close = (
+        "```md\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Inside 3-space closed fence.\n"
+        "</system-reminder>\n"
+        "   ```\n\n"
+        "Human question"
+    )
+    clean_3sp, ctx_3sp = split_fn(three_sp_close, preserve_dynamic_reminders=False)
+    assert "Inside 3-space closed fence." in clean_3sp
+    assert ctx_3sp == []
+
+    unclosed_500 = (
+        "```python\n" * 500
+        + "Human question after unclosed fences\n\n"
+        + "<system-reminder>\n"
+        + "The following information describes your current session:\n"
+        + "Current working directory: /w/workspace\n"
+        + "</system-reminder>\n"
+        + "Current VEH file policy: danger-full-access."
+    )
+    t0_scan = time.monotonic()
+    clean_u500, ctx_u500 = split_fn(unclosed_500, preserve_dynamic_reminders=False)
+    elapsed_u500 = time.monotonic() - t0_scan
+    assert elapsed_u500 < 0.1, f"unclosed fence scan too slow: {elapsed_u500:.4f}s"
+    assert "Human question after unclosed fences" in clean_u500
+    assert any("Current working directory: /w/workspace" in c for c in ctx_u500)
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_u500)
+
+    # 11. Inline/EOL tag mention inside static block, standalone open reset, and unclosed open before single-line Time sampled
+    inline_mention_static = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Never emit a bare </system-reminder>\n"
+        "Second rule line.\n"
+        "</system-reminder>\n\n"
+        "User prompt"
+    )
+    clean_ims, ctx_ims = split_fn(
+        inline_mention_static, preserve_dynamic_reminders=False
+    )
+    assert clean_ims == "User prompt"
+    assert len(ctx_ims) == 1 and "Second rule line." in ctx_ims[0]
+
+    reset_open_static = (
+        "<system-reminder>\n"
+        "Stray unclosed open line\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Reset static body.\n"
+        "</system-reminder>\n"
+        "Current VEH file policy: danger-full-access."
+    )
+    cands_ros, _ = scan_fn(reset_open_static)
+    assert len(cands_ros) == 1 and "Reset static body." in cands_ros[0][2]
+    assert "Stray unclosed open line" not in cands_ros[0][2]
+    clean_ros, ctx_ros = split_fn(reset_open_static, preserve_dynamic_reminders=False)
+    assert "Stray unclosed open line" in clean_ros
+    assert "Reset static body." not in clean_ros
+    assert any("Reset static body." in c for c in ctx_ros)
+
+    for suffix_close in ("", "\n</system-reminder>"):
+        unclosed_before_time = (
+            "<system-reminder>\n"
+            "Stray user text\n"
+            "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>"
+            f"{suffix_close}\n"
+            "Current VEH file policy: danger-full-access."
+        )
+        cands_ubt, _ = scan_fn(unclosed_before_time)
+        assert len(cands_ubt) == 1
+        assert "Time sampled while preparing turn 2, step 1:" in cands_ubt[0][2]
+        assert "Stray user text" not in cands_ubt[0][2]
+
 
 @selftest("gemini.common", inline=True)
 def test_user_message_veh_injection_modes_preserved() -> None:
@@ -2352,9 +2484,9 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert all("\x00VE_PROT_" not in c for c in ctx_rt_true)
 
     clean_rt_false, ctx_rt_false = split_fn(bare_rt, preserve_dynamic_reminders=False)
-    assert clean_rt_false == ""
+    assert clean_rt_false == dyn_tail
     assert any("Current VEH file policy" in c for c in ctx_rt_false)
-    assert any("Dynamic note after bare runtime" in c for c in ctx_rt_false)
+    assert all("Dynamic note after bare runtime" not in c for c in ctx_rt_false)
     assert "\x00VE_PROT_" not in clean_rt_false
     assert all("\x00VE_PROT_" not in c for c in ctx_rt_false)
 
@@ -2381,7 +2513,7 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert job_notice in aborted_notice
     assert "Abort secret must stay hidden" not in aborted_notice
 
-    # 5. Leading [Header] slot block differentiates preserve_dynamic_reminders=True vs False
+    # 5. Leading non-persistent [Header] block stays in user text under both modes
     slot_msg = (
         "<system-reminder>\n"
         "[Custom Slot Header]\n"
@@ -2392,8 +2524,9 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     clean_slot_false, ctx_slot_false = split_fn(
         slot_msg, preserve_dynamic_reminders=False
     )
-    assert clean_slot_false == "Real human prompt"
-    assert len(ctx_slot_false) == 1 and "[Custom Slot Header]" in ctx_slot_false[0]
+    assert "[Custom Slot Header]" in clean_slot_false
+    assert "Real human prompt" in clean_slot_false
+    assert ctx_slot_false == []
 
     clean_slot_true, ctx_slot_true = split_fn(slot_msg, preserve_dynamic_reminders=True)
     assert "[Custom Slot Header]" in clean_slot_true
@@ -2414,8 +2547,8 @@ def test_user_message_veh_injection_modes_preserved() -> None:
         subagent_fenced_msg, preserve_dynamic_reminders=False
     )
     assert "print('hello')" in clean_sub_false
-    assert "Dynamic subagent follow-up hint" not in clean_sub_false
-    assert any("Dynamic subagent follow-up hint" in c for c in ctx_sub_false)
+    assert "Dynamic subagent follow-up hint" in clean_sub_false
+    assert all("Dynamic subagent follow-up hint" not in c for c in ctx_sub_false)
 
     clean_sub_true, ctx_sub_true = split_fn(
         subagent_fenced_msg, preserve_dynamic_reminders=True
@@ -2423,6 +2556,331 @@ def test_user_message_veh_injection_modes_preserved() -> None:
     assert "print('hello')" in clean_sub_true
     assert "Dynamic subagent follow-up hint" in clean_sub_true
     assert ctx_sub_true == []
+
+    # 7. Leading bare runtime + human text & leading bare runtime + subsequent static block ordering
+    lead_rt_old = "Current VEH file policy: read-only.\nApproval policy: on-request"
+    lead_rt_human = f"{lead_rt_old}\n\nShared subagent boot prompt"
+    clean_lrh, ctx_lrh = split_fn(lead_rt_human, preserve_dynamic_reminders=False)
+    assert clean_lrh == "Shared subagent boot prompt"
+    assert len(ctx_lrh) == 1 and "Current VEH file policy: read-only." in ctx_lrh[0]
+
+    new_policy_blk = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "</system-reminder>"
+    )
+    lead_rt_order = f"{lead_rt_old}\n\n{new_policy_blk}\n\nActual task"
+    clean_lro, ctx_lro = split_fn(lead_rt_order, preserve_dynamic_reminders=False)
+    assert clean_lro == "Actual task"
+    assert len(ctx_lro) == 2
+    assert "Current VEH file policy: read-only." in ctx_lro[0]
+    assert "Current VEH file policy: danger-full-access." in ctx_lro[1]
+
+    # 8. Single-newline trailing bare runtime, fenced glued decoy + real glued tail, and mid-body protection
+    single_nl_rt = (
+        "Please summarize this.\n"
+        "Current working directory: /w/workspace\n"
+        "Current VEH file policy: danger-full-access."
+    )
+    clean_snl, ctx_snl = split_fn(single_nl_rt, preserve_dynamic_reminders=False)
+    assert clean_snl == "Please summarize this."
+    assert len(ctx_snl) == 1 and "Current working directory: /w/workspace" in ctx_snl[0]
+
+    decoy_and_glued = (
+        "```md\n"
+        "</system-reminder>Current VEH file policy: read-only.\n"
+        "```\n\n"
+        "Real body question\n\n"
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        "Current working directory: /w/workspace\n"
+        "</system-reminder>Current VEH file policy: danger-full-access."
+    )
+    clean_dag, ctx_dag = split_fn(decoy_and_glued, preserve_dynamic_reminders=False)
+    assert "```md" in clean_dag and "Real body question" in clean_dag
+    assert "Current VEH file policy: read-only." in clean_dag
+    assert "Current VEH file policy: danger-full-access." not in clean_dag
+    assert "\x00VE_PROT_" not in clean_dag
+    assert all("\x00VE_PROT_" not in c for c in ctx_dag)
+    assert any("Current working directory: /w/workspace" in c for c in ctx_dag)
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_dag)
+
+    # 9. Mixed reminder + bare policy header + human line must not trigger is_pure_injection
+    mixed_rem_and_human = (
+        "<system-reminder>\n"
+        "[VE Subagent Failure Redline (impl-lead)]\n"
+        "Check failure.\n"
+        "</system-reminder>\n\n"
+        "Approval policy: strict\n"
+        "我的真实问题"
+    )
+    clean_mrh, ctx_mrh = split_fn(mixed_rem_and_human, preserve_dynamic_reminders=False)
+    assert "[VE Subagent Failure Redline (impl-lead)]" in clean_mrh
+    assert "Approval policy: strict" in clean_mrh
+    assert "我的真实问题" in clean_mrh
+    assert ctx_mrh == []
+
+    mid_body_policy = "前半句说明\n\nApproval policy: strict\n我的真实问题"
+    clean_mbp, ctx_mbp = split_fn(mid_body_policy, preserve_dynamic_reminders=False)
+    assert clean_mbp == mid_body_policy
+    assert ctx_mbp == []
+
+    # 10. Unclosed <system-reminder> before fenced </system-reminder> & valid AGENTS.md block containing ```bash```
+    unclosed_then_fence = (
+        "<system-reminder>\n"
+        "User typed unclosed open tag\n"
+        "```xml\n"
+        "</system-reminder>\n"
+        "```\n\n"
+        "Keep this body text intact"
+    )
+    clean_utf, ctx_utf = split_fn(unclosed_then_fence, preserve_dynamic_reminders=False)
+    assert "User typed unclosed open tag" in clean_utf
+    assert "```xml\n</system-reminder>\n```" in clean_utf
+    assert "Keep this body text intact" in clean_utf
+    assert ctx_utf == []
+
+    agents_with_fence = (
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "```bash\n"
+        "uv run ruff check src/\n"
+        "```\n"
+        "End of rules.\n"
+        "</system-reminder>\n\n"
+        "Actual question"
+    )
+    clean_awf, ctx_awf = split_fn(agents_with_fence, preserve_dynamic_reminders=False)
+    assert clean_awf == "Actual question"
+    assert len(ctx_awf) == 1 and "uv run ruff check src/" in ctx_awf[0]
+    assert "End of rules." in ctx_awf[0]
+
+    # 10b. pending_inner_fences flush on standalone open reset, inline single-line reminder, and EOF; inline-body reopen; ~~~ fence indent
+    scan_fn2 = _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks
+    flush_standalone = (
+        "<system-reminder>\n"
+        "Unclosed opening\n"
+        "```py\n"
+        "x = 1\n"
+        "```\n"
+        "<system-reminder>\n"
+        "Instructions from: /w/workspace/AGENTS.md\n"
+        "Valid second block\n"
+        "</system-reminder>"
+    )
+    c_fs, f_fs = scan_fn2(flush_standalone)
+    assert len(f_fs) == 1 and "x = 1" in f_fs[0][2]
+    assert len(c_fs) == 1 and "Valid second block" in c_fs[0][2]
+
+    flush_inline = (
+        "<system-reminder>\n"
+        "Unclosed before inline\n"
+        "```py\n"
+        "y = 2\n"
+        "```\n"
+        "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>\n"
+        "</system-reminder>"
+    )
+    c_fi, f_fi = scan_fn2(flush_inline)
+    assert len(f_fi) == 1 and "y = 2" in f_fi[0][2]
+    assert (
+        len(c_fi) == 1 and "Time sampled while preparing turn 2, step 1:" in c_fi[0][2]
+    )
+
+    flush_eof = (
+        "<system-reminder>\n"
+        "Unclosed block with inner fence\n"
+        "```py\n"
+        "z = 3\n"
+        "```\n"
+        "<system-reminder>Single line</system-reminder>\n"
+        "<system-reminder>\n"
+        "Stray tail unclosed\n"
+        "```py\n"
+        "w = 4\n"
+        "```\n"
+    )
+    c_fe, f_fe = scan_fn2(flush_eof)
+    assert len(c_fe) == 1 and "Single line" in c_fe[0][2]
+    assert any("z = 3" in fb[2] for fb in f_fe)
+    assert any("w = 4" in fb[2] for fb in f_fe)
+
+    inline_body_reopen = (
+        "<system-reminder>\n"
+        "Stray user text must not be swallowed\n"
+        "<system-reminder>Instructions from: /w/workspace/AGENTS.md\n"
+        "Real rule line\n"
+        "</system-reminder>"
+    )
+    c_ibr, _ = scan_fn2(inline_body_reopen)
+    assert len(c_ibr) == 1
+    assert "Stray user text must not be swallowed" not in c_ibr[0][2]
+    assert "Real rule line" in c_ibr[0][2]
+
+    tilde_indent = (
+        "\t~~~txt\n"
+        "<system-reminder>Visible after tab tilde</system-reminder>\n"
+        "    ~~~\n"
+        "~~~txt\n"
+        "<system-reminder>Protected inside 3-space closed tilde</system-reminder>\n"
+        "   ~~~\n"
+    )
+    c_ti, f_ti = scan_fn2(tilde_indent)
+    assert len(f_ti) == 1 and "Protected inside 3-space closed tilde" in f_ti[0][2]
+    assert len(c_ti) == 1 and "Visible after tab tilde" in c_ti[0][2]
+
+    # 11. Human text + trailing bare runtime + trailing static/time <system-reminder>
+    human_rt_static = (
+        "Please check the build status.\n\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: never\n\n"
+        "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>"
+    )
+    clean_hrs, ctx_hrs = split_fn(human_rt_static, preserve_dynamic_reminders=False)
+    assert clean_hrs == "Please check the build status."
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_hrs)
+    assert any("Time sampled while preparing turn 2, step 1:" in c for c in ctx_hrs)
+
+    # 12. Turn 1 first user prompt followed by pure dynamic <system-reminder> preserves first_user_norm
+    ft_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Original turn 1 question"},
+        {
+            "role": "user",
+            "content": "<system-reminder>[Step Budget Notice]\nBe concise.\n</system-reminder>",
+        },
+        {"role": "assistant", "content": "Turn 1 answer."},
+    ]
+    ft_norm, _ = _m_ve_gemini_common_store._dsh_extract_first_turn_identity(ft_msgs)
+    assert "original turn 1 question" in ft_norm.lower()
+    assert "step budget notice" not in ft_norm.lower()
+
+    # 13. Historical tool hop (next_started_new_turn=True) keeps job_notice+dynamic and pure dynamic in mid_turn
+    hist_jn = (
+        "Background job job_301 finished [status: completed]. "
+        "Read its output with job_output.\n\n"
+        "<system-reminder>[Step Budget Notice]\nNote.\n</system-reminder>"
+    )
+    hist_dyn = (
+        "<system-reminder>[VE Subagent Progress]\nStill running.\n</system-reminder>"
+    )
+    for tail_u_content in (hist_jn, hist_dyn):
+        hist_msgs: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1"},
+            {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+                "tool_calls": [
+                    {
+                        "id": "tc_hist_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_hist_1",
+                "name": "bash",
+                "content": "ok",
+            },
+            {"role": "user", "content": tail_u_content},
+            {
+                "role": "assistant",
+                "content": "Next turn reply.",
+                "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+            },
+        ]
+        rob_mid = _m_ve_gemini_common_store._robin_identify_mid_turn_user_indices(
+            hist_msgs
+        )
+        ais_mid = _m_ve_gemini_common_store._ais_identify_mid_turn_user_indices(
+            hist_msgs
+        )
+        assert 3 in rob_mid, f"Robin historical hop missed mid-turn user: {rob_mid!r}"
+        assert 3 in ais_mid, f"AIS historical hop missed mid-turn user: {ais_mid!r}"
+
+    # 14. Unclosed outer <system-reminder> containing non-EOL </system-reminder> aborts outer block
+    non_eol_inner = (
+        "<system-reminder>\n"
+        "important human line\n"
+        "<system-reminder>Current runtime context.</system-reminder> user text on same line\n"
+        "</system-reminder>"
+    )
+    c_nei, _ = scan_fn2(non_eol_inner)
+    assert c_nei == []
+    clean_nei, ctx_nei = split_fn(non_eol_inner, preserve_dynamic_reminders=False)
+    assert "important human line" in clean_nei
+    assert "user text on same line" in clean_nei
+    assert ctx_nei == []
+
+    # 15. Pure injection with <subagent-settled> single-newline before bare runtime lines
+    sub_bare_rt = (
+        "<subagent-settled>Worker finished cleanly.</subagent-settled>\n"
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: never\n\n"
+        "<system-reminder>Dynamic hint</system-reminder>"
+    )
+    clean_sbr, ctx_sbr = split_fn(sub_bare_rt, preserve_dynamic_reminders=True)
+    assert "<subagent-settled>Worker finished cleanly.</subagent-settled>" in clean_sbr
+    assert "<system-reminder>Dynamic hint</system-reminder>" in clean_sbr
+    assert "Current VEH file policy: danger-full-access." not in clean_sbr
+    assert "Approval policy: never" not in clean_sbr
+    assert any("Current VEH file policy: danger-full-access." in c for c in ctx_sbr)
+
+    # 16. Bare runtime + Approval policy changed without <system-reminder> wrapper strips cleanly
+    bare_rt_apc = (
+        "Current VEH file policy: danger-full-access.\n"
+        'The approval policy changed from "on-request" to "never".'
+    )
+    clean_bapc, ctx_bapc = split_fn(bare_rt_apc, preserve_dynamic_reminders=False)
+    assert clean_bapc == ""
+    assert any(
+        'The approval policy changed from "on-request" to "never".' in c
+        for c in ctx_bapc
+    )
+    bare_rt_apc_human = (
+        "Please continue with the build.\n"
+        "Current VEH file policy: danger-full-access.\n"
+        'The approval policy changed from "on-request" to "never".'
+    )
+    clean_bapc_h, ctx_bapc_h = split_fn(
+        bare_rt_apc_human, preserve_dynamic_reminders=False
+    )
+    assert "Please continue with the build." in clean_bapc_h
+    assert ctx_bapc_h == []
+
+    # 17. Trailing bare runtime preceded by aux line strips aux line too; standalone aux line is preserved
+    aux_before_tail_rt = (
+        "User question.\n\n"
+        "Browser time zone for this request: America/Los_Angeles\n"
+        "Current working directory: /w/workspace"
+    )
+    clean_aux_rt, ctx_aux_rt = split_fn(
+        aux_before_tail_rt, preserve_dynamic_reminders=False
+    )
+    assert clean_aux_rt == "User question."
+    assert any(
+        "Browser time zone for this request: America/Los_Angeles" in c
+        and "Current working directory: /w/workspace" in c
+        for c in ctx_aux_rt
+    )
+    standalone_aux = (
+        "User question.\n\nBrowser time zone for this request: America/Los_Angeles"
+    )
+    clean_sa, ctx_sa = split_fn(standalone_aux, preserve_dynamic_reminders=False)
+    assert "Browser time zone for this request: America/Los_Angeles" in clean_sa
+    assert ctx_sa == []
+
+    # 18. Unwrapped approval policy changed + trailing bare runtime preserves exact document order
+    apc_then_cwd = (
+        'The approval policy changed from "on-request" to "never".\n\n'
+        "Current working directory: /w/workspace"
+    )
+    clean_ac, ctx_ac = split_fn(apc_then_cwd, preserve_dynamic_reminders=False)
+    assert clean_ac == ""
+    assert ctx_ac == [apc_then_cwd]
 
 
 @selftest("gemini.common", inline=True)

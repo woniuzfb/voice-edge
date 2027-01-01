@@ -681,16 +681,41 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
     orig_args: dict[str, Any] = raw_orig_args if isinstance(raw_orig_args, dict) else {}
     mcp_server = str(item.get("_mcp_server") or "").strip()
     mcp_tool = str(item.get("_mcp_tool") or "").strip()
+    notice_embedded_in_output = False
 
     if orig_name == "execute_mcp" or mcp_tool:
-        is_shell_mcp = mcp_tool in ("bash", "pwsh", "run_command", "command_status")
+        eff_mcp_tool = mcp_tool or str(item.get("name") or "").strip()
+        eff_mcp_tool_norm = eff_mcp_tool
+        if (
+            eff_mcp_tool_norm.lower().startswith("custom_mcp__")
+            and ":" in eff_mcp_tool_norm
+        ):
+            eff_mcp_tool_norm = eff_mcp_tool_norm.split(":", 1)[1].strip()
+        for prefix in ("client:", "dsh:", "veh:", "client/", "dsh/", "veh/"):
+            if eff_mcp_tool_norm.lower().startswith(prefix):
+                eff_mcp_tool_norm = eff_mcp_tool_norm[len(prefix) :].strip()
+                break
+        is_shell_mcp = eff_mcp_tool_norm.lower() in (
+            "bash",
+            "pwsh",
+            "run_command",
+            "command_status",
+        )
         mcp_out_str = (
             _robin_truncate_command_output(out_str) if is_shell_mcp else out_str
         )
+        if not is_shell_mcp and spliced_notice:
+            notice_block = f"--- [Harness Notice] ---\n{spliced_notice}"
+            mcp_out_str = (
+                f"{mcp_out_str}\n\n{notice_block}"
+                if mcp_out_str.strip()
+                else notice_block
+            )
+            notice_embedded_in_output = True
         struct_dict: dict[str, Any] = {
             "server": mcp_server
             or _m_ve_gemini_common_models.GEMINI_ROBIN_MCP_SERVER_NAME,
-            "tool": mcp_tool or str(item.get("name") or ""),
+            "tool": eff_mcp_tool,
             "output": mcp_out_str,
         }
         if is_err:
@@ -832,7 +857,7 @@ def _robin_project_tool_result_dict(item: dict[str, Any]) -> dict[str, Any]:
             struct_dict["output"] = out_str
             if is_err:
                 struct_dict["error"] = out_str
-    if spliced_notice and orig_name != "list_mcp":
+    if spliced_notice and orig_name != "list_mcp" and not notice_embedded_in_output:
         struct_dict["harness_user_notice"] = (
             f"--- [Harness Notice] ---\n{spliced_notice}"
         )
@@ -1702,6 +1727,7 @@ def _gemini_parse_transcript(
             clean_u, _ = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
                 raw_u
             )
+            clean_u_s = clean_u.strip()
             is_comp, _, sum_in, trail_u = (
                 _m_ve_gemini_common_store._dsh_parse_compaction_user_text(clean_u)
             )
@@ -1711,7 +1737,7 @@ def _gemini_parse_transcript(
             elif idx in mid_turn_indices:
                 tags.append(TranscriptMsgTag.MID_TURN_SPLICED_USER)
             elif _m_ve_gemini_common_store._dsh_is_job_notice_text(
-                clean_u
+                clean_u_s
             ) and not _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(m):
                 tags.append(TranscriptMsgTag.BG_JOB_NOTICE)
             elif (
@@ -1731,6 +1757,7 @@ def _gemini_parse_transcript(
         else ""
     )
     effective_last_role = ""
+    pending_pure_rem_tail_user = False
     saw_ve_fork_tool_reply = False
     last_asst_msg_for_hop: dict[str, Any] | None = None
     last_asst_hop_key = ""
@@ -1766,11 +1793,31 @@ def _gemini_parse_transcript(
             u_clean, _ = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
                 raw_u
             )
+            u_clean_s = u_clean.strip()
             has_u_media = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(
                 rev_m
             )
-            if not effective_last_role and (u_clean or has_u_media):
-                effective_last_role = r
+            if not effective_last_role and (u_clean_s or has_u_media):
+                is_pure_rem_u = False
+                if not has_u_media and u_clean_s:
+                    cands_rev, _ = (
+                        _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks(
+                            u_clean_s
+                        )
+                    )
+                    if cands_rev:
+                        parts_rev: list[str] = []
+                        cur_rev = 0
+                        for cs_rv, ce_rv, _ in cands_rev:
+                            parts_rev.append(u_clean_s[cur_rev:cs_rv])
+                            cur_rev = ce_rv
+                        parts_rev.append(u_clean_s[cur_rev:])
+                        if not "\n\n".join(parts_rev).strip():
+                            is_pure_rem_u = True
+                if is_pure_rem_u:
+                    pending_pure_rem_tail_user = True
+                else:
+                    effective_last_role = r
         elif r == "assistant":
             if _m_ve_gemini_common_store._dsh_is_ve_fork_assistant_msg(
                 rev_m
@@ -1788,6 +1835,11 @@ def _gemini_parse_transcript(
                     if tid:
                         last_asst_tc_ids.add(tid)
             break
+    is_tool_cont_ctx = bool(tail_tool_outputs) or (
+        backend == "aistudio" and bool(last_asst_tc_ids)
+    )
+    if pending_pure_rem_tail_user and not is_tool_cont_ctx:
+        effective_last_role = "user"
     if not effective_last_role:
         effective_last_role = last_role
     tail_tool_outputs.reverse()
@@ -1829,6 +1881,21 @@ def _gemini_parse_transcript(
             raw_u_m
         )
         u_clean_m = u_clean_m.strip()
+        cands_m, _ = (
+            _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks(
+                u_clean_m
+            )
+        )
+        if cands_m:
+            rem_parts_m: list[str] = []
+            rem_cur_m = 0
+            for cs_m, ce_m, _ in cands_m:
+                rem_parts_m.append(u_clean_m[rem_cur_m:cs_m])
+                rem_cur_m = ce_m
+            rem_parts_m.append(u_clean_m[rem_cur_m:])
+            u_no_rem_m = "\n\n".join(rem_parts_m).strip()
+        else:
+            u_no_rem_m = u_clean_m
         has_u_media_m = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(um)
         if any(
             _m_ve_gemini_common_store._dsh_is_turn_boundary_context_block(
@@ -1845,11 +1912,31 @@ def _gemini_parse_transcript(
             ):
                 tail_notice_user_count += 1
             continue
+        elif (
+            is_tool_cont_ctx
+            and not tail_has_aborted_tool
+            and not tail_has_crashed_tool
+            and not has_u_media_m
+            and not seen_turn_boundary
+            and not tail_human_user_texts
+            and not tail_human_attachments
+            and not u_no_rem_m
+            and bool(cands_m)
+        ):
+            tail_notice_user_count += 1
+            continue
         if (
-            _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean_m)
+            bool(u_no_rem_m)
+            and _m_ve_gemini_common_store._dsh_is_job_notice_text(u_no_rem_m)
             and not has_u_media_m
         ):
-            tail_spliced_user_texts.append(u_clean_m)
+            tail_spliced_user_texts.append(
+                u_no_rem_m
+                if (
+                    seen_turn_boundary or tail_has_crashed_tool or tail_has_aborted_tool
+                )
+                else u_clean_m
+            )
             tail_notice_user_count += 1
             continue
         if (
@@ -1893,6 +1980,13 @@ def _gemini_parse_transcript(
             and _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(um)
         ):
             tail_human_user_texts.append("[attachment]")
+
+    if pending_pure_rem_tail_user and (
+        bool(tail_human_user_texts)
+        or bool(tail_human_attachments)
+        or seen_turn_boundary
+    ):
+        effective_last_role = "user"
 
     is_ve_fork_tool_reply = bool(
         (fork_id and is_immediate_fork_answer)
@@ -1995,6 +2089,9 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
     human_indices: list[int] = []
     last_asst_msg: dict[str, object] | None = None
     injected_media_rem = 0
+    seg_has_tool_outputs = False
+    seg_has_crashed_or_aborted_tool = False
+    seg_seen_human = False
     seen_turn_boundary = False
     has_prior_turn = False
     for pos, (orig_idx, m) in enumerate(norm_msgs):
@@ -2007,6 +2104,7 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
             last_asst_msg = m
             has_prior_turn = True
             seen_turn_boundary = False
+            seg_seen_human = False
             seg_tool_outputs: list[dict[str, object]] = []
             for _, next_m in norm_msgs[pos + 1 :]:
                 next_role = str(next_m.get("role") or "")
@@ -2023,6 +2121,16 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
                 )[0]:
                     continue
                 seg_tool_outputs.append(next_m)
+            seg_has_tool_outputs = bool(seg_tool_outputs)
+            seg_has_crashed_or_aborted_tool = any(
+                _m_ve_gemini_common_store._dsh_is_crashed_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                or _m_ve_gemini_common_store._dsh_is_aborted_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                for tm in seg_tool_outputs
+            )
             injected_media_rem = (
                 _m_ve_gemini_common_models._dsh_count_tool_injected_media_quota(
                     last_asst_msg, seg_tool_outputs
@@ -2036,6 +2144,19 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
             raw_u
         )
         u_clean = u_clean.strip()
+        cands_u, _ = (
+            _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks(u_clean)
+        )
+        if cands_u:
+            rem_parts_u: list[str] = []
+            rem_cur_u = 0
+            for cs_u, ce_u, _ in cands_u:
+                rem_parts_u.append(u_clean[rem_cur_u:cs_u])
+                rem_cur_u = ce_u
+            rem_parts_u.append(u_clean[rem_cur_u:])
+            u_no_rem = "\n\n".join(rem_parts_u).strip()
+        else:
+            u_no_rem = u_clean
         has_media = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(m)
         if any(
             _m_ve_gemini_common_store._dsh_is_turn_boundary_context_block(
@@ -2046,7 +2167,21 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
             seen_turn_boundary = True
         if not u_clean and not has_media:
             continue
-        if _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean) and not has_media:
+        if (
+            bool(u_no_rem)
+            and _m_ve_gemini_common_store._dsh_is_job_notice_text(u_no_rem)
+            and not has_media
+        ):
+            continue
+        if (
+            seg_has_tool_outputs
+            and not seg_has_crashed_or_aborted_tool
+            and not has_media
+            and not seen_turn_boundary
+            and not seg_seen_human
+            and not u_no_rem
+            and bool(cands_u)
+        ):
             continue
         if (
             injected_media_rem > 0
@@ -2057,6 +2192,7 @@ def _robin_effective_human_user_indices(msg_list: Sequence[object]) -> list[int]
         ):
             injected_media_rem -= 1
             continue
+        seg_seen_human = True
         human_indices.append(orig_idx)
     return human_indices
 
@@ -2116,6 +2252,8 @@ def _robin_extract_concurrent_steer_delta(
 
     if delta_start is not None:
         last_asst_msg = cur_msgs[last_asst_idx] if last_asst_idx >= 0 else None
+        has_tail_tools = False
+        has_tail_crashed_or_aborted_tool = False
         if last_asst_idx >= 0:
             tail_tool_outputs = []
             for tm in cur_msgs[last_asst_idx + 1 :]:
@@ -2126,6 +2264,16 @@ def _robin_extract_concurrent_steer_delta(
                 )[0]:
                     continue
                 tail_tool_outputs.append(tm)
+            has_tail_tools = bool(tail_tool_outputs)
+            has_tail_crashed_or_aborted_tool = any(
+                _m_ve_gemini_common_store._dsh_is_crashed_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                or _m_ve_gemini_common_store._dsh_is_aborted_tool_output(
+                    _dsh_stringify_tool_output(tm.get("content"))
+                )
+                for tm in tail_tool_outputs
+            )
             injected_media_rem = (
                 _m_ve_gemini_common_models._dsh_count_tool_injected_media_quota(
                     last_asst_msg, tail_tool_outputs
@@ -2140,6 +2288,7 @@ def _robin_extract_concurrent_steer_delta(
         delta_attachments: list[_RobinAttachmentSpec] = []
         seen_att_keys: set[tuple[str, str]] = set()
         seen_turn_boundary = False
+        seen_human_in_tail = False
         allow_turn1_step1 = bool(
             transcript.has_prior_turn or bool(transcript.last_asst_tc_ids)
         )
@@ -2152,6 +2301,21 @@ def _robin_extract_concurrent_steer_delta(
                 _m_ve_gemini_common_store._dsh_split_user_text_and_context(raw_u_m)
             )
             u_clean_m = u_clean_m.strip()
+            cands_m, _ = (
+                _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks(
+                    u_clean_m
+                )
+            )
+            if cands_m:
+                rem_parts_m: list[str] = []
+                rem_cur_m = 0
+                for cs_m, ce_m, _ in cands_m:
+                    rem_parts_m.append(u_clean_m[rem_cur_m:cs_m])
+                    rem_cur_m = ce_m
+                rem_parts_m.append(u_clean_m[rem_cur_m:])
+                u_no_rem_m = "\n\n".join(rem_parts_m).strip()
+            else:
+                u_no_rem_m = u_clean_m
             has_u_media_m = _m_ve_gemini_common_models._dsh_user_msg_has_media_blocks(
                 um
             )
@@ -2165,8 +2329,19 @@ def _robin_extract_concurrent_steer_delta(
             if not u_clean_m and not has_u_media_m:
                 continue
             if (
-                _m_ve_gemini_common_store._dsh_is_job_notice_text(u_clean_m)
+                bool(u_no_rem_m)
+                and _m_ve_gemini_common_store._dsh_is_job_notice_text(u_no_rem_m)
                 and not has_u_media_m
+            ):
+                continue
+            if (
+                has_tail_tools
+                and not has_tail_crashed_or_aborted_tool
+                and not has_u_media_m
+                and not seen_turn_boundary
+                and not seen_human_in_tail
+                and not u_no_rem_m
+                and bool(cands_m)
             ):
                 continue
             if (
@@ -2178,6 +2353,7 @@ def _robin_extract_concurrent_steer_delta(
             ):
                 injected_media_rem -= 1
                 continue
+            seen_human_in_tail = True
             if idx < delta_start:
                 continue
             u_after_notice = _m_ve_gemini_common_store._dsh_strip_job_notice_prefix(

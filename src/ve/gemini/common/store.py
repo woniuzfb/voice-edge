@@ -1263,8 +1263,10 @@ def _dsh_reminder_replace_key(blk: str) -> str | None:
     if m_blk is None:
         return None
     inner = m_blk.group(1)
-    inner_raw_low = inner.lower()
-    if "<system-reminder>" in inner_raw_low or "</system-reminder>" in inner_raw_low:
+    if _DSH_SYSTEM_REMINDER_BLOCK_RE.search(inner) is not None or any(
+        ln.strip().lower() in ("<system-reminder>", "</system-reminder>")
+        for ln in inner.splitlines()
+    ):
         return None
     if _dsh_is_static_or_runtime_reminder_block(blk):
         return None
@@ -1306,7 +1308,7 @@ def _dsh_upsert_reminder_block(reminder_blocks: list[str], c_blk: str) -> None:
         reminder_blocks.append(c_blk)
 
 
-_DSH_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_DSH_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 _DSH_SUBAGENT_SETTLED_RE = re.compile(
     r"<subagent-settled>[\s\S]*?</subagent-settled>",
@@ -1336,14 +1338,91 @@ def _dsh_scan_boundary_system_reminder_blocks(
     candidates: list[tuple[int, int, str]] = []
     fenced_blocks: list[tuple[int, int, str]] = []
     lines = text.splitlines(keepends=True)
+    n_lines = len(lines)
+
+    def _parse_close_fence(ln_no_eol: str) -> tuple[str, int] | None:
+        if ln_no_eol.startswith("\t"):
+            return None
+        lead_spaces = len(ln_no_eol) - len(ln_no_eol.lstrip(" "))
+        if lead_spaces > 3:
+            return None
+        rest_after_lead = ln_no_eol[lead_spaces:]
+        if not rest_after_lead:
+            return None
+        ch = rest_after_lead[0]
+        if ch not in ("`", "~"):
+            return None
+        run_len = len(rest_after_lead) - len(rest_after_lead.lstrip(ch))
+        if run_len < 3:
+            return None
+        if rest_after_lead[run_len:].strip(" \t"):
+            return None
+        return ch, run_len
+
+    max_close_bt = [0] * (n_lines + 1)
+    max_close_tl = [0] * (n_lines + 1)
+    for r_idx in range(n_lines - 1, -1, -1):
+        r_no_eol = lines[r_idx].rstrip("\r\n")
+        bt_val = max_close_bt[r_idx + 1]
+        tl_val = max_close_tl[r_idx + 1]
+        parsed_close = _parse_close_fence(r_no_eol)
+        if parsed_close is not None:
+            c_ch, c_len = parsed_close
+            if c_ch == "`" and c_len > bt_val:
+                bt_val = c_len
+            elif c_ch == "~" and c_len > tl_val:
+                tl_val = c_len
+        max_close_bt[r_idx] = bt_val
+        max_close_tl[r_idx] = tl_val
+
+    in_fence = [False] * n_lines
+    pre_fc = ""
+    pre_fl = 0
+    for p_idx in range(n_lines):
+        p_no_eol = lines[p_idx].rstrip("\r\n")
+        if pre_fc:
+            in_fence[p_idx] = True
+            parsed_pc = _parse_close_fence(p_no_eol)
+            if (
+                parsed_pc is not None
+                and parsed_pc[0] == pre_fc
+                and parsed_pc[1] >= pre_fl
+            ):
+                pre_fc = ""
+                pre_fl = 0
+            continue
+        m_pf = _DSH_FENCE_OPEN_RE.match(p_no_eol)
+        if m_pf is not None:
+            p_marker = m_pf.group(1)
+            p_info = m_pf.group(2)
+            if p_marker[0] != "`" or "`" not in p_info:
+                p_flen = len(p_marker)
+                p_arr = max_close_bt if p_marker[0] == "`" else max_close_tl
+                if p_idx + 1 < n_lines and p_arr[p_idx + 1] >= p_flen:
+                    pre_fc = p_marker[0]
+                    pre_fl = p_flen
+                    in_fence[p_idx] = True
+
+    last_close_rem_idx = -1
+    for r_idx in range(n_lines - 1, -1, -1):
+        if (
+            not in_fence[r_idx]
+            and lines[r_idx].rstrip("\r\n").strip().lower() == "</system-reminder>"
+        ):
+            last_close_rem_idx = r_idx
+            break
+
     pos = 0
     fence_char = ""
     fence_len = 0
     fence_start = -1
     block_start = -1
+    inner_fence_char = ""
+    inner_fence_len = 0
+    inner_fence_start = -1
+    pending_inner_fences: list[tuple[int, int, str]] = []
 
     idx = 0
-    n_lines = len(lines)
     while idx < n_lines:
         line = lines[idx]
         line_no_eol = line.rstrip("\r\n")
@@ -1351,41 +1430,115 @@ def _dsh_scan_boundary_system_reminder_blocks(
         line_end = pos + len(line)
 
         if fence_char:
-            stripped = line_no_eol.lstrip(" \t")
-            if stripped.startswith(fence_char * fence_len):
-                rest = stripped.lstrip(fence_char)
-                if not rest.strip(" \t"):
-                    fenced_blocks.append(
-                        (fence_start, line_end, text[fence_start:line_end])
-                    )
-                    fence_char = ""
-                    fence_len = 0
-                    fence_start = -1
+            parsed_close = _parse_close_fence(line_no_eol)
+            if (
+                parsed_close is not None
+                and parsed_close[0] == fence_char
+                and parsed_close[1] >= fence_len
+            ):
+                fenced_blocks.append(
+                    (fence_start, line_end, text[fence_start:line_end])
+                )
+                fence_char = ""
+                fence_len = 0
+                fence_start = -1
             pos = line_end
             idx += 1
             continue
 
         if block_start >= 0:
-            low_line = line_no_eol.lower()
-            if "<system-reminder>" in low_line:
-                block_start = -1
-                continue
-            if "</system-reminder>" in low_line:
+            if inner_fence_char:
+                parsed_ic = _parse_close_fence(line_no_eol)
                 if (
-                    _DSH_SYS_REM_LINE_CLOSE_RE.search(line_no_eol) is not None
-                    and low_line.count("</system-reminder>") == 1
+                    parsed_ic is not None
+                    and parsed_ic[0] == inner_fence_char
+                    and parsed_ic[1] >= inner_fence_len
                 ):
-                    candidates.append(
+                    pending_inner_fences.append(
                         (
-                            block_start,
-                            line_end_no_eol,
-                            text[block_start:line_end_no_eol],
+                            inner_fence_start,
+                            line_end,
+                            text[inner_fence_start:line_end],
                         )
                     )
+                    inner_fence_char = ""
+                    inner_fence_len = 0
+                    inner_fence_start = -1
+                pos = line_end
+                idx += 1
+                continue
+            m_inner_fence = _DSH_FENCE_OPEN_RE.match(line_no_eol)
+            if m_inner_fence is not None:
+                im_marker = m_inner_fence.group(1)
+                im_info = m_inner_fence.group(2)
+                if im_marker[0] != "`" or "`" not in im_info:
+                    im_flen = len(im_marker)
+                    im_arr = max_close_bt if im_marker[0] == "`" else max_close_tl
+                    if idx + 1 < n_lines and im_arr[idx + 1] >= im_flen:
+                        inner_fence_char = im_marker[0]
+                        inner_fence_len = im_flen
+                        inner_fence_start = pos
+                        pos = line_end
+                        idx += 1
+                        continue
+            stripped_low = line_no_eol.strip().lower()
+            if stripped_low == "</system-reminder>":
+                candidates.append(
+                    (
+                        block_start,
+                        line_end_no_eol,
+                        text[block_start:line_end_no_eol],
+                    )
+                )
+                pending_inner_fences.clear()
                 block_start = -1
                 pos = line_end
                 idx += 1
                 continue
+            if stripped_low == "<system-reminder>":
+                if pending_inner_fences:
+                    fenced_blocks.extend(pending_inner_fences)
+                    pending_inner_fences.clear()
+                block_start = pos if idx < last_close_rem_idx else -1
+                pos = line_end
+                idx += 1
+                continue
+            m_inline_open = _DSH_SYS_REM_LINE_OPEN_RE.match(line_no_eol)
+            if m_inline_open is not None:
+                after_in_open = line_no_eol[m_inline_open.end() :]
+                m_inline_close = _DSH_SYS_REM_LINE_CLOSE_RE.search(after_in_open)
+                if (
+                    m_inline_close is not None
+                    and _DSH_SYS_REM_TAG_RE.search(
+                        after_in_open[: m_inline_close.start()]
+                    )
+                    is None
+                ):
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = -1
+                    continue
+                if (
+                    m_inline_close is None
+                    and "<system-reminder>" not in after_in_open.lower()
+                    and "</system-reminder>" not in after_in_open.lower()
+                ):
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = pos if idx < last_close_rem_idx else -1
+                    pos = line_end
+                    idx += 1
+                    continue
+                else:
+                    if pending_inner_fences:
+                        fenced_blocks.extend(pending_inner_fences)
+                        pending_inner_fences.clear()
+                    block_start = -1
+                    pos = line_end
+                    idx += 1
+                    continue
             pos = line_end
             idx += 1
             continue
@@ -1395,12 +1548,15 @@ def _dsh_scan_boundary_system_reminder_blocks(
             marker = m_fence.group(1)
             info = m_fence.group(2)
             if marker[0] != "`" or "`" not in info:
-                fence_char = marker[0]
-                fence_len = len(marker)
-                fence_start = pos
-                pos = line_end
-                idx += 1
-                continue
+                flen = len(marker)
+                max_close_arr = max_close_bt if marker[0] == "`" else max_close_tl
+                if idx + 1 < n_lines and max_close_arr[idx + 1] >= flen:
+                    fence_char = marker[0]
+                    fence_len = flen
+                    fence_start = pos
+                    pos = line_end
+                    idx += 1
+                    continue
 
         m_open = _DSH_SYS_REM_LINE_OPEN_RE.match(line_no_eol)
         if m_open is not None:
@@ -1413,13 +1569,15 @@ def _dsh_scan_boundary_system_reminder_blocks(
                     if _DSH_SYS_REM_TAG_RE.search(inner) is None:
                         candidates.append((pos, line_end_no_eol, line_no_eol))
             elif "<system-reminder>" not in after_low:
-                block_start = pos
+                if idx < last_close_rem_idx:
+                    block_start = pos
 
         pos = line_end
         idx += 1
 
-    if fence_char and fence_start >= 0:
-        fenced_blocks.append((fence_start, len(text), text[fence_start:]))
+    if pending_inner_fences:
+        fenced_blocks.extend(pending_inner_fences)
+        fenced_blocks.sort(key=lambda item: item[0])
 
     return candidates, fenced_blocks
 
@@ -1428,6 +1586,60 @@ def _dsh_is_pure_system_injection_remainder(
     text: str, candidates: Sequence[tuple[int, int, str]]
 ) -> bool:
     """Return True when removing candidate `<system-reminder>` blocks leaves only VEH runtime/job notices."""
+    time_hdr_re = re.compile(
+        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
+        flags=re.IGNORECASE,
+    )
+
+    def _is_rt_header_line(line: str) -> bool:
+        s = line.lstrip(" \t")
+        low = s.lower()
+        if low.startswith(
+            (
+                "current runtime context.",
+                "the following information describes your current session",
+                "current working directory:",
+                "current veh file policy:",
+                "current dsh file policy:",
+                "current sandbox mode:",
+                "approval policy:",
+                "approval prompts are disabled in this session",
+                "approval prompts are enabled in this session",
+            )
+        ):
+            return True
+        if time_hdr_re.match(s) is not None:
+            return True
+        return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
+
+    def _is_rt_aux_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return True
+        low = stripped.lower()
+        if low == "user:":
+            return True
+        return low.startswith(
+            (
+                "browser time zone for this request:",
+                "elapsed since the preceding model-visible message:",
+                "elapsed since the preceding step context:",
+            )
+        )
+
+    def _is_pure_rt_block(block_text: str) -> bool:
+        has_header = False
+        for ln in block_text.splitlines():
+            if not ln.strip():
+                continue
+            if _is_rt_header_line(ln):
+                has_header = True
+            elif _is_rt_aux_line(ln):
+                continue
+            else:
+                return False
+        return has_header
+
     parts: list[str] = []
     cursor = 0
     for start, end, _ in candidates:
@@ -1441,8 +1653,14 @@ def _dsh_is_pure_system_injection_remainder(
     if _dsh_is_job_notice_text(rem_stripped):
         return True
     rem_test = _DSH_SUBAGENT_SETTLED_RE.sub("\n\n", rem_text)
-    rem_test = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", rem_test)
-    rem_test = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", rem_test)
+    kept_paras: list[str] = []
+    for para in re.split(r"\r?\n[ \t]*\r?\n", rem_test):
+        if not para.strip():
+            continue
+        if _is_pure_rt_block(para):
+            continue
+        kept_paras.append(para)
+    rem_test = "\n\n".join(kept_paras)
     rem_test = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", rem_test).strip()
     if rem_test.startswith("User: "):
         rem_test = rem_test[len("User: ") :].strip()
@@ -1470,6 +1688,89 @@ def _dsh_split_user_text_and_context(
     if text.startswith("User: "):
         text = text[len("User: ") :].lstrip()
 
+    time_hdr_re = re.compile(
+        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
+        flags=re.IGNORECASE,
+    )
+
+    def _is_persistent_protocol_reminder_block(blk: str) -> bool:
+        key = _dsh_reminder_replace_key(blk)
+        if key is None:
+            return False
+        if key == "ve-impl-rework":
+            return True
+        if key.startswith("header:"):
+            hdr = key[len("header:") :]
+            return (
+                hdr.startswith(("ve ", "veh "))
+                and "protocol" in hdr
+                and not any(
+                    tok in hdr
+                    for tok in (
+                        "redline",
+                        "failure",
+                        "notice",
+                        "budget",
+                        "warning",
+                        "alert",
+                    )
+                )
+            )
+        return False
+
+    def _is_rt_header_line(line: str, *, include_approval_changed: bool) -> bool:
+        s = line.lstrip(" \t")
+        low = s.lower()
+        if low.startswith(
+            (
+                "current runtime context.",
+                "the following information describes your current session",
+                "current working directory:",
+                "current veh file policy:",
+                "current dsh file policy:",
+                "current sandbox mode:",
+                "approval policy:",
+                "approval prompts are disabled in this session",
+                "approval prompts are enabled in this session",
+            )
+        ):
+            return True
+        if time_hdr_re.match(s) is not None:
+            return True
+        if include_approval_changed:
+            return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
+        return False
+
+    def _is_rt_aux_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return True
+        low = stripped.lower()
+        if low == "user:":
+            return True
+        return low.startswith(
+            (
+                "browser time zone for this request:",
+                "elapsed since the preceding model-visible message:",
+                "elapsed since the preceding step context:",
+            )
+        )
+
+    def _is_pure_rt_block(block_text: str, *, include_approval_changed: bool) -> bool:
+        has_header = False
+        for ln in block_text.splitlines():
+            if not ln.strip():
+                continue
+            if _is_rt_header_line(
+                ln, include_approval_changed=include_approval_changed
+            ):
+                has_header = True
+            elif _is_rt_aux_line(ln):
+                continue
+            else:
+                return False
+        return has_header
+
     extracted: list[str] = []
     candidates, fenced_blocks = _dsh_scan_boundary_system_reminder_blocks(text)
     is_pure_injection = bool(candidates) and (
@@ -1480,7 +1781,6 @@ def _dsh_split_user_text_and_context(
     while f"\x00VE_PROT_{nonce}_" in text:
         nonce += 1
     prot_prefix = f"\x00VE_PROT_{nonce}_"
-    prot_re = re.compile(rf"\x00VE_PROT_{nonce}_\d+\x00")
     protected_blocks: list[tuple[str, str]] = []
 
     span_ops: list[tuple[int, int, str, str]] = []
@@ -1489,66 +1789,226 @@ def _dsh_split_user_text_and_context(
 
     cursor = 0
     in_leading = True
+    leading_rt_spans: list[tuple[int, int]] = []
     # Detect whether trailing static/runtime `<system-reminder>` blocks sit directly
     # before a trailing bare runtime/time context footer appended by DSH (including
     # blocks concatenated without a preceding/following newline).
     trailing_bare_rt_idx = len(candidates)
+    if (
+        not candidates
+        and not fenced_blocks
+        and text.strip()
+        and _is_pure_rt_block(text, include_approval_changed=True)
+    ):
+        return "", [text.strip()]
     if not is_pure_injection:
+        # 1) Leading pure bare runtime paragraph cluster before first human text.
+        occupied_lead: list[tuple[int, int, bool, str]] = sorted(
+            [(fs, fe, True, fr) for fs, fe, fr in fenced_blocks]
+            + [(cs, ce, False, cr) for cs, ce, cr in candidates],
+            key=lambda item: item[0],
+        )
+        lead_gap_cur = 0
+        stop_leading_rt = False
+        for occ_s, occ_e, occ_is_fence, occ_raw in occupied_lead:
+            if occ_s > lead_gap_cur:
+                seg_cur = lead_gap_cur
+                cluster_s = -1
+                cluster_e = -1
+                for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[lead_gap_cur:occ_s]):
+                    p_end = lead_gap_cur + m_sep.start()
+                    seg_str = text[seg_cur:p_end]
+                    seg_stripped = seg_str.strip()
+                    if seg_stripped and seg_stripped.lower() != "user:":
+                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                            if cluster_s < 0:
+                                cluster_s = seg_cur
+                            cluster_e = p_end
+                        else:
+                            stop_leading_rt = True
+                            break
+                    seg_cur = lead_gap_cur + m_sep.end()
+                if not stop_leading_rt and occ_s > seg_cur:
+                    seg_str = text[seg_cur:occ_s]
+                    seg_stripped = seg_str.strip()
+                    if seg_stripped and seg_stripped.lower() != "user:":
+                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                            if cluster_s < 0:
+                                cluster_s = seg_cur
+                            cluster_e = occ_s
+                        else:
+                            stop_leading_rt = True
+                if cluster_s >= 0:
+                    leading_rt_spans.append((cluster_s, cluster_e))
+            if stop_leading_rt:
+                break
+            if occ_is_fence:
+                stop_leading_rt = True
+                break
+            occ_blk = occ_raw.strip()
+            occ_strips = (
+                not occ_blk
+                or _dsh_is_static_or_runtime_reminder_block(occ_blk)
+                or (
+                    not preserve_dynamic_reminders
+                    and _is_persistent_protocol_reminder_block(occ_blk)
+                )
+            )
+            if not occ_strips:
+                stop_leading_rt = True
+                break
+            if occ_e > lead_gap_cur:
+                lead_gap_cur = occ_e
+        if not stop_leading_rt and lead_gap_cur < len(text):
+            seg_cur = lead_gap_cur
+            cluster_s = -1
+            cluster_e = -1
+            for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[lead_gap_cur:]):
+                p_end = lead_gap_cur + m_sep.start()
+                seg_str = text[seg_cur:p_end]
+                seg_stripped = seg_str.strip()
+                if seg_stripped and seg_stripped.lower() != "user:":
+                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if cluster_s < 0:
+                            cluster_s = seg_cur
+                        cluster_e = p_end
+                    else:
+                        stop_leading_rt = True
+                        break
+                seg_cur = lead_gap_cur + m_sep.end()
+            if not stop_leading_rt and len(text) > seg_cur:
+                seg_str = text[seg_cur:]
+                seg_stripped = seg_str.strip()
+                if seg_stripped and seg_stripped.lower() != "user:":
+                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if cluster_s < 0:
+                            cluster_s = seg_cur
+                        cluster_e = len(text)
+            if cluster_s >= 0:
+                leading_rt_spans.append((cluster_s, cluster_e))
+        for ls, le in leading_rt_spans:
+            span_ops.append((ls, le, "strip", text[ls:le]))
+
+        min_tail_pos = leading_rt_spans[-1][1] if leading_rt_spans else 0
+        # Cross trailing contiguous static/runtime `<system-reminder>` blocks so
+        # "human text + trailing bare runtime + trailing static/time reminder" is caught.
+        tail_static_start_idx = len(candidates)
+        next_tail_bound = len(text)
+        k_tail = len(candidates) - 1
+        while k_tail >= 0:
+            c_s_t, c_e_t, c_raw_t = candidates[k_tail]
+            if c_s_t < min_tail_pos:
+                break
+            if not _dsh_is_static_or_runtime_reminder_block(c_raw_t.strip()):
+                break
+            if text[c_e_t:next_tail_bound].strip():
+                break
+            if any(
+                not (next_tail_bound <= fs or c_s_t >= fe)
+                for fs, fe, _ in fenced_blocks
+            ):
+                break
+            tail_static_start_idx = k_tail
+            next_tail_bound = c_s_t
+            k_tail -= 1
+        tail_scan_end_pos = (
+            candidates[tail_static_start_idx][0]
+            if tail_static_start_idx < len(candidates)
+            else len(text)
+        )
+        prefix_candidates = candidates[:tail_static_start_idx]
+
         rt_matches: list[int] = []
-        for pat in (_DSH_RUNTIME_CONTEXT_HEADER_RE, _DSH_TIME_CONTEXT_BLOCK_RE):
-            for m_tail in pat.finditer(text):
-                m_pos = m_tail.start()
-                if any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) or any(
-                    cs <= m_pos < ce for cs, ce, _ in candidates
+        # 2) Trailing bare runtime/time lines (single `\n`, `\n\n`, or multi-line).
+        t_lines = text.splitlines(keepends=True)
+        line_offsets: list[int] = []
+        off = 0
+        for t_ln in t_lines:
+            line_offsets.append(off)
+            off += len(t_ln)
+        tail_rt_start: int | None = None
+        for li in range(len(t_lines) - 1, -1, -1):
+            l_start = line_offsets[li]
+            if l_start >= tail_scan_end_pos:
+                continue
+            l_end = min(l_start + len(t_lines[li]), tail_scan_end_pos)
+            if l_start < min_tail_pos:
+                break
+            if any(
+                not (l_end <= fs or l_start >= fe) for fs, fe, _ in fenced_blocks
+            ) or any(
+                not (l_end <= cs or l_start >= ce) for cs, ce, _ in prefix_candidates
+            ):
+                break
+            ln_no_eol = text[l_start:l_end].rstrip("\r\n")
+            if not ln_no_eol.strip():
+                continue
+            if _is_rt_header_line(ln_no_eol, include_approval_changed=False):
+                tail_rt_start = l_start
+                continue
+            if _is_rt_aux_line(ln_no_eol):
+                if (
+                    tail_rt_start is not None
+                    and ln_no_eol.strip()
+                    and ln_no_eol.strip().lower() != "user:"
                 ):
-                    continue
-                tail_slice = text[m_pos:]
-                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
-                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
-                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
-                if not tail_rem:
-                    rt_matches.append(m_pos)
-                    break
-        m_glued_rt = re.search(
-            r"</system-reminder>[ \t]*(Current\s+runtime\s+context\.|Current\s+(?:VEH|DSH)\s+file\s+policy:|Approval\s+policy:|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session)",
-            text,
+                    tail_rt_start = l_start
+                continue
+            break
+        if tail_rt_start is not None and _is_pure_rt_block(
+            text[tail_rt_start:tail_scan_end_pos], include_approval_changed=False
+        ):
+            rt_matches.append(tail_rt_start)
+
+        glued_rt_re = re.compile(
+            r"</system-reminder>[ \t]*("
+            r"Current\s+runtime\s+context\."
+            r"|The\s+following\s+information\s+describes\s+your\s+current\s+session"
+            r"|Current\s+working\s+directory:"
+            r"|Current\s+(?:VEH|DSH)\s+file\s+policy:"
+            r"|Current\s+sandbox\s+mode:"
+            r"|Approval\s+policy:"
+            r"|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session"
+            r"|Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:"
+            r")",
             flags=re.IGNORECASE,
         )
-        if m_glued_rt is not None:
+        for m_glued_rt in glued_rt_re.finditer(text):
             m_pos = m_glued_rt.start(1)
-            if not any(fs <= m_pos < fe for fs, fe, _ in fenced_blocks) and not any(
-                cs <= m_pos < ce for cs, ce, _ in candidates
+            if m_pos < min_tail_pos or m_pos >= tail_scan_end_pos:
+                continue
+            if any(
+                fe > m_pos and fs < tail_scan_end_pos for fs, fe, _ in fenced_blocks
+            ) or any(ce > m_pos for _, ce, _ in prefix_candidates):
+                continue
+            if _is_pure_rt_block(
+                text[m_pos:tail_scan_end_pos], include_approval_changed=False
             ):
-                tail_slice = "\n\n" + text[m_pos:]
-                tail_rem = _DSH_RUNTIME_CONTEXT_HEADER_RE.sub("\n\n", tail_slice)
-                tail_rem = _DSH_TIME_CONTEXT_BLOCK_RE.sub("\n\n", tail_rem)
-                tail_rem = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", tail_rem).strip()
-                if not tail_rem:
-                    rt_matches.append(m_pos)
+                rt_matches.append(m_pos)
+
         if rt_matches:
             rt_pos = min(rt_matches)
+            text_low = text.lower()
             glued_candidates: list[tuple[int, int, str]] = []
             scan_end = rt_pos
             close_tag = "</system-reminder>"
             open_tag = "<system-reminder>"
-            while scan_end > 0:
+            while scan_end > min_tail_pos:
                 trimmed_end = scan_end
-                while trimmed_end > 0 and text[trimmed_end - 1].isspace():
+                while trimmed_end > min_tail_pos and text[trimmed_end - 1].isspace():
                     trimmed_end -= 1
-                if trimmed_end < len(close_tag):
+                if trimmed_end - min_tail_pos < len(close_tag):
                     break
-                if (
-                    text[trimmed_end - len(close_tag) : trimmed_end].lower()
-                    != close_tag
-                ):
+                if text_low[trimmed_end - len(close_tag) : trimmed_end] != close_tag:
                     break
                 if any(cs <= trimmed_end - 1 < ce for cs, ce, _ in candidates) or any(
                     fs <= trimmed_end - 1 < fe for fs, fe, _ in fenced_blocks
                 ):
                     break
-                prefix_low = text[: trimmed_end - len(close_tag)].lower()
-                open_idx = prefix_low.rfind(open_tag)
-                if open_idx < 0:
+                open_idx = text_low.rfind(
+                    open_tag, min_tail_pos, trimmed_end - len(close_tag)
+                )
+                if open_idx < min_tail_pos:
                     break
                 if any(
                     not (trimmed_end <= fs or open_idx >= fe)
@@ -1572,14 +2032,15 @@ def _dsh_split_user_text_and_context(
                 candidates = sorted(
                     [*candidates, *glued_candidates], key=lambda item: item[0]
                 )
-            trailing_bare_rt_idx = len(candidates)
-            if candidates:
-                k = len(candidates) - 1
+            tail_after_rt_idx = tail_static_start_idx + len(glued_candidates)
+            trailing_bare_rt_idx = tail_after_rt_idx
+            if tail_after_rt_idx > 0:
+                k = tail_after_rt_idx - 1
                 while k >= 0:
                     c_blk_k = candidates[k][2].strip()
                     if not _dsh_is_static_or_runtime_reminder_block(c_blk_k):
                         break
-                    if k == len(candidates) - 1:
+                    if k == tail_after_rt_idx - 1:
                         if candidates[k][1] > rt_pos:
                             break
                         gap_to_rt = text[candidates[k][1] : rt_pos].strip()
@@ -1591,10 +2052,84 @@ def _dsh_split_user_text_and_context(
                             break
                     trailing_bare_rt_idx = k
                     k -= 1
+            span_ops.append(
+                (
+                    rt_pos,
+                    tail_scan_end_pos,
+                    "strip",
+                    text[rt_pos:tail_scan_end_pos],
+                )
+            )
+    else:
+        base_occupied_pure = sorted(
+            [(fs, fe) for fs, fe, _ in fenced_blocks]
+            + [(cs, ce) for cs, ce, _ in candidates],
+            key=lambda item: item[0],
+        )
+        sub_settled_spans: list[tuple[int, int]] = []
+        for m_sub in _DSH_SUBAGENT_SETTLED_RE.finditer(text):
+            ms, me = m_sub.start(), m_sub.end()
+            if not any(ms < be and me > bs for bs, be in base_occupied_pure):
+                sub_settled_spans.append((ms, me))
+        occupied_pure = sorted(
+            base_occupied_pure + sub_settled_spans,
+            key=lambda item: item[0],
+        )
+        gap_cur = 0
+        pure_gaps: list[tuple[int, int]] = []
+        for occ_s, occ_e in occupied_pure:
+            if occ_s > gap_cur:
+                pure_gaps.append((gap_cur, occ_s))
+            if occ_e > gap_cur:
+                gap_cur = occ_e
+        if gap_cur < len(text):
+            pure_gaps.append((gap_cur, len(text)))
+        for g_start, g_end in pure_gaps:
+            seg_cur = g_start
+            cluster_s = -1
+            cluster_e = -1
+            for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[g_start:g_end]):
+                p_end = g_start + m_sep.start()
+                if p_end > seg_cur and _is_pure_rt_block(
+                    text[seg_cur:p_end], include_approval_changed=True
+                ):
+                    if cluster_s < 0:
+                        cluster_s = seg_cur
+                    cluster_e = p_end
+                elif text[seg_cur:p_end].strip():
+                    if cluster_s >= 0:
+                        span_ops.append(
+                            (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
+                        )
+                        cluster_s = -1
+                        cluster_e = -1
+                seg_cur = g_start + m_sep.end()
+            if g_end > seg_cur and _is_pure_rt_block(
+                text[seg_cur:g_end], include_approval_changed=True
+            ):
+                if cluster_s < 0:
+                    cluster_s = seg_cur
+                cluster_e = g_end
+            if cluster_s >= 0:
+                span_ops.append(
+                    (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
+                )
 
     for idx_c, (c_start, c_end, c_raw) in enumerate(candidates):
         if not is_pure_injection and in_leading:
-            between = text[cursor:c_start]
+            between_parts: list[str] = []
+            b_cur = cursor
+            for ls, le in leading_rt_spans:
+                if le <= b_cur:
+                    continue
+                if ls >= c_start:
+                    break
+                if ls > b_cur:
+                    between_parts.append(text[b_cur:ls])
+                b_cur = max(b_cur, min(le, c_start))
+            if b_cur < c_start:
+                between_parts.append(text[b_cur:c_start])
+            between = "".join(between_parts)
             between_clean = re.sub(
                 r"(?:^|\n)[ \t]*User:[ \t]*(?=\n|$)", "", between
             ).strip()
@@ -1604,26 +2139,18 @@ def _dsh_split_user_text_and_context(
         should_strip = False
         if not blk:
             should_strip = True
-        elif is_pure_injection:
-            if preserve_dynamic_reminders:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
-            else:
-                should_strip = True
-        elif in_leading:
-            if preserve_dynamic_reminders:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk)
-            else:
-                should_strip = _dsh_is_static_or_runtime_reminder_block(blk) or (
-                    _dsh_reminder_replace_key(blk) is not None
-                )
+        elif is_pure_injection or in_leading:
+            should_strip = _dsh_is_static_or_runtime_reminder_block(blk) or (
+                not preserve_dynamic_reminders
+                and _is_persistent_protocol_reminder_block(blk)
+            )
         elif idx_c >= trailing_bare_rt_idx:
             should_strip = True
         if should_strip:
-            if blk:
-                extracted.append(blk)
             span_ops.append((c_start, c_end, "strip", c_raw))
         else:
             span_ops.append((c_start, c_end, "protect", c_raw))
+            in_leading = False
         cursor = c_end
 
     if span_ops:
@@ -1633,6 +2160,9 @@ def _dsh_split_user_text_and_context(
         for op_start, op_end, op_kind, op_raw in span_ops:
             rebuilt.append(text[pos:op_start])
             if op_kind == "strip":
+                op_stripped = op_raw.strip()
+                if op_stripped:
+                    extracted.append(op_stripped)
                 rebuilt.append("\n\n")
             else:
                 placeholder = f"{prot_prefix}{len(protected_blocks)}\x00"
@@ -1641,21 +2171,6 @@ def _dsh_split_user_text_and_context(
             pos = op_end
         rebuilt.append(text[pos:])
         text = "".join(rebuilt)
-
-    m_rt = _DSH_RUNTIME_CONTEXT_HEADER_RE.search(text)
-    if m_rt is not None:
-        rt_raw = text[m_rt.start() :]
-        rescued_placeholders = prot_re.findall(rt_raw) if protected_blocks else []
-        rt_blk = prot_re.sub("", rt_raw).strip() if protected_blocks else rt_raw.strip()
-        if rt_blk:
-            extracted.append(rt_blk)
-        text = text[: m_rt.start()]
-        if rescued_placeholders:
-            text = (
-                f"{text}\n\n" + "\n\n".join(rescued_placeholders)
-                if text.strip()
-                else "\n\n".join(rescued_placeholders)
-            )
 
     for m_tc in _DSH_TIME_CONTEXT_BLOCK_RE.finditer(text):
         tc_blk = m_tc.group(0).strip()
@@ -1729,6 +2244,18 @@ def _dsh_normalize_first_user_fingerprint(
         is_comp, _, _, trailing_u = _dsh_parse_compaction_user_text(clean_u)
         if is_comp and trailing_u:
             clean_u, _ = _dsh_split_user_text_and_context(trailing_u)
+    clean_u_fp = clean_u.strip()
+    cands_fp, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_fp)
+    if cands_fp:
+        parts_fp: list[str] = []
+        cur_fp = 0
+        for cs_fp, ce_fp, _ in cands_fp:
+            parts_fp.append(clean_u_fp[cur_fp:cs_fp])
+            cur_fp = ce_fp
+        parts_fp.append(clean_u_fp[cur_fp:])
+        u_no_rem_fp = "\n\n".join(parts_fp).strip()
+        if u_no_rem_fp:
+            clean_u = u_no_rem_fp
     cleaned = _ZERO_WIDTH_CHARS_RE.sub("", clean_u)
     cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
     cleaned = _dsh_canonicalize_file_content_for_identity(cleaned)
@@ -1817,7 +2344,19 @@ def _dsh_has_prior_turn(messages: Sequence[Any]) -> bool:
                 pending_compaction_summary = sum_inner
             else:
                 pending_compaction_summary = ""
-                if clean_u.strip() and not _dsh_is_job_notice_text(clean_u):
+                clean_u_hp = clean_u.strip()
+                cands_hp, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_hp)
+                if cands_hp:
+                    parts_hp: list[str] = []
+                    cur_hp = 0
+                    for cs_hp, ce_hp, _ in cands_hp:
+                        parts_hp.append(clean_u_hp[cur_hp:cs_hp])
+                        cur_hp = ce_hp
+                    parts_hp.append(clean_u_hp[cur_hp:])
+                    u_no_rem_hp = "\n\n".join(parts_hp).strip()
+                else:
+                    u_no_rem_hp = clean_u_hp
+                if u_no_rem_hp and not _dsh_is_job_notice_text(u_no_rem_hp):
                     if seen_post_user_runtime_ctx:
                         return True
                     seen_human_user = True
@@ -2148,10 +2687,27 @@ def _dsh_extract_notice_job_id(text: str) -> str:
 
 def _dsh_is_job_notice_text(text: str) -> bool:
     """Return True when `text` consists solely of DSH background job completion or runtime reset notice(s)."""
-    s = str(text or "").strip().lower()
-    if s.startswith("program environment reset; retained variables cleared."):
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    cands, _ = _dsh_scan_boundary_system_reminder_blocks(raw)
+    if cands:
+        parts: list[str] = []
+        cur = 0
+        for cs, ce, _ in cands:
+            parts.append(raw[cur:cs])
+            cur = ce
+        parts.append(raw[cur:])
+        stripped = "\n\n".join(parts).strip()
+    else:
+        stripped = raw
+    if not stripped:
+        return False
+    if stripped.lower().startswith(
+        "program environment reset; retained variables cleared."
+    ):
         return True
-    return bool(_dsh_extract_notice_job_id(text))
+    return bool(_dsh_extract_notice_job_id(stripped))
 
 
 def _dsh_is_bg_job_still_running_output(text: str) -> bool:
@@ -2249,18 +2805,30 @@ def _dsh_extract_first_turn_identity(
         if role == "user":
             raw_txt = _dsh_extract_message_plain_text(msg)
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
+            clean_u_s = clean_u.strip()
+            cands_ft, _ = _dsh_scan_boundary_system_reminder_blocks(clean_u_s)
+            if cands_ft:
+                rem_parts_ft: list[str] = []
+                rem_cur_ft = 0
+                for cs_ft, ce_ft, _ in cands_ft:
+                    rem_parts_ft.append(clean_u_s[rem_cur_ft:cs_ft])
+                    rem_cur_ft = ce_ft
+                rem_parts_ft.append(clean_u_s[rem_cur_ft:])
+                u_no_rem_ft = "\n\n".join(rem_parts_ft).strip()
+            else:
+                u_no_rem_ft = clean_u_s
             if (
                 seen_first_user
                 and seen_turn1_assistant
                 and any(_dsh_is_turn_boundary_context_block(c) for c in ctx_list)
             ):
                 turn1_boundary_passed = True
-            if not clean_u:
+            if not clean_u_s:
                 continue
-            if _dsh_is_job_notice_text(clean_u):
+            if bool(u_no_rem_ft) and _dsh_is_job_notice_text(u_no_rem_ft):
                 if not fallback_notice_user_norm:
                     fallback_notice_user_norm = _dsh_normalize_first_user_fingerprint(
-                        clean_u, strip_compaction=strip_compaction
+                        u_no_rem_ft, strip_compaction=strip_compaction
                     )
                 continue
             if (
@@ -2280,8 +2848,22 @@ def _dsh_extract_first_turn_identity(
                         )
                     if trailing_u:
                         clean_trailing, _ = _dsh_split_user_text_and_context(trailing_u)
-                        if clean_trailing and not _dsh_is_job_notice_text(
-                            clean_trailing
+                        clean_tr_s = clean_trailing.strip()
+                        cands_tr, _ = _dsh_scan_boundary_system_reminder_blocks(
+                            clean_tr_s
+                        )
+                        if cands_tr:
+                            rem_parts_tr: list[str] = []
+                            rem_cur_tr = 0
+                            for cs_tr, ce_tr, _ in cands_tr:
+                                rem_parts_tr.append(clean_tr_s[rem_cur_tr:cs_tr])
+                                rem_cur_tr = ce_tr
+                            rem_parts_tr.append(clean_tr_s[rem_cur_tr:])
+                            tr_no_rem = "\n\n".join(rem_parts_tr).strip()
+                        else:
+                            tr_no_rem = clean_tr_s
+                        if clean_tr_s and not (
+                            bool(tr_no_rem) and _dsh_is_job_notice_text(tr_no_rem)
                         ):
                             seen_first_user = True
                             first_user_norm = _dsh_normalize_first_user_fingerprint(
@@ -2292,6 +2874,8 @@ def _dsh_extract_first_turn_identity(
                     pending_compaction_summary = sum_inner
                     continue
             if not seen_turn1_assistant and not turn1_boundary_passed:
+                if seen_first_user and not u_no_rem_ft and bool(cands_ft):
+                    continue
                 seen_first_user = True
                 first_user_norm = _dsh_normalize_first_user_fingerprint(
                     clean_u, strip_compaction=strip_compaction
@@ -2778,10 +3362,11 @@ def _dsh_partition_messages(
             ):
                 att_specs = _robin_extract_message_attachments(msg)
                 clean_u = att_specs[0].file_name if att_specs else "[attachment]"
+            clean_u_s = clean_u.strip()
             if (
                 not clean_u
                 or msg_idx in mid_turn_user_indices
-                or _dsh_is_job_notice_text(clean_u)
+                or _dsh_is_job_notice_text(clean_u_s)
             ):
                 continue
             clean_u = _dsh_strip_job_notice_prefix(clean_u)
@@ -3593,10 +4178,11 @@ def _robin_synced_turns_end_msg_index(
             clean_u, ctx_list = _dsh_split_user_text_and_context(raw_txt)
             if any(_dsh_is_turn_boundary_context_block(c) for c in ctx_list):
                 can_merge_user = False
+            clean_u_s = clean_u.strip()
             if (
                 not clean_u
                 or msg_idx in mid_turn_user_indices
-                or _dsh_is_job_notice_text(clean_u)
+                or _dsh_is_job_notice_text(clean_u_s)
             ):
                 continue
             clean_u = _dsh_strip_job_notice_prefix(clean_u)
@@ -4634,9 +5220,10 @@ def _dsh_scan_tool_hop_mid_turn_indices(
         is_comp_engine = _dsh_is_compaction_engine_prompt(clean_u)
         if has_new_turn_snapshot or has_user_attachment or is_comp or is_comp_engine:
             break
+        clean_u_4639_s = clean_u.strip()
         if (
             has_crashed_or_aborted_tool_output
-            and not _dsh_is_job_notice_text(clean_u)
+            and not _dsh_is_job_notice_text(clean_u_4639_s)
             and not is_injected_media
         ):
             break
@@ -4708,6 +5295,20 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
     n = len(msg_list)
     idx = 0
     turn_seen_attribution = False
+
+    def _strip_rem_rob(s: str) -> tuple[str, bool]:
+        s_s = s.strip()
+        cands_r, _ = _dsh_scan_boundary_system_reminder_blocks(s_s)
+        if not cands_r:
+            return s_s, False
+        parts_r: list[str] = []
+        cur_r = 0
+        for cs_r, ce_r, _ in cands_r:
+            parts_r.append(s_s[cur_r:cs_r])
+            cur_r = ce_r
+        parts_r.append(s_s[cur_r:])
+        return "\n\n".join(parts_r).strip(), True
+
     while idx < n:
         m = msg_list[idx]
         if not isinstance(m, dict):
@@ -4723,8 +5324,9 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                 u_clean_outer, _ = _dsh_split_user_text_and_context(
                     _dsh_extract_message_plain_text(m)
                 )
+                u_outer_no_rem, _ = _strip_rem_rob(u_clean_outer)
                 if (
-                    u_clean_outer.strip() and not _dsh_is_job_notice_text(u_clean_outer)
+                    bool(u_outer_no_rem) and not _dsh_is_job_notice_text(u_outer_no_rem)
                 ) or _dsh_user_msg_has_media_blocks(m):
                     turn_seen_attribution = False
             idx += 1
@@ -4782,16 +5384,24 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                     u_c_clean, _ = _dsh_split_user_text_and_context(
                         _dsh_extract_message_plain_text(um_c)
                     )
+                    u_c_clean_s = u_c_clean.strip()
+                    u_c_no_rem, has_cands_c = _strip_rem_rob(u_c_clean_s)
+                    has_media_c = _dsh_user_msg_has_media_blocks(um_c)
                     if rem_quota > 0 and _dsh_is_tool_injected_media_user_msg(um_c, m):
                         rem_quota -= 1
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
-                    elif _dsh_is_job_notice_text(u_c_clean):
+                    elif (
+                        bool(u_c_no_rem)
+                        and _dsh_is_job_notice_text(u_c_no_rem)
+                        and not has_media_c
+                    ):
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
-                    elif not u_c_clean.strip() and not _dsh_user_msg_has_media_blocks(
-                        um_c
-                    ):
+                    elif not u_c_clean_s and not has_media_c:
+                        mid_turn.add(u_i)
+                        notice_prefix_cnt += 1
+                    elif not u_c_no_rem and has_cands_c and not has_media_c:
                         mid_turn.add(u_i)
                         notice_prefix_cnt += 1
                     else:
@@ -4812,9 +5422,10 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                         scan_u_clean, _ = _dsh_split_user_text_and_context(
                             _dsh_extract_message_plain_text(scan_m)
                         )
+                        scan_u_no_rem, _ = _strip_rem_rob(scan_u_clean)
                         if (
-                            scan_u_clean.strip()
-                            and not _dsh_is_job_notice_text(scan_u_clean)
+                            bool(scan_u_no_rem)
+                            and not _dsh_is_job_notice_text(scan_u_no_rem)
                         ) or _dsh_user_msg_has_media_blocks(scan_m):
                             break
                     elif scan_r == "assistant":
@@ -4835,6 +5446,12 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
             last_u_clean, _ = _dsh_split_user_text_and_context(
                 _dsh_extract_message_plain_text(last_um)
             )
+            last_u_no_rem, last_has_cands = _strip_rem_rob(last_u_clean)
+            last_has_media = _dsh_user_msg_has_media_blocks(last_um)
+            last_is_notice_or_pure_rem = not last_has_media and (
+                (not last_u_no_rem and (not last_u_clean.strip() or last_has_cands))
+                or (bool(last_u_no_rem) and _dsh_is_job_notice_text(last_u_no_rem))
+            )
             injected_before_last = sum(
                 1
                 for prev_u_i in candidate_u[:-1]
@@ -4847,7 +5464,7 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
             if (
                 next_started_new_turn
                 and not last_is_injected_media
-                and not _dsh_is_job_notice_text(last_u_clean)
+                and not last_is_notice_or_pure_rem
             ):
                 for u_i in candidate_u[:-1]:
                     mid_turn.add(u_i)
@@ -4880,6 +5497,20 @@ def _ais_identify_mid_turn_user_indices(
     n = len(msg_list)
     idx = 0
     turn_seen_attribution = False
+
+    def _strip_rem_ais(s: str) -> tuple[str, bool]:
+        s_s = s.strip()
+        cands_r, _ = _dsh_scan_boundary_system_reminder_blocks(s_s)
+        if not cands_r:
+            return s_s, False
+        parts_r: list[str] = []
+        cur_r = 0
+        for cs_r, ce_r, _ in cands_r:
+            parts_r.append(s_s[cur_r:cs_r])
+            cur_r = ce_r
+        parts_r.append(s_s[cur_r:])
+        return "\n\n".join(parts_r).strip(), True
+
     while idx < n:
         m = msg_list[idx]
         if not isinstance(m, dict):
@@ -4895,8 +5526,9 @@ def _ais_identify_mid_turn_user_indices(
                 u_clean_outer, _ = _dsh_split_user_text_and_context(
                     _dsh_extract_message_plain_text(m)
                 )
+                u_outer_no_rem, _ = _strip_rem_ais(u_clean_outer)
                 if (
-                    u_clean_outer.strip() and not _dsh_is_job_notice_text(u_clean_outer)
+                    bool(u_outer_no_rem) and not _dsh_is_job_notice_text(u_outer_no_rem)
                 ) or _dsh_user_msg_has_media_blocks(m):
                     turn_seen_attribution = False
             idx += 1
@@ -4969,9 +5601,10 @@ def _ais_identify_mid_turn_user_indices(
                         scan_u_clean, _ = _dsh_split_user_text_and_context(
                             _dsh_extract_message_plain_text(scan_m)
                         )
+                        scan_u_no_rem, _ = _strip_rem_ais(scan_u_clean)
                         if (
-                            scan_u_clean.strip()
-                            and not _dsh_is_job_notice_text(scan_u_clean)
+                            bool(scan_u_no_rem)
+                            and not _dsh_is_job_notice_text(scan_u_no_rem)
                         ) or _dsh_user_msg_has_media_blocks(scan_m):
                             break
                     elif scan_r == "assistant":
@@ -4992,6 +5625,12 @@ def _ais_identify_mid_turn_user_indices(
             last_u_clean, _ = _dsh_split_user_text_and_context(
                 _dsh_extract_message_plain_text(last_um)
             )
+            last_u_no_rem, last_has_cands = _strip_rem_ais(last_u_clean)
+            last_has_media = _dsh_user_msg_has_media_blocks(last_um)
+            last_is_notice_or_pure_rem = not last_has_media and (
+                (not last_u_no_rem and (not last_u_clean.strip() or last_has_cands))
+                or (bool(last_u_no_rem) and _dsh_is_job_notice_text(last_u_no_rem))
+            )
             injected_before_last = sum(
                 1
                 for prev_u_i in candidate_u[:-1]
@@ -5004,7 +5643,7 @@ def _ais_identify_mid_turn_user_indices(
             if (
                 next_started_new_turn
                 and not last_is_injected_media
-                and not _dsh_is_job_notice_text(last_u_clean)
+                and not last_is_notice_or_pure_rem
             ):
                 for u_i in candidate_u[:-1]:
                     mid_turn.add(u_i)

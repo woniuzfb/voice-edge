@@ -3040,7 +3040,6 @@ class _RobinRunActor:
                         rec.downgrade_notice_channel = "ert"
                         rec.downgrade_notice_frame_idx = t_idx
                 else:
-                    relay_dg_idx: int | None = None
                     relay_dg_target = next(
                         (
                             entry
@@ -3051,19 +3050,107 @@ class _RobinRunActor:
                         None,
                     )
                     if relay_dg_target is not None:
-                        relay_dg_idx = relay_dg_target[1]
+                        _t_chan, relay_dg_idx, _t_inv, t_out_item, _ = relay_dg_target
+                        existing_spliced = str(
+                            t_out_item.get("_spliced_user_notice") or ""
+                        ).strip()
+                        merged_spliced = (
+                            f"{existing_spliced}\n\n{dg_notice}"
+                            if existing_spliced
+                            else dg_notice
+                        )
+                        t_out_item["_spliced_user_notice"] = merged_spliced
+                        patched_item = dict(t_out_item)
+                        existing_hn = str(
+                            rec.relay_deliveries[relay_dg_idx].result_dict.get(
+                                "harness_notice"
+                            )
+                            or ""
+                        ).strip()
+                        if (
+                            existing_hn
+                            and not str(
+                                patched_item.get("_robin_harness_notice") or ""
+                            ).strip()
+                        ):
+                            patched_item["_robin_harness_notice"] = existing_hn
+                        rec.relay_deliveries[
+                            relay_dg_idx
+                        ].result_dict = (
+                            _m_ve_gemini_robin_payload._robin_project_tool_result_dict(
+                                patched_item
+                            )
+                        )
+                        rec.downgrade_notice_channel = "relay"
+                        rec.downgrade_notice_frame_idx = relay_dg_idx
                     elif not state.regular_targets and rec.relay_deliveries:
                         relay_dg_idx = len(rec.relay_deliveries) - 1
-                    if relay_dg_idx is not None:
-                        r_dict = rec.relay_deliveries[relay_dg_idx].result_dict
-                        existing_hn = str(
-                            r_dict.get("harness_user_notice") or ""
-                        ).strip()
-                        r_dict["harness_user_notice"] = (
-                            f"{existing_hn}\n\n{dg_notice}"
-                            if existing_hn
-                            else f"--- [Harness Notice] ---\n{dg_notice}"
+                        r_delivery = rec.relay_deliveries[relay_dg_idx]
+                        r_dict = r_delivery.result_dict
+                        r_inv = r_delivery.inv
+
+                        def _norm_relay_tool_name(raw_name: object) -> str:
+                            s_n = str(raw_name or "").strip()
+                            if s_n.lower().startswith("custom_mcp__") and ":" in s_n:
+                                s_n = s_n.split(":", 1)[1].strip()
+                            for pfx in (
+                                "client:",
+                                "dsh:",
+                                "veh:",
+                                "client/",
+                                "dsh/",
+                                "veh/",
+                            ):
+                                if s_n.lower().startswith(pfx):
+                                    s_n = s_n[len(pfx) :].strip()
+                                    break
+                            return s_n.lower()
+
+                        r_orig = _norm_relay_tool_name(r_inv.orig_call_name)
+                        r_dsh = _norm_relay_tool_name(r_inv.dsh_tool_name)
+                        r_tool_field = _norm_relay_tool_name(r_dict.get("tool"))
+                        r_eff_tool = r_tool_field or r_dsh
+                        is_non_shell_mcp_fb = (
+                            not r_delivery.carrier
+                            and (
+                                r_orig == "execute_mcp"
+                                or ("server" in r_dict and "tool" in r_dict)
+                            )
+                            and r_eff_tool
+                            not in (
+                                "bash",
+                                "pwsh",
+                                "run_command",
+                                "command_status",
+                            )
                         )
+                        if is_non_shell_mcp_fb:
+                            prior_hn = str(
+                                r_dict.pop("harness_user_notice", "") or ""
+                            ).strip()
+                            if prior_hn.startswith("--- [Harness Notice] ---"):
+                                prior_hn = prior_hn[
+                                    len("--- [Harness Notice] ---") :
+                                ].strip()
+                            combined_dg = (
+                                f"{prior_hn}\n\n{dg_notice}" if prior_hn else dg_notice
+                            )
+                            existing_out = str(r_dict.get("output") or "")
+                            notice_block = f"--- [Harness Notice] ---\n{combined_dg}"
+                            r_dict["output"] = (
+                                f"{existing_out.rstrip()}\n\n{notice_block}"
+                                if existing_out.strip()
+                                else notice_block
+                            )
+                        else:
+                            existing_hn = str(
+                                r_dict.get("harness_user_notice") or ""
+                            ).strip()
+                            r_dict["harness_user_notice"] = (
+                                f"{existing_hn}\n\n{dg_notice}"
+                                if existing_hn
+                                else f"--- [Harness Notice] ---\n{dg_notice}"
+                            )
                         rec.downgrade_notice_channel = "relay"
                         rec.downgrade_notice_frame_idx = relay_dg_idx
 
@@ -9768,13 +9855,26 @@ def _robin_extract_delta_tool_outputs(
             plain_u_s = _m_ve_gemini_common_store._dsh_split_user_text_and_context(
                 raw_u
             )[0].strip()
-            if plain_u_s and _m_ve_gemini_common_store._dsh_is_job_notice_text(
-                plain_u_s
-            ):
-                if plain_u_s not in notice_counts:
-                    notice_order.append(plain_u_s)
-                    notice_counts[plain_u_s] = 1
-                silent_dedup_notices.add(plain_u_s)
+            cands_u, _ = (
+                _m_ve_gemini_common_store._dsh_scan_boundary_system_reminder_blocks(
+                    plain_u_s
+                )
+            )
+            if cands_u:
+                parts_u: list[str] = []
+                cur_u = 0
+                for cs_u, ce_u, _ in cands_u:
+                    parts_u.append(plain_u_s[cur_u:cs_u])
+                    cur_u = ce_u
+                parts_u.append(plain_u_s[cur_u:])
+                u_no_rem = "\n\n".join(parts_u).strip()
+            else:
+                u_no_rem = plain_u_s
+            if u_no_rem and _m_ve_gemini_common_store._dsh_is_job_notice_text(u_no_rem):
+                if u_no_rem not in notice_counts:
+                    notice_order.append(u_no_rem)
+                    notice_counts[u_no_rem] = 1
+                silent_dedup_notices.add(u_no_rem)
             continue
         clean_u_s = clean_u.strip()
         if clean_u_s:

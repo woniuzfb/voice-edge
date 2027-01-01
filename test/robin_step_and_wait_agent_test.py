@@ -878,9 +878,9 @@ async def preservation_5_spliced_notice_signature_and_budget() -> None:
             "_spliced_user_notice": "User follow-up instruction",
         }
     )
-    assert "--- [Harness Notice] ---" in str(proj.get("harness_user_notice") or "")
-    assert "User follow-up instruction" in str(proj.get("harness_user_notice") or "")
-    assert "--- [Harness Notice] ---" not in str(proj.get("output") or "")
+    assert "harness_user_notice" not in proj
+    assert "--- [Harness Notice] ---" in str(proj.get("output") or "")
+    assert "User follow-up instruction" in str(proj.get("output") or "")
 
     # _robin_tools_signature ignores tool description changes
     t1 = _sample_tools(include_wait_agent=True)

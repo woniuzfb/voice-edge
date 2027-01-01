@@ -2545,7 +2545,7 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         {"role": "assistant", "content": "Ack 2."},
         {
             "role": "user",
-            "content": f"{custom_v2}\n\n{rework_new}\n\n{runtime_ctx}\n\nTurn 3",
+            "content": f"{rework_new}\n\n{runtime_ctx}\n\n{custom_v2}\n\nTurn 3",
         },
     ]
 
@@ -2559,14 +2559,12 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         str(part[1]) for part in sys_wire[0] if isinstance(part, list) and len(part) > 1
     ]
     assert static_agents in sys_texts
-    assert review_neg in sys_texts
-    assert custom_v2 in sys_texts
+    assert review_neg not in sys_texts
+    assert custom_v2 not in sys_texts
     assert rework_new in sys_texts
     assert runtime_ctx in sys_texts
     assert rework_old not in sys_texts
     assert custom_v1 not in sys_texts
-    assert sys_texts.index(review_neg) < sys_texts.index(custom_v2)
-    assert sys_texts.index(custom_v2) < sys_texts.index(rework_new)
     assert sys_texts.index(rework_new) < sys_texts.index(runtime_ctx)
 
     contents_wire = req_wire[1]
@@ -2578,4 +2576,42 @@ def test_aistudio_reminder_last_wins_replacement_and_tail_order() -> None:
         if isinstance(part, list) and len(part) > 1 and isinstance(part[1], str)
     ]
     assert all("New rework text." not in t for t in all_user_texts)
+    assert any("Custom v1." in t for t in all_user_texts)
+    assert any("Custom v2." in t for t in all_user_texts)
+    assert any("Non-VE word boundary block." in t for t in all_user_texts)
+
+    # AI Studio channel: job_notice + dynamic reminder must not leak into merged_user_buffer; non-mid-turn pure dynamic reminder stays delivered
+    ais_jn_text = (
+        "Background job job_512 finished [status: completed]. "
+        "Read its output with job_output."
+    )
+    ais_dyn_rem = (
+        "<system-reminder>[VE Subagent Failure Redline (impl-lead)]\n"
+        "Inspect failure.\n"
+        "</system-reminder>"
+    )
+    ais_jn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Start work"},
+        {"role": "assistant", "content": "Work done."},
+        {"role": "user", "content": f"{ais_jn_text}\n\n{ais_dyn_rem}"},
+        {"role": "user", "content": ais_dyn_rem},
+    ]
+    ais_turns, _, _ = (
+        _m_ve_gemini_aistudio_runtime._ais_rebuild_history_turns_from_messages(
+            ais_jn_msgs,
+            cur_user_text="",
+            cur_reasoning_text="",
+            cur_answer_text="",
+            in_tok=10,
+            reason_tok=1,
+            out_tok=1,
+        )
+    )
+    jn_user_texts = [
+        str(chunk[0] or "")
+        for chunk in ais_turns
+        if isinstance(chunk, list) and len(chunk) > 8 and chunk[8] == "user"
+    ]
+    assert all("job_512" not in t for t in jn_user_texts)
+    assert any("Inspect failure." in t for t in jn_user_texts)
     assert all("Old rework text." not in t for t in all_user_texts)

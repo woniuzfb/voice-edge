@@ -621,6 +621,432 @@ def test_dynamic_reminder_background_and_ert_send_failed_partial_rollback() -> N
             f"bg_parent_inv.result_str not rolled back: {bg_parent.result_str!r}"
         )
 
+        # Part 3: Relay Path A (execute_mcp reprojection preserves harness_notice & single output) & Path B
+        def _run_reconcile_with_outputs(
+            target_actor: _m_ve_gemini_robin_actor._RobinRunActor,
+            batch_outputs: list[dict[str, object]],
+        ) -> _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile:
+            def _fake_ext(
+                _msgs: object, pending_tool_calls: object = None
+            ) -> list[dict[str, object]]:
+                _ = (_msgs, pending_tool_calls)
+                return [dict(o) for o in batch_outputs]
+
+            orig_ext = _m_ve_gemini_robin_actor._robin_extract_delta_tool_outputs
+            _ve_patch_global("_robin_extract_delta_tool_outputs", _fake_ext)
+            try:
+                return target_actor._robin_reconcile_dsh_tool_outputs([])
+            finally:
+                _ve_patch_global("_robin_extract_delta_tool_outputs", orig_ext)
+
+        actor4 = _dr_make_submit_actor("run_dyn_relay_4")
+        actor4.run.detected_model_downgrade = True
+        actor4.run.model_downgrade_notice = "Relay downgrade notice."
+        actor4.run.model_downgrade_notice_delivered = False
+        ledger4 = actor4.run.tool_ledger
+        assert ledger4 is not None
+
+        inv_rel_read = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_rel_read",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_read",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_read",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="DISPATCHED",
+        )
+        ledger4.invocations[inv_rel_read.invocation_id] = inv_rel_read
+        ledger4.by_public_id[inv_rel_read.public_tool_call_id] = inv_rel_read
+        actor4.run.robin_step_count = 999
+        rec_rel_a = _run_reconcile_with_outputs(
+            actor4,
+            [
+                {
+                    "tool_call_id": "tc_rel_read",
+                    "id": "tc_rel_read",
+                    "name": "read",
+                    "output": "relay file content",
+                    "_orig_call_name": "client:execute_mcp",
+                    "_mcp_tool": "read",
+                    "_spliced_user_notice": "Existing relay notice",
+                }
+            ],
+        )
+        assert rec_rel_a.downgrade_notice_channel == "relay"
+        assert len(rec_rel_a.relay_deliveries) == 1
+        rel_a_dict = rec_rel_a.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in rel_a_dict
+        assert (
+            str(rel_a_dict.get("output") or "").count("--- [Harness Notice] ---") == 1
+        )
+        assert "Existing relay notice" in str(rel_a_dict.get("output") or "")
+        assert "Relay downgrade notice." in str(rel_a_dict.get("output") or "")
+        assert str(rel_a_dict.get("harness_notice") or "").strip(), (
+            "step governance harness_notice must survive Relay Path A reprojection"
+        )
+
+        # Relay Path B (end-to-end via _robin_reconcile_dsh_tool_outputs):
+        # B1: carrier/bg-only delivery without prior harness_user_notice
+        inv_rel_bg1 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_rel_bg1",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_bg1",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_bg1",
+            orig_call_name="client:run_command",
+            dsh_tool_name="bash",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="BACKGROUNDED",
+            bg_command_id="cmd_rel_bg1",
+            bg_job_id="job_rel_bg1",
+            carrier_call_name="client:command_status",
+            carrier_call_id="rc_car_bg1",
+        )
+        ledger4.invocations[inv_rel_bg1.invocation_id] = inv_rel_bg1
+        ledger4.by_public_id[inv_rel_bg1.public_tool_call_id] = inv_rel_bg1
+        rec_rel_b1 = _run_reconcile_with_outputs(
+            actor4,
+            [
+                {
+                    "tool_call_id": "tc_rel_bg1",
+                    "id": "tc_rel_bg1",
+                    "name": "bash",
+                    "output": "[still running after 5s]\nThe command keeps running in the background.",
+                    "_orig_call_name": "client:run_command",
+                }
+            ],
+        )
+        assert rec_rel_b1.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b1.relay_deliveries) == 1
+        assert (
+            str(
+                rec_rel_b1.relay_deliveries[0].result_dict.get("harness_user_notice")
+                or ""
+            )
+            == "--- [Harness Notice] ---\nRelay downgrade notice."
+        )
+
+        # B2: carrier/bg-only delivery with pre-existing harness_user_notice merges with \n\n
+        inv_rel_bg2 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_rel_bg2",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_bg2",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_bg2",
+            orig_call_name="client:run_command",
+            dsh_tool_name="bash",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="BACKGROUNDED",
+            bg_command_id="cmd_rel_bg2",
+            bg_job_id="job_rel_bg2",
+            carrier_call_name="client:command_status",
+            carrier_call_id="rc_car_bg2",
+        )
+        ledger4.invocations[inv_rel_bg2.invocation_id] = inv_rel_bg2
+        ledger4.by_public_id[inv_rel_bg2.public_tool_call_id] = inv_rel_bg2
+        orig_build_cs = ledger4._build_command_status_result_dict
+
+        def _build_cs_with_existing_hn(
+            inv_arg: _m_ve_gemini_robin_tool_ledger._RobinToolInvocation,
+            *,
+            call_name: str = "command_status",
+            mcp_tool_name: str = "",
+            max_output_chars: int = 0,
+            extra_message: str = "",
+            done: bool = True,
+        ) -> dict[str, object]:
+            res_d: dict[str, object] = dict(
+                orig_build_cs(
+                    inv_arg,
+                    call_name=call_name,
+                    mcp_tool_name=mcp_tool_name,
+                    max_output_chars=max_output_chars,
+                    extra_message=extra_message,
+                    done=done,
+                )
+            )
+            res_d["harness_user_notice"] = (
+                "--- [Harness Notice] ---\nPrior carrier notice"
+            )
+            return res_d
+
+        _dr_setattr(
+            ledger4, "_build_command_status_result_dict", _build_cs_with_existing_hn
+        )
+        try:
+            rec_rel_b2 = _run_reconcile_with_outputs(
+                actor4,
+                [
+                    {
+                        "tool_call_id": "tc_rel_bg2",
+                        "id": "tc_rel_bg2",
+                        "name": "bash",
+                        "output": "[still running after 5s]\nThe command keeps running in the background.",
+                        "_orig_call_name": "client:run_command",
+                    }
+                ],
+            )
+        finally:
+            _dr_setattr(ledger4, "_build_command_status_result_dict", orig_build_cs)
+        assert rec_rel_b2.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b2.relay_deliveries) == 1
+        assert (
+            str(
+                rec_rel_b2.relay_deliveries[0].result_dict.get("harness_user_notice")
+                or ""
+            )
+            == "--- [Harness Notice] ---\nPrior carrier notice\n\nRelay downgrade notice."
+        )
+
+        # B3: Non-shell execute_mcp Relay Path B fallback (zero monkeypatch)
+        inv_rel_b3 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_rel_b3",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_rel_b3",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_rel_b3",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        b3_err_msg = (
+            "Tool call result missing from client continuation; "
+            "aborted without replay to prevent duplicate execution."
+        )
+        rec_rel_b3 = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _m_ve_gemini_robin_tool_ledger._RobinRelayDelivery(
+                    inv=inv_rel_b3,
+                    result_dict={"status": "error", "error": b3_err_msg},
+                    is_error=True,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_rel_b3,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_rel_b3.downgrade_notice_channel == "relay"
+        assert len(rec_rel_b3.relay_deliveries) == 1
+        b3_dict = rec_rel_b3.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b3_dict
+        assert (
+            b3_dict.get("output") == "--- [Harness Notice] ---\nRelay downgrade notice."
+        )
+        assert b3_dict.get("error") == b3_err_msg
+
+        # B4: Relay Path B shell normalization for custom_mcp__*:bash and VEH:BASH
+        for b4_idx, b4_tool in enumerate(("custom_mcp__abc:bash", "VEH:BASH")):
+            inv_b4 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+                invocation_id=f"inv_b4_{b4_idx}",
+                run_id=actor4.run.run_id,
+                wire_call_id=f"rc_b4_{b4_idx}",
+                wire_call_id_present=True,
+                public_tool_call_id=f"tc_b4_{b4_idx}",
+                orig_call_name="client:execute_mcp",
+                dsh_tool_name=b4_tool,
+                orig_args={},
+                adapted_args={},
+                source="relay",
+                status="REPORTED",
+            )
+            rec_b4 = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+                status="ok",
+                relay_deliveries=[
+                    _m_ve_gemini_robin_tool_ledger._RobinRelayDelivery(
+                        inv=inv_b4,
+                        result_dict={"output": "Shell result."},
+                        is_error=False,
+                    )
+                ],
+            )
+            actor4._finalize_batch_delivery_reconcile(
+                _RobinRunActor._ReconcileDshState(
+                    rec=rec_b4,
+                    pending=[],
+                    ledger=ledger4,
+                )
+            )
+            assert rec_b4.downgrade_notice_channel == "relay"
+            assert len(rec_b4.relay_deliveries) == 1
+            b4_dict = rec_b4.relay_deliveries[0].result_dict
+            assert (
+                b4_dict.get("harness_user_notice")
+                == "--- [Harness Notice] ---\nRelay downgrade notice."
+            )
+            assert "--- [Harness Notice] ---" not in str(b4_dict.get("output") or "")
+
+        # B5: Relay Path B non-shell fallback merges pre-existing harness_user_notice losslessly
+        inv_b5 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_b5",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_b5",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_b5",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        rec_b5 = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _m_ve_gemini_robin_tool_ledger._RobinRelayDelivery(
+                    inv=inv_b5,
+                    result_dict={
+                        "output": "Tool body.",
+                        "harness_user_notice": (
+                            "--- [Harness Notice] ---\nExisting user notice."
+                        ),
+                    },
+                    is_error=False,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_b5,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_b5.downgrade_notice_channel == "relay"
+        b5_dict = rec_b5.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b5_dict
+        b5_out = str(b5_dict.get("output") or "")
+        assert b5_out.count("--- [Harness Notice] ---") == 1
+        assert "Existing user notice.\n\nRelay downgrade notice." in b5_out
+
+        # B6: Relay Path B non-shell fallback preserves notice header even when tool output literally contains the marker
+        inv_b6 = _m_ve_gemini_robin_tool_ledger._RobinToolInvocation(
+            invocation_id="inv_b6",
+            run_id=actor4.run.run_id,
+            wire_call_id="rc_b6",
+            wire_call_id_present=True,
+            public_tool_call_id="tc_b6",
+            orig_call_name="client:execute_mcp",
+            dsh_tool_name="read",
+            orig_args={},
+            adapted_args={},
+            source="relay",
+            status="REPORTED",
+        )
+        rec_b6 = _m_ve_gemini_robin_tool_ledger._RobinToolOutputReconcile(
+            status="ok",
+            relay_deliveries=[
+                _m_ve_gemini_robin_tool_ledger._RobinRelayDelivery(
+                    inv=inv_b6,
+                    result_dict={
+                        "output": "Literal doc line: --- [Harness Notice] --- in source file."
+                    },
+                    is_error=False,
+                )
+            ],
+        )
+        actor4._finalize_batch_delivery_reconcile(
+            _RobinRunActor._ReconcileDshState(
+                rec=rec_b6,
+                pending=[],
+                ledger=ledger4,
+            )
+        )
+        assert rec_b6.downgrade_notice_channel == "relay"
+        b6_dict = rec_b6.relay_deliveries[0].result_dict
+        assert "harness_user_notice" not in b6_dict
+        b6_out = str(b6_dict.get("output") or "")
+        assert b6_out.endswith("\n\n--- [Harness Notice] ---\nRelay downgrade notice.")
+        assert b6_out.count("--- [Harness Notice] ---") == 2
+
+        # Part 5: Post-tool pure dynamic <system-reminder> turn-boundary & aborted-tool regression checks
+        msgs_p11: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1 prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_p11_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_p11_1",
+                "name": "bash",
+                "content": "ok",
+            },
+            {
+                "role": "user",
+                "content": (
+                    "<system-reminder>Time sampled while preparing turn 2, step 1: 2026-01-01T00:00:00Z</system-reminder>\n\n"
+                    "<system-reminder>[VE Subagent Progress]\nNew turn pure reminder.\n</system-reminder>"
+                ),
+            },
+        ]
+        tv_p11 = _m_ve_gemini_robin_payload._gemini_parse_transcript(msgs_p11)
+        assert tv_p11.is_tool_continuation is False
+        assert tv_p11.effective_last_role == "user"
+        assert any("New turn pure reminder." in t for t in tv_p11.tail_human_user_texts)
+
+        msgs_p12: list[dict[str, object]] = [
+            {"role": "user", "content": "Turn 1 prompt"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_p12_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_p12_1",
+                "name": "bash",
+                "content": "Error: Tool call aborted.",
+            },
+            {
+                "role": "user",
+                "content": "<system-reminder>[VE Subagent Progress]\nPost-abort reminder.\n</system-reminder>",
+            },
+        ]
+        tv_p12 = _m_ve_gemini_robin_payload._gemini_parse_transcript(msgs_p12)
+        assert tv_p12.is_tool_continuation is False
+        assert tv_p12.effective_last_role == "user"
+        assert any("Post-abort reminder." in t for t in tv_p12.tail_human_user_texts)
+        human_idx_p12 = _m_ve_gemini_robin_payload._robin_effective_human_user_indices(
+            msgs_p12
+        )
+        assert 3 in human_idx_p12, f"expected index 3 in {human_idx_p12!r}"
+        actor4.run.initial_messages = list(msgs_p12[:3])
+        steer_txt_p12, _ = (
+            _m_ve_gemini_robin_payload._robin_extract_concurrent_steer_delta(
+                msgs_p12, tv_p12, actor4.run
+            )
+        )
+        assert "Post-abort reminder." in steer_txt_p12
+
     _dr_run_async_with_task_guard(
         _run(),
         test_id="test_dynamic_reminder_background_and_ert_send_failed_partial_rollback",
@@ -917,40 +1343,44 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
     clean_turns, prompt_blocks = (
         _m_ve_gemini_common_store._robin_partition_dsh_messages(messages)
     )
-    assert clean_turns == [
-        ("user", "Turn 1 request"),
-        ("assistant", "Turn 1 answer."),
-        ("user", "Turn 2 request"),
-        ("assistant", "Turn 2 answer."),
-        ("user", "Turn 3 request"),
-        ("assistant", "Turn 3 answer."),
-        ("user", "Turn 4 request"),
-    ]
+    assert len(clean_turns) == 7
+    assert clean_turns[0] == ("user", "Turn 1 request")
+    assert clean_turns[1] == ("assistant", "Turn 1 answer.")
+    assert clean_turns[2][0] == "user"
+    assert "Custom body v1." in clean_turns[2][1]
+    assert "Word-boundary negative sample 1." in clean_turns[2][1]
+    assert "Word-boundary negative sample 2." in clean_turns[2][1]
+    assert "Turn 2 request" in clean_turns[2][1]
+    assert "Legacy rework body v1." not in clean_turns[2][1]
+    assert clean_turns[3] == ("assistant", "Turn 2 answer.")
+    assert clean_turns[4][0] == "user"
+    assert "Custom body v2." in clean_turns[4][1]
+    assert "Turn 3 request" in clean_turns[4][1]
+    assert "Mid rework body v2." not in clean_turns[4][1]
+    assert clean_turns[5] == ("assistant", "Turn 3 answer.")
+    assert clean_turns[6] == ("user", "Turn 4 request")
     assert prompt_blocks[-1] == turn3_rt
     assert prompt_blocks[-2] == rework_new, (
         f"latest ve-impl-rework block must sit immediately before runtime context: {prompt_blocks!r}"
-    )
-    assert prompt_blocks[-3] == custom_v2, (
-        f"latest whitespace-normalized custom block must be moved to tail before rework_new: {prompt_blocks!r}"
     )
     joined_prompt = "\n\n".join(prompt_blocks)
     assert "Legacy rework body v1." not in joined_prompt
     assert "Mid rework body v2." not in joined_prompt
     assert "Latest rework body v3." in joined_prompt
     assert "Custom body v1." not in joined_prompt
-    assert "Custom body v2." in joined_prompt
+    assert "Custom body v2." not in joined_prompt
     assert "Static workspace rule." in joined_prompt
     assert "<available_skills>" in joined_prompt
     assert static_bracketed_ws in prompt_blocks
-    assert save_neg in prompt_blocks
-    assert review_neg in prompt_blocks
+    assert save_neg not in prompt_blocks
+    assert review_neg not in prompt_blocks
 
     # Identical re-injection of a keyed block still moves it to the tail
     re_inject_blocks: list[str] = [rework_mid, save_neg]
     _m_ve_gemini_common_store._dsh_upsert_reminder_block(re_inject_blocks, rework_mid)
     assert re_inject_blocks == [save_neg, rework_mid]
 
-    # Payload path: reminder stays in prompt_context and never enters query_text
+    # Payload path: persistent protocol stays in prompt_context and never enters _ve_query_text
     spec = _m_ve_gemini_common_models.GeminiModelSpec(
         public_id="gemini:gemini-4-neon",
         model_slug="gemini-4-neon",
@@ -961,15 +1391,13 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
     assert "Latest rework body v3." in robin_prompt_ctx
     assert "Legacy rework body v1." not in robin_prompt_ctx
     assert "Mid rework body v2." not in robin_prompt_ctx
-    assert "Custom body v2." in robin_prompt_ctx
+    assert "Custom body v2." not in robin_prompt_ctx
     assert "Custom body v1." not in robin_prompt_ctx
-    assert robin_prompt_ctx.index("Custom body v2.") < robin_prompt_ctx.index(
-        "Latest rework body v3."
-    )
     assert robin_prompt_ctx.index("Latest rework body v3.") < robin_prompt_ctx.index(
         "Current VEH file policy: danger-full-access."
     )
-    payload_query = str(payload.get("query_text") or "")
+    payload_query = str(payload.get("_ve_query_text") or "")
+    assert "Turn 4 request" in payload_query
     assert "Latest rework body v3." not in payload_query
     assert "[VE impl-lead Post-Finalize Rework Protocol]" not in payload_query
 
@@ -993,6 +1421,246 @@ def test_dynamic_reminder_last_wins_slot_replacement_and_boundaries() -> None:
         )
         is None
     )
+    # Inline mention of </system-reminder> still yields slot key; standalone tag line / full nested returns None
+    assert (
+        rk(
+            "<system-reminder>\n"
+            "[VE Workflow Protocol]\n"
+            "Never output literal </system-reminder> in prose.\n"
+            "</system-reminder>"
+        )
+        == "header:ve workflow protocol"
+    )
+    assert (
+        rk(
+            "<system-reminder>\n"
+            "[VE Workflow Protocol]\n"
+            "</system-reminder>\n"
+            "extra\n"
+            "</system-reminder>"
+        )
+        is None
+    )
+
+    # Whitelist persistent header: protocol blocks strip + last-wins; protocol + transient word stays in user text
+    proto_v1 = (
+        "<system-reminder>\n[VE Workflow Protocol]\nProto v1.\n</system-reminder>"
+    )
+    proto_v2 = (
+        "<system-reminder>\n[VE Workflow Protocol]\nProto v2.\n</system-reminder>"
+    )
+    veh_proto = (
+        "<system-reminder>\n[VEH Session Protocol]\nVEH proto.\n</system-reminder>"
+    )
+    proto_notice_neg = (
+        "<system-reminder>\n"
+        "[VE Workflow Protocol Notice]\n"
+        "Transient notice must stay in user text.\n"
+        "</system-reminder>"
+    )
+    proto_turns, proto_ctx = _m_ve_gemini_common_store._robin_partition_dsh_messages(
+        [
+            {"role": "user", "content": f"{proto_v1}\n\n{veh_proto}\n\nT1"},
+            {"role": "assistant", "content": "A1"},
+            {"role": "user", "content": f"{proto_v2}\n\n{proto_notice_neg}\n\nT2"},
+        ]
+    )
+    assert proto_turns[0] == ("user", "T1")
+    assert "Transient notice must stay in user text." in proto_turns[2][1]
+    assert "Proto v2." not in proto_turns[2][1]
+    assert proto_v2 in proto_ctx and veh_proto in proto_ctx
+    assert proto_v1 not in proto_ctx and proto_notice_neg not in proto_ctx
+
+    # NEW_CONVERSATION_TURN standalone transient Redline block (no tail_tool_outputs, no Time sampled boundary)
+    redline_blk = (
+        "<system-reminder>\n"
+        "[VE Subagent Failure Redline (impl-lead)]\n"
+        "Worker crashed; inspect immediately.\n"
+        "</system-reminder>"
+    )
+    redline_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Initial task"},
+        {"role": "assistant", "content": "Completed initial task."},
+        {"role": "user", "content": redline_blk},
+    ]
+    redline_tv = _m_ve_gemini_robin_payload._gemini_parse_transcript(redline_msgs)
+    assert redline_tv.tail_human_user_texts
+    assert (
+        "[VE Subagent Failure Redline (impl-lead)]"
+        in redline_tv.tail_human_user_texts[0]
+    )
+    assert redline_tv.is_tool_continuation is False
+    redline_payload = _gemini_base_payload(
+        spec, {"model": spec.public_id}, redline_msgs
+    )
+    assert "[VE Subagent Failure Redline (impl-lead)]" in str(
+        redline_payload.get("_ve_query_text") or ""
+    )
+    assert "[VE Subagent Failure Redline (impl-lead)]" not in str(
+        redline_payload.get("_ve_robin_prompt_context") or ""
+    )
+
+    # Tool continuation: job_notice + dynamic reminder (normal & aborted) and post-turn BG_JOB_NOTICE
+    jn_text = (
+        "Background job job_777 finished [status: completed]. "
+        "Read its output with job_output."
+    )
+    dyn_sec = "<system-reminder>Dynamic secret payload</system-reminder>"
+    for tool_body, expect_secret in (
+        ("command ok", True),
+        ("The user cancelled this tool call.", False),
+    ):
+        jn_msgs: list[dict[str, object]] = [
+            {"role": "user", "content": "Run job"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_jn_1",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc_jn_1",
+                "name": "bash",
+                "content": tool_body,
+            },
+            {"role": "user", "content": f"{jn_text}\n\n{dyn_sec}"},
+        ]
+        mid_idx = _m_ve_gemini_common_store._robin_identify_mid_turn_user_indices(
+            jn_msgs
+        )
+        assert 3 in mid_idx
+        jn_tv = _m_ve_gemini_robin_payload._gemini_parse_transcript(jn_msgs)
+        assert (
+            jn_tv.msg_tags[3]
+            == _m_ve_gemini_robin_payload.TranscriptMsgTag.MID_TURN_SPLICED_USER
+        )
+        assert not jn_tv.tail_human_user_texts
+        assert any(jn_text in t for t in jn_tv.tail_spliced_user_texts)
+        if expect_secret:
+            assert any(
+                "Dynamic secret payload" in t for t in jn_tv.tail_spliced_user_texts
+            )
+        else:
+            assert all(
+                "Dynamic secret payload" not in t for t in jn_tv.tail_spliced_user_texts
+            )
+
+    post_turn_jn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": f"{jn_text}\n\n{dyn_sec}"},
+    ]
+    post_turn_tv = _m_ve_gemini_robin_payload._gemini_parse_transcript(
+        post_turn_jn_msgs
+    )
+    assert (
+        post_turn_tv.msg_tags[2]
+        == _m_ve_gemini_robin_payload.TranscriptMsgTag.BG_JOB_NOTICE
+    )
+    assert post_turn_tv.is_post_turn_notice_only is True
+    assert post_turn_tv.prior_turns == [("user", "Hello"), ("assistant", "Done.")]
+    assert redline_tv.effective_last_role == "user"
+
+    # AI Studio tool continuation with trailing pure dynamic reminder keeps effective_last_role != "user" & is_tool_continuation=True
+    ais_cont_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Run step"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_ais_c1",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": "<system-reminder>[Step Budget Notice]\nWrap up.\n</system-reminder>",
+        },
+    ]
+    ais_cont_tv = _m_ve_gemini_robin_payload._gemini_parse_transcript(
+        ais_cont_msgs, backend="aistudio"
+    )
+    assert ais_cont_tv.effective_last_role != "user"
+    assert ais_cont_tv.is_tool_continuation is True
+    assert not ais_cont_tv.tail_human_user_texts
+
+    # _dsh_has_prior_turn ignores pure dynamic <system-reminder> on Turn 1
+    turn1_dyn_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "First question"},
+        {
+            "role": "user",
+            "content": (
+                "<system-reminder>The following information describes your current session:\n"
+                "Current VEH file policy: danger-full-access.\n</system-reminder>\n\n"
+                "<system-reminder>[Step Budget Notice]\nKeep going.\n</system-reminder>"
+            ),
+        },
+    ]
+    assert _m_ve_gemini_common_store._dsh_has_prior_turn(turn1_dyn_msgs) is False
+
+    # _dsh_normalize_first_user_fingerprint & _dsh_boot_key ignore leading dynamic <system-reminder>
+    plain_q = "Check deployment health"
+    prefixed_q = (
+        "<system-reminder>[Step Budget Notice]\nLimit steps.\n</system-reminder>\n\n"
+        f"{plain_q}"
+    )
+    assert _m_ve_gemini_common_store._dsh_normalize_first_user_fingerprint(
+        prefixed_q
+    ) == _m_ve_gemini_common_store._dsh_normalize_first_user_fingerprint(plain_q)
+    assert _m_ve_gemini_common_store._dsh_boot_key(
+        "p_1", prefixed_q
+    ) == _m_ve_gemini_common_store._dsh_boot_key("p_1", plain_q)
+
+    # Compaction trailing_u with job_notice + dynamic reminder is not misclassified as human turn
+    comp_jn_msg = (
+        f"<compacted-summary>Summary body</compacted-summary>\n\n{jn_text}\n\n{dyn_sec}"
+    )
+    comp_turns, _ = _m_ve_gemini_common_store._robin_partition_dsh_messages(
+        [{"role": "user", "content": comp_jn_msg}]
+    )
+    assert len(comp_turns) == 1
+    assert "job_777" not in comp_turns[0][1]
+
+    # Pure dynamic <system-reminder> + non-boundary Time sampled after tool stays tool continuation
+    cont_msgs: list[dict[str, object]] = [
+        {"role": "user", "content": "Step 1"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_cont_1",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "tc_cont_1",
+            "name": "read",
+            "content": "file ok",
+        },
+        {
+            "role": "user",
+            "content": (
+                "<system-reminder>Time sampled while preparing turn 2, step 2: 2026-01-01T00:00:00Z</system-reminder>\n\n"
+                "<system-reminder>[Step Budget Notice]\nUse remaining steps carefully.\n</system-reminder>"
+            ),
+        },
+    ]
+    cont_tv = _m_ve_gemini_robin_payload._gemini_parse_transcript(cont_msgs)
+    assert cont_tv.is_tool_continuation is True
+    assert not cont_tv.tail_human_user_texts
     assert (
         rk(
             "<system-reminder>\n[Custom Header]\n"

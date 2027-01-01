@@ -2430,7 +2430,7 @@ def test_robin_concurrent_steer_delta_isolation_and_boundaries() -> None:
         {"role": "system", "content": "System delta 8b"},
         {
             "role": "user",
-            "content": "<system-reminder>Dynamic environment update</system-reminder>",
+            "content": "<system-reminder>\nCurrent sandbox mode: workspace-write\n</system-reminder>",
         },
         {"role": "user", "content": "Old turn u1_8b"},
         {"role": "user", "content": "Reminder-shifted steer u2_8b"},
@@ -2450,6 +2450,58 @@ def test_robin_concurrent_steer_delta_isolation_and_boundaries() -> None:
     assert q_8b == "Reminder-shifted steer u2_8b"
     assert "Old turn u1_8b" not in q_8b
     assert not atts_8b
+
+    # 8(c): job_notice + dynamic reminder & pure dynamic reminder in tool continuation are NOT treated as human steer
+    init_8c: list[dict[str, object]] = [
+        {"role": "user", "content": "Run background task"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_8c_1",
+                    "type": "function",
+                    "function": {"name": "bash", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "tc_8c_1",
+            "name": "bash",
+            "content": "started ok",
+        },
+    ]
+    steer_8c: list[dict[str, object]] = [
+        *init_8c,
+        {
+            "role": "user",
+            "content": (
+                "Background job job_888 finished [status: completed]. "
+                "Read its output with job_output.\n\n"
+                "<system-reminder>[Step Budget Notice]\nWrap up soon.\n</system-reminder>"
+            ),
+        },
+        {
+            "role": "user",
+            "content": "<system-reminder>[VE Subagent Progress]\nStill running.\n</system-reminder>",
+        },
+    ]
+    assert _m_ve_gemini_robin_payload._robin_effective_human_user_indices(steer_8c) == [
+        0
+    ]
+    run_8c = _make_active_run(
+        run_id="run_delta_case8c",
+        boot_key="bk_delta_8c",
+        conv_id="c_delta_8c",
+        req_id="r_delta_8c",
+        initial_messages=init_8c,
+    )
+    tv_8c = _m_ve_gemini_robin_payload._gemini_parse_transcript(steer_8c)
+    q_8c, atts_8c = _m_ve_gemini_robin_payload._robin_extract_concurrent_steer_delta(
+        steer_8c, tv_8c, run_8c
+    )
+    assert q_8c == "" and not atts_8c
 
     # Clean up any session cache entries created by _SF46_CRED_ID
     with _m_ve_gemini_robin_state._ROBIN_SESSION_STATE_LOCK:
