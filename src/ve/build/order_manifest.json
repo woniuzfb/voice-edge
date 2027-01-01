@@ -1,5 +1,5 @@
 {
-  "total_nodes": 3033,
+  "total_nodes": 3049,
   "nodes": [
     {
       "module": "ve.core.compat",
@@ -7315,10 +7315,6 @@
     },
     {
       "module": "ve.gemini.common.store",
-      "key": "_DSH_RUNTIME_CONTEXT_HEADER_RE"
-    },
-    {
-      "module": "ve.gemini.common.store",
       "key": "_DSH_TIME_CONTEXT_BLOCK_RE"
     },
     {
@@ -7424,6 +7420,74 @@
     {
       "module": "ve.gemini.common.store",
       "key": "_DSH_VE_WORD_BOUNDARY_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_WD_PATH_ATOM"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_CUR_WD_DECL_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_ALT_WD_DECL_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_WD_CHANGED_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_TIME_HDR_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_FILE_POLICY_LINE_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_SANDBOX_MODE_LINE_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_APPROVAL_PROMPTS_LINE_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_APPROVAL_POLICY_LINE_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_DSH_WS_POLICY_PATH_RE"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_classify_runtime_line"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_is_pure_runtime_block"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_scan_tail_runtime_offset"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_split_bare_runtime_chunks"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_classify_context_block"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_snapshot_has_valid_wd"
+    },
+    {
+      "module": "ve.gemini.common.store",
+      "key": "_dsh_extract_valid_wd_lines"
     },
     {
       "module": "ve.gemini.common.store",

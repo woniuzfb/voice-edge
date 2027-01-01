@@ -1864,6 +1864,8 @@ def _ais_build_contents_and_system(
     system_texts: list[str] = []
     reminder_blocks: list[str] = []
     latest_runtime_context = ""
+    latest_policy_notice = ""
+    latest_wd_notice = ""
     contents: list[list[Any]] = []
     pending_calls: list[dict[str, str]] = []
     pending_mid_turn_u_parts: list[list[Any]] = []
@@ -1887,12 +1889,43 @@ def _ais_build_contents_and_system(
         )
 
     def _record_context_blocks(ctx_list: list[str]) -> None:
-        nonlocal latest_runtime_context
+        nonlocal latest_runtime_context, latest_policy_notice, latest_wd_notice
         for c_blk in ctx_list:
-            low_c = c_blk.lower()
-            if _m_ve_gemini_common_store._dsh_is_runtime_policy_or_context_block(c_blk):
+            cls_blk = _m_ve_gemini_common_store._dsh_classify_context_block(c_blk)
+            if cls_blk == "policy_snapshot":
+                if _m_ve_gemini_common_store._dsh_snapshot_has_valid_wd(c_blk):
+                    latest_wd_notice = ""
+                elif not latest_wd_notice:
+                    prev_wd = (
+                        _m_ve_gemini_common_store._dsh_extract_valid_wd_lines(
+                            latest_policy_notice
+                        )
+                        if latest_policy_notice
+                        else ""
+                    ) or (
+                        _m_ve_gemini_common_store._dsh_extract_valid_wd_lines(
+                            latest_runtime_context
+                        )
+                        if latest_runtime_context
+                        else ""
+                    )
+                    if prev_wd:
+                        latest_wd_notice = prev_wd
                 latest_runtime_context = c_blk
-            elif "time sampled while preparing turn" in low_c:
+                latest_policy_notice = ""
+            elif cls_blk == "policy_notice":
+                if _m_ve_gemini_common_store._dsh_snapshot_has_valid_wd(c_blk):
+                    latest_wd_notice = ""
+                elif not latest_wd_notice and latest_policy_notice:
+                    prev_wd = _m_ve_gemini_common_store._dsh_extract_valid_wd_lines(
+                        latest_policy_notice
+                    )
+                    if prev_wd:
+                        latest_wd_notice = prev_wd
+                latest_policy_notice = c_blk
+            elif cls_blk == "wd_notice":
+                latest_wd_notice = c_blk
+            elif cls_blk == "time_ctx":
                 continue
             else:
                 _m_ve_gemini_common_store._dsh_upsert_reminder_block(
@@ -2118,6 +2151,10 @@ def _ais_build_contents_and_system(
             system_texts.append(rb)
     if latest_runtime_context and latest_runtime_context not in system_texts:
         system_texts.append(latest_runtime_context)
+    if latest_policy_notice and latest_policy_notice not in system_texts:
+        system_texts.append(latest_policy_notice)
+    if latest_wd_notice and latest_wd_notice not in system_texts:
+        system_texts.append(latest_wd_notice)
     if system_suffix.strip():
         system_texts.append(system_suffix.strip())
 

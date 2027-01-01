@@ -960,13 +960,8 @@ _DSH_SYSTEM_REMINDER_BLOCK_RE = re.compile(
     flags=re.DOTALL | re.IGNORECASE,
 )
 
-_DSH_RUNTIME_CONTEXT_HEADER_RE = re.compile(
-    r"(?:^|\n\n)(?:Current\s+runtime\s+context\.|Current\s+(?:VEH|DSH)\s+file\s+policy:|Approval\s+policy:|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session).*",
-    flags=re.DOTALL | re.IGNORECASE,
-)
-
 _DSH_TIME_CONTEXT_BLOCK_RE = re.compile(
-    r"(?:^|\n\n)Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:[^\n]*(?:\n(?:Browser\s+time\s+zone\s+for\s+this\s+request:[^\n]*|Elapsed\s+since\s+the\s+preceding\s+(?:model-visible\s+message|step\s+context):[^\n]*))*",
+    r"(?:^|\r?\n\r?\n)Time[ \t]+sampled[ \t]+while[ \t]+preparing[ \t]+turn[ \t]+\d+,[ \t]*step[ \t]+\d+:[^\r\n]*(?:\r?\n(?:Browser[ \t]+time[ \t]+zone[ \t]+for[ \t]+this[ \t]+request:[^\r\n]*|Elapsed[ \t]+since[ \t]+the[ \t]+preceding[ \t]+(?:model-visible[ \t]+message|step[ \t]+context):[^\r\n]*))*",
     flags=re.IGNORECASE,
 )
 
@@ -981,10 +976,12 @@ _DSH_ANY_STEP1_TIME_CTX_RE = re.compile(
 )
 
 _DSH_APPROVAL_POLICY_CHANGED_FULL_RE = re.compile(
-    r"^\s*(?:"
-    r'The\s*approval\s+policy\s+changed\s+from\s+"[^"]*"\s+to\s+"[^"]+"\s*(?:\(changed\s+by\s+the\s+user\))?'
-    r'|The\s+user\s+changed\s+the\s+approval\s+policy\s+from\s+"[^"]*"\s+to\s+"[^"]+"'
-    r")\.?\s*$",
+    r"^[ \t]*(?:The[ \t]*approval[ \t]+policy[ \t]+changed|The[ \t]+user[ \t]+changed[ \t]+the[ \t]+approval[ \t]+policy)"
+    r'[ \t]+from[ \t]+"[^"\r\n]*"[ \t]+to[ \t]+"'
+    r"(?P<target>read-only|workspace-write|danger-full-access|auto-review|auto|never|ask|on-request"
+    r"|never[ \t]+ask[ \t]+the[ \t]+user[ \t]+for[ \t]+approval"
+    r'|ask[ \t]+the[ \t]+user[ \t]+for[ \t]+approval)"'
+    r"(?:[ \t]*\(changed[ \t]+by[ \t]+the[ \t]+user\))?\.?[ \t]*$",
     flags=re.IGNORECASE,
 )
 
@@ -1213,36 +1210,333 @@ _DSH_REMINDER_BRACKET_HEADER_RE = re.compile(r"^\[([^\[\]\r\n]{3,120})\]$")
 
 _DSH_VE_WORD_BOUNDARY_RE = re.compile(r"\bve\b")
 
+_DSH_WD_PATH_ATOM = (
+    r'(?:"(?:/|~(?:/|(?=")))[^"\r\n]*"'
+    r"|'(?:/|~(?:/|(?=')))[^'\r\n]*'"
+    r"|`(?:/|~(?:/|(?=`)))[^`\r\n]*`"
+    r'|(?:/|~(?:/|(?=\.?[ \t]*$)))[^\s"\'<>`,;()]*)'
+)
 
-def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
-    """Return True when a `<system-reminder>` block is static workspace/skill or runtime/time context."""
-    if _dsh_is_runtime_policy_or_context_block(blk):
-        return True
-    inner = re.sub(
-        r"^\s*<system-reminder>\s*|\s*</system-reminder>\s*$",
-        "",
-        blk,
-        flags=re.DOTALL | re.IGNORECASE,
-    ).strip()
-    if not inner:
-        return True
-    low = inner.lower()
-    first_line = inner.splitlines()[0].strip().lower()
-    if "time sampled while preparing turn" in low:
-        return True
+_DSH_CUR_WD_DECL_RE = re.compile(
+    rf"^[ \t]*Current[ \t]+working[ \t]+directory[ \t]*:[ \t]*{_DSH_WD_PATH_ATOM}\.?[ \t]*$",
+    flags=re.IGNORECASE,
+)
+
+_DSH_ALT_WD_DECL_RE = re.compile(
+    rf"^[ \t]*(?:Working[ \t]+directory[ \t]*:[ \t]*{_DSH_WD_PATH_ATOM}\.?|Your[ \t]+working[ \t]+directory[ \t]+is[ \t]+{_DSH_WD_PATH_ATOM}\.?)[ \t]*$",
+    flags=re.IGNORECASE,
+)
+
+_DSH_WD_CHANGED_RE = re.compile(
+    r'^[ \t]*The[ \t]+working[ \t]+directory[ \t]+(?:changed[ \t]+from[ \t]+"[^"\r\n]*"[ \t]+to|is[ \t]+now)[ \t]+"(?:/|~(?:/|(?=")))[^"\r\n]*"(?:[ \t]*\(changed[ \t]+by[ \t]+the[ \t]+user\))?\.?[ \t]*$',
+    flags=re.IGNORECASE,
+)
+
+_DSH_TIME_HDR_RE = re.compile(
+    r"^[ \t]*Time[ \t]+sampled[ \t]+while[ \t]+preparing[ \t]+turn[ \t]+\d+,[ \t]*step[ \t]+\d+:",
+    flags=re.IGNORECASE,
+)
+
+_DSH_FILE_POLICY_LINE_RE = re.compile(
+    r"^[ \t]*Current[ \t]+(?:VEH|DSH)[ \t]+file[ \t]+policy:[ \t]*(read-only|workspace-write|danger-full-access)(?:\.?[ \t]*$|\.[ \t]+(?:The[ \t]+(?:VEH|DSH)[ \t]+file[ \t]+sandbox\b|Session[ \t]+workspace:|Any[ \t]+available[ \t]+operation\b|Files[ \t]+under\b|Only[ \t]+files[ \t]+under\b|Modifications[ \t]+are\b|You[ \t]+(?:can|may)\b))",
+    flags=re.IGNORECASE,
+)
+
+_DSH_SANDBOX_MODE_LINE_RE = re.compile(
+    r"^[ \t]*Current[ \t]+sandbox[ \t]+mode:[ \t]*(read-only|workspace-write|danger-full-access)\.?[ \t]*$",
+    flags=re.IGNORECASE,
+)
+
+_DSH_APPROVAL_PROMPTS_LINE_RE = re.compile(
+    r"^[ \t]*Approval[ \t]+prompts[ \t]+are[ \t]+(disabled|enabled)[ \t]+in[ \t]+this[ \t]+session(?:\.?[ \t]*$|(?:\.[ \t]+|:[ \t]+)(?:Actions[ \t]+that[ \t]+require[ \t]+approval\b|Operations[ \t]+that[ \t]+require[ \t]+approval\b|The[ \t]+(?:VEH|DSH)[ \t]+|You[ \t]+(?:can|may)\b|Do[ \t]+not[ \t]+request[ \t]+sandbox[ \t]+escalation\b))",
+    flags=re.IGNORECASE,
+)
+
+_DSH_APPROVAL_POLICY_LINE_RE = re.compile(
+    r"^[ \t]*Approval[ \t]+policy:[ \t]*(ask|never|auto|auto-review|on-request)(?:\.?[ \t]*$|\.[ \t]+(?:Operations|Actions)[ \t]+that[ \t]+require[ \t]+approval\b)",
+    flags=re.IGNORECASE,
+)
+
+_DSH_WS_POLICY_PATH_RE = re.compile(
+    r'^[ \t]*Current[ \t]+(?:VEH|DSH)[ \t]+file[ \t]+policy:[ \t]*workspace-write\.[ \t]+(?=(?:The[ \t]+(?:VEH|DSH)[ \t]+file[ \t]+sandbox\b|Session[ \t]+workspace:|Any[ \t]+available[ \t]+operation\b|Files[ \t]+under\b|Only[ \t]+files[ \t]+under\b|Modifications[ \t]+are\b|You[ \t]+(?:can|may)\b))[^\r\n]*(?:under[ \t]+the[ \t]+)?session[ \t]+workspace:[ \t]*("(?:/|~(?:/|(?=")))[^"\r\n]*")',
+    flags=re.IGNORECASE,
+)
+
+
+def _dsh_classify_runtime_line(
+    line: str,
+    *,
+    include_changed: bool = False,
+    allow_space_wd: bool = False,
+) -> str:
+    """Classify a single line into an allowlisted runtime tag or empty string."""
+    stripped_low = line.strip().lower()
     if (
-        "the following workspace instructions may be relevant to your work" in low
+        not stripped_low
+        or stripped_low == "user:"
+        or stripped_low.startswith(
+            (
+                "browser time zone for this request:",
+                "elapsed since the preceding model-visible message:",
+                "elapsed since the preceding step context:",
+            )
+        )
+    ):
+        return "aux"
+    if (
+        re.match(
+            r"^[ \t]*Current[ \t]+runtime[ \t]+context(?:\.[ \t]*(?:This[ \t]+snapshot[ \t]+supersedes[ \t]+earlier[ \t]+runtime-context[ \t]+snapshots\.?)?|:[ \t]*)[ \t]*$",
+            line,
+            flags=re.IGNORECASE,
+        )
+        is not None
+        or re.match(
+            r"^[ \t]*The[ \t]+following[ \t]+information[ \t]+describes[ \t]+your[ \t]+current[ \t]+session(?:\.[ \t]*(?:It[ \t]+replaces[ \t]+earlier[ \t]+versions[ \t]+of[ \t]+this[ \t]+context\.?)?|:[ \t]*)[ \t]*$",
+            line,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    ):
+        return "snapshot_hdr"
+    if (
+        _DSH_APPROVAL_PROMPTS_LINE_RE.match(line) is not None
+        or _DSH_FILE_POLICY_LINE_RE.match(line) is not None
+        or _DSH_SANDBOX_MODE_LINE_RE.match(line) is not None
+        or _DSH_APPROVAL_POLICY_LINE_RE.match(line) is not None
+        or (
+            include_changed
+            and _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(line) is not None
+        )
+    ):
+        return "policy"
+    if "\\n" not in line and "\\r" not in line:
+        if _DSH_CUR_WD_DECL_RE.match(line) is not None or (
+            include_changed
+            and (
+                _DSH_ALT_WD_DECL_RE.match(line) is not None
+                or _DSH_WD_CHANGED_RE.match(line) is not None
+            )
+        ):
+            return "wd"
+        if allow_space_wd:
+            line_r = line.rstrip(" \t")
+            space_path_atom = (
+                r'(?:"(?:/|~(?:/|(?=")))[^"\r\n]*"'
+                r"|'(?:/|~(?:/|(?=')))[^'\r\n]*'"
+                r"|`(?:/|~(?:/|(?=`)))[^`\r\n]*`"
+                r'|(?:/|~(?:/|(?=\.?$)))[^\r\n"\'<>`,;()?!]*)'
+            )
+            m_sp = re.match(
+                rf"^[ \t]*Current[ \t]+working[ \t]+directory[ \t]*:[ \t]*({space_path_atom})\.?$",
+                line_r,
+                flags=re.IGNORECASE,
+            )
+            if m_sp is None and include_changed:
+                m_sp = re.match(
+                    rf"^[ \t]*(?:Working[ \t]+directory[ \t]*:[ \t]*({space_path_atom})\.?|Your[ \t]+working[ \t]+directory[ \t]+is[ \t]+({space_path_atom})\.?)$",
+                    line_r,
+                    flags=re.IGNORECASE,
+                )
+            if m_sp is not None:
+                cand_sp = (
+                    m_sp.group(1)
+                    if m_sp.lastindex == 1
+                    else (m_sp.group(1) or m_sp.group(2) or "")
+                ).strip()
+                is_q = (
+                    len(cand_sp) >= 2
+                    and cand_sp[0] in ('"', "'", "`")
+                    and cand_sp[-1] == cand_sp[0]
+                )
+                if is_q or re.search(r"\.[ \t]|[ \t]+-[ \t]+", cand_sp) is None:
+                    return "wd"
+    if _DSH_TIME_HDR_RE.match(line) is not None:
+        return "time"
+    return ""
+
+
+def _dsh_is_pure_runtime_block(
+    block_text: str,
+    *,
+    include_changed: bool = False,
+    allow_header_only: bool = False,
+) -> bool:
+    """Return True when all non-empty lines are allowlisted runtime lines with at least one primary line."""
+    has_primary = False
+    has_header = False
+    for ln in block_text.splitlines():
+        if not ln.strip():
+            continue
+        cls = _dsh_classify_runtime_line(ln, include_changed=include_changed)
+        if not cls:
+            return False
+        if cls in ("policy", "wd", "time"):
+            has_primary = True
+        elif cls == "snapshot_hdr":
+            has_header = True
+    return has_primary or (allow_header_only and has_header)
+
+
+def _dsh_scan_tail_runtime_offset(
+    seg_text: str, *, include_changed: bool = False
+) -> int | None:
+    """Scan backward over `seg_text` lines and return the start offset of a trailing pure runtime suffix."""
+    lines = seg_text.splitlines(keepends=True)
+    if not lines:
+        return None
+    offsets: list[int] = []
+    off = 0
+    for ln in lines:
+        offsets.append(off)
+        off += len(ln)
+    tail_start: int | None = None
+    for idx in range(len(lines) - 1, -1, -1):
+        l_start = offsets[idx]
+        ln_no_eol = lines[idx].rstrip("\r\n")
+        cls = _dsh_classify_runtime_line(ln_no_eol, include_changed=include_changed)
+        if cls in ("snapshot_hdr", "policy", "wd", "time"):
+            tail_start = l_start
+            continue
+        if cls == "aux":
+            stripped = ln_no_eol.strip()
+            if tail_start is not None and stripped and stripped.lower() != "user:":
+                tail_start = l_start
+            continue
+        break
+    if tail_start is not None and _dsh_is_pure_runtime_block(
+        seg_text[tail_start:],
+        include_changed=include_changed,
+        allow_header_only=False,
+    ):
+        return tail_start
+    return None
+
+
+def _dsh_split_bare_runtime_chunks(
+    blk: str, *, include_changed: bool = False
+) -> list[str]:
+    """Split a bare runtime block only when it mixes time lines with policy or working-directory lines."""
+    blk_s = blk.strip()
+    if not blk_s:
+        return []
+    line_classes: list[tuple[str, str]] = []
+    has_time = False
+    has_policy_or_wd = False
+    for ln in blk_s.splitlines():
+        cls = _dsh_classify_runtime_line(ln, include_changed=include_changed)
+        line_classes.append((ln, cls))
+        if cls == "time":
+            has_time = True
+        elif cls in ("policy", "wd"):
+            has_policy_or_wd = True
+    if not (has_time and has_policy_or_wd):
+        if _dsh_is_pure_runtime_block(
+            blk_s, include_changed=include_changed, allow_header_only=False
+        ):
+            return [blk_s]
+        return []
+    chunks: list[tuple[str, list[str]]] = []
+    pending_aux: list[str] = []
+    pending_hdr: list[str] = []
+    for ln, cls in line_classes:
+        stripped = ln.strip()
+        if not stripped or stripped.lower() == "user:":
+            continue
+        if cls == "snapshot_hdr":
+            if chunks and chunks[-1][0] == "non_time":
+                chunks[-1][1].append(ln)
+            else:
+                pending_hdr.append(ln)
+            continue
+        if cls == "aux":
+            if chunks and chunks[-1][0] == "time":
+                chunks[-1][1].append(ln)
+            else:
+                pending_aux.append(ln)
+            continue
+        if cls == "time":
+            if chunks and chunks[-1][0] == "time":
+                if pending_aux:
+                    chunks[-1][1].extend(pending_aux)
+                    pending_aux.clear()
+                chunks[-1][1].append(ln)
+            else:
+                grp_lines = [*pending_aux, ln]
+                pending_aux.clear()
+                chunks.append(("time", grp_lines))
+        else:
+            if chunks and chunks[-1][0] == "non_time":
+                if pending_hdr:
+                    chunks[-1][1].extend(pending_hdr)
+                    pending_hdr.clear()
+                chunks[-1][1].append(ln)
+            else:
+                grp_lines = [*pending_hdr, ln]
+                pending_hdr.clear()
+                chunks.append(("non_time", grp_lines))
+    result: list[str] = []
+    for _, grp_lines in chunks:
+        chunk_text = "\n".join(grp_lines).strip()
+        if chunk_text and _dsh_is_pure_runtime_block(
+            chunk_text,
+            include_changed=include_changed,
+            allow_header_only=False,
+        ):
+            result.append(chunk_text)
+    return result
+
+
+def _dsh_classify_context_block(block: str) -> str:
+    """Classify a `<system-reminder>` or bare runtime block into one of 6 allowlisted categories."""
+    s = block.strip()
+    if not s:
+        return "none"
+    is_reminder_wrapped = False
+    if s.lower().startswith("<system-reminder>"):
+        m_blk = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s)
+        if m_blk is None:
+            return "none"
+        inner = m_blk.group(1)
+        if _DSH_SYSTEM_REMINDER_BLOCK_RE.search(inner) is not None or any(
+            ln.strip().lower() in ("<system-reminder>", "</system-reminder>")
+            for ln in inner.splitlines()
+        ):
+            return "none"
+        inner = inner.strip()
+        is_reminder_wrapped = True
+    else:
+        inner = s
+    if not inner:
+        return "none"
+    non_empty = [ln for ln in inner.splitlines() if ln.strip()]
+    if not non_empty:
+        return "none"
+    low = inner.lower()
+    first_stripped = non_empty[0].strip()
+    first_line = first_stripped.lower()
+    if _DSH_REMINDER_BRACKET_HEADER_RE.match(first_stripped) is not None:
+        if (
+            "the following workspace instructions may be relevant to your work" in low
+            or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
+            in low
+        ):
+            return "workspace_static"
+        return "none"
+    first_cls = _dsh_classify_runtime_line(
+        non_empty[0],
+        include_changed=True,
+        allow_space_wd=is_reminder_wrapped,
+    )
+    if first_cls != "snapshot_hdr" and (
+        first_line.startswith(
+            ("instructions from:", "additional instructions from:", "# agents.md")
+        )
+        or "the following workspace instructions may be relevant to your work" in low
         or "this complete workspace instruction baseline replaces all earlier workspace instruction baselines"
         in low
         or "workspace instructions were omitted or truncated to fit the configured byte budget"
         in low
-        or first_line.startswith(
-            ("instructions from:", "additional instructions from:", "# agents.md")
-        )
-    ):
-        return True
-    if (
-        "<available_skills>" in low
+        or "<available_skills>" in low
         or "</available_skills>" in low
         or "a skill is a reusable set of task-specific instructions" in low
         or "the available skill catalog changed" in low
@@ -1251,8 +1545,144 @@ def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
         or "no skills are currently available through the" in low
         or low == "available skills"
     ):
-        return True
+        return "workspace_static"
+    if not first_cls:
+        return "none"
+    classes = [
+        first_cls,
+        *(
+            _dsh_classify_runtime_line(
+                ln,
+                include_changed=True,
+                allow_space_wd=is_reminder_wrapped,
+            )
+            for ln in non_empty[1:]
+        ),
+    ]
+    all_known = all(c != "" for c in classes)
+    if first_cls == "snapshot_hdr" and len(non_empty) > 1:
+        if "policy" in classes[1:]:
+            if all(
+                c != "policy"
+                or _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(ln) is not None
+                for ln, c in zip(non_empty[1:], classes[1:], strict=True)
+            ):
+                return "policy_notice"
+            return "policy_snapshot"
+        if "wd" in classes[1:]:
+            return "wd_notice"
+        if all_known and "time" in classes[1:]:
+            return "time_ctx"
+        return "none"
+    if all_known:
+        if "policy" in classes:
+            if all(
+                c != "policy"
+                or _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(ln) is not None
+                for ln, c in zip(non_empty, classes, strict=True)
+            ):
+                return "policy_notice"
+            return "policy_snapshot"
+        if "wd" in classes:
+            return "wd_notice"
+        if "time" in classes:
+            return "time_ctx"
+    return "none"
+
+
+def _dsh_snapshot_has_valid_wd(block: str) -> bool:
+    """Return True when `block` contains a valid working-directory or session-workspace declaration."""
+    s_c = block.strip()
+    if not s_c:
+        return False
+    is_wrapped_c = False
+    if s_c.lower().startswith("<system-reminder>"):
+        m_c = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s_c)
+        inner_c = m_c.group(1).strip() if m_c is not None else ""
+        is_wrapped_c = True
+    else:
+        inner_c = s_c
+    if not inner_c:
+        return False
+    for ln in inner_c.splitlines():
+        if (
+            _dsh_classify_runtime_line(
+                ln, include_changed=True, allow_space_wd=is_wrapped_c
+            )
+            == "wd"
+        ):
+            return True
+        m_ws_c = _DSH_WS_POLICY_PATH_RE.match(ln)
+        if m_ws_c is not None:
+            raw_ws = m_ws_c.group(1)[1:-1]
+            if (
+                (raw_ws.startswith("/") or raw_ws == "~" or raw_ws.startswith("~/"))
+                and "\\n" not in raw_ws
+                and "\\r" not in raw_ws
+            ):
+                return True
     return False
+
+
+def _dsh_extract_valid_wd_lines(block: str) -> str:
+    """Extract valid working-directory or session-workspace lines from `block`."""
+    s_c = block.strip()
+    if not s_c:
+        return ""
+    is_wrapped_c = False
+    if s_c.lower().startswith("<system-reminder>"):
+        m_c = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s_c)
+        inner_c = m_c.group(1).strip() if m_c is not None else ""
+        is_wrapped_c = True
+    else:
+        inner_c = s_c
+    if not inner_c:
+        return ""
+    wd_lines: list[str] = []
+    for ln in inner_c.splitlines():
+        if (
+            _dsh_classify_runtime_line(
+                ln, include_changed=True, allow_space_wd=is_wrapped_c
+            )
+            == "wd"
+        ):
+            wd_lines.append(ln.strip())
+            continue
+        m_ws_c = _DSH_WS_POLICY_PATH_RE.match(ln)
+        if m_ws_c is not None:
+            raw_ws = m_ws_c.group(1)[1:-1]
+            if (
+                (raw_ws.startswith("/") or raw_ws == "~" or raw_ws.startswith("~/"))
+                and "\\n" not in raw_ws
+                and "\\r" not in raw_ws
+            ):
+                wd_lines.append(f'Current working directory: "{raw_ws}".')
+    return "\n".join(wd_lines)
+
+
+def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
+    """Return True when a `<system-reminder>` block is static workspace/skill or runtime/time context."""
+    s = blk.strip()
+    if s.lower().startswith("<system-reminder>"):
+        m_blk = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s)
+        if m_blk is not None:
+            inner = m_blk.group(1)
+            if (
+                _DSH_SYSTEM_REMINDER_BLOCK_RE.search(inner) is None
+                and not any(
+                    ln.strip().lower() in ("<system-reminder>", "</system-reminder>")
+                    for ln in inner.splitlines()
+                )
+                and not inner.strip()
+            ):
+                return True
+    return _dsh_classify_context_block(blk) in (
+        "workspace_static",
+        "policy_snapshot",
+        "policy_notice",
+        "wd_notice",
+        "time_ctx",
+    )
 
 
 def _dsh_reminder_replace_key(blk: str) -> str | None:
@@ -1586,80 +2016,63 @@ def _dsh_is_pure_system_injection_remainder(
     text: str, candidates: Sequence[tuple[int, int, str]]
 ) -> bool:
     """Return True when removing candidate `<system-reminder>` blocks leaves only VEH runtime/job notices."""
-    time_hdr_re = re.compile(
-        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
-        flags=re.IGNORECASE,
+    occupied: list[tuple[int, int]] = sorted(
+        [(cs, ce) for cs, ce, _ in candidates],
+        key=lambda item: item[0],
     )
-
-    def _is_rt_header_line(line: str) -> bool:
-        s = line.lstrip(" \t")
-        low = s.lower()
-        if low.startswith(
-            (
-                "current runtime context.",
-                "the following information describes your current session",
-                "current working directory:",
-                "current veh file policy:",
-                "current dsh file policy:",
-                "current sandbox mode:",
-                "approval policy:",
-                "approval prompts are disabled in this session",
-                "approval prompts are enabled in this session",
-            )
-        ):
-            return True
-        if time_hdr_re.match(s) is not None:
-            return True
-        return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
-
-    def _is_rt_aux_line(line: str) -> bool:
-        stripped = line.strip()
-        if not stripped:
-            return True
-        low = stripped.lower()
-        if low == "user:":
-            return True
-        return low.startswith(
-            (
-                "browser time zone for this request:",
-                "elapsed since the preceding model-visible message:",
-                "elapsed since the preceding step context:",
-            )
-        )
-
-    def _is_pure_rt_block(block_text: str) -> bool:
-        has_header = False
-        for ln in block_text.splitlines():
-            if not ln.strip():
-                continue
-            if _is_rt_header_line(ln):
-                has_header = True
-            elif _is_rt_aux_line(ln):
-                continue
-            else:
-                return False
-        return has_header
-
-    parts: list[str] = []
-    cursor = 0
-    for start, end, _ in candidates:
-        parts.append(text[cursor:start])
-        cursor = end
-    parts.append(text[cursor:])
-    rem_text = "\n\n".join(parts)
-    rem_stripped = rem_text.strip()
-    if not rem_stripped:
+    for m_sub in _DSH_SUBAGENT_SETTLED_RE.finditer(text):
+        ms, me = m_sub.start(), m_sub.end()
+        if not any(ms < be and me > bs for bs, be in occupied):
+            occupied.append((ms, me))
+    occupied.sort(key=lambda item: item[0])
+    gaps: list[str] = []
+    gap_cur = 0
+    for occ_s, occ_e in occupied:
+        if occ_s > gap_cur:
+            gaps.append(text[gap_cur:occ_s])
+        if occ_e > gap_cur:
+            gap_cur = occ_e
+    if gap_cur < len(text):
+        gaps.append(text[gap_cur:])
+    if not any(g.strip() for g in gaps):
         return True
-    if _dsh_is_job_notice_text(rem_stripped):
-        return True
-    rem_test = _DSH_SUBAGENT_SETTLED_RE.sub("\n\n", rem_text)
     kept_paras: list[str] = []
-    for para in re.split(r"\r?\n[ \t]*\r?\n", rem_test):
-        if not para.strip():
-            continue
-        if _is_pure_rt_block(para):
-            continue
-        kept_paras.append(para)
+    for gap in gaps:
+        pending_hdr_paras: list[str] = []
+        prev_was_rt = False
+        for para in re.split(r"\r?\n[ \t]*\r?\n", gap):
+            if not para.strip():
+                continue
+            if _dsh_is_pure_runtime_block(
+                para, include_changed=True, allow_header_only=False
+            ):
+                pending_hdr_paras.clear()
+                prev_was_rt = True
+                continue
+            if _dsh_is_pure_runtime_block(
+                para, include_changed=True, allow_header_only=True
+            ):
+                pending_hdr_paras.append(para)
+                prev_was_rt = True
+                continue
+            if prev_was_rt and all(
+                _dsh_classify_runtime_line(ln, include_changed=True) == "aux"
+                for ln in para.splitlines()
+                if ln.strip()
+            ):
+                continue
+            if pending_hdr_paras:
+                kept_paras.extend(pending_hdr_paras)
+                pending_hdr_paras.clear()
+            prev_was_rt = False
+            tail_off = _dsh_scan_tail_runtime_offset(para, include_changed=True)
+            prefix = para[:tail_off].strip() if tail_off is not None else para
+            if prefix.strip():
+                kept_paras.append(prefix)
+        if pending_hdr_paras:
+            kept_paras.extend(pending_hdr_paras)
+            pending_hdr_paras.clear()
+        prev_was_rt = False
     rem_test = "\n\n".join(kept_paras)
     rem_test = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", rem_test).strip()
     if rem_test.startswith("User: "):
@@ -1668,7 +2081,11 @@ def _dsh_is_pure_system_injection_remainder(
         return True
     if _dsh_is_job_notice_text(rem_test):
         return True
-    if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(rem_test):
+    if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(rem_test) is not None or (
+        _DSH_WD_CHANGED_RE.fullmatch(rem_test) is not None
+        and "\\n" not in rem_test
+        and "\\r" not in rem_test
+    ):
         return True
     return False
 
@@ -1687,11 +2104,6 @@ def _dsh_split_user_text_and_context(
     text = re.sub(r"(?:^|\n)[ \t]*User:[ \t]*$", "", text)
     if text.startswith("User: "):
         text = text[len("User: ") :].lstrip()
-
-    time_hdr_re = re.compile(
-        r"time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:",
-        flags=re.IGNORECASE,
-    )
 
     def _is_persistent_protocol_reminder_block(blk: str) -> bool:
         key = _dsh_reminder_replace_key(blk)
@@ -1717,59 +2129,6 @@ def _dsh_split_user_text_and_context(
                 )
             )
         return False
-
-    def _is_rt_header_line(line: str, *, include_approval_changed: bool) -> bool:
-        s = line.lstrip(" \t")
-        low = s.lower()
-        if low.startswith(
-            (
-                "current runtime context.",
-                "the following information describes your current session",
-                "current working directory:",
-                "current veh file policy:",
-                "current dsh file policy:",
-                "current sandbox mode:",
-                "approval policy:",
-                "approval prompts are disabled in this session",
-                "approval prompts are enabled in this session",
-            )
-        ):
-            return True
-        if time_hdr_re.match(s) is not None:
-            return True
-        if include_approval_changed:
-            return _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(line) is not None
-        return False
-
-    def _is_rt_aux_line(line: str) -> bool:
-        stripped = line.strip()
-        if not stripped:
-            return True
-        low = stripped.lower()
-        if low == "user:":
-            return True
-        return low.startswith(
-            (
-                "browser time zone for this request:",
-                "elapsed since the preceding model-visible message:",
-                "elapsed since the preceding step context:",
-            )
-        )
-
-    def _is_pure_rt_block(block_text: str, *, include_approval_changed: bool) -> bool:
-        has_header = False
-        for ln in block_text.splitlines():
-            if not ln.strip():
-                continue
-            if _is_rt_header_line(
-                ln, include_approval_changed=include_approval_changed
-            ):
-                has_header = True
-            elif _is_rt_aux_line(ln):
-                continue
-            else:
-                return False
-        return has_header
 
     extracted: list[str] = []
     candidates, fenced_blocks = _dsh_scan_boundary_system_reminder_blocks(text)
@@ -1798,9 +2157,11 @@ def _dsh_split_user_text_and_context(
         not candidates
         and not fenced_blocks
         and text.strip()
-        and _is_pure_rt_block(text, include_approval_changed=True)
+        and _dsh_is_pure_runtime_block(
+            text, include_changed=True, allow_header_only=False
+        )
     ):
-        return "", [text.strip()]
+        return "", _dsh_split_bare_runtime_chunks(text.strip(), include_changed=True)
     if not is_pure_injection:
         # 1) Leading pure bare runtime paragraph cluster before first human text.
         occupied_lead: list[tuple[int, int, bool, str]] = sorted(
@@ -1820,9 +2181,18 @@ def _dsh_split_user_text_and_context(
                     seg_str = text[seg_cur:p_end]
                     seg_stripped = seg_str.strip()
                     if seg_stripped and seg_stripped.lower() != "user:":
-                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if _dsh_is_pure_runtime_block(
+                            seg_str, include_changed=False, allow_header_only=True
+                        ):
                             if cluster_s < 0:
                                 cluster_s = seg_cur
+                            cluster_e = p_end
+                        elif cluster_s >= 0 and all(
+                            _dsh_classify_runtime_line(ln, include_changed=False)
+                            == "aux"
+                            for ln in seg_str.splitlines()
+                            if ln.strip()
+                        ):
                             cluster_e = p_end
                         else:
                             stop_leading_rt = True
@@ -1832,14 +2202,30 @@ def _dsh_split_user_text_and_context(
                     seg_str = text[seg_cur:occ_s]
                     seg_stripped = seg_str.strip()
                     if seg_stripped and seg_stripped.lower() != "user:":
-                        if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                        if _dsh_is_pure_runtime_block(
+                            seg_str, include_changed=False, allow_header_only=True
+                        ):
                             if cluster_s < 0:
                                 cluster_s = seg_cur
+                            cluster_e = occ_s
+                        elif cluster_s >= 0 and all(
+                            _dsh_classify_runtime_line(ln, include_changed=False)
+                            == "aux"
+                            for ln in seg_str.splitlines()
+                            if ln.strip()
+                        ):
                             cluster_e = occ_s
                         else:
                             stop_leading_rt = True
                 if cluster_s >= 0:
-                    leading_rt_spans.append((cluster_s, cluster_e))
+                    if _dsh_is_pure_runtime_block(
+                        text[cluster_s:cluster_e],
+                        include_changed=False,
+                        allow_header_only=False,
+                    ):
+                        leading_rt_spans.append((cluster_s, cluster_e))
+                    else:
+                        stop_leading_rt = True
             if stop_leading_rt:
                 break
             if occ_is_fence:
@@ -1868,9 +2254,17 @@ def _dsh_split_user_text_and_context(
                 seg_str = text[seg_cur:p_end]
                 seg_stripped = seg_str.strip()
                 if seg_stripped and seg_stripped.lower() != "user:":
-                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                    if _dsh_is_pure_runtime_block(
+                        seg_str, include_changed=False, allow_header_only=True
+                    ):
                         if cluster_s < 0:
                             cluster_s = seg_cur
+                        cluster_e = p_end
+                    elif cluster_s >= 0 and all(
+                        _dsh_classify_runtime_line(ln, include_changed=False) == "aux"
+                        for ln in seg_str.splitlines()
+                        if ln.strip()
+                    ):
                         cluster_e = p_end
                     else:
                         stop_leading_rt = True
@@ -1880,14 +2274,29 @@ def _dsh_split_user_text_and_context(
                 seg_str = text[seg_cur:]
                 seg_stripped = seg_str.strip()
                 if seg_stripped and seg_stripped.lower() != "user:":
-                    if _is_pure_rt_block(seg_str, include_approval_changed=False):
+                    if _dsh_is_pure_runtime_block(
+                        seg_str, include_changed=False, allow_header_only=True
+                    ):
                         if cluster_s < 0:
                             cluster_s = seg_cur
                         cluster_e = len(text)
+                    elif cluster_s >= 0 and all(
+                        _dsh_classify_runtime_line(ln, include_changed=False) == "aux"
+                        for ln in seg_str.splitlines()
+                        if ln.strip()
+                    ):
+                        cluster_e = len(text)
             if cluster_s >= 0:
-                leading_rt_spans.append((cluster_s, cluster_e))
+                if _dsh_is_pure_runtime_block(
+                    text[cluster_s:cluster_e],
+                    include_changed=False,
+                    allow_header_only=False,
+                ):
+                    leading_rt_spans.append((cluster_s, cluster_e))
+                else:
+                    stop_leading_rt = True
         for ls, le in leading_rt_spans:
-            span_ops.append((ls, le, "strip", text[ls:le]))
+            span_ops.append((ls, le, "strip_bare", text[ls:le]))
 
         min_tail_pos = leading_rt_spans[-1][1] if leading_rt_spans else 0
         # Cross trailing contiguous static/runtime `<system-reminder>` blocks so
@@ -1920,56 +2329,58 @@ def _dsh_split_user_text_and_context(
 
         rt_matches: list[int] = []
         # 2) Trailing bare runtime/time lines (single `\n`, `\n\n`, or multi-line).
-        t_lines = text.splitlines(keepends=True)
-        line_offsets: list[int] = []
-        off = 0
-        for t_ln in t_lines:
-            line_offsets.append(off)
-            off += len(t_ln)
-        tail_rt_start: int | None = None
-        for li in range(len(t_lines) - 1, -1, -1):
-            l_start = line_offsets[li]
-            if l_start >= tail_scan_end_pos:
-                continue
-            l_end = min(l_start + len(t_lines[li]), tail_scan_end_pos)
-            if l_start < min_tail_pos:
-                break
-            if any(
-                not (l_end <= fs or l_start >= fe) for fs, fe, _ in fenced_blocks
-            ) or any(
-                not (l_end <= cs or l_start >= ce) for cs, ce, _ in prefix_candidates
-            ):
-                break
-            ln_no_eol = text[l_start:l_end].rstrip("\r\n")
-            if not ln_no_eol.strip():
-                continue
-            if _is_rt_header_line(ln_no_eol, include_approval_changed=False):
-                tail_rt_start = l_start
-                continue
-            if _is_rt_aux_line(ln_no_eol):
-                if (
-                    tail_rt_start is not None
-                    and ln_no_eol.strip()
-                    and ln_no_eol.strip().lower() != "user:"
-                ):
-                    tail_rt_start = l_start
-                continue
-            break
-        if tail_rt_start is not None and _is_pure_rt_block(
-            text[tail_rt_start:tail_scan_end_pos], include_approval_changed=False
-        ):
-            rt_matches.append(tail_rt_start)
+        safe_tail_start = max(
+            [
+                min_tail_pos,
+                *(fe for fs, fe, _ in fenced_blocks if fs < tail_scan_end_pos),
+                *(ce for cs, ce, _ in prefix_candidates if cs < tail_scan_end_pos),
+            ]
+        )
+        if safe_tail_start > 0 and text[safe_tail_start - 1] not in ("\n", "\r"):
+            nl = text.find("\n", safe_tail_start, tail_scan_end_pos)
+            safe_tail_start = nl + 1 if nl >= 0 else tail_scan_end_pos
+        if safe_tail_start < tail_scan_end_pos:
+            tail_seg = text[safe_tail_start:tail_scan_end_pos]
+            rel_tail_off = _dsh_scan_tail_runtime_offset(
+                tail_seg,
+                include_changed=False,
+            )
+            if rel_tail_off is not None:
+                rt_matches.append(safe_tail_start + rel_tail_off)
+            else:
+                tail_r = tail_seg.rstrip(" \t\r\n")
+                last_nl = tail_r.rfind("\n")
+                if last_nl > 0:
+                    prev_part = tail_r[:last_nl]
+                    prev_no_cr = (
+                        prev_part[:-1] if prev_part.endswith("\r") else prev_part
+                    )
+                    last_ln = tail_r[last_nl + 1 :]
+                    if (
+                        prev_no_cr.rstrip(" \t").endswith("\n")
+                        and "(changed by the user)" in last_ln.lower()
+                        and (
+                            _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(last_ln)
+                            is not None
+                            or (
+                                _DSH_WD_CHANGED_RE.fullmatch(last_ln) is not None
+                                and "\\n" not in last_ln
+                                and "\\r" not in last_ln
+                            )
+                        )
+                    ):
+                        rt_matches.append(safe_tail_start + last_nl + 1)
 
         glued_rt_re = re.compile(
             r"</system-reminder>[ \t]*("
-            r"Current\s+runtime\s+context\."
-            r"|The\s+following\s+information\s+describes\s+your\s+current\s+session"
-            r"|Current\s+working\s+directory:"
-            r"|Current\s+(?:VEH|DSH)\s+file\s+policy:"
-            r"|Current\s+sandbox\s+mode:"
-            r"|Approval\s+policy:"
-            r"|Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session"
-            r"|Time\s+sampled\s+while\s+preparing\s+turn\s+\d+,\s*step\s+\d+:"
+            r"Current[ \t]+runtime[ \t]+context[.:]"
+            r"|The[ \t]+following[ \t]+information[ \t]+describes[ \t]+your[ \t]+current[ \t]+session"
+            r"|Current[ \t]+working[ \t]+directory:"
+            r"|Current[ \t]+(?:VEH|DSH)[ \t]+file[ \t]+policy:"
+            r"|Current[ \t]+sandbox[ \t]+mode:"
+            r"|Approval[ \t]+policy:"
+            r"|Approval[ \t]+prompts[ \t]+are[ \t]+(?:disabled|enabled)[ \t]+in[ \t]+this[ \t]+session"
+            r"|Time[ \t]+sampled[ \t]+while[ \t]+preparing[ \t]+turn[ \t]+\d+,[ \t]*step[ \t]+\d+:"
             r")",
             flags=re.IGNORECASE,
         )
@@ -1981,8 +2392,10 @@ def _dsh_split_user_text_and_context(
                 fe > m_pos and fs < tail_scan_end_pos for fs, fe, _ in fenced_blocks
             ) or any(ce > m_pos for _, ce, _ in prefix_candidates):
                 continue
-            if _is_pure_rt_block(
-                text[m_pos:tail_scan_end_pos], include_approval_changed=False
+            if _dsh_is_pure_runtime_block(
+                text[m_pos:tail_scan_end_pos],
+                include_changed=False,
+                allow_header_only=False,
             ):
                 rt_matches.append(m_pos)
 
@@ -2056,7 +2469,7 @@ def _dsh_split_user_text_and_context(
                 (
                     rt_pos,
                     tail_scan_end_pos,
-                    "strip",
+                    "strip_bare",
                     text[rt_pos:tail_scan_end_pos],
                 )
             )
@@ -2084,36 +2497,89 @@ def _dsh_split_user_text_and_context(
                 gap_cur = occ_e
         if gap_cur < len(text):
             pure_gaps.append((gap_cur, len(text)))
+
+        def _flush_pure_cluster(c_s: int, c_e: int) -> None:
+            if c_s >= 0 and _dsh_is_pure_runtime_block(
+                text[c_s:c_e],
+                include_changed=True,
+                allow_header_only=False,
+            ):
+                span_ops.append((c_s, c_e, "strip_bare", text[c_s:c_e]))
+
         for g_start, g_end in pure_gaps:
             seg_cur = g_start
             cluster_s = -1
             cluster_e = -1
             for m_sep in re.finditer(r"\r?\n[ \t]*\r?\n", text[g_start:g_end]):
                 p_end = g_start + m_sep.start()
-                if p_end > seg_cur and _is_pure_rt_block(
-                    text[seg_cur:p_end], include_approval_changed=True
+                seg = text[seg_cur:p_end]
+                if p_end > seg_cur and _dsh_is_pure_runtime_block(
+                    seg, include_changed=True, allow_header_only=True
                 ):
                     if cluster_s < 0:
                         cluster_s = seg_cur
                     cluster_e = p_end
-                elif text[seg_cur:p_end].strip():
+                elif (
+                    cluster_s >= 0
+                    and seg.strip()
+                    and all(
+                        _dsh_classify_runtime_line(ln, include_changed=True) == "aux"
+                        for ln in seg.splitlines()
+                        if ln.strip()
+                    )
+                ):
+                    cluster_e = p_end
+                elif seg.strip():
                     if cluster_s >= 0:
-                        span_ops.append(
-                            (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
-                        )
+                        _flush_pure_cluster(cluster_s, cluster_e)
                         cluster_s = -1
                         cluster_e = -1
+                    rel_off = _dsh_scan_tail_runtime_offset(seg, include_changed=True)
+                    if rel_off is not None and rel_off > 0:
+                        span_ops.append(
+                            (
+                                seg_cur + rel_off,
+                                p_end,
+                                "strip_bare",
+                                text[seg_cur + rel_off : p_end],
+                            )
+                        )
                 seg_cur = g_start + m_sep.end()
-            if g_end > seg_cur and _is_pure_rt_block(
-                text[seg_cur:g_end], include_approval_changed=True
-            ):
-                if cluster_s < 0:
-                    cluster_s = seg_cur
-                cluster_e = g_end
+            if g_end > seg_cur:
+                seg = text[seg_cur:g_end]
+                if _dsh_is_pure_runtime_block(
+                    seg, include_changed=True, allow_header_only=True
+                ):
+                    if cluster_s < 0:
+                        cluster_s = seg_cur
+                    cluster_e = g_end
+                elif (
+                    cluster_s >= 0
+                    and seg.strip()
+                    and all(
+                        _dsh_classify_runtime_line(ln, include_changed=True) == "aux"
+                        for ln in seg.splitlines()
+                        if ln.strip()
+                    )
+                ):
+                    cluster_e = g_end
+                elif seg.strip():
+                    if cluster_s >= 0:
+                        _flush_pure_cluster(cluster_s, cluster_e)
+                        cluster_s = -1
+                        cluster_e = -1
+                    rel_off = _dsh_scan_tail_runtime_offset(seg, include_changed=True)
+                    if rel_off is not None and rel_off > 0:
+                        span_ops.append(
+                            (
+                                seg_cur + rel_off,
+                                g_end,
+                                "strip_bare",
+                                text[seg_cur + rel_off : g_end],
+                            )
+                        )
             if cluster_s >= 0:
-                span_ops.append(
-                    (cluster_s, cluster_e, "strip", text[cluster_s:cluster_e])
-                )
+                _flush_pure_cluster(cluster_s, cluster_e)
 
     for idx_c, (c_start, c_end, c_raw) in enumerate(candidates):
         if not is_pure_injection and in_leading:
@@ -2164,6 +2630,28 @@ def _dsh_split_user_text_and_context(
                 if op_stripped:
                     extracted.append(op_stripped)
                 rebuilt.append("\n\n")
+            elif op_kind == "strip_bare":
+                op_stripped = op_raw.strip()
+                if op_stripped:
+                    extracted.extend(
+                        _dsh_split_bare_runtime_chunks(
+                            op_stripped,
+                            include_changed=(
+                                is_pure_injection
+                                or _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(
+                                    op_stripped
+                                )
+                                is not None
+                                or (
+                                    _DSH_WD_CHANGED_RE.fullmatch(op_stripped)
+                                    is not None
+                                    and "\\n" not in op_stripped
+                                    and "\\r" not in op_stripped
+                                )
+                            ),
+                        )
+                    )
+                rebuilt.append("\n\n")
             else:
                 placeholder = f"{prot_prefix}{len(protected_blocks)}\x00"
                 protected_blocks.append((placeholder, op_raw))
@@ -2181,7 +2669,11 @@ def _dsh_split_user_text_and_context(
     text = re.sub(r"(?:^|\n)\s*User:\s*$", "", text).strip()
     if text.startswith("User: "):
         text = text[len("User: ") :].strip()
-    if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.match(text):
+    if _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(text) is not None or (
+        _DSH_WD_CHANGED_RE.fullmatch(text) is not None
+        and "\\n" not in text
+        and "\\r" not in text
+    ):
         extracted.append(text.strip())
         text = ""
     if protected_blocks:
@@ -2210,21 +2702,7 @@ def _dsh_is_turn_boundary_context_block(
 
 def _dsh_is_runtime_policy_or_context_block(ctx_block: str) -> bool:
     """Return True when `ctx_block` is a replaceable runtime/session/policy snapshot block."""
-    if not ctx_block:
-        return False
-    low = ctx_block.lower()
-    return (
-        "current runtime context" in low
-        or "the following information describes your current session" in low
-        or "current dsh file policy:" in low
-        or "current veh file policy:" in low
-        or "current sandbox mode:" in low
-        or "approval policy:" in low
-        or "approval prompts are disabled" in low
-        or "approval prompts are enabled" in low
-        or "approval policy changed from" in low
-        or "changed the approval policy from" in low
-    )
+    return _dsh_classify_context_block(ctx_block) == "policy_snapshot"
 
 
 _ZERO_WIDTH_CHARS_RE = re.compile(
@@ -2601,16 +3079,18 @@ _DSH_JOB_COMPLETION_NOTICE_RE = re.compile(
     r"background job\s+([A-Za-z0-9_.:-]+)\s+(?:\([^\n]*?\)\s+)?finished\s+\[status:[^\n]*?\](?:\.\s*Read its output with job_output\.?)?"
     r"|background job\s+([A-Za-z0-9_.:-]+)\s*\n\[notice truncated\](?:\n[^\n]*?\bjob_output\.?)?"
     r"|job\s+([A-Za-z0-9_.:-]+)\s+had already finished\b[^\n]*"
+    r"|\[background job\s+([A-Za-z0-9_.:-]+)\s+finished\b[^\r\n\]]*\]"
     r")\s*$",
     flags=re.IGNORECASE,
 )
 
 _DSH_JOB_COMPLETION_PREFIX_RE = re.compile(
     r"^\s*(?:"
-    r"background job\s+([A-Za-z0-9_.:-]+)\s+(?:\([^\n]*?\)\s+)?finished\s+\[status:[^\n]*?\](?:\.\s*Read its output with job_output\.?)?"
-    r"|background job\s+([A-Za-z0-9_.:-]+)\s*\n\[notice truncated\](?:\n[^\n]*?\bjob_output\.?)?"
-    r"|job\s+([A-Za-z0-9_.:-]+)\s+had already finished\b[^\n]*"
-    r")[ \t]*(?:\n+|$)",
+    r"background job\s+([A-Za-z0-9_.:-]+)\s+(?:\([^\r\n]*?\)\s+)?finished\s+\[status:[^\r\n]*?\](?:\.\s*Read its output with job_output\.?)?"
+    r"|background job\s+([A-Za-z0-9_.:-]+)\s*\r?\n\[notice truncated\](?:\r?\n[^\r\n]*?\bjob_output\.?)?"
+    r"|job\s+([A-Za-z0-9_.:-]+)\s+had already finished\b[^\r\n]*"
+    r"|\[background job\s+([A-Za-z0-9_.:-]+)\s+finished\b[^\r\n\]]*\]"
+    r")[ \t]*(?:(?:\r?\n)+|$)",
     flags=re.IGNORECASE,
 )
 
@@ -2658,7 +3138,7 @@ def _dsh_strip_job_notice_prefix(text: str) -> str:
         m = _DSH_JOB_COMPLETION_PREFIX_RE.match(rem)
         if m is None:
             break
-        matched_id = m.group(1) or m.group(2) or m.group(3) or ""
+        matched_id = m.group(1) or m.group(2) or m.group(3) or m.group(4) or ""
         if matched_id:
             _dsh_record_job_id(matched_id)
         rem = rem[m.end() :].strip()
@@ -2674,12 +3154,18 @@ def _dsh_extract_notice_job_id(text: str) -> str:
     target = (clean_u or raw).strip()
     m = _DSH_JOB_COMPLETION_NOTICE_RE.match(target)
     if m is not None:
-        matched_id = m.group(1) or m.group(2) or m.group(3) or ""
+        matched_id = m.group(1) or m.group(2) or m.group(3) or m.group(4) or ""
         if matched_id:
             return _dsh_record_job_id(matched_id)
     first_m = _DSH_JOB_COMPLETION_PREFIX_RE.match(target)
     if first_m is not None:
-        first_id = first_m.group(1) or first_m.group(2) or first_m.group(3) or ""
+        first_id = (
+            first_m.group(1)
+            or first_m.group(2)
+            or first_m.group(3)
+            or first_m.group(4)
+            or ""
+        )
         if first_id and not _dsh_strip_job_notice_prefix(target):
             return _dsh_record_job_id(first_id)
     return ""
@@ -3036,6 +3522,45 @@ def _dsh_extract_policy(messages: Sequence[Any]) -> dict[str, str]:
     sandbox_mode = "workspace-write"
     approval_policy = "ask"
     workspace_root = ""
+    sys_path_atom = (
+        r'(?:"(?:/|~(?:/|(?=")))[^"\r\n]*"'
+        r"|'(?:/|~(?:/|(?=')))[^'\r\n]*'"
+        r"|`(?:/|~(?:/|(?=`)))[^`\r\n]*`"
+        r'|(?:/|~(?:/|(?=\.?$)))[^\r\n"\'<>`,;()?!]*)'
+    )
+
+    def _accept_ws_cand(raw: str) -> str | None:
+        s_raw = raw.strip()
+        if not s_raw:
+            return None
+        quoted = (
+            len(s_raw) >= 2 and s_raw[0] in ('"', "'", "`") and s_raw[-1] == s_raw[0]
+        )
+        if quoted:
+            cand = s_raw[1:-1].strip()
+        elif s_raw.endswith(".") and not s_raw.endswith(("/.", "/..")):
+            cand = s_raw[:-1].rstrip(" \t")
+        else:
+            cand = s_raw
+        if not quoted and re.search(r"\.[ \t]|[ \t]+-[ \t]+", cand) is not None:
+            return None
+        if "\n" in cand or "\r" in cand or "\\n" in cand or "\\r" in cand:
+            return None
+        if cand.startswith("/"):
+            return os.path.normpath(cand)
+        if cand == "~" or cand.startswith("~/"):
+            try:
+                expanded = str(Path(cand).expanduser())
+            except RuntimeError:
+                return None
+            if expanded.startswith("/"):
+                return os.path.normpath(expanded)
+        return None
+
+    wd_changed_re = re.compile(
+        r'^[ \t]*The[ \t]+working[ \t]+directory[ \t]+(?:changed[ \t]+from[ \t]+"[^"\r\n]*"[ \t]+to|is[ \t]+now)[ \t]+("(?:/|~(?:/|(?=")))[^"\r\n]*")(?:[ \t]*\(changed[ \t]+by[ \t]+the[ \t]+user\))?\.?[ \t]*$',
+        flags=re.IGNORECASE,
+    )
 
     for msg in messages:
         if not isinstance(msg, dict):
@@ -3047,93 +3572,103 @@ def _dsh_extract_policy(messages: Sequence[Any]) -> dict[str, str]:
         if not txt:
             continue
 
-        # 1. Extract workspace root ONLY from explicit DSH working directory declarations
-        #    (NEVER from `The DeepSeek Harness implementation checkout is at ...`)
-        for m_wd in re.finditer(
-            r"Your\s+working\s+directory\s+is\s+([^\r\n]+?)(?:\.\s*$|$)",
-            txt,
-            flags=re.MULTILINE,
-        ):
-            cand = m_wd.group(1).strip().rstrip(".").strip("'\"`")
-            if cand.startswith(("/", "~")):
-                workspace_root = os.path.normpath(str(Path(cand).expanduser()))
-
-        for m_ws in re.finditer(
-            r'under\s+the\s+session\s+workspace:\s*"([^"\r\n]+)"',
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            cand = m_ws.group(1).strip()
-            if cand.startswith(("/", "~")):
-                workspace_root = os.path.normpath(str(Path(cand).expanduser()))
-
-        for m_explicit in re.finditer(
-            r'(?:Current\s+)?[Ww]orking\s+directory\s*:\s*(?:"([^"\r\n]+)"|\'([^\'\r\n]+)\'|`([^`\r\n]+)`|([^\r\n"\'<>`]+))',
-            txt,
-        ):
-            raw_cand = next((g for g in m_explicit.groups() if g is not None), "")
-            cand = raw_cand.strip().rstrip(".").strip("'\"`")
-            if cand.startswith(("/", "~")):
-                workspace_root = os.path.normpath(str(Path(cand).expanduser()))
-
-        for m_wd_chg in re.finditer(
-            r'The\s+working\s+directory\s+(?:changed\s+from\s+"[^"]*"\s+to|is\s+now)\s+"([^"\r\n]+)"',
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            cand = m_wd_chg.group(1).strip()
-            if cand.startswith(("/", "~")):
-                workspace_root = os.path.normpath(str(Path(cand).expanduser()))
-
-        # 2. Extract standing DSH sandbox file policy (`read-only`, `workspace-write`, `danger-full-access`)
-        for m_pol in re.finditer(
-            r"Current\s+(?:VEH|DSH)\s+file\s+policy:\s*(read-only|workspace-write|danger-full-access)",
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            sandbox_mode = m_pol.group(1).lower()
-
-        # 3. Extract DSH approval policy (`ask` vs `never`)
-        for m_prompts in re.finditer(
-            r"Approval\s+prompts\s+are\s+(disabled|enabled)\s+in\s+this\s+session",
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            approval_policy = (
-                "never" if m_prompts.group(1).lower() == "disabled" else "ask"
+        scan_items: list[tuple[str, bool]] = []
+        if role == "system":
+            scan_items.append((txt, True))
+        else:
+            _, ctx_blocks = _dsh_split_user_text_and_context(
+                txt, preserve_dynamic_reminders=False
             )
-        for m_app in re.finditer(
-            r"Approval\s+policy:\s*(ask|never)",
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            approval_policy = m_app.group(1).lower()
+            for blk in ctx_blocks:
+                if _dsh_classify_context_block(blk) in (
+                    "policy_snapshot",
+                    "policy_notice",
+                    "wd_notice",
+                ):
+                    s_blk = blk.strip()
+                    if s_blk.lower().startswith("<system-reminder>"):
+                        m_un = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s_blk)
+                        inner_blk = m_un.group(1).strip() if m_un is not None else ""
+                        if inner_blk:
+                            scan_items.append((inner_blk, True))
+                    elif s_blk:
+                        scan_items.append((s_blk, False))
 
-        # 4. Handle mid-session user permission mode / approval policy switch notice:
-        #    - `The approval policy changed from "..." to "<preset>" (changed by the user).`
-        #    - `The user changed the approval policy from "ask the user for approval" to "never ask the user for approval".`
-        for m_chg in re.finditer(
-            r'(?:The\s*approval\s+policy\s+changed|The\s+user\s+changed\s+the\s+approval\s+policy)\s+from\s+"[^"]*"\s+to\s+"([^"]+)"',
-            txt,
-            flags=re.IGNORECASE,
-        ):
-            preset = m_chg.group(1).strip().lower()
-            if preset == "read-only":
-                sandbox_mode = "read-only"
-                approval_policy = "ask"
-            elif preset == "workspace-write":
-                sandbox_mode = "workspace-write"
-                approval_policy = "ask"
-            elif preset == "danger-full-access":
-                sandbox_mode = "danger-full-access"
-                approval_policy = "never"
-            elif preset in ("auto-review", "auto"):
-                sandbox_mode = "danger-full-access"
-                approval_policy = "ask"
-            elif preset in ("never", "never ask the user for approval"):
-                approval_policy = "never"
-            elif preset in ("ask", "ask the user for approval"):
-                approval_policy = "ask"
+        for inner, allow_space_path in scan_items:
+            path_atom = sys_path_atom if allow_space_path else _DSH_WD_PATH_ATOM
+            wd_your_re = re.compile(
+                rf"^[ \t]*Your[ \t]+working[ \t]+directory[ \t]+is[ \t]+({path_atom})\.?$",
+                flags=re.IGNORECASE,
+            )
+            wd_explicit_re = re.compile(
+                rf"^[ \t]*(?:Current[ \t]+)?Working[ \t]+directory[ \t]*:[ \t]*({path_atom})\.?$",
+                flags=re.IGNORECASE,
+            )
+
+            for ln in inner.splitlines():
+                ln_r = ln.rstrip(" \t")
+                m_wd = wd_your_re.match(ln_r)
+                if m_wd is not None:
+                    acc = _accept_ws_cand(m_wd.group(1))
+                    if acc is not None:
+                        workspace_root = acc
+                    continue
+                m_explicit = wd_explicit_re.match(ln_r)
+                if m_explicit is not None:
+                    acc = _accept_ws_cand(m_explicit.group(1))
+                    if acc is not None:
+                        workspace_root = acc
+                    continue
+                m_wd_chg = wd_changed_re.match(ln)
+                if m_wd_chg is not None:
+                    acc = _accept_ws_cand(m_wd_chg.group(1))
+                    if acc is not None:
+                        workspace_root = acc
+                    continue
+                m_ws = _DSH_WS_POLICY_PATH_RE.match(ln)
+                if m_ws is not None:
+                    acc = _accept_ws_cand(m_ws.group(1))
+                    if acc is not None:
+                        workspace_root = acc
+                m_pol = _DSH_FILE_POLICY_LINE_RE.match(
+                    ln
+                ) or _DSH_SANDBOX_MODE_LINE_RE.match(ln)
+                if m_pol is not None:
+                    sandbox_mode = m_pol.group(1).lower()
+                    continue
+                m_prompts = _DSH_APPROVAL_PROMPTS_LINE_RE.match(ln)
+                if m_prompts is not None:
+                    approval_policy = (
+                        "never" if m_prompts.group(1).lower() == "disabled" else "ask"
+                    )
+                    continue
+                m_app = _DSH_APPROVAL_POLICY_LINE_RE.match(ln)
+                if m_app is not None:
+                    approval_policy = (
+                        "never" if m_app.group(1).lower() == "never" else "ask"
+                    )
+                    continue
+                m_chg = _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(ln)
+                if m_chg is not None:
+                    preset = (
+                        re.sub(r"[ \t]+", " ", m_chg.group("target")).strip().lower()
+                    )
+                    if preset == "read-only":
+                        sandbox_mode = "read-only"
+                        approval_policy = "ask"
+                    elif preset == "workspace-write":
+                        sandbox_mode = "workspace-write"
+                        approval_policy = "ask"
+                    elif preset == "danger-full-access":
+                        sandbox_mode = "danger-full-access"
+                        approval_policy = "never"
+                    elif preset in ("auto-review", "auto"):
+                        sandbox_mode = "danger-full-access"
+                        approval_policy = "ask"
+                    elif preset in ("never", "never ask the user for approval"):
+                        approval_policy = "never"
+                    elif preset in ("ask", "on-request", "ask the user for approval"):
+                        approval_policy = "ask"
 
     return {
         "sandbox_mode": sandbox_mode,
@@ -3147,34 +3682,42 @@ def _dsh_messages_has_explicit_policy(messages: Sequence[Any]) -> bool:
     for msg in messages:
         if not isinstance(msg, dict):
             continue
-        if str(msg.get("role") or "") not in ("system", "user"):
+        role = str(msg.get("role") or "")
+        if role not in ("system", "user"):
             continue
         txt = _dsh_extract_message_plain_text(msg)
         if not txt:
             continue
-        if (
-            re.search(
-                r"Current\s+(?:VEH|DSH)\s+file\s+policy:\s*(?:read-only|workspace-write|danger-full-access)",
-                txt,
-                flags=re.IGNORECASE,
+        scan_texts: list[str] = []
+        if role == "system":
+            scan_texts.append(txt)
+        else:
+            _, ctx_blocks = _dsh_split_user_text_and_context(
+                txt, preserve_dynamic_reminders=False
             )
-            or re.search(
-                r"Approval\s+prompts\s+are\s+(?:disabled|enabled)\s+in\s+this\s+session",
-                txt,
-                flags=re.IGNORECASE,
-            )
-            or re.search(
-                r"Approval\s+policy:\s*(?:ask|never)",
-                txt,
-                flags=re.IGNORECASE,
-            )
-            or re.search(
-                r'(?:The\s*approval\s+policy\s+changed|The\s+user\s+changed\s+the\s+approval\s+policy)\s+from\s+"[^"]*"\s+to\s+"[^"]+"',
-                txt,
-                flags=re.IGNORECASE,
-            )
-        ):
-            return True
+            for blk in ctx_blocks:
+                if _dsh_classify_context_block(blk) in (
+                    "policy_snapshot",
+                    "policy_notice",
+                ):
+                    s_blk = blk.strip()
+                    if s_blk.lower().startswith("<system-reminder>"):
+                        m_un = _DSH_SINGLE_SYSTEM_REMINDER_RE.fullmatch(s_blk)
+                        inner_blk = m_un.group(1).strip() if m_un is not None else ""
+                    else:
+                        inner_blk = s_blk
+                    if inner_blk:
+                        scan_texts.append(inner_blk)
+        for inner in scan_texts:
+            for ln in inner.splitlines():
+                if (
+                    _DSH_FILE_POLICY_LINE_RE.match(ln) is not None
+                    or _DSH_SANDBOX_MODE_LINE_RE.match(ln) is not None
+                    or _DSH_APPROVAL_PROMPTS_LINE_RE.match(ln) is not None
+                    or _DSH_APPROVAL_POLICY_LINE_RE.match(ln) is not None
+                    or _DSH_APPROVAL_POLICY_CHANGED_FULL_RE.fullmatch(ln) is not None
+                ):
+                    return True
     return False
 
 
@@ -3220,8 +3763,15 @@ def _robin_extract_connected_folders(
                     group_val = m.group(1).strip()
                     for part in re.split(r"[,;\n]+", group_val):
                         cleaned = part.strip().strip("'\"`[]()")
-                        if cleaned.startswith(("/", "~")):
-                            candidates.append(str(Path(cleaned).expanduser()))
+                        if cleaned.startswith("/"):
+                            candidates.append(cleaned)
+                        elif cleaned == "~" or cleaned.startswith("~/"):
+                            try:
+                                expanded = str(Path(cleaned).expanduser())
+                            except RuntimeError:
+                                expanded = ""
+                            if expanded.startswith("/"):
+                                candidates.append(expanded)
 
     deduped: list[str] = []
     seen: set[str] = set()
@@ -3245,6 +3795,8 @@ def _dsh_partition_messages(
     system_blocks: list[str] = []
     reminder_blocks: list[str] = []
     latest_runtime_context: str = ""
+    latest_policy_notice: str = ""
+    latest_wd_notice: str = ""
     latest_time_context: str = ""
     pending_compaction_block: str = ""
     pending_compaction_summary: str = ""
@@ -3274,12 +3826,41 @@ def _dsh_partition_messages(
     def _record_context_blocks(
         ctx_items: Sequence[str], *, skip_dynamic_reminders: bool = False
     ) -> None:
-        nonlocal latest_runtime_context, latest_time_context
+        nonlocal \
+            latest_runtime_context, \
+            latest_policy_notice, \
+            latest_wd_notice, \
+            latest_time_context
         for c_blk in ctx_items:
-            low = c_blk.lower()
-            if _dsh_is_runtime_policy_or_context_block(c_blk):
+            cls_blk = _dsh_classify_context_block(c_blk)
+            if cls_blk == "policy_snapshot":
+                if _dsh_snapshot_has_valid_wd(c_blk):
+                    latest_wd_notice = ""
+                elif not latest_wd_notice:
+                    prev_wd = (
+                        _dsh_extract_valid_wd_lines(latest_policy_notice)
+                        if latest_policy_notice
+                        else ""
+                    ) or (
+                        _dsh_extract_valid_wd_lines(latest_runtime_context)
+                        if latest_runtime_context
+                        else ""
+                    )
+                    if prev_wd:
+                        latest_wd_notice = prev_wd
                 latest_runtime_context = c_blk
-            elif "time sampled while preparing turn" in low:
+                latest_policy_notice = ""
+            elif cls_blk == "policy_notice":
+                if _dsh_snapshot_has_valid_wd(c_blk):
+                    latest_wd_notice = ""
+                elif not latest_wd_notice and latest_policy_notice:
+                    prev_wd = _dsh_extract_valid_wd_lines(latest_policy_notice)
+                    if prev_wd:
+                        latest_wd_notice = prev_wd
+                latest_policy_notice = c_blk
+            elif cls_blk == "wd_notice":
+                latest_wd_notice = c_blk
+            elif cls_blk == "time_ctx":
                 latest_time_context = c_blk
             elif (
                 skip_dynamic_reminders
@@ -3441,6 +4022,10 @@ def _dsh_partition_messages(
             prompt_blocks.append(rb)
     if latest_runtime_context and latest_runtime_context not in prompt_blocks:
         prompt_blocks.append(latest_runtime_context)
+    if latest_policy_notice and latest_policy_notice not in prompt_blocks:
+        prompt_blocks.append(latest_policy_notice)
+    if latest_wd_notice and latest_wd_notice not in prompt_blocks:
+        prompt_blocks.append(latest_wd_notice)
     if latest_time_context and latest_time_context not in prompt_blocks:
         prompt_blocks.append(latest_time_context)
     return clean_turns, prompt_blocks
