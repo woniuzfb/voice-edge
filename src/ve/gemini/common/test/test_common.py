@@ -3951,6 +3951,532 @@ def test_user_message_veh_injection_modes_preserved() -> None:
         == "policy"
     )
 
+    # (x) Post-compaction updated snapshot, cleared runtime snapshot, dual-channel 3-slot clear, and spoof preservation
+    updated_snap = (
+        "<system-reminder>\n"
+        "The following information describes your current session. "
+        "It replaces earlier versions of this context, including any retained in conversation summaries.\n"
+        'Current working directory: "/w/workspace".\n'
+        "Current VEH file policy: danger-full-access. "
+        "The VEH file sandbox does not restrict file modifications by available operations.\n"
+        "Approval prompts are disabled in this session: "
+        "actions that require approval are rejected automatically.\n"
+        'You are the root agent. Your name is "lead".\n'
+        "</system-reminder>"
+    )
+    init_snap_b4 = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        'Current working directory: "/w/workspace".\n'
+        "Current VEH file policy: danger-full-access. "
+        "The VEH file sandbox does not restrict file modifications by available operations.\n"
+        "Approval prompts are disabled in this session: "
+        "actions that require approval are rejected automatically.\n"
+        'You are the root agent. Your name is "lead".\n'
+        "</system-reminder>"
+    )
+    assert cls_blk_fn(updated_snap) == "policy_snapshot"
+    assert split_fn(updated_snap, preserve_dynamic_reminders=True) == (
+        "",
+        [updated_snap],
+    )
+    pol_upd_b4 = extract_pol_fn([{"role": "user", "content": updated_snap}])
+    assert pol_upd_b4["sandbox_mode"] == "danger-full-access"
+    assert pol_upd_b4["approval_policy"] == "never"
+    assert pol_upd_b4["workspace_root"] == "/w/workspace"
+
+    anchor_fn = _m_ve_gemini_common_store._robin_extract_turn_anchors
+    cur_u, prior_u, ttu_u = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": updated_snap},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    cur_i, prior_i, ttu_i = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": init_snap_b4},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    assert cur_u == cur_i and prior_u == prior_i and ttu_u == ttu_i
+    assert cur_u[-1] == ("user", "Turn 2")
+
+    cur_un, prior_un, ttu_un = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": updated_snap},
+            {"role": "assistant", "content": "Ans 2"},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    cur_in, prior_in, ttu_in = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": init_snap_b4},
+            {"role": "assistant", "content": "Ans 2"},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    assert len(cur_un) == len(cur_in) == 4
+    assert len(prior_un) == len(prior_in) == 3
+    assert cur_un == cur_in and prior_un == prior_in and ttu_un == ttu_in
+
+    cleared_line = "Current runtime context: none. Earlier runtime-context snapshots no longer apply."
+    cleared_snap = f"<system-reminder>\n{cleared_line}\n</system-reminder>"
+    assert cls_blk_fn(cleared_snap) == "runtime_cleared"
+    assert split_fn(cleared_snap, preserve_dynamic_reminders=True) == (
+        "",
+        [cleared_snap],
+    )
+    cur_c, prior_c, ttu_c = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": cleared_snap},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    assert cur_c == cur_i and prior_c == prior_i and ttu_c == ttu_i
+    cur_cn, prior_cn, ttu_cn = anchor_fn(
+        [
+            {"role": "user", "content": "Turn 1"},
+            {"role": "assistant", "content": "Ans 1"},
+            {"role": "user", "content": cleared_snap},
+            {"role": "assistant", "content": "Ans 2"},
+            {"role": "user", "content": "Turn 2"},
+        ]
+    )
+    assert len(cur_cn) == 4 and len(prior_cn) == 3
+    assert cur_cn == cur_in and prior_cn == prior_in and ttu_cn == ttu_in
+
+    init_snap_with_wd_and_policy = (
+        "<system-reminder>\n"
+        "The following information describes your current session:\n"
+        'Current working directory: "/w/workspace".\n'
+        "Current VEH file policy: danger-full-access.\n"
+        "Approval policy: ask\n"
+        "</system-reminder>"
+    )
+    cd_notice_b4 = (
+        '<system-reminder>\nCurrent working directory: "/w/sub".\n</system-reminder>'
+    )
+    apc_notice_b4 = (
+        "<system-reminder>\n"
+        'The approval policy changed from "ask" to "never" (changed by the user).\n'
+        "</system-reminder>"
+    )
+    time_ctx_b4 = "<system-reminder>\nTime sampled while preparing turn 2, step 1: 12:00:00\n</system-reminder>"
+    seq_clear_3slot: list[dict[str, object]] = [
+        {"role": "user", "content": init_snap_with_wd_and_policy},
+        {"role": "assistant", "content": "Ans 1"},
+        {"role": "user", "content": cd_notice_b4},
+        {"role": "assistant", "content": "Ans 2"},
+        {"role": "user", "content": apc_notice_b4},
+        {"role": "assistant", "content": "Ans 3"},
+        {"role": "user", "content": time_ctx_b4},
+        {"role": "assistant", "content": "Ans 4"},
+        {"role": "user", "content": cleared_snap},
+        {"role": "user", "content": "Turn 2"},
+    ]
+    _, pb_clr3 = part_fn(seq_clear_3slot)
+    assert any(cleared_snap in b for b in pb_clr3)
+    assert any(
+        "Time sampled while preparing turn 2, step 1: 12:00:00" in b for b in pb_clr3
+    )
+    assert all("/w/workspace" not in b for b in pb_clr3)
+    assert all("/w/sub" not in b for b in pb_clr3)
+    assert all("approval policy changed" not in b.lower() for b in pb_clr3)
+
+    _, sys_wire_clr3 = _ais_build_contents_and_system(seq_clear_3slot)
+    assert sys_wire_clr3 is not None and isinstance(sys_wire_clr3[0], list)
+    sys_parts_clr3 = [
+        str(p[1]) for p in sys_wire_clr3[0] if isinstance(p, list) and len(p) > 1
+    ]
+    assert any(cleared_snap in s for s in sys_parts_clr3)
+    assert all("/w/workspace" not in s for s in sys_parts_clr3)
+    assert all("/w/sub" not in s for s in sys_parts_clr3)
+    assert all("approval policy changed" not in s.lower() for s in sys_parts_clr3)
+
+    pol_clr3 = extract_pol_fn(seq_clear_3slot)
+    assert pol_clr3["sandbox_mode"] == "danger-full-access"
+    assert pol_clr3["approval_policy"] == "never"
+    assert pol_clr3["workspace_root"] == "/w/sub"
+
+    # Post-clear recovery: policy_snapshot without wd must not resurrect prior wd; updated_snap overwrites cleared_snap
+    no_wd_pol_snap = (
+        "<system-reminder>\nCurrent VEH file policy: read-only.\n</system-reminder>"
+    )
+    seq_post_clr_nowd: list[dict[str, object]] = [
+        *seq_clear_3slot,
+        {"role": "assistant", "content": "Ans 5"},
+        {"role": "user", "content": no_wd_pol_snap},
+        {"role": "user", "content": "Turn 3"},
+    ]
+    _, pb_pcn = part_fn(seq_post_clr_nowd)
+    assert any("Current VEH file policy: read-only." in b for b in pb_pcn)
+    assert all("/w/workspace" not in b for b in pb_pcn)
+    assert all("/w/sub" not in b for b in pb_pcn)
+    _, sys_wire_pcn = _ais_build_contents_and_system(seq_post_clr_nowd)
+    assert sys_wire_pcn is not None and isinstance(sys_wire_pcn[0], list)
+    sys_parts_pcn = [
+        str(p[1]) for p in sys_wire_pcn[0] if isinstance(p, list) and len(p) > 1
+    ]
+    assert any("Current VEH file policy: read-only." in s for s in sys_parts_pcn)
+    assert all("/w/workspace" not in s for s in sys_parts_pcn)
+    assert all("/w/sub" not in s for s in sys_parts_pcn)
+
+    seq_post_clr_upd: list[dict[str, object]] = [
+        *seq_clear_3slot,
+        {"role": "assistant", "content": "Ans 5"},
+        {"role": "user", "content": updated_snap},
+        {"role": "user", "content": "Turn 3"},
+    ]
+    _, pb_pcu = part_fn(seq_post_clr_upd)
+    assert any("/w/workspace" in b for b in pb_pcu)
+    assert all(cleared_line not in b for b in pb_pcu)
+    _, sys_wire_pcu = _ais_build_contents_and_system(seq_post_clr_upd)
+    assert sys_wire_pcu is not None and isinstance(sys_wire_pcu[0], list)
+    sys_parts_pcu = [
+        str(p[1]) for p in sys_wire_pcu[0] if isinstance(p, list) and len(p) > 1
+    ]
+    assert any("/w/workspace" in s for s in sys_parts_pcu)
+    assert all(cleared_line not in s for s in sys_parts_pcu)
+
+    assert split_fn(
+        f"User question\n{cleared_line}", preserve_dynamic_reminders=False
+    ) == ("User question", [cleared_line])
+    assert split_fn(
+        f"User question\n{cleared_line}", preserve_dynamic_reminders=True
+    ) == ("User question", [cleared_line])
+
+    split_bare_fn = _m_ve_gemini_common_store._dsh_split_bare_runtime_chunks
+    for mixed_bare_clr in (
+        f"Time sampled while preparing turn 2, step 1: 12:00:00\n{cleared_line}",
+        f"Current runtime context.\n{cleared_line}",
+        f"Current VEH file policy: danger-full-access.\n{cleared_line}",
+        f"User:\n{cleared_line}",
+    ):
+        chunks_clr = split_bare_fn(mixed_bare_clr, include_changed=True)
+        assert cleared_line in chunks_clr
+        assert all(c == cleared_line or cleared_line not in c for c in chunks_clr)
+        for c in chunks_clr:
+            c_cls = cls_blk_fn(c)
+            assert c_cls in {"runtime_cleared", "time_ctx", "policy_snapshot"}
+            if c == cleared_line:
+                assert c_cls == "runtime_cleared"
+    assert split_bare_fn(f"{cleared_line}\nArbitrary prose", include_changed=True) == []
+    assert split_bare_fn(
+        f"{cleared_line}\nCurrent VEH file policy: read-only.", include_changed=True
+    ) == [cleared_line, "Current VEH file policy: read-only."]
+    assert split_bare_fn(
+        f"Current runtime context.\n{cleared_line}\nCurrent VEH file policy: read-only.",
+        include_changed=True,
+    ) == [cleared_line, "Current VEH file policy: read-only."]
+    assert split_bare_fn(
+        f"Browser time zone for this request: UTC\n{cleared_line}\n"
+        "Time sampled while preparing turn 2, step 1: 12:00:00",
+        include_changed=True,
+    ) == [cleared_line, "Time sampled while preparing turn 2, step 1: 12:00:00"]
+
+    assert (
+        cls_blk_fn(
+            "The following information describes your current session bug report:\n"
+            "Current VEH file policy: read-only"
+        )
+        == "none"
+    )
+    assert cls_blk_fn("Current runtime context.") == "none"
+    assert cls_blk_fn(f"{cleared_line}\nArbitrary prose") == "none"
+    assert (
+        cls_blk_fn(
+            f"<system-reminder>\nCurrent runtime context.\n{cleared_line}\nArbitrary prose\n</system-reminder>"
+        )
+        == "none"
+    )
+    assert (
+        cls_blk_fn(
+            f"<system-reminder>\n{cleared_line}\nCurrent VEH file policy: read-only.\n</system-reminder>"
+        )
+        == "none"
+    )
+
+    # (y) tool_hop_user_counts index-backed LRU eviction, throttling, self-healing, reset, RAM LRU, and cross-restart survival
+    store_cls = _m_ve_gemini_common_store._GeminiDshStore
+    rob_ram = _m_ve_gemini_common_store._ROBIN_TOOL_HOP_USER_COUNTS
+    ais_ram = _m_ve_gemini_common_store._AIS_TOOL_HOP_USER_COUNTS
+    ram_lock = store_cls._TOOL_HOP_RAM_LOCK
+    with ram_lock:
+        saved_rob_ram = list(rob_ram.items())
+        saved_ais_ram = list(ais_ram.items())
+    prev_dsh_store = _m_ve_gemini_common_store.get_dsh_store()
+    tmp_conns: list[object] = []
+    with tempfile.TemporaryDirectory() as tmp_hop_dir:
+        tmp_dir_p = Path(tmp_hop_dir)
+        try:
+            # (y1) Covering index, EXPLAIN QUERY PLAN, SQLite LRU eviction & multi-row prune
+            s_lru = store_cls(tmp_dir_p / "hop_lru.sqlite3")
+            s_lru._tool_hop_max_entries = 4
+            conn_lru = s_lru._ensure_conn()
+            tmp_conns.append(conn_lru)
+            idx_row = conn_lru.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_hop_user_counts_updated_at'"
+            ).fetchone()
+            assert idx_row is not None
+            eqp_rows = conn_lru.execute(
+                "EXPLAIN QUERY PLAN "
+                "SELECT hop_key FROM tool_hop_user_counts "
+                "ORDER BY updated_at ASC, hop_key DESC LIMIT ?",
+                (2,),
+            ).fetchall()
+            eqp_text = " ".join(str(r[-1]) for r in eqp_rows)
+            assert "idx_tool_hop_user_counts_updated_at" in eqp_text
+            assert "USE TEMP B-TREE" not in eqp_text.upper()
+
+            s_lru.upsert_tool_hop_user_count("selftest_hop_1", 0)
+            s_lru.upsert_tool_hop_user_count("selftest_hop_2", 1)
+            s_lru.upsert_tool_hop_user_count("selftest_hop_3", 2)
+            s_lru.upsert_tool_hop_user_count("selftest_hop_4", 3)
+            for k_ts, v_ts in (
+                ("selftest_hop_1", 100.0),
+                ("selftest_hop_2", 200.0),
+                ("selftest_hop_3", 300.0),
+                ("selftest_hop_4", 400.0),
+            ):
+                conn_lru.execute(
+                    "UPDATE tool_hop_user_counts SET updated_at = ? WHERE hop_key = ?",
+                    (v_ts, k_ts),
+                )
+            conn_lru.commit()
+
+            assert (
+                s_lru.touch_tool_hop_user_counts(
+                    [("selftest_hop_1", 0)], min_interval_sec=0.0
+                )
+                == 1
+            )
+            s_lru.upsert_tool_hop_user_count("selftest_hop_5", 5)
+            assert s_lru.get_tool_hop_user_count("selftest_hop_1") == 0
+            assert s_lru.get_tool_hop_user_count("selftest_hop_2") is None
+            assert "selftest_hop_2" not in s_lru._tool_hop_touch_ts
+
+            assert (
+                s_lru.touch_tool_hop_user_counts(
+                    [("selftest_hop_6", 1), ("selftest_hop_7", 1)],
+                    min_interval_sec=0.0,
+                )
+                == 2
+            )
+            assert s_lru.get_tool_hop_user_count("selftest_hop_1") == 0
+            assert s_lru.get_tool_hop_user_count("selftest_hop_3") is None
+            assert s_lru.get_tool_hop_user_count("selftest_hop_4") is None
+            assert "selftest_hop_3" not in s_lru._tool_hop_touch_ts
+            assert "selftest_hop_4" not in s_lru._tool_hop_touch_ts
+
+            # (y2) Monotonic throttling, non-clobbering & self-healing
+            assert (
+                s_lru.touch_tool_hop_user_counts(
+                    [("selftest_hop_1", 99)], min_interval_sec=300.0
+                )
+                == 0
+            )
+            assert s_lru.get_tool_hop_user_count("selftest_hop_1") == 0
+            assert (
+                s_lru.touch_tool_hop_user_counts(
+                    [("selftest_hop_1", 99)], min_interval_sec=0.0
+                )
+                == 1
+            )
+            assert s_lru.get_tool_hop_user_count("selftest_hop_1") == 0
+            conn_lru.execute("UPDATE tool_hop_user_counts SET updated_at = 50.0")
+            conn_lru.commit()
+            assert (
+                s_lru.touch_tool_hop_user_counts(
+                    [("selftest_hop_healed", 2)], min_interval_sec=0.0
+                )
+                == 1
+            )
+            assert s_lru.get_tool_hop_user_count("selftest_hop_healed") == 2
+
+            # (y3) reset_for_tests() full memory-state isolation (unconnected & connected)
+            s_unconn = store_cls(tmp_dir_p / "hop_unconn.sqlite3")
+            s_unconn._tool_hop_max_entries = 4
+            s_unconn._tool_hop_touch_ts["k"] = 1.0
+            s_unconn._tool_hop_row_count = 3
+            s_unconn._tool_hop_writes_since_prune = 7
+            s_unconn.reset_for_tests()
+            assert (
+                s_unconn._tool_hop_max_entries
+                == store_cls._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+            )
+            assert s_unconn._tool_hop_touch_ts == {}
+            assert s_unconn._tool_hop_row_count is None
+            assert s_unconn._tool_hop_writes_since_prune == 0
+
+            with ram_lock:
+                rob_ram["selftest_reset_rob"] = 1
+                ais_ram["selftest_reset_ais"] = 1
+            s_lru.reset_for_tests()
+            assert (
+                s_lru._tool_hop_max_entries
+                == store_cls._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+            )
+            assert s_lru._tool_hop_touch_ts == {}
+            assert s_lru._tool_hop_row_count is None
+            assert s_lru._tool_hop_writes_since_prune == 0
+            assert s_lru.get_tool_hop_user_count("selftest_hop_healed") is None
+            with ram_lock:
+                assert len(rob_ram) == 0 and len(ais_ram) == 0
+
+            # (y4) RAM LRU ordering (Robin & AI Studio)
+            with ram_lock:
+                rob_ram.clear()
+                rob_ram["selftest_ram_1"] = 1
+                rob_ram["selftest_ram_2"] = 2
+                ais_ram.clear()
+                ais_ram["selftest_ais_1"] = 1
+                ais_ram["selftest_ais_2"] = 2
+            assert (
+                _m_ve_gemini_common_store._robin_get_tool_hop_user_count(
+                    "selftest_ram_1"
+                )
+                == 1
+            )
+            assert (
+                _m_ve_gemini_common_store._ais_get_tool_hop_user_count("selftest_ais_1")
+                == 1
+            )
+            with ram_lock:
+                assert list(rob_ram.keys())[-1] == "selftest_ram_1"
+                assert list(ais_ram.keys())[-1] == "selftest_ais_1"
+
+            # (y5) End-to-end _robin_identify_mid_turn_user_indices cross-restart survival
+            restart_db = tmp_dir_p / "hop_restart.sqlite3"
+            restart_msgs: list[dict[str, object]] = [
+                {"role": "user", "content": "Turn 1"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+                    "tool_calls": [
+                        {
+                            "id": "tc_b5_zero",
+                            "type": "function",
+                            "function": {"name": "bash", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_b5_zero",
+                    "name": "bash",
+                    "content": "ok",
+                },
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+                    "tool_calls": [
+                        {
+                            "id": "tc_b5_spliced",
+                            "type": "function",
+                            "function": {"name": "bash", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "tc_b5_spliced",
+                    "name": "bash",
+                    "content": "ok",
+                },
+                {"role": "user", "content": "Mid-turn spliced follow-up"},
+                {
+                    "role": "assistant",
+                    "content": "Final answer.",
+                    "reasoning_content": "[Model Attribution: Gemini 4 Neon]",
+                },
+            ]
+            hop_zero = _m_ve_gemini_common_store._dsh_assistant_hop_key(
+                restart_msgs[1], 1
+            )
+            hop_spliced = _m_ve_gemini_common_store._dsh_assistant_hop_key(
+                restart_msgs[3], 3
+            )
+            assert hop_zero and hop_spliced
+
+            store1 = store_cls(restart_db)
+            _m_ve_gemini_common_store.set_dsh_store(store1)
+            conn1 = store1._ensure_conn()
+            tmp_conns.append(conn1)
+            store1.upsert_tool_hop_user_count(hop_zero, 0)
+            store1.upsert_tool_hop_user_count(hop_spliced, 1)
+            store1.upsert_tool_hop_user_count("selftest_filler_a", 0)
+            store1.upsert_tool_hop_user_count("selftest_filler_b", 0)
+            for k_r, v_r in (
+                (hop_zero, 10.0),
+                (hop_spliced, 20.0),
+                ("selftest_filler_a", 30.0),
+                ("selftest_filler_b", 40.0),
+            ):
+                conn1.execute(
+                    "UPDATE tool_hop_user_counts SET updated_at = ? WHERE hop_key = ?",
+                    (v_r, k_r),
+                )
+            conn1.commit()
+            conn1.close()
+            store1._conn = None
+
+            with ram_lock:
+                rob_ram.clear()
+            store2 = store_cls(restart_db)
+            store2._tool_hop_max_entries = 4
+            _m_ve_gemini_common_store.set_dsh_store(store2)
+            conn2 = store2._ensure_conn()
+            tmp_conns.append(conn2)
+            assert _m_ve_gemini_common_store._robin_identify_mid_turn_user_indices(
+                restart_msgs
+            ) == {5}
+            store2.upsert_tool_hop_user_count("selftest_filler_c", 0)
+            store2.upsert_tool_hop_user_count("selftest_filler_d", 0)
+            conn2.close()
+            store2._conn = None
+
+            with ram_lock:
+                rob_ram.clear()
+            store3 = store_cls(restart_db)
+            _m_ve_gemini_common_store.set_dsh_store(store3)
+            conn3 = store3._ensure_conn()
+            tmp_conns.append(conn3)
+            assert store3.get_tool_hop_user_count(hop_zero) == 0
+            assert store3.get_tool_hop_user_count(hop_spliced) == 1
+            assert store3.get_tool_hop_user_count("selftest_filler_a") is None
+            assert store3.get_tool_hop_user_count("selftest_filler_b") is None
+            assert _m_ve_gemini_common_store._robin_identify_mid_turn_user_indices(
+                restart_msgs
+            ) == {5}
+        finally:
+            for c_obj in tmp_conns:
+                close_fn = getattr(c_obj, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+            _m_ve_gemini_common_store.set_dsh_store(prev_dsh_store)
+            with ram_lock:
+                rob_ram.clear()
+                for k_s, v_s in saved_rob_ram:
+                    rob_ram[k_s] = v_s
+                ais_ram.clear()
+                for k_s, v_s in saved_ais_ram:
+                    ais_ram[k_s] = v_s
+
 
 @selftest("gemini.common", inline=True)
 def test_robin_model_downgrade_pure_text_fallback_and_multilingual() -> None:

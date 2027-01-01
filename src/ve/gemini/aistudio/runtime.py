@@ -724,7 +724,8 @@ def _ais_clear_playground_sessions() -> None:
     """Clear stored Playground (`P`) sessions without touching Build (`B2`) sessions."""
     with _AIS_SESSIONS_LOCK:
         _AIS_SESSIONS_BY_KEY.clear()
-    _m_ve_gemini_common_models._AIS_TOOL_HOP_USER_COUNTS.clear()
+    with _m_ve_gemini_common_store._GeminiDshStore._TOOL_HOP_RAM_LOCK:
+        _m_ve_gemini_common_models._AIS_TOOL_HOP_USER_COUNTS.clear()
     default_live_db = (
         Path("~/.voice-edge/gemini_dsh_state.sqlite3").expanduser().resolve()
     )

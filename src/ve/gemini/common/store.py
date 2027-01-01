@@ -47,10 +47,19 @@ from ve.gemini.common.store_schema import _gemini_state_db_path
 class _GeminiDshStore:
     """Transactional SQLite store for Gemini / DSH sessions, runs, state tapes, and tool ledgers."""
 
+    _TOOL_HOP_USER_COUNTS_MAX_ENTRIES: int = 65536
+    _TOOL_HOP_TOUCH_MIN_INTERVAL_SEC: float = 300.0
+    _TOOL_HOP_PRUNE_CHECK_INTERVAL: int = 256
+    _TOOL_HOP_RAM_LOCK: threading.RLock = threading.RLock()
+
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or _gemini_state_db_path()
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
+        self._tool_hop_max_entries: int = self._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+        self._tool_hop_touch_ts: dict[str, float] = {}
+        self._tool_hop_row_count: int | None = None
+        self._tool_hop_writes_since_prune: int = 0
 
     def _ensure_conn(self) -> sqlite3.Connection:
         if self._conn is not None:
@@ -212,6 +221,8 @@ class _GeminiDshStore:
             "CREATE INDEX IF NOT EXISTS idx_invocations_public_tool_call_id "
             "ON invocations (public_tool_call_id, updated_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_invocations_run_id ON invocations (run_id)",
+            "CREATE INDEX IF NOT EXISTS idx_tool_hop_user_counts_updated_at "
+            "ON tool_hop_user_counts (updated_at DESC, hop_key)",
         ):
             try:
                 conn.execute(idx_ddl)
@@ -239,9 +250,14 @@ class _GeminiDshStore:
                 "reset_for_tests ignored for live state db: %s", self.db_path
             )
             return
-        _m_ve_gemini_common_models._ROBIN_TOOL_HOP_USER_COUNTS.clear()
-        _m_ve_gemini_common_models._AIS_TOOL_HOP_USER_COUNTS.clear()
+        with self._TOOL_HOP_RAM_LOCK:
+            _m_ve_gemini_common_models._ROBIN_TOOL_HOP_USER_COUNTS.clear()
+            _m_ve_gemini_common_models._AIS_TOOL_HOP_USER_COUNTS.clear()
         with self._lock:
+            self._tool_hop_max_entries = self._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+            self._tool_hop_touch_ts.clear()
+            self._tool_hop_row_count = None
+            self._tool_hop_writes_since_prune = 0
             if self._conn is not None:
                 try:
                     self._conn.executescript(
@@ -893,33 +909,157 @@ class _GeminiDshStore:
                 conn.execute("DELETE FROM account_modes WHERE scope_key = ?", (key,))
             conn.commit()
 
+    def _prune_tool_hop_user_counts_locked(
+        self, conn: sqlite3.Connection, written_count: int
+    ) -> tuple[int, list[str]]:
+        cap = max(1, int(self._tool_hop_max_entries))
+        self._tool_hop_writes_since_prune += max(1, int(written_count))
+        refreshed = False
+        if (
+            self._tool_hop_row_count is None
+            or self._tool_hop_writes_since_prune >= self._TOOL_HOP_PRUNE_CHECK_INTERVAL
+        ):
+            cnt_row = conn.execute(
+                "SELECT COUNT(*) FROM tool_hop_user_counts"
+            ).fetchone()
+            row_count = int(cnt_row[0]) if cnt_row is not None else 0
+            self._tool_hop_writes_since_prune = 0
+            refreshed = True
+        else:
+            row_count = self._tool_hop_row_count + max(1, int(written_count))
+        evicted_keys: list[str] = []
+        if row_count > cap:
+            if refreshed:
+                actual = row_count
+            else:
+                cnt_row2 = conn.execute(
+                    "SELECT COUNT(*) FROM tool_hop_user_counts"
+                ).fetchone()
+                actual = int(cnt_row2[0]) if cnt_row2 is not None else 0
+                self._tool_hop_writes_since_prune = 0
+            if actual > cap:
+                excess = actual - cap
+                rows = conn.execute(
+                    """
+                    DELETE FROM tool_hop_user_counts
+                    WHERE hop_key IN (
+                        SELECT hop_key FROM tool_hop_user_counts
+                        ORDER BY updated_at ASC, hop_key DESC
+                        LIMIT ?
+                    )
+                    RETURNING hop_key
+                    """,
+                    (excess,),
+                ).fetchall()
+                evicted_keys = [str(r[0]) for r in rows]
+                row_count = max(0, actual - len(evicted_keys))
+            else:
+                row_count = actual
+        return row_count, evicted_keys
+
+    def _finalize_tool_hop_touch_state_locked(
+        self,
+        touched_keys: Sequence[str],
+        mono_now: float,
+        new_row_count: int,
+        evicted_keys: Sequence[str],
+    ) -> None:
+        self._tool_hop_row_count = new_row_count
+        for k in touched_keys:
+            self._tool_hop_touch_ts[k] = mono_now
+        for ek in evicted_keys:
+            self._tool_hop_touch_ts.pop(ek, None)
+        cap = max(1, int(self._tool_hop_max_entries))
+        if len(self._tool_hop_touch_ts) > cap * 2:
+            newest = sorted(
+                self._tool_hop_touch_ts.items(),
+                key=lambda kv: kv[1],
+                reverse=True,
+            )[:cap]
+            self._tool_hop_touch_ts = dict(newest)
+
     def upsert_tool_hop_user_count(self, hop_key: str, user_count: int) -> None:
         key = str(hop_key or "").strip()
         if not key:
             return
         with self._lock:
             conn = self._ensure_conn()
-            conn.execute(
-                """
-                INSERT INTO tool_hop_user_counts (hop_key, user_count, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(hop_key) DO UPDATE SET
-                    user_count = excluded.user_count,
-                    updated_at = excluded.updated_at
-                """,
-                (key, int(user_count), time.time()),
-            )
-            conn.execute(
-                """
-                DELETE FROM tool_hop_user_counts
-                WHERE hop_key NOT IN (
-                    SELECT hop_key FROM tool_hop_user_counts
-                    ORDER BY updated_at DESC
-                    LIMIT 4096
+            wall_now = time.time()
+            mono_now = time.monotonic()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO tool_hop_user_counts (hop_key, user_count, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(hop_key) DO UPDATE SET
+                        user_count = excluded.user_count,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, int(user_count), wall_now),
                 )
-                """
+                new_cnt, evicted = self._prune_tool_hop_user_counts_locked(conn, 1)
+                conn.commit()
+            except sqlite3.Error:
+                if conn.in_transaction:
+                    conn.rollback()
+                self._tool_hop_row_count = None
+                raise
+            self._finalize_tool_hop_touch_state_locked(
+                (key,), mono_now, new_cnt, evicted
             )
-            conn.commit()
+
+    def touch_tool_hop_user_counts(
+        self,
+        items: Sequence[tuple[str, int]],
+        *,
+        min_interval_sec: float | None = None,
+    ) -> int:
+        deduped: dict[str, int] = {}
+        for raw_key, raw_cnt in items:
+            k = str(raw_key or "").strip()
+            if k:
+                deduped[k] = int(raw_cnt)
+        if not deduped:
+            return 0
+        with self._lock:
+            wall_now = time.time()
+            mono_now = time.monotonic()
+            interval = (
+                self._TOOL_HOP_TOUCH_MIN_INTERVAL_SEC
+                if min_interval_sec is None
+                else max(0.0, float(min_interval_sec))
+            )
+            to_touch: list[tuple[str, int]] = []
+            for k, cnt in deduped.items():
+                prev_ts = self._tool_hop_touch_ts.get(k)
+                if prev_ts is None or (mono_now - prev_ts) >= interval:
+                    to_touch.append((k, cnt))
+            if not to_touch:
+                return 0
+            conn = self._ensure_conn()
+            try:
+                conn.executemany(
+                    """
+                    INSERT INTO tool_hop_user_counts (hop_key, user_count, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(hop_key) DO UPDATE SET
+                        updated_at = excluded.updated_at
+                    """,
+                    [(k, cnt, wall_now) for k, cnt in to_touch],
+                )
+                new_cnt, evicted = self._prune_tool_hop_user_counts_locked(
+                    conn, len(to_touch)
+                )
+                conn.commit()
+            except sqlite3.Error:
+                if conn.in_transaction:
+                    conn.rollback()
+                self._tool_hop_row_count = None
+                raise
+            self._finalize_tool_hop_touch_state_locked(
+                [k for k, _ in to_touch], mono_now, new_cnt, evicted
+            )
+            return len(to_touch)
 
     def get_tool_hop_user_count(self, hop_key: str) -> int | None:
         key = str(hop_key or "").strip()
@@ -1291,13 +1431,22 @@ def _dsh_classify_runtime_line(
         )
         is not None
         or re.match(
-            r"^[ \t]*The[ \t]+following[ \t]+information[ \t]+describes[ \t]+your[ \t]+current[ \t]+session(?:\.[ \t]*(?:It[ \t]+replaces[ \t]+earlier[ \t]+versions[ \t]+of[ \t]+this[ \t]+context\.?)?|:[ \t]*)[ \t]*$",
+            r"^[ \t]*The[ \t]+following[ \t]+information[ \t]+describes[ \t]+your[ \t]+current[ \t]+session(?:\.(?:[ \t]+It[ \t]+replaces[ \t]+earlier[ \t]+versions[ \t]+of[ \t]+this[ \t]+context(?:,[ \t]+including[ \t]+any[ \t]+retained[ \t]+in[ \t]+conversation[ \t]+summaries)?\.?)?|:)[ \t]*$",
             line,
             flags=re.IGNORECASE,
         )
         is not None
     ):
         return "snapshot_hdr"
+    if (
+        re.match(
+            r"^[ \t]*Current[ \t]+runtime[ \t]+context:[ \t]*none\.[ \t]+Earlier[ \t]+runtime-context[ \t]+snapshots[ \t]+no[ \t]+longer[ \t]+apply\.?[ \t]*$",
+            line,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    ):
+        return "cleared"
     if (
         _DSH_APPROVAL_PROMPTS_LINE_RE.match(line) is not None
         or _DSH_FILE_POLICY_LINE_RE.match(line) is not None
@@ -1370,7 +1519,7 @@ def _dsh_is_pure_runtime_block(
         cls = _dsh_classify_runtime_line(ln, include_changed=include_changed)
         if not cls:
             return False
-        if cls in ("policy", "wd", "time"):
+        if cls in ("policy", "wd", "time", "cleared"):
             has_primary = True
         elif cls == "snapshot_hdr":
             has_header = True
@@ -1394,7 +1543,7 @@ def _dsh_scan_tail_runtime_offset(
         l_start = offsets[idx]
         ln_no_eol = lines[idx].rstrip("\r\n")
         cls = _dsh_classify_runtime_line(ln_no_eol, include_changed=include_changed)
-        if cls in ("snapshot_hdr", "policy", "wd", "time"):
+        if cls in ("snapshot_hdr", "policy", "wd", "time", "cleared"):
             tail_start = l_start
             continue
         if cls == "aux":
@@ -1415,13 +1564,14 @@ def _dsh_scan_tail_runtime_offset(
 def _dsh_split_bare_runtime_chunks(
     blk: str, *, include_changed: bool = False
 ) -> list[str]:
-    """Split a bare runtime block only when it mixes time lines with policy or working-directory lines."""
+    """Split a bare runtime block when it mixes time with policy/wd lines or emits cleared lines as standalone chunks."""
     blk_s = blk.strip()
     if not blk_s:
         return []
     line_classes: list[tuple[str, str]] = []
     has_time = False
     has_policy_or_wd = False
+    has_cleared = False
     for ln in blk_s.splitlines():
         cls = _dsh_classify_runtime_line(ln, include_changed=include_changed)
         line_classes.append((ln, cls))
@@ -1429,7 +1579,18 @@ def _dsh_split_bare_runtime_chunks(
             has_time = True
         elif cls in ("policy", "wd"):
             has_policy_or_wd = True
-    if not (has_time and has_policy_or_wd):
+        elif cls == "cleared":
+            has_cleared = True
+    if any(
+        not cls
+        for ln, cls in line_classes
+        if ln.strip() and ln.strip().lower() != "user:"
+    ):
+        return []
+    non_empty_line_count = sum(1 for ln, _ in line_classes if ln.strip())
+    if not (
+        (has_time and has_policy_or_wd) or (has_cleared and non_empty_line_count > 1)
+    ):
         if _dsh_is_pure_runtime_block(
             blk_s, include_changed=include_changed, allow_header_only=False
         ):
@@ -1441,6 +1602,11 @@ def _dsh_split_bare_runtime_chunks(
     for ln, cls in line_classes:
         stripped = ln.strip()
         if not stripped or stripped.lower() == "user:":
+            continue
+        if cls == "cleared":
+            pending_hdr.clear()
+            pending_aux.clear()
+            chunks.append(("cleared", [ln]))
             continue
         if cls == "snapshot_hdr":
             if chunks and chunks[-1][0] == "non_time":
@@ -1487,7 +1653,7 @@ def _dsh_split_bare_runtime_chunks(
 
 
 def _dsh_classify_context_block(block: str) -> str:
-    """Classify a `<system-reminder>` or bare runtime block into one of 6 allowlisted categories."""
+    """Classify a `<system-reminder>` or bare runtime block into one of 7 allowlisted categories."""
     s = block.strip()
     if not s:
         return "none"
@@ -1559,6 +1725,10 @@ def _dsh_classify_context_block(block: str) -> str:
             for ln in non_empty[1:]
         ),
     ]
+    if classes == ["cleared"]:
+        return "runtime_cleared"
+    if "cleared" in classes:
+        return "none"
     all_known = all(c != "" for c in classes)
     if first_cls == "snapshot_hdr" and len(non_empty) > 1:
         if "policy" in classes[1:]:
@@ -1682,6 +1852,7 @@ def _dsh_is_static_or_runtime_reminder_block(blk: str) -> bool:
         "policy_notice",
         "wd_notice",
         "time_ctx",
+        "runtime_cleared",
     )
 
 
@@ -3580,6 +3751,7 @@ def _dsh_extract_policy(messages: Sequence[Any]) -> dict[str, str]:
                 txt, preserve_dynamic_reminders=False
             )
             for blk in ctx_blocks:
+                # Intentionally skip "runtime_cleared" to keep established sandbox_mode/approval_policy/workspace_root sticky.
                 if _dsh_classify_context_block(blk) in (
                     "policy_snapshot",
                     "policy_notice",
@@ -3833,6 +4005,11 @@ def _dsh_partition_messages(
             latest_time_context
         for c_blk in ctx_items:
             cls_blk = _dsh_classify_context_block(c_blk)
+            if cls_blk == "runtime_cleared":
+                latest_runtime_context = c_blk
+                latest_policy_notice = ""
+                latest_wd_notice = ""
+                continue
             if cls_blk == "policy_snapshot":
                 if _dsh_snapshot_has_valid_wd(c_blk):
                     latest_wd_notice = ""
@@ -5570,10 +5747,18 @@ def _robin_record_tool_hop_user_count(hop_key: str, count: int) -> None:
     """Record the mid-turn `user` message count for `hop_key` in a Robin session."""
     if not hop_key:
         return
-    _ROBIN_TOOL_HOP_USER_COUNTS[hop_key] = count
-    _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
-    while len(_ROBIN_TOOL_HOP_USER_COUNTS) > 4096:
-        _ROBIN_TOOL_HOP_USER_COUNTS.popitem(last=False)
+    max_entries = _GeminiDshStore._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+    with _GeminiDshStore._TOOL_HOP_RAM_LOCK:
+        _ROBIN_TOOL_HOP_USER_COUNTS[hop_key] = count
+        try:
+            _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+        except KeyError:
+            pass
+        while len(_ROBIN_TOOL_HOP_USER_COUNTS) > max_entries:
+            try:
+                _ROBIN_TOOL_HOP_USER_COUNTS.popitem(last=False)
+            except KeyError:
+                break
     try:
         get_dsh_store().upsert_tool_hop_user_count(hop_key, count)
     except Exception:
@@ -5584,18 +5769,38 @@ def _robin_get_tool_hop_user_count(hop_key: str) -> int | None:
     """Look up a previously recorded mid-turn `user` message count for `hop_key` in a Robin session."""
     if not hop_key:
         return None
-    cached = _ROBIN_TOOL_HOP_USER_COUNTS.get(hop_key)
-    if cached is not None:
-        return cached
+    with _GeminiDshStore._TOOL_HOP_RAM_LOCK:
+        cached = _ROBIN_TOOL_HOP_USER_COUNTS.get(hop_key)
+        if cached is not None:
+            try:
+                _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+            except KeyError:
+                pass
+            return cached
     try:
         persisted = get_dsh_store().get_tool_hop_user_count(hop_key)
     except Exception:
         persisted = None
     if persisted is not None:
-        _ROBIN_TOOL_HOP_USER_COUNTS[hop_key] = persisted
-        _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
-        while len(_ROBIN_TOOL_HOP_USER_COUNTS) > 4096:
-            _ROBIN_TOOL_HOP_USER_COUNTS.popitem(last=False)
+        max_entries = _GeminiDshStore._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+        with _GeminiDshStore._TOOL_HOP_RAM_LOCK:
+            if hop_key in _ROBIN_TOOL_HOP_USER_COUNTS:
+                fresher = _ROBIN_TOOL_HOP_USER_COUNTS[hop_key]
+                try:
+                    _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+                except KeyError:
+                    pass
+                return fresher
+            _ROBIN_TOOL_HOP_USER_COUNTS[hop_key] = persisted
+            try:
+                _ROBIN_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+            except KeyError:
+                pass
+            while len(_ROBIN_TOOL_HOP_USER_COUNTS) > max_entries:
+                try:
+                    _ROBIN_TOOL_HOP_USER_COUNTS.popitem(last=False)
+                except KeyError:
+                    break
     return persisted
 
 
@@ -5609,10 +5814,18 @@ def _ais_record_tool_hop_user_count(
         return
     if sess_state is not None:
         sess_state.tool_hop_user_counts[hop_key] = count
-    _AIS_TOOL_HOP_USER_COUNTS[hop_key] = count
-    _AIS_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
-    while len(_AIS_TOOL_HOP_USER_COUNTS) > 4096:
-        _AIS_TOOL_HOP_USER_COUNTS.popitem(last=False)
+    max_entries = _GeminiDshStore._TOOL_HOP_USER_COUNTS_MAX_ENTRIES
+    with _GeminiDshStore._TOOL_HOP_RAM_LOCK:
+        _AIS_TOOL_HOP_USER_COUNTS[hop_key] = count
+        try:
+            _AIS_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+        except KeyError:
+            pass
+        while len(_AIS_TOOL_HOP_USER_COUNTS) > max_entries:
+            try:
+                _AIS_TOOL_HOP_USER_COUNTS.popitem(last=False)
+            except KeyError:
+                break
 
 
 def _ais_get_tool_hop_user_count(
@@ -5624,7 +5837,14 @@ def _ais_get_tool_hop_user_count(
         return None
     if sess_state is not None and hop_key in sess_state.tool_hop_user_counts:
         return sess_state.tool_hop_user_counts[hop_key]
-    return _AIS_TOOL_HOP_USER_COUNTS.get(hop_key)
+    with _GeminiDshStore._TOOL_HOP_RAM_LOCK:
+        cached = _AIS_TOOL_HOP_USER_COUNTS.get(hop_key)
+        if cached is not None:
+            try:
+                _AIS_TOOL_HOP_USER_COUNTS.move_to_end(hop_key)
+            except KeyError:
+                pass
+        return cached
 
 
 def _robin_tool_hop_has_live_run(
@@ -5877,6 +6097,7 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
     if not msg_list:
         return set()
     mid_turn: set[int] = set()
+    touched_hops: list[tuple[str, int]] = []
     n = len(msg_list)
     idx = 0
     turn_seen_attribution = False
@@ -5942,7 +6163,9 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
         mid_turn.update(hop_mid)
         recorded_cnt = _robin_get_tool_hop_user_count(hop_key)
         if not u_indices:
-            if next_a_idx == n and recorded_cnt is None and bool(t_indices):
+            if recorded_cnt is not None:
+                touched_hops.append((hop_key, recorded_cnt))
+            elif next_a_idx == n and bool(t_indices):
                 _robin_record_tool_hop_user_count(hop_key, 0)
             idx = next_a_idx
             continue
@@ -5958,6 +6181,7 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
             for u_i in candidate_u:
                 mid_turn.add(u_i)
         elif recorded_cnt is not None:
+            touched_hops.append((hop_key, recorded_cnt))
             for u_i in candidate_u[:recorded_cnt]:
                 mid_turn.add(u_i)
         elif next_a_idx == n:
@@ -6059,6 +6283,11 @@ def _robin_identify_mid_turn_user_indices(messages: Sequence[Any]) -> set[int]:
                     mid_turn.add(u_i)
 
         idx = next_a_idx
+    if touched_hops:
+        try:
+            get_dsh_store().touch_tool_hop_user_counts(touched_hops)
+        except Exception:
+            pass
     return mid_turn
 
 

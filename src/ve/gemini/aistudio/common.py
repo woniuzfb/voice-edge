@@ -1892,6 +1892,11 @@ def _ais_build_contents_and_system(
         nonlocal latest_runtime_context, latest_policy_notice, latest_wd_notice
         for c_blk in ctx_list:
             cls_blk = _m_ve_gemini_common_store._dsh_classify_context_block(c_blk)
+            if cls_blk == "runtime_cleared":
+                latest_runtime_context = c_blk
+                latest_policy_notice = ""
+                latest_wd_notice = ""
+                continue
             if cls_blk == "policy_snapshot":
                 if _m_ve_gemini_common_store._dsh_snapshot_has_valid_wd(c_blk):
                     latest_wd_notice = ""
